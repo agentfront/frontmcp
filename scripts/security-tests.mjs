@@ -49,6 +49,7 @@ const PROJECTS = {
   adapters: { directory: 'libs/adapters', config: 'jest.config.ts' },
   react: { directory: 'libs/react', config: 'jest.config.ts' },
   uipack: { directory: 'libs/uipack', config: 'jest.config.ts' },
+  ui: { directory: 'libs/ui', config: 'jest.config.ts' },
 };
 
 const argv = process.argv.slice(2);

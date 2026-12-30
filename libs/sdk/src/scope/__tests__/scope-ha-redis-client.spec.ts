@@ -96,6 +96,28 @@ describe('Scope HA Redis client (#646)', () => {
     expect(fakeClient.quit).toHaveBeenCalledTimes(2);
   });
 
+  it('names the server in the keys of heartbeats and messages under `future.storesPerServer`', async () => {
+    @App({ id: 'ha-own-keys', name: 'ha-own-keys' })
+    class HaOwnKeysApp {}
+
+    const instance = await FrontMcpInstance.createForGraph({
+      info: { name: 'billing', version: '0.0.0' },
+      apps: [HaOwnKeysApp],
+      redis: { host: 'redis.internal', port: 6380 },
+      tasks: { enabled: false },
+      future: { storesPerServer: true },
+    });
+    const [scope] = instance.getScopes() as unknown as HaScope[];
+    scopes.push(scope);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(fakeClient.subscribe).toHaveBeenCalledWith(expect.stringMatching(/^mcp:1194b2bc90eb7961:ha:notify:/));
+    expect((scope as unknown as { transportBus: object }).transportBus).toMatchObject({
+      keyPrefix: 'mcp:1194b2bc90eb7961:bus:',
+      haKeyPrefix: 'mcp:1194b2bc90eb7961:ha:',
+    });
+  });
+
   it('runs without HA for Vercel KV instead of passing the config to HaManager', async () => {
     @App({ id: 'ha-kv', name: 'ha-kv' })
     class HaKvApp {}

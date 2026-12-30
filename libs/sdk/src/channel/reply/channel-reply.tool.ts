@@ -11,10 +11,13 @@
  */
 
 import type { CallToolResult } from '@frontmcp/protocol';
+import { isProduction } from '@frontmcp/utils';
 
 import { Tool, ToolContext } from '../../common';
 import type { ChannelsConfigOptions } from '../../common/metadata/channel.metadata';
+import { GenericServerError, McpError } from '../../errors';
 import { requestConnectionOf } from '../../notification/request-connection';
+import { errorTextForLog, textForLog } from '../../scope/flows/log-text';
 import { channelReplyInputSchema, type ChannelReplyInput } from './reply.types';
 
 @Tool({
@@ -31,8 +34,9 @@ import { channelReplyInputSchema, type ChannelReplyInput } from './reply.types';
 export class ChannelReplyTool extends ToolContext {
   async execute(input: ChannelReplyInput): Promise<CallToolResult> {
     const { channel_name, text, meta } = input;
+    const loggedName = textForLog(channel_name);
 
-    this.logger.info('channel-reply: processing', { channel_name, textLength: text.length });
+    this.logger.info('channel-reply: processing', { channel_name: loggedName, textLength: text.length });
 
     const channelRegistry = this.scope.channels;
     if (!channelRegistry) {
@@ -46,7 +50,7 @@ export class ChannelReplyTool extends ToolContext {
     // A refused caller gets the same answer as for a missing name
     const channel = channelRegistry.findByName(channel_name);
     if (!channel || !this.mayReplyThrough(channel.name)) {
-      this.logger.warn(`channel-reply: channel "${channel_name}" not found among the session's channels`);
+      this.logger.warn(`channel-reply: channel "${loggedName}" not found among the session's channels`);
       return {
         content: [
           {
@@ -59,7 +63,7 @@ export class ChannelReplyTool extends ToolContext {
     }
 
     if (!channel.twoWay) {
-      this.logger.warn(`channel-reply: channel "${channel_name}" is not two-way`);
+      this.logger.warn(`channel-reply: channel "${loggedName}" is not two-way`);
       return {
         content: [{ type: 'text', text: `Error: Channel "${channel_name}" does not support replies (one-way only).` }],
         isError: true,
@@ -73,17 +77,27 @@ export class ChannelReplyTool extends ToolContext {
         content: [{ type: 'text', text: `Reply sent to channel "${channel_name}" successfully.` }],
       };
     } catch (err) {
-      this.logger.error(`channel-reply: failed to send reply to channel "${channel_name}"`, { error: err });
       return {
         content: [
           {
             type: 'text',
-            text: `Error: Failed to send reply to channel "${channel_name}": ${err instanceof Error ? err.message : 'Unknown error'}`,
+            text: `Error: Failed to send reply to channel "${channel_name}": ${this.failureTextOf(err, channel_name)}`,
           },
         ],
         isError: true,
       };
     }
+  }
+
+  /** What the caller reads of an `onReply()` error, which is logged: in production, the text of public errors only. */
+  private failureTextOf(error: unknown, channelName: string): string {
+    const message = error instanceof Error ? error.message : 'Unknown error';
+    const failure = error instanceof McpError ? error : new GenericServerError(message);
+    this.logger.error(`channel-reply: failed to send reply to channel "${channelName}"`, {
+      error: errorTextForLog(error instanceof Error ? message : String(error)),
+      errorId: failure.errorId,
+    });
+    return isProduction() ? failure.getPublicMessage() : message;
   }
 
   /**

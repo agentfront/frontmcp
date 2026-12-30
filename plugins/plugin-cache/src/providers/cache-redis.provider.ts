@@ -28,20 +28,23 @@ export default class CacheRedisProvider implements CacheStoreInterface {
     this.keyPrefix = '';
     // ioredis is loaded when a cache on Redis is built, so a page that never builds one does not bundle it.
     // Every config field goes to ioredis as given (a TLS object, keyPrefix); `cluster` opens a Cluster.
-    const { host, port, password, db, cluster, ...ioredisOptions } = options.config;
+    const { host, port, password, db, cluster, commandTimeout, ...ioredisOptions } = options.config;
     this.client = createRedisConnection({
       host,
       port,
       password,
       db,
       cluster,
-      ioredisOptions,
+      ioredisOptions: {
+        ...ioredisOptions,
+        ...(commandTimeout !== undefined && { commandTimeout }),
+      },
       noErrorListener: true,
     }).client;
 
     // TODO: migrate to the storage utils
     this.client.on('connect', () => console.log('[Redis] Connected'));
-    this.client.on('error', (err) => console.error('[Redis] Error:', err));
+    this.client.on('error', (err) => console.error('[Redis] Error:', err.message));
   }
 
   /** Set a value (auto-stringifies objects) */

@@ -36,6 +36,8 @@ import { FrontMcpContextStorage } from '../frontmcp-context-storage';
 import { getRunningFlow, runAsFlow } from '../running-flow';
 import { getRunningTool, runAsTool } from '../running-tool';
 
+jest.setTimeout(30_000);
+
 /** A store: how work gets a value in it, and whether the calling code sees one. */
 interface StoreCase {
   enter(work: () => Promise<void>): Promise<unknown>;
@@ -223,7 +225,12 @@ describe('the async stores of a request', () => {
     const plain = sources.filter((file) => /new AsyncLocalStorage\b/.test(readFileSync(resolve(root, file), 'utf8')));
 
     expect(sources.length).toBeGreaterThan(1000);
-    // createRequestStore() itself
-    expect(plain).toEqual(['libs/utils/src/async-context/request-stores.ts']);
+    // createRequestStore() itself. The outbox keeps which attempt is running in one: the deliveries queued there, no
+    // caller, no request and no credential. Shared work keeps the platform's ctx, which work must not leave
+    expect(plain.sort()).toEqual([
+      'libs/sdk/src/event/delivery/event-outbox.ts',
+      'libs/utils/src/async-context/request-stores.ts',
+      'libs/utils/src/async-context/shared-run.ts',
+    ]);
   });
 });

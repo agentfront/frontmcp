@@ -54,6 +54,22 @@ describe('handleUIResourceRead — resource-level _meta (#455)', () => {
     expect(meta['ui/csp']).toEqual(expectedCsp);
   });
 
+  it('leaves the resource meta of a page alone when a tool that shares it is rendered', async () => {
+    const registry = new ToolUIRegistry();
+    const ownCsp = { connectDomains: ['https://own.example'] };
+    const jobCsp = { connectDomains: ['https://job.example'] };
+    registry.registerTool('report', undefined, 'desk:report');
+    registry.updateResourceMetaFromConfig('desk:report', { csp: ownCsp });
+    const template = '<p>job</p>';
+    const call = { toolName: 'report', pageName: 'desk:report', template, uiConfig: { template, csp: jobCsp } };
+
+    await registry.renderAndRegisterAsync({ ...call, ownsPage: false });
+    expect(registry.getResourceMeta('desk:report')).toMatchObject({ csp: ownCsp });
+
+    await registry.renderAndRegisterAsync({ ...call, ownsPage: true });
+    expect(registry.getResourceMeta('desk:report')).toMatchObject({ csp: jobCsp });
+  });
+
   it('preserves unknown / future CSP keys verbatim', () => {
     const registry = new ToolUIRegistry();
     (registry as unknown as { widgets: Map<string, string> }).widgets.set('future_tool', '<html>f</html>');
@@ -323,8 +339,11 @@ describe('handleUIResourceRead — custom resourceUri and unknown widgets (#645)
 
   it('resolves the app-qualified widget name of a registered tool', () => {
     const registry = new ToolUIRegistry();
-    registry.registerTool('lookup');
+    registry.registerTool('lookup', undefined, 'crm:lookup');
+    registry.addPageName('lookup', 'crm:lookup');
 
     expect(handleUIResourceRead('ui://widget/crm%3Alookup.html', registry).result).toBeDefined();
+    expect(handleUIResourceRead('ui://widget/lookup.html', registry).result).toBeDefined();
+    expect(handleUIResourceRead('ui://widget/other%3Alookup.html', registry).error).toBeDefined();
   });
 });

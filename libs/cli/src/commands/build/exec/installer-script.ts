@@ -13,6 +13,8 @@ export interface InstallerScriptContext {
   target: 'node' | 'cli';
   /** True when SEA binaries were emitted (CLI mode). Skips the Node version check at install time. */
   seaEnabled: boolean;
+  /** The file of the build that becomes the `package.json` of the installed copy. */
+  packageFile?: string;
 }
 
 export function generateInstallerScript(
@@ -46,13 +48,11 @@ if [ "\${NODE_MAJOR}" -lt "${minNodeMajor}" ]; then
   exit 1
 fi`;
 
-  // For SEA-CLI installs, also copy the CLI binary the runner exec's.
-  // Without this the installer leaves a runner pointing at a missing file.
-  const seaBinaryCopy = seaCli
-    ? `# Copy SEA binary that the runner exec's
-cp "\${SCRIPT_DIR}/${name}-cli-bin" "\${INSTALL_DIR}/"
-chmod +x "\${INSTALL_DIR}/${name}-cli-bin"`
-    : '# No SEA binary to copy (JS bundle mode)';
+  const cli = context.target === 'cli';
+  const singleExecutable = context.seaEnabled ? [cli ? `${name}-cli-bin` : `${name}-bin`] : [];
+  const programFiles = [`${name}.bundle.js`, `${name}.manifest.json`, name, ...singleExecutable];
+  const besideProgram = cli ? [`${name}-cli.bundle.js`, 'bin-meta.json'] : [];
+  const packageFile = sanitizeShellLiteral(context.packageFile ?? 'package.json');
 
   return `#!/usr/bin/env bash
 set -euo pipefail
@@ -81,12 +81,15 @@ ${nodeCheck}
 mkdir -p "\${INSTALL_DIR}"
 
 # Copy files
-cp "\${SCRIPT_DIR}/${name}.bundle.js" "\${INSTALL_DIR}/"
-cp "\${SCRIPT_DIR}/${name}.manifest.json" "\${INSTALL_DIR}/"
-cp "\${SCRIPT_DIR}/${name}" "\${INSTALL_DIR}/"
-chmod +x "\${INSTALL_DIR}/${name}"
+${programFiles.map((file) => `cp "\${SCRIPT_DIR}/${file}" "\${INSTALL_DIR}/"`).join('\n')}
+for FILE in ${besideProgram.map((file) => `"\${SCRIPT_DIR}/${file}" `).join('')}"\${SCRIPT_DIR}"/*.widget.[jt]sx; do
+  if [ -f "\${FILE}" ]; then cp "\${FILE}" "\${INSTALL_DIR}/"; fi
+done
+if [ -f "\${SCRIPT_DIR}/${packageFile}" ]; then cp "\${SCRIPT_DIR}/${packageFile}" "\${INSTALL_DIR}/package.json"; fi
+if [ -d "\${SCRIPT_DIR}/_skills" ]; then cp -R "\${SCRIPT_DIR}/_skills" "\${INSTALL_DIR}/"; fi
+${[name, ...singleExecutable].map((file) => `chmod +x "\${INSTALL_DIR}/${file}"`).join('\n')}
 
-${seaBinaryCopy}
+${context.seaEnabled ? '# Single executable: it holds the packages it needs' : INSTALL_PACKAGES}
 
 ${nativeAddons.length > 0 ? generateNativeAddonInstall(nativeAddons) : '# No native addons required'}
 
@@ -105,10 +108,22 @@ echo ""
 echo "Installed to \${INSTALL_DIR}"
 echo ""
 echo "Start with:"
-echo "  frontmcp start \${APP_NAME}"
+printf '  %q${cli ? ' --help' : ''}\\n' "\${INSTALL_DIR}/${name}"
 echo ""
 `;
 }
+
+const INSTALL_PACKAGES = `# Install the packages the program loads, which package.json lists
+if [ -f "\${INSTALL_DIR}/package.json" ]; then
+  echo "Installing packages..."
+  if ! (cd "\${INSTALL_DIR}" && npm install --omit=dev --no-audit --no-fund --loglevel=error); then
+    if ! (cd "\${INSTALL_DIR}" && node -e "require.resolve('@frontmcp/sdk')") 2> /dev/null; then
+      echo "Error: npm could not install the packages of \${INSTALL_DIR}/package.json. Run 'npm install' there." >&2
+      exit 1
+    fi
+    echo "Warning: npm could not install the packages of \${INSTALL_DIR}/package.json, so the program runs with those already there. Run 'npm install' there." >&2
+  fi
+fi`;
 
 function generateNativeAddonInstall(addons: string[]): string {
   const addonList = addons.map(shellQuoted).join(' ');

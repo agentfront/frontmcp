@@ -3,6 +3,7 @@ import type { HealthProbe } from '../health.types';
 
 // Mock @frontmcp/utils
 jest.mock('@frontmcp/utils', () => ({
+  ...jest.requireActual('@frontmcp/utils'),
   sha256Hex: jest.fn((data: string) => {
     // Simple deterministic hash for testing — uses content, not just length
     let h = 0;
@@ -317,6 +318,25 @@ describe('HealthService', () => {
       const result = await service.getReadyz();
 
       expect(result.probes).toBeDefined();
+    });
+
+    it('should answer requests that come while the probes run with one check, and check again after it', async () => {
+      const service = new HealthService(defaultConfig, defaultServerInfo);
+      let finish: () => void = () => undefined;
+      const check = jest.fn(
+        () => new Promise<{ status: 'healthy' }>((resolve) => (finish = () => resolve({ status: 'healthy' }))),
+      );
+      service.registerProbe({ name: 'p', check });
+
+      const answers = [service.getReadyz(), service.getReadyz(), service.getReadyz()];
+      expect(check).toHaveBeenCalledTimes(1);
+      finish();
+      expect((await Promise.all(answers)).map(({ status }) => status)).toEqual(['ready', 'ready', 'ready']);
+
+      const next = service.getReadyz();
+      expect(check).toHaveBeenCalledTimes(2);
+      finish();
+      await next;
     });
 
     it('should return ready with no probes registered', async () => {

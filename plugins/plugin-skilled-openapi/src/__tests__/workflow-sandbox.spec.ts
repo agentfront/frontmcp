@@ -12,6 +12,8 @@ jest.mock('@frontmcp/utils', () => {
 type SandboxRun = { sandbox: string; options: unknown; program: string; disposed: boolean };
 const mockRuns: SandboxRun[] = [];
 let mockBrowserEnclaveMissing = false;
+/** What the script returns; undefined for a text that names the sandbox. */
+let mockReturned: unknown;
 
 jest.mock('@enclave-vm/browser', () => {
   if (mockBrowserEnclaveMissing) throw new Error('Cannot find module @enclave-vm/browser');
@@ -24,7 +26,11 @@ jest.mock('@enclave-vm/browser', () => {
       }
       async run(program: string) {
         this.record.program = program;
-        return { success: true, value: 'from the page', stats: { duration: 1, toolCallCount: 0, iterationCount: 0 } };
+        return {
+          success: true,
+          value: mockReturned ?? 'from the page',
+          stats: { duration: 1, toolCallCount: 0, iterationCount: 0 },
+        };
       }
       dispose() {
         this.record.disposed = true;
@@ -44,7 +50,7 @@ jest.mock('@enclave-vm/core/worker', () => ({
       });
       return {
         success: true,
-        value: 'from the interpreter',
+        value: mockReturned ?? 'from the interpreter',
         stats: { duration: 1, toolCallCount: 0, iterationCount: 0 },
       };
     }
@@ -80,6 +86,7 @@ async function callsOf(program: string): Promise<unknown[][]> {
 beforeEach(() => {
   mockRuns.length = 0;
   mockBrowserEnclaveMissing = false;
+  mockReturned = undefined;
 });
 
 afterEach(() => {
@@ -117,6 +124,47 @@ describe('the workflow sandbox', () => {
         disposed: false,
       },
     ]);
+  });
+
+  it.each(['node', 'browser page'] as const)(
+    'returns what 25 calls answer with, each as long as the default response limit, on %s',
+    async (place) => {
+      mockReturned = Array.from({ length: 25 }, () => ({ rows: ['x'.repeat(256 * 1024)], total: 1, next: null }));
+      const sandbox = await sandboxFor(place);
+
+      const result = await sandbox.run(await sandbox.compile('return 1;'), async () => undefined);
+
+      expect(result).toMatchObject({ success: true, value: mockReturned });
+    },
+  );
+
+  describe('the longest result, 8 MiB of JSON', () => {
+    const LIMIT = 8 * 1024 * 1024;
+    const textUpTo = (length: number, rest: string) => 'x'.repeat(length - rest.length);
+
+    it.each<[string, (length: number) => unknown]>([
+      ['a text', (length) => textUpTo(length, '""')],
+      ['a list of one item', (length) => [textUpTo(length, '[""]')]],
+      ['a list of three items', (length) => [1, 2, textUpTo(length, '[1,2,""]')]],
+      ['an object', (length) => ({ a: 1, b: textUpTo(length, '{"a":1,"b":""}') })],
+      ['a list of what JSON writes as null', (length) => [undefined, NaN, textUpTo(length, '[null,null,""]')]],
+      ['an object with what JSON leaves out', (length) => ({ a: undefined, b: textUpTo(length, '{"b":""}') })],
+      ['an object whose names JSON escapes', (length) => ({ '\n"': 1, b: textUpTo(length, '{"\\n\\"":1,"b":""}') })],
+    ])('is returned as %s, and one character more is not', async (_case, valueOf) => {
+      const sandbox = await sandboxFor('node');
+      const program = await sandbox.compile('return 1;');
+      const run = (length: number) => {
+        mockReturned = valueOf(length);
+        expect(JSON.stringify(mockReturned)).toHaveLength(length);
+        return sandbox.run(program, async () => undefined);
+      };
+
+      expect((await run(LIMIT)).success).toBe(true);
+      expect(await run(LIMIT + 1)).toMatchObject({
+        success: false,
+        error: { message: expect.stringContaining('returned more than 8388608 characters of JSON') },
+      });
+    });
   });
 
   it('names @enclave-vm/browser when a browser page does not have it', async () => {

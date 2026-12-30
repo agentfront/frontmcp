@@ -19,6 +19,7 @@ import {
 import { TransportServiceNotAvailableError } from '../../errors';
 import { applyMachineIdHeader } from '../../ha/ha-headers';
 import { detectPlatformFromUserAgent } from '../../notification/notification.service';
+import { textForLog } from '../../scope/flows/log-text';
 import { detectSkillsOnlyMode } from '../../skill/skill-mode.utils';
 
 export const plan = {
@@ -121,7 +122,7 @@ export default class HandleStatelessHttpFlow extends FlowBase<typeof name> {
       logger.verbose('router: requestType=initialize, method=POST');
     } else if (method && RequestSchema.safeParse(request.body).success) {
       this.state.set('requestType', 'message');
-      logger.verbose(`router: requestType=message, method=${method}`);
+      logger.verbose(`router: requestType=message, method=${textForLog(method)}`);
     } else {
       logger.warn('router: invalid request, no valid method');
       this.respond(httpRespond.rpcError('Invalid Request'));

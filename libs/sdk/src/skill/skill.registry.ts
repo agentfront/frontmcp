@@ -2,7 +2,7 @@
 
 import { tokenName, type Token } from '@frontmcp/di';
 import { type ServerCapabilities } from '@frontmcp/protocol';
-import { getRuntimeContext, isEntryAvailable } from '@frontmcp/utils';
+import { getRuntimeContext, isEntryAvailable, SharedRun } from '@frontmcp/utils';
 
 import {
   type EntryLineage,
@@ -45,7 +45,7 @@ import {
 import { SkillToolValidator } from './skill-validator';
 import { SkillEmitter, type SkillChangeEvent } from './skill.events';
 import { createSkillInstance, type SkillInstance } from './skill.instance';
-import { normalizeSkill, skillDiscoveryDeps } from './skill.utils';
+import { isSameSkill, normalizeSkill, skillDiscoveryDeps } from './skill.utils';
 import type { SyncResult } from './sync/sync-state.interface';
 
 /** Page size of `listSkills` when the caller names no `limit` (the skill providers' default). */
@@ -239,6 +239,9 @@ export interface SkillRegistryInterface {
    * @param skillId - The skill identifier
    */
   loadSkill(skillId: string): Promise<SkillLoadResult | undefined>;
+
+  /** Load a registered skill itself, also where another skill has its id. */
+  loadEntry?(entry: SkillEntry): Promise<SkillLoadResult | undefined>;
 
   /**
    * List skills with pagination.
@@ -490,7 +493,8 @@ export default class SkillRegistry
    * Ranks search results with `options.decision`'s model. Loaded with the first search that uses it, so a server
    * without a decision model doesn't carry the module.
    */
-  private decisionRankerLoading?: Promise<SkillDecisionRanker | undefined>;
+  private readonly decisionRankerLoading = new SharedRun<SkillDecisionRanker | undefined>();
+  private loadedRanker?: { ranker: SkillDecisionRanker | undefined };
 
   /** SEP-2640 §Discovery — additional `mcp-resource-template` index entries. */
   private sep2640IndexTemplates: SkillIndexEntry[] = [];
@@ -574,6 +578,7 @@ export default class SkillRegistry
 
       // Load skill content and add to storage provider for search (queued per id, like every write)
       try {
+        await instance.ready;
         await this.syncProvider(instance.metadata.id ?? instance.metadata.name, async () => {
           const content = await instance.load();
           await ((await this.storage()) as MemorySkillProvider).add(content);
@@ -614,6 +619,7 @@ export default class SkillRegistry
 
     // Build indexes
     this.reindex();
+    this.warnOfSharedIds();
 
     // Log availability filtering at boot (registry-level, not HTTP/flow-level auth)
     logAvailabilityFiltering(
@@ -889,7 +895,18 @@ export default class SkillRegistry
   private decisionRanker(): Promise<SkillDecisionRanker | undefined> {
     const decision = this.options.decision;
     if (!decision) return Promise.resolve(undefined);
-    this.decisionRankerLoading ??= import('./decision/skill-decision.ranker.js').then(
+    if (this.loadedRanker) return Promise.resolve(this.loadedRanker.ranker);
+    return this.decisionRankerLoading.join(async () => {
+      const ranker = await this.loadDecisionRanker(decision);
+      this.loadedRanker = { ranker };
+      return ranker;
+    });
+  }
+
+  private loadDecisionRanker(
+    decision: NonNullable<typeof this.options.decision>,
+  ): Promise<SkillDecisionRanker | undefined> {
+    return import('./decision/skill-decision.ranker.js').then(
       ({ SkillDecisionRanker }) =>
         new SkillDecisionRanker(decision, { warn: (message, meta) => this.scope.logger.warn(message, meta) }),
       (error: unknown) => {
@@ -902,7 +919,6 @@ export default class SkillRegistry
         return undefined;
       },
     );
-    return this.decisionRankerLoading;
   }
 
   /** {@link search} by the index alone: the storage provider, then the dynamic skills it doesn't hold. */
@@ -973,49 +989,7 @@ export default class SkillRegistry
       }
     }
 
-    if (localSkill) {
-      // Gate by availability — same constraint as getSkills()
-      const ctx = getRuntimeContext();
-      if (!isEntryAvailable(localSkill.metadata.availableWhen, ctx)) {
-        return undefined;
-      }
-
-      // If this localSkill came from registerSkillContent, the resolved id
-      // points back into `dynamicContents` and we must return the preserved
-      // SkillContent (carrying `actions[]` / `bundleVersion`) rather than
-      // round-tripping through SkillInstance.load(), which rebuilds content
-      // from metadata and drops those extra fields.
-      const dynamicResolved = this.dynamicContents.get(localSkill.metadata.id ?? localSkill.metadata.name);
-      if (dynamicResolved) {
-        return this.buildDynamicLoadResult(dynamicResolved);
-      }
-
-      const instance = localSkill as SkillInstance;
-      const content = await instance.load();
-      const toolNames = instance.getToolNames();
-
-      // Validate tools if validator is available
-      let availableTools = toolNames;
-      let missingTools: string[] = [];
-      let isComplete = true;
-      let warning: string | undefined;
-
-      if (this.toolValidator) {
-        const validation = this.toolValidator.validate(toolNames);
-        availableTools = validation.available;
-        missingTools = validation.missing;
-        isComplete = validation.complete;
-        warning = this.toolValidator.formatWarning(validation, instance.name);
-      }
-
-      return {
-        skill: content,
-        availableTools,
-        missingTools,
-        isComplete,
-        warning,
-      };
-    }
+    if (localSkill) return this.loadEntry(localSkill);
 
     // Try storage provider (for external skills)
     const hidden = this.hiddenFromProviderRead();
@@ -1023,6 +997,58 @@ export default class SkillRegistry
     const result = await (await this.storage()).load(skillId);
     if (result && hidden.has(result.skill)) return undefined;
     return result ?? undefined;
+  }
+
+  /** Warn of two skills with one id, of which clients that name the id get the first. */
+  private warnOfSharedIds(): void {
+    const byId = new Map<string, IndexedSkill>();
+    for (const row of this.listAllIndexed()) {
+      const first = byId.get(row.baseName);
+      byId.set(row.baseName, first ?? row);
+      if (!first || isSameSkill(first.instance.record, row.instance.record)) continue;
+      // A registry warns of its own skills itself
+      if (first.source === row.source && row.source !== this) continue;
+      const [one, other] = [first, row].map(({ instance }) => `skill://${instance.getSkillPath()}/SKILL.md`);
+      this.scope.logger.warn(
+        `Two skills have the id "${row.baseName}": ${one} and ${other}. \`skills/load\` and the search answer with one ` +
+          'of them. Give one another `id`; FrontMCP 2.0 does not start with two.',
+      );
+    }
+  }
+
+  /** Load a registered skill itself, also where another skill has its id. */
+  async loadEntry(entry: SkillEntry): Promise<SkillLoadResult | undefined> {
+    // Gate by availability — same constraint as getSkills()
+    const ctx = getRuntimeContext();
+    if (!isEntryAvailable(entry.metadata.availableWhen, ctx)) {
+      return undefined;
+    }
+
+    // Content registered with registerSkillContent is preserved in `dynamicContents`: SkillInstance.load()
+    // rebuilds it from metadata and drops extra fields such as `actions[]` and `bundleVersion`.
+    const isDynamic = this.dynamicRows.some((row) => row.instance === entry);
+    const dynamicContent = isDynamic ? this.dynamicContents.get(entry.name) : undefined;
+    if (dynamicContent) return this.buildDynamicLoadResult(dynamicContent);
+
+    const instance = entry as SkillInstance;
+    const content = await instance.load();
+    const toolNames = instance.getToolNames();
+
+    // Validate tools if validator is available
+    let availableTools = toolNames;
+    let missingTools: string[] = [];
+    let isComplete = true;
+    let warning: string | undefined;
+
+    if (this.toolValidator) {
+      const validation = this.toolValidator.validate(toolNames);
+      availableTools = validation.available;
+      missingTools = validation.missing;
+      isComplete = validation.complete;
+      warning = this.toolValidator.formatWarning(validation, instance.name);
+    }
+
+    return { skill: content, availableTools, missingTools, isComplete, warning };
   }
 
   /**

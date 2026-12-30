@@ -1,9 +1,16 @@
 import 'reflect-metadata';
 
-import type { PublicAccessConfig } from '@frontmcp/auth';
+import type { AuthProvidersVaultOptions, PublicAccessConfig } from '@frontmcp/auth';
 import { createGuardManager, type GuardConfig, type GuardManager } from '@frontmcp/guard';
 import { type EventStore } from '@frontmcp/protocol';
-import { getEnvFlag, getMachineId, getRuntimeContext, isEdgeRuntime, mkdir } from '@frontmcp/utils';
+import {
+  getEnvFlag,
+  getMachineId,
+  getRuntimeContext,
+  isEdgeRuntime,
+  mkdir,
+  type StorageAdapter,
+} from '@frontmcp/utils';
 
 import AdapterRegistry from '../adapter/adapter.registry';
 import AgentRegistry from '../agent/agent.registry';
@@ -12,6 +19,8 @@ import AppRegistry from '../app/app.registry';
 import type { AuthUiRegistry } from '../auth/auth-ui';
 import { AuthRegistry, type PrimaryAuthFactory } from '../auth/auth.registry';
 import { DirectPublicAuth } from '../auth/direct-public-auth';
+import { type LocalPrimaryAuth } from '../auth/instances/instance.local-primary-auth';
+import { issuerNamingOf, warnAboutOtherIssuers } from '../auth/other-issuers';
 import { warnSharedPublicAccessNames } from '../auth/public-access.utils';
 import { userStoreIssuerOf } from '../auth/user-store-issuer';
 import { CREDENTIAL_CHANGES } from '../auth/vault/credential-changes.token';
@@ -49,6 +58,7 @@ import { type ChannelsConfigOptions } from '../common/metadata/channel.metadata'
 import { resolveDefaultSqlitePath, type SqliteOptionsInput } from '../common/types/options/sqlite';
 import { createHeaderForwarder } from '../common/utils/forward-headers.utils';
 import { resolveEntryPath } from '../common/utils/path.utils';
+import { chosenKeyPrefix, ownStorePart, sessionKeysPrefix } from '../common/utils/server-keys.utils';
 import { describeUncountedCallers } from '../common/utils/unauthenticated-throttle.utils';
 import CompleteFlow from '../completion/flows/complete.flow';
 import { FrontMcpContextProvider, FrontMcpContextStorage } from '../context';
@@ -60,15 +70,20 @@ import { PluginConfiguredTwiceError, UnenforcedMetadataError } from '../errors/p
 import type EventRegistry from '../event/event.registry';
 import { normalizeEvent } from '../event/event.utils';
 import FlowRegistry from '../flows/flow.registry';
-import { assertEntryAuthorities, type EntryAuthorities } from '../front-mcp/authorities-rules.check';
+import {
+  assertEntryAuthorities,
+  warnOfPatternsFromInput,
+  type EntryAuthorities,
+} from '../front-mcp/authorities-rules.check';
 import { isEntryServer, isJobWorker } from '../front-mcp/detached-job.flag';
 import { isDirectOnly } from '../front-mcp/direct-only.flag';
 import { FrontMcpConfig } from '../front-mcp/front-mcp.tokens';
+import { canOpenSessions } from '../front-mcp/session-secret.check';
 import type { HaManager } from '../ha';
 import type { HealthService } from '../health';
 import { checkHookOrder, hookRunsOf } from '../hooks/hook-order';
 import HookRegistry from '../hooks/hook.registry';
-import { normalizeHooksFromCls, serverProviderHooks } from '../hooks/hooks.utils';
+import { declaredProviderHooks, normalizeHooksFromCls } from '../hooks/hooks.utils';
 import { type JobExecutionManager } from '../job/execution/job-execution.manager';
 import type { JobsConfig, WorkflowEventListening } from '../job/job-scope.helper';
 import type JobRegistry from '../job/job.registry';
@@ -85,6 +100,7 @@ import PromptRegistry from '../prompt/prompt.registry';
 import { serverProvidersOn } from '../provider/borrow-providers';
 import ProviderRegistry from '../provider/provider.registry';
 import { MaterializedResources } from '../resource/materialized/materialized-resources';
+import { describeUncheckedEntries } from '../resource/resource-access-gates';
 import ResourceRegistry from '../resource/resource.registry';
 import type { HttpRouteRegistrar, RegisteredHttpRoute } from '../server/custom-routes.helper';
 import { SkillValidationError } from '../skill/errors/skill-validation.error';
@@ -97,13 +113,15 @@ import {
 import SkillRegistry from '../skill/skill.registry';
 import { LiveSurface } from '../surface/live-surface';
 import type { InProcessTaskRunner, TaskRegistry, TaskStore } from '../task';
+import { takeRunLimits } from '../task/helpers/run-limits';
 import { resolvesToVercelKvTaskBackend } from '../task/store/task-backend.utils';
 import { describeUnlistedOutputSchemas } from '../tool/tool-output-policy';
 import { ToolInstance } from '../tool/tool.instance';
 import ToolRegistry from '../tool/tool.registry';
 import { normalizeTool } from '../tool/tool.utils';
 import { toolServingMode } from '../tool/ui/serving-mode-default';
-import { hasUIConfig, ToolUIRegistry } from '../tool/ui/ui-shared';
+import { hasUIConfig, ToolUIRegistry, widgetRankOf, widgetToolOf } from '../tool/ui/ui-shared';
+import { isWidgetRouteOn } from '../tool/ui/widget-access';
 import type { RedisTransportBus } from '../transport/bus';
 import { warnIfRequestStateKeyNotShared } from '../transport/mcp-20260728/request-state';
 import type { SessionRelayHandle } from '../transport/relay/relay-scope.helper';
@@ -114,6 +132,7 @@ import { guardStorageInBrowser, refuseServerStoresInBrowser, refuseStoresInBrows
 import { devEventsObservabilityConfig, listsObservabilityPlugin } from './dev-events-observability';
 import { eventPublisherProviders } from './event-publisher.providers';
 import { registerServerEntries } from './server-entries.helper';
+import { warnIfStoreIsShared } from './shared-store.notice';
 import { reportStartup } from './startup-report.helper';
 
 /**
@@ -232,6 +251,9 @@ export class Scope extends ScopeEntry {
   /** Task store for MCP 2025-11-25 background tasks (optional). */
   private _taskStore?: TaskStore;
   /** Backend type for the task store (used by the orphan-sqlite WARN guard). */
+  private taskStorage?: StorageAdapter;
+  /** {@link signInIssuer}, read from the server's configuration once. */
+  private signIn?: { issuer: string | undefined };
   private taskBackendType?: 'memory' | 'redis' | 'upstash' | 'sqlite' | 'auto';
 
   /** Per-process task registry (AbortControllers + capability projection). */
@@ -387,7 +409,7 @@ export class Scope extends ScopeEntry {
           pubsubPublisher: haRedis as never,
           pubsubSubscriber: haSubscriber as never,
           nodeId: getMachineId(),
-          config: ha.resolveHaConfigFromEnv(),
+          config: { ...this.ownHaKeys('ha'), ...ha.resolveHaConfigFromEnv() },
           logger: this.logger,
         });
         await this.haManager.start();
@@ -406,6 +428,7 @@ export class Scope extends ScopeEntry {
       const haConfig = this.haManager.getConfig();
       transportBus = new bus.RedisTransportBus(this.haRedisClient as never, getMachineId(), {
         haKeyPrefix: haConfig.redisKeyPrefix,
+        keyPrefix: this.ownHaKeys('bus').redisKeyPrefix,
         retryAfterSeconds: Math.ceil(haConfig.heartbeatTtlMs / 1000),
         logger: this.logger,
       });
@@ -512,7 +535,7 @@ export class Scope extends ScopeEntry {
             redis: elicitationRedis,
             storage: elicitationInMemory ? { type: 'memory' } : questionsRedis,
             sqlite: elicitationSqlite,
-            keyPrefix: elicitationRedis?.keyPrefix ?? 'mcp:elicit:',
+            keyPrefix: this.elicitationKeyPrefix(elicitationRedis?.keyPrefix),
             logger: this.logger,
             isEdgeRuntime: onEdgeRuntime,
           });
@@ -657,6 +680,7 @@ export class Scope extends ScopeEntry {
             await taskStorage?.disconnect();
           });
           this.taskBackendType = taskType;
+          this.taskStorage = taskStorage;
           this._taskRegistry = new taskModule.TaskRegistry(
             {
               enabled: tasksConfig?.enabled,
@@ -709,6 +733,9 @@ export class Scope extends ScopeEntry {
                 store: this._taskStore,
                 command: tasksConfig?.cliRunnerCommand,
                 logger: this.logger,
+                takeLimits: this.metadata.future?.strictTaskLimits
+                  ? (record, { tool }) => takeRunLimits(this, record, tool)
+                  : undefined,
               })
             : new tasks.InProcessTaskRunner({
                 scope: this as unknown as ConstructorParameters<typeof InProcessTaskRunner>[0]['scope'],
@@ -748,20 +775,24 @@ export class Scope extends ScopeEntry {
     if (tasksPromise) batch1.push(tasksPromise);
     if (rateLimitPromise) batch1.push(rateLimitPromise);
     await Promise.all(batch1);
+    await this.warnIfStoreIsShared();
+    warnAboutOtherIssuers(this, this.logger);
     if (this.metadata.authProvidersVault) {
       const { registerAuthProvidersVault } = await import('../auth/vault/auth-providers.providers.js');
       const closeVaultStorage = await registerAuthProvidersVault(
         scopeProviders,
-        this.metadata.authProvidersVault,
+        this.ownAuthProvidersVault(this.metadata.authProvidersVault),
         this.auth.tokenStorageAdapter,
         this.logger,
-        userStoreIssuerOf(this.globalProviders.get(FrontMcpConfig), this.id, this.auth.issuer),
+        this.signInIssuer,
       );
       if (closeVaultStorage) this.onDispose(closeVaultStorage);
+      const hasConnectPages = this.metadata.authProvidersVault.providers?.some(({ connect }) => connect !== undefined);
+      if (hasConnectPages) (this.auth as Partial<LocalPrimaryAuth>).noteUnboundConnectLinks?.();
     }
     // Hooks on `@FrontMcp({ providers })`, and on a container's other server-level ones, run for every app's entries
     const serverProviders = serverProvidersOn(this.metadata.providers ?? [], this.globalProviders.container);
-    const serverHooks = serverProviderHooks(this.scopeProviders, serverProviders, scopeRef);
+    const serverHooks = declaredProviderHooks(this.scopeProviders, serverProviders, scopeRef);
     if (serverHooks.length > 0) await this.scopeHooks.registerHooks(false, ...serverHooks);
     this.logger.verbose('HookRegistry initialized');
     this.logger.verbose('FlowRegistry initialized');
@@ -891,6 +922,8 @@ export class Scope extends ScopeEntry {
     // One warning per tool whose declared outputSchema tools/list has to leave out
     for (const message of describeUnlistedOutputSchemas(this)) this.logger.warn(message);
 
+    for (const message of describeUncheckedEntries(this)) this.logger.warn(message);
+
     // One warning per bare name `publicAccess` lists that more than one app has
     warnSharedPublicAccessNames(
       this,
@@ -921,6 +954,8 @@ export class Scope extends ScopeEntry {
     this.toolUIRegistry = new ToolUIRegistry(uiResolver, {
       escapeStringResults: this.metadata.ui?.escapeStringResults,
       logger: this.logger,
+      serverName: this.metadata.info?.name,
+      sandboxedPages: this.metadata.future?.sandboxedWidgetPages,
     });
 
     // Register UI resource templates if any tools have UI configs
@@ -1067,6 +1102,7 @@ export class Scope extends ScopeEntry {
     // Install the task runner now that the notification service is available.
     // The runner needs it to deliver `notifications/tasks/status` events.
     installTaskRunner?.();
+    this.warnOfUncountedTasks();
 
     // Register logging and completion flows, and the agent, elicitation and task flows when those are on.
     await this.scopeFlows.registryFlows([SetLevelFlow, CompleteFlow]);
@@ -1122,7 +1158,10 @@ export class Scope extends ScopeEntry {
         // `session:verify` input uses a loose passthrough request shape; the
         // ServerRequest class instance satisfies it at runtime.
         verifySession: (request) =>
-          this.runFlow('session:verify', { request: request as unknown as Record<string, unknown> }),
+          this.runFlow('session:verify', {
+            request: request as unknown as Record<string, unknown>,
+            sessionless: !canOpenSessions(),
+          }),
         checkClientIp: (request, response) =>
           this.runFlow('http:ip-filter', {
             request: request as unknown as Record<string, unknown>,
@@ -1283,13 +1322,16 @@ export class Scope extends ScopeEntry {
    * Extracted from initialize() for readability.
    */
   private async compileUIWidgets(): Promise<void> {
-    const toolsWithUI = this.scopeTools.getTools(true).filter((t) => hasUIConfig(t.metadata));
-    if (toolsWithUI.length === 0) return;
+    const uiTools = this.scopeTools.getTools(true).filter((t) => hasUIConfig(t.metadata));
+    if (uiTools.length === 0) return;
+    const toolsWithUI = uiTools.filter((tool) => widgetToolOf(this.scopeTools, tool.fullName) === tool);
+    // Of tools that share a name or an address, the one clients can call answers first, and of equal ones the last
+    const byRank = [...toolsWithUI].reverse().sort((first, second) => widgetRankOf(second) - widgetRankOf(first));
 
     const [
       { describeIgnoredUiOptions, describeServingModeDefault },
       { StaticWidgetResourceTemplate },
-      { describeWidgetServingProblems, widgetUrlSourceOf },
+      { describeWidgetServingProblems, widgetPathOf, widgetUrlSourceOf },
     ] = await Promise.all([
       import('../tool/ui/ui-option-warnings.js'),
       import('../tool/ui/ui-resource-template.js'),
@@ -1297,9 +1339,17 @@ export class Scope extends ScopeEntry {
       this.toolUIRegistry.load(),
     ]);
 
-    for (const tool of toolsWithUI) {
-      const resourceUri = tool.metadata.ui?.resourceUri;
-      this.toolUIRegistry.registerTool(tool.metadata.name, typeof resourceUri === 'string' ? resourceUri : undefined);
+    for (const { metadata, fullName } of [...byRank].reverse()) {
+      const resourceUri = metadata.ui?.resourceUri;
+      this.toolUIRegistry.registerTool(
+        metadata.name,
+        typeof resourceUri === 'string' ? resourceUri : undefined,
+        fullName,
+      );
+    }
+    for (const { name, fullName } of byRank) this.toolUIRegistry.addPageName(name, fullName);
+    for (const { metadata, fullName } of byRank) this.toolUIRegistry.addPageName(metadata.name, fullName);
+    for (const tool of uiTools) {
       this.toolUIRegistry.checkTemplate(tool.metadata.name, tool.metadata.ui?.template, tool.metadata.ui?.uiType);
       await this.toolUIRegistry.checkRenderOptions(
         tool.metadata.name,
@@ -1329,9 +1379,9 @@ export class Scope extends ScopeEntry {
     this.logger.verbose(`Registered UI resource template for ${toolsWithUI.length} tool(s) with UI configs`);
 
     // Each tool's serving mode: its own `ui.servingMode`, else its app's or the server's default
-    const servingModes = new Map(toolsWithUI.map((t) => [t, toolServingMode(t, this)] as const));
+    const servingModes = new Map(uiTools.map((t) => [t, toolServingMode(t, this)] as const));
 
-    const servingProblems = toolsWithUI.flatMap((t) =>
+    const servingProblems = uiTools.flatMap((t) =>
       describeWidgetServingProblems(
         t.metadata.name,
         (t.metadata.ui ?? {}) as Record<string, unknown>,
@@ -1341,13 +1391,24 @@ export class Scope extends ScopeEntry {
     if (servingProblems.length > 0) throw new InvalidToolUiConfigError(servingProblems);
 
     // A 'custom-url' page is not rendered here, so its resource `_meta` (csp, border, domain) is recorded now
+    const routeOf = (tool: ToolEntry) =>
+      servingModes.get(tool) === 'direct-url' ? widgetPathOf(tool.metadata.name, { ...tool.metadata.ui }) : undefined;
     for (const tool of toolsWithUI) {
+      const { name } = tool.metadata;
       const uiConfig = (tool.metadata.ui ?? {}) as Record<string, unknown>;
-      const source = widgetUrlSourceOf(tool.metadata.name, uiConfig, servingModes.get(tool) ?? 'auto');
+      let source = widgetUrlSourceOf(name, uiConfig, servingModes.get(tool) ?? 'auto');
       if (!source) continue;
-      this.toolUIRegistry.registerWidgetUrl(tool.metadata.name, source);
-      if (source.servingMode === 'custom-url')
-        this.toolUIRegistry.updateResourceMetaFromConfig(tool.metadata.name, uiConfig);
+      // Tools of one name in two apps have a page each: the one that answers first keeps a route they share
+      const isRouteTaken = byRank
+        .slice(0, byRank.indexOf(tool))
+        .some((other) => other.metadata.name === name && routeOf(other) === routeOf(tool));
+      if (source.servingMode === 'direct-url' && isRouteTaken) {
+        source = { servingMode: 'direct-url', path: widgetPathOf(tool.fullName, {}) };
+      }
+      this.toolUIRegistry.registerWidgetUrl(tool.fullName, source);
+      if (source.servingMode === 'custom-url') {
+        this.toolUIRegistry.updateResourceMetaFromConfig(tool.fullName, uiConfig);
+      }
     }
 
     // Pre-compile the page of widgets served from `ui://` ('static') or from the server's route ('direct-url')
@@ -1370,6 +1431,7 @@ export class Scope extends ScopeEntry {
           try {
             await this.toolUIRegistry.compileStaticWidgetAsync({
               toolName: tool.metadata.name,
+              pageName: tool.fullName,
               template: uiConfig.template,
               uiConfig,
             });
@@ -1406,6 +1468,7 @@ export class Scope extends ScopeEntry {
           try {
             await this.toolUIRegistry.compileLeanWidgetAsync({
               toolName: tool.metadata.name,
+              pageName: tool.fullName,
               uiConfig,
             });
             inlineCompiledCount++;
@@ -1440,6 +1503,7 @@ export class Scope extends ScopeEntry {
           try {
             await this.toolUIRegistry.compileHybridWidgetAsync({
               toolName: tool.metadata.name,
+              pageName: tool.fullName,
               template: uiConfig.template,
               uiConfig,
             });
@@ -1480,6 +1544,7 @@ export class Scope extends ScopeEntry {
     await registerWidgetRoutes({
       widgets,
       registry: this.toolUIRegistry,
+      isPageOn: (pageName) => isWidgetRouteOn(this, pageName),
       server: this.httpRouteRegistrar,
       checkClientIp: (request, response) =>
         this.runFlow('http:ip-filter', {
@@ -1494,6 +1559,7 @@ export class Scope extends ScopeEntry {
         ...(this.httpRouteTable?.routes ?? []).map((route) => ({ ...route, owner: 'an @HttpRoute' })),
       ],
       flowFor: (request) => this.findHttpFlowName(request),
+      signsIn: ['local', 'remote'].includes(this.metadata.auth?.mode ?? 'public'),
       logger: this.logger,
     });
   }
@@ -1639,6 +1705,13 @@ export class Scope extends ScopeEntry {
 
   get auth(): FrontMcpAuth {
     return this.scopeAuth.getPrimary();
+  }
+
+  override get signInIssuer(): string | undefined {
+    this.signIn ??= {
+      issuer: userStoreIssuerOf(this.globalProviders.get(FrontMcpConfig), this.id, this.auth.issuer),
+    };
+    return this.signIn.issuer;
   }
 
   get hooks(): HookRegistry {
@@ -2083,7 +2156,7 @@ export class Scope extends ScopeEntry {
     contextBuilder: import('@frontmcp/auth').AuthoritiesContextBuilder,
   ): void {
     this._authoritiesEngine = engine;
-    this._authoritiesContextBuilder = contextBuilder;
+    this._authoritiesContextBuilder = contextBuilder.forServer(issuerNamingOf(this));
   }
 
   /**
@@ -2101,7 +2174,7 @@ export class Scope extends ScopeEntry {
       const { authoritiesFromConfig } = await import('../front-mcp/authorities-engine.js');
       const authorities = authoritiesFromConfig(config);
       this._authoritiesEngine = authorities.engine;
-      this._authoritiesContextBuilder = authorities.contextBuilder;
+      this._authoritiesContextBuilder = authorities.contextBuilder.forServer(issuerNamingOf(this));
       this._authoritiesScopeMapping = authorities.scopeMapping;
 
       this.logger.verbose('Scope: authorities engine initialized from config');
@@ -2166,6 +2239,57 @@ export class Scope extends ScopeEntry {
     });
   }
 
+  /** Under `future.storesPerServer`, what the heartbeats or messages of the instances start with, as their sessions do. */
+  private ownHaKeys(kind: 'ha' | 'bus'): { redisKeyPrefix?: string } {
+    const serverPart = ownStorePart(this.metadata);
+    if (!serverPart) return {};
+    const persistence = this.metadata.transport?.persistence;
+    const store = (persistence && persistence.redis) || this.metadata.redis;
+    return { redisKeyPrefix: `${sessionKeysPrefix(store?.keyPrefix, serverPart)}${kind}:` };
+  }
+
+  /** What the keys of waiting elicitations start with; they name the server under `future.storesPerServer`. */
+  private elicitationKeyPrefix(redisKeyPrefix: string | undefined): string {
+    const serverPart = ownStorePart(this.metadata);
+    if (!serverPart) return redisKeyPrefix ?? 'mcp:elicit:';
+    return chosenKeyPrefix(redisKeyPrefix) || `mcp:elicit:${serverPart}:`;
+  }
+
+  /** The vault's options, with a namespace that names the server under `future.storesPerServer` unless one is set. */
+  private ownAuthProvidersVault(vault: AuthProvidersVaultOptions): AuthProvidersVaultOptions {
+    const serverPart = ownStorePart(this.metadata);
+    const defaultNamespace = 'authproviders:';
+    const hasOwnNamespace = vault.namespace !== undefined && vault.namespace !== defaultNamespace;
+    if (!serverPart || hasOwnNamespace) return vault;
+    return { ...vault, namespace: `${defaultNamespace}${serverPart}:` };
+  }
+
+  private async warnIfStoreIsShared(): Promise<void> {
+    if (this.cliMode || this.metadata.future?.storesPerServer !== undefined) return;
+    const storage = this.auth.tokenStorageAdapter ?? (this.taskBackendType === 'memory' ? undefined : this.taskStorage);
+    if (!storage) return;
+    await warnIfStoreIsShared({ storage, serverName: this.metadata.info.name, logger: this.logger });
+  }
+
+  /** Names the tools whose tasks run in worker processes without the limits their calls are held to. */
+  private warnOfUncountedTasks(): void {
+    const { config } = this._rateLimitManager ?? {};
+    if (!config || this._taskRegistry?.runner?.kind !== 'cli' || this.metadata.future?.strictTaskLimits) return;
+    const { defaultRateLimit, defaultConcurrency, globalConcurrency } = config;
+    const limitsAll = !!(defaultRateLimit || defaultConcurrency || globalConcurrency);
+    const uncounted = this.scopeTools
+      .getTools(true)
+      .map(({ metadata }) => metadata)
+      .filter(({ execution }) => execution?.taskSupport === 'optional' || execution?.taskSupport === 'required')
+      .filter(({ rateLimit, concurrency }) => limitsAll || rateLimit || concurrency)
+      .map(({ name }) => name);
+    if (uncounted.length === 0) return;
+    this.logger.warn(
+      `[tasks] The rate and concurrency limits do not count tasks that run in worker processes (tasks.runner: 'cli'): ` +
+        `${uncounted.join(', ')}. Set future: { strictTaskLimits: true } in @FrontMcp to count them; 2.0 does so by default.`,
+    );
+  }
+
   /**
    * `throttle.enabled: false` turns off the server's limits, not the documented `publicAccess.rateLimit`:
    * that gets a guard of its own, on `throttle.storage`, that counts nothing else.
@@ -2204,11 +2328,9 @@ export class Scope extends ScopeEntry {
    * @internal
    */
   private validateAuthoritiesConfig(): void {
-    assertEntryAuthorities(
-      this._authoritiesEngine,
-      this._authoritiesContextBuilder,
-      this.collectEntriesWithAuthorities(),
-    );
+    const entries = this.collectEntriesWithAuthorities();
+    assertEntryAuthorities(this._authoritiesEngine, this._authoritiesContextBuilder, entries);
+    warnOfPatternsFromInput(this._authoritiesEngine, entries, (message) => this.logger.warn(message));
   }
 
   async checkLateApp(app: LateAppRegistries): Promise<void> {

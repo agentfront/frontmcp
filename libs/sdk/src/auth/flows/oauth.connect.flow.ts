@@ -27,6 +27,7 @@ import {
   buildConnectSuccessPage,
   builtInAuthPageHeaders,
   ConnectLinkGuard,
+  credentialUserOwner,
   escapeHtml,
   isAnonymousSubject,
   resumeOwnerOf,
@@ -39,6 +40,7 @@ import {
   type CredentialResumePayload,
   type LoginConfig,
   type LoginFieldConfig,
+  type UserStoreOwner,
 } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
@@ -55,12 +57,14 @@ import {
   type FlowRunOptions,
   type ServerRequest,
 } from '../../common';
+import { oauthBasePath } from '../../flows/flow.http-path';
 import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 import {
   AUTH_PROVIDERS_CONNECT,
   type AuthProvidersConnect,
   type AuthProvidersConnectLink,
 } from '../vault/auth-providers.connect';
+import { requestOpensConnectPage } from './signin-binding.utils';
 
 const inputSchema = httpInputSchema;
 
@@ -187,6 +191,8 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
       return;
     }
 
+    if (this.refusedForBrowser(resumeOwnerOf(payload), payload.account)) return;
+
     const localOptions = localAuth.options as {
       login?: LoginConfig;
       authenticate?: (
@@ -296,6 +302,8 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
     token: string,
     fields: Record<string, string>,
   ): Promise<void> {
+    if (this.refusedForBrowser(credentialUserOwner(link.user), link.account)) return;
+
     const render = (error?: string) =>
       this.htmlPage(
         buildConnectPage({
@@ -308,7 +316,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
               placeholder: 'Enter value',
             },
           })[0],
-          action: `${this.scope.fullPath}/oauth/connect`,
+          action: `${oauthBasePath(this.scope)}/oauth/connect`,
           title: `Connect ${link.provider}`,
           subtitle: `For ${link.account}`,
           error,
@@ -337,10 +345,26 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
   // Helpers
   // ============================================
 
-  /** Verify the signed resume token against the server secret (constant-time + expiry). */
+  /**
+   * With `auth.connect.requireSignedInBrowser`, refuses a page opened in a browser that didn't sign in to this server as
+   * `owner`, before any attempt is taken, so the link stays usable for its user.
+   */
+  private refusedForBrowser(owner: UserStoreOwner, account = 'the user it was made for'): boolean {
+    const localAuth = this.scope.auth as Partial<LocalPrimaryAuth>;
+    const bound = localAuth.requiresSignedInBrowser === true;
+    if (requestOpensConnectPage(this.rawInput.request, bound, owner, localAuth.signingSecret ?? '')) return false;
+    const description =
+      `This connect link is for ${account}. Open it in a browser where you signed in to this server as ${account}. ` +
+      'To sign in from this browser, sign in to this server again from your MCP client, then run the tool again.';
+    this.respond(this.htmlPage(this.renderError('signed_in_browser_required', description), 403));
+    return true;
+  }
+
+  /** Verify the signed resume token against the server secret (constant-time + expiry), and that this server made it. */
   private verifyToken(token: string, localAuth: LocalPrimaryAuth): CredentialResumePayload | null {
     const secret = new TextDecoder().decode(localAuth.secret);
-    return verifyCredentialResumeToken(token, secret);
+    const payload = verifyCredentialResumeToken(token, secret);
+    return payload?.server === this.scope.metadata?.info?.name ? payload : null;
   }
 
   /** Resolve the single credential field to render from `login.fields` (first field), or a default. */
@@ -368,7 +392,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
     error?: string,
   ): string {
     const { name, def } = this.resolveConnectField(login, payload.key);
-    const action = `${this.scope.fullPath}/oauth/connect`;
+    const action = `${oauthBasePath(this.scope)}/oauth/connect`;
     const [field] = toLoginExtraFields({ [name]: def });
     return buildConnectPage({
       token,

@@ -6,6 +6,8 @@
  *   - `refresh()` is the manual, Cron-driven pull (fetch → notify, resolving once listeners are done),
  *   - the cache holds only the bundles the plugin keeps, after applying them.
  */
+import { runWithPlatformContext } from '@frontmcp/utils';
+
 import type { ResolvedBundle } from '../bundle/bundle.types';
 import type { SaasSourceOptions } from '../source-options';
 import { SaasPullSource } from '../sources/saas-pull.source';
@@ -159,6 +161,42 @@ describe('SaasPullSource — edge (worker-safe + Cron-refreshable)', () => {
     expect(bundle?.bundleId).toBe('saas:test');
     expect(cache.writes).toBe(1);
     await src.stop();
+  });
+
+  describe('on a Worker, after the platform ended the request of a pull', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+      (globalThis as Record<string, unknown>)['EdgeRuntime'] = 'edge-runtime';
+    });
+    afterEach(() => {
+      delete (globalThis as Record<string, unknown>)['EdgeRuntime'];
+      jest.restoreAllMocks();
+      jest.useRealTimers();
+    });
+
+    it.each(['refresh', 'start'] as const)('%s() pulls again', async (method) => {
+      const src = new EdgeFakeSource(options(), ok, { cache: memoryCache(), disablePolling: true });
+      const seen: ResolvedBundle[] = [];
+      let hangs = true;
+      const firstPull = new Promise<void>((reached) => {
+        src.onChange((bundle) => {
+          if (!hangs) return void seen.push(bundle);
+          reached();
+          return new Promise<void>(() => undefined);
+        });
+      });
+      jest.spyOn(globalThis, 'setInterval').mockReturnValueOnce({} as ReturnType<typeof setInterval>);
+      runWithPlatformContext({}, () => void src.refresh());
+      await firstPull;
+      hangs = false;
+
+      const again = runWithPlatformContext({}, () => src[method]());
+      await jest.advanceTimersByTimeAsync(3_000);
+      await again;
+
+      expect(seen).toHaveLength(1);
+      await src.stop();
+    });
   });
 
   it('refresh() leaves the cache alone when its listener refuses the bundle', async () => {

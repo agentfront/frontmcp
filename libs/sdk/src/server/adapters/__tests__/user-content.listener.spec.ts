@@ -4,6 +4,7 @@
  */
 import * as fs from 'node:fs';
 import * as http from 'node:http';
+import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -50,6 +51,9 @@ function request(
 }
 
 const posixIt = process.platform === 'win32' ? it.skip : it;
+const ifIpv6 = Object.values(os.networkInterfaces()).some((all) => all?.some(({ address }) => address === '::1'))
+  ? it
+  : it.skip;
 
 describe('UserContentListener', () => {
   let directory: string;
@@ -405,6 +409,42 @@ describe('UserContentListener', () => {
       await expect(second.start(65_000)).rejects.toMatchObject({ code: 'EADDRINUSE' });
       await second.stop(0);
     });
+  });
+
+  describe('on a loopback port', () => {
+    const listeningOn = (address: string, port: number) =>
+      new Promise<net.Server | undefined>((resolve) => {
+        const other = net.createServer();
+        other.once('error', () => resolve(undefined));
+        other.listen(port, address, () => resolve(other));
+      });
+
+    it('holds the other loopback address too, so no other process answers there, and frees both on stop', async () => {
+      const { port } = await start();
+
+      expect(await listeningOn('::1', port)).toBeUndefined();
+      await listener?.stop(0);
+      const freed = await listeningOn('127.0.0.1', port);
+      expect(freed).toBeDefined();
+      await new Promise((resolve) => freed?.close(resolve));
+    });
+
+    ifIpv6(
+      'goes on alone where another process has that address, says so, and answers its own names only',
+      async () => {
+        const other = (await listeningOn('::1', 0)) as net.Server;
+        const { port } = other.address() as net.AddressInfo;
+        try {
+          await start({ port });
+
+          expect(warn).toHaveBeenCalledWith(expect.stringContaining(`another process listens on ::1:${port}`));
+          expect((await request({ port }, { path: '/frame.html', host: `127.0.0.1:${port}` })).status).toBe(200);
+          expect((await request({ port }, { path: '/frame.html', host: `localhost:${port}` })).status).toBe(403);
+        } finally {
+          await new Promise((resolve) => other.close(resolve));
+        }
+      },
+    );
   });
 
   describe('on a Unix socket', () => {

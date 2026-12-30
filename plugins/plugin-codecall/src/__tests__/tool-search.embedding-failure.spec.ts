@@ -110,6 +110,26 @@ describe('ToolSearchService with the ml strategy when the model cannot be loaded
   });
 });
 
+describe('ToolSearchService when the tools come after it', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('answers the first search without waiting for its next look at the scope', async () => {
+    const { scope } = createScope([createTool('users_list', 'List all users')]);
+    const { tools } = scope;
+    const lateScope = Object.assign(scope, { tools: undefined }) as unknown as ScopeEntry;
+    const service = new ToolSearchService({ strategy: 'tfidf' }, lateScope);
+    Object.assign(lateScope, { tools });
+
+    const results = await service.search('list users');
+    jest.runOnlyPendingTimers();
+
+    expect(results.map((result) => result.toolName)).toEqual(['users_list']);
+    expect(tools.subscribe).toHaveBeenCalledTimes(1);
+    service.dispose();
+  });
+});
+
 describe('ToolSearchService when a tool change cannot be fully indexed', () => {
   const unreadable = {
     name: 'broken',

@@ -264,6 +264,11 @@ export interface CloudflareSessionsConfig {
   binding?: string;
   /** Name the entry exports the Durable Object class under. @default 'FrontMcpSession' */
   className?: string;
+  /**
+   * Open the object of a session only for an `initialize` whose caller is signed in, and only by an id the server
+   * issued. Clients of sessions opened before initialize again once. @default false
+   */
+  admitFirst?: boolean;
 }
 
 /** The Durable Object that keeps `local` and `remote` auth state for every isolate (needs `@frontmcp/edge`). */

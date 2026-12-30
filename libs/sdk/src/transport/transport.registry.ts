@@ -7,12 +7,14 @@ import { isDeploymentSessionId } from '../auth/session/utils/session-id.utils';
 import type { ServerRequest, ServerResponse, TransportPersistenceConfigInput } from '../common';
 import type { RedisOptions } from '../common/types/options/redis';
 import { sessionIdPresentedBy } from '../common/utils/auth-info.utils';
+import { ownStorePart, sessionKeysPrefix } from '../common/utils/server-keys.utils';
 import {
   InvalidTransportSessionError,
   SessionClaimConflictError,
   SessionEndUnconfirmedError,
   SessionLimitReachedError,
 } from '../errors/transport.errors';
+import { canOpenSessions } from '../front-mcp/session-secret.check';
 import type { ClaimedSessionInfo } from '../ha';
 import type { ClientCapabilities } from '../notification/notification.service';
 import type { Scope } from '../scope';
@@ -34,6 +36,7 @@ import {
 import { LocalTransporter } from './transport.local';
 import { RemoteTransporter } from './transport.remote';
 import {
+  DEFAULT_MAX_SESSIONS,
   STATELESS_SESSION_ID,
   type RemoteLocation,
   type TransportBus,
@@ -80,8 +83,7 @@ async function withinMs(work: Promise<unknown>, ms: number): Promise<void> {
 /** `transport.sessions.idleTimeoutMs` by default: 30 minutes. */
 export const DEFAULT_SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 
-/** `transport.sessions.maxSessions` by default. */
-export const DEFAULT_MAX_SESSIONS = 10_000;
+export { DEFAULT_MAX_SESSIONS };
 
 /** A new session looks for sessions to release at most this often. */
 const SESSION_SWEEP_INTERVAL_MS = 1_000;
@@ -97,6 +99,8 @@ function positiveOrNone(value: number | false | undefined, fallback: number): nu
 
 interface SessionLife {
   key: TransportKey;
+  /** Who holds the session, see `sessionHolderOf`. */
+  holder: string;
   /** The last request of the session, or the last look that found its streams closed after they were open. */
   lastActiveAt: number;
   /** Whether the last look over the session found a request or stream of it open. */
@@ -250,8 +254,9 @@ export class TransportService {
   private readonly maxSessions: number | undefined;
   private sessionSweepTimer: ReturnType<typeof setInterval> | undefined;
   private lastSessionSweepAt = 0;
-  /** New sessions that passed the capacity check and are being created, not yet in `sessionLives`. */
-  private reservedSessionPlaces = 0;
+  private warnedOverLimit = false;
+  /** The holders of new sessions that passed the capacity check and are being created, not yet in `sessionLives`. */
+  private readonly reservedSessionPlaces = new Set<Pick<SessionLife, 'holder'>>();
 
   /** Sessions this node is recreating from the store, with how many recreations are in flight. */
   private readonly recreatingSessions = new Map<string, number>();
@@ -283,6 +288,7 @@ export class TransportService {
     this.sessionIdleTimeoutMs = positiveOrNone(sessionsConfig?.idleTimeoutMs, DEFAULT_SESSION_IDLE_TIMEOUT_MS);
     this.maxSessions = positiveOrNone(sessionsConfig?.maxSessions, DEFAULT_MAX_SESSIONS);
 
+    const serverPart = ownStorePart(scope.metadata);
     // Initialize session store if persistence is enabled. Simplified format:
     //   false       = explicitly disabled
     //   { redis }   = Redis/Vercel KV backend
@@ -294,7 +300,7 @@ export class TransportService {
       const sqliteConfig = persistenceConfig.sqlite;
       // SQLite keys are managed by SqliteKvStore via keyPrefix; reuse the
       // same transport-namespace convention Redis uses.
-      this.transportKeyPrefix = 'mcp:transport:';
+      this.transportKeyPrefix = serverPart ? sessionKeysPrefix(undefined, serverPart) : 'mcp:transport:';
       this.resolvedTtlMs = persistenceConfig.defaultTtlMs ?? 3600000;
       this.pendingStoreConfig = {
         sqlite: sqliteConfig,
@@ -313,7 +319,9 @@ export class TransportService {
 
       // Override keyPrefix for transport persistence (separate from auth sessions)
       // Cast to RedisOptions since we're modifying the config
-      this.transportKeyPrefix = redisConfig.keyPrefix ?? 'mcp:transport:';
+      this.transportKeyPrefix = serverPart
+        ? sessionKeysPrefix(redisConfig.keyPrefix, serverPart)
+        : (redisConfig.keyPrefix ?? 'mcp:transport:');
       this.resolvedTtlMs =
         persistenceConfig.defaultTtlMs ?? (redisConfig as { defaultTtlMs?: number }).defaultTtlMs ?? 3600000;
       this.pendingStoreConfig = {
@@ -422,11 +430,14 @@ export class TransportService {
     this.scheduleSessionStoreRetry();
   }
 
-  /** Listen for DELETEs through other instances on a Redis store; a failed subscription is retried with backoff. */
+  /**
+   * Listen for DELETEs through other instances on a Redis store; a failed subscription is retried with backoff. A server
+   * that can open no session has none to end.
+   */
   private startSessionEndChannel(): void {
     const store = this.sessionStore;
     if (this.distributed || this.destroyed || this.sessionEndChannel || this.sessionEndChannelStart) return;
-    if (!isSessionEndPubSub(store)) return;
+    if (!isSessionEndPubSub(store) || !canOpenSessions()) return;
     this.sessionEndChannelExpected = true;
     this.sessionEndChannelStart = this.openSessionEndChannel(store).finally(() => {
       this.sessionEndChannelStart = undefined;
@@ -938,6 +949,7 @@ export class TransportService {
    * @param sessionId - Session ID
    * @param storedSession - Previously stored session data
    * @param res - Server response object for the new transport
+   * @param holder - Whose sessions this one counts with, see `sessionHolderOf`
    * @returns The recreated transport
    */
   async recreateTransporter(
@@ -946,6 +958,7 @@ export class TransportService {
     sessionId: string,
     storedSession: StoredSession,
     res: ServerResponse,
+    holder = '',
   ): Promise<Transporter> {
     const key = this.keyOf(type, token, sessionId);
 
@@ -964,7 +977,7 @@ export class TransportService {
 
     // Recreate the transport with mutex protection
     this.recreatingSessions.set(sessionId, (this.recreatingSessions.get(sessionId) ?? 0) + 1);
-    const recreationPromise = this.doRecreateTransporter(key, sessionId, storedSession, res);
+    const recreationPromise = this.doRecreateTransporter(key, sessionId, storedSession, res, holder);
     this.creationMutex.set(mutexKey, recreationPromise);
 
     try {
@@ -1022,6 +1035,7 @@ export class TransportService {
     sessionId: string,
     storedSession: StoredSession,
     res: ServerResponse,
+    holder: string,
   ): Promise<Transporter> {
     // Double-check in case another request completed while we were waiting
     const existing = this.lookupLocal(key);
@@ -1073,7 +1087,7 @@ export class TransportService {
     const defaultTtlMs = this.getDefaultTtlMs();
 
     // Create new transport, within the same session limit as a new session
-    const releasePlace = key.type === 'streamable-http' ? await this.reserveSessionPlace() : undefined;
+    const releasePlace = key.type === 'streamable-http' ? await this.reserveSessionPlace(holder) : undefined;
     let transporter: LocalTransporter;
     try {
       transporter = await this.newLocalTransporter(key, res, () =>
@@ -1100,7 +1114,7 @@ export class TransportService {
         transporter.markAsInitialized();
       }
 
-      this.insertLocal(key, transporter);
+      this.insertLocal(key, transporter, holder);
     } finally {
       releasePlace?.();
     }
@@ -1144,6 +1158,7 @@ export class TransportService {
     token: string,
     sessionId: string,
     res: ServerResponse,
+    holder = '',
   ): Promise<Transporter> {
     const key = this.keyOf(type, token, sessionId);
 
@@ -1161,7 +1176,7 @@ export class TransportService {
     }
 
     // Create the transport with mutex protection
-    const creationPromise = this.doCreateTransporter(key, sessionId, res, type);
+    const creationPromise = this.doCreateTransporter(key, sessionId, res, type, holder);
     this.creationMutex.set(mutexKey, creationPromise);
 
     try {
@@ -1179,6 +1194,7 @@ export class TransportService {
     sessionId: string,
     res: ServerResponse,
     type: TransportType,
+    holder: string,
   ): Promise<Transporter> {
     // Double-check in case another request completed while we were waiting
     const existing = this.lookupLocal(key);
@@ -1187,14 +1203,14 @@ export class TransportService {
     const sessionStore = this.sessionStore;
     const defaultTtlMs = this.getDefaultTtlMs();
 
-    const releasePlace = type === 'streamable-http' ? await this.reserveSessionPlace() : undefined;
+    const releasePlace = type === 'streamable-http' ? await this.reserveSessionPlace(holder) : undefined;
     let transporter: LocalTransporter;
     try {
       transporter = await this.newLocalTransporter(key, res, () =>
         this.onSessionTransportDisposed(key, sessionId, sessionStore),
       );
       await transporter.ready();
-      this.insertLocal(key, transporter);
+      this.insertLocal(key, transporter, holder);
     } finally {
       releasePlace?.();
     }
@@ -1326,10 +1342,19 @@ export class TransportService {
    * Delete a session's stored record, as when its client ends it with DELETE (#713). Without
    * this a record whose transport is not live here (after a restart or a takeover) would bring
    * the deleted session back. A store failure is logged and rethrown, so the DELETE fails
-   * instead of confirming a termination that did not persist.
+   * instead of confirming a termination that did not persist; so does a Redis or Upstash store not reached yet.
    */
   async deleteStoredSession(sessionId: string): Promise<void> {
-    if (!this.sessionStore) return;
+    if (!this.sessionStore) {
+      // A SQLite file that could not be opened stays so until a restart, and the server runs without it
+      if (!this.sessionStoreConfigured || this.backendKind === 'sqlite') return;
+      throw new SessionEndUnconfirmedError(
+        this.sessionStoreLabel(),
+        SESSION_END_RETRY_AFTER_SECONDS,
+        'this instance has not reached the session store yet, so the session may live on elsewhere',
+        'not-listening',
+      );
+    }
     try {
       await this.sessionStore.delete(sessionId);
     } catch (err) {
@@ -1529,39 +1554,59 @@ export class TransportService {
     }
   }
 
+  /**
+   * The session a full server releases for a new one of `holder`: the one unused the longest of whoever holds the most.
+   * When all of those are in use, they give up one if they still hold the most after the exchange, and otherwise
+   * `holder` gives up one of its own that is unused.
+   */
+  private sessionToReleaseFor(holder: string): SessionLife | undefined {
+    const lives = [...this.sessionLives.values()];
+    const held = new Map<string, number>();
+    for (const place of [...lives, ...this.reservedSessionPlaces])
+      held.set(place.holder, (held.get(place.holder) ?? 0) + 1);
+    const own = held.get(holder) ?? 0;
+    let most = own;
+    for (const count of held.values()) most = Math.max(most, count);
+
+    const isUnused = (life: SessionLife) => this.lookupLocal(life.key)?.hasOpenStreams === false;
+    const oldest = (candidates: SessionLife[]) =>
+      candidates.reduce<SessionLife | undefined>(
+        (first, life) => (first && first.lastActiveAt <= life.lastActiveAt ? first : life),
+        undefined,
+      );
+    const ofLargest = most > own ? lives.filter((life) => held.get(life.holder) === most) : [];
+    return (
+      oldest(ofLargest.filter(isUnused)) ??
+      (most > own + 1 ? oldest(ofLargest) : undefined) ??
+      oldest(lives.filter((life) => life.holder === holder && isUnused(life)))
+    );
+  }
+
   /** Make room for a new or restored session and hold its place until the returned function gives it back. */
-  private async reserveSessionPlace(): Promise<() => void> {
+  private async reserveSessionPlace(holder: string): Promise<() => void> {
     // No await before the place is held, so concurrent creations stay within maxSessions
     const now = Date.now();
-    const occupied = () => this.sessionLives.size + this.reservedSessionPlaces;
+    const occupied = () => this.sessionLives.size + this.reservedSessionPlaces.size;
     const releases: Promise<unknown>[] = [];
     const full = this.maxSessions !== undefined && occupied() >= this.maxSessions;
     if (full || now - this.lastSessionSweepAt >= SESSION_SWEEP_INTERVAL_MS)
       releases.push(this.releaseStaleSessions(now));
     if (this.maxSessions !== undefined && occupied() >= this.maxSessions) {
-      let oldest: SessionLife | undefined;
-      for (const life of this.sessionLives.values()) {
-        if (this.lookupLocal(life.key)?.hasOpenStreams !== false) continue;
-        if (!oldest || life.lastActiveAt < oldest.lastActiveAt) oldest = life;
-      }
-      if (!oldest) {
+      const released = this.sessionToReleaseFor(holder);
+      if (!released) {
         await Promise.all(releases);
         throw new SessionLimitReachedError(this.maxSessions);
       }
-      this.scope.logger.info('[TransportService] Releasing the session unused the longest to open a new one', {
-        sessionId: oldest.key.sessionId.slice(0, 20),
+      this.scope.logger.info('[TransportService] Releasing a session to open a new one', {
+        sessionId: released.key.sessionId.slice(0, 20),
         maxSessions: this.maxSessions,
       });
-      releases.push(this.releaseSession(oldest.key));
+      releases.push(this.releaseSession(released.key));
     }
 
-    this.reservedSessionPlaces += 1;
-    let held = true;
-    const releasePlace = () => {
-      if (!held) return;
-      held = false;
-      this.reservedSessionPlaces -= 1;
-    };
+    const place = { holder };
+    this.reservedSessionPlaces.add(place);
+    const releasePlace = () => void this.reservedSessionPlaces.delete(place);
     try {
       await Promise.all(releases);
     } catch (error) {
@@ -1571,10 +1616,11 @@ export class TransportService {
     return releasePlace;
   }
 
-  private trackSession(key: TransportKey): void {
+  private trackSession(key: TransportKey, holder: string): void {
     const { type, tokenHash, sessionId } = key;
     this.sessionLives.set(this.sessionLifeKey(key), {
       key: { type, tokenHash, sessionId, token: '' },
+      holder,
       lastActiveAt: Date.now(),
     });
     if (this.sessionIdleTimeoutMs !== undefined) this.ensureSessionSweep();
@@ -1626,14 +1672,26 @@ export class TransportService {
     return tokenBucket.get(key.sessionId);
   }
 
-  private insertLocal(key: TransportKey, t: Transporter): void {
+  /** SSE sessions are not refused at the limit: each ends with its stream, and clients rely on opening one. */
+  private warnOfSessionsOverLimit(): void {
+    if (this.warnedOverLimit || this.maxSessions === undefined || this.localSessionIds.size <= this.maxSessions) return;
+    this.warnedOverLimit = true;
+    this.scope.logger.warn(
+      `[TransportService] The server has more than ${this.maxSessions} sessions with those of legacy SSE clients, which ` +
+        '`transport.sessions.maxSessions` does not limit. Limit the open connections in front of the server, or turn ' +
+        'legacy SSE off (`transport.protocol.sse: false`).',
+    );
+  }
+
+  private insertLocal(key: TransportKey, t: Transporter, holder: string): void {
     const typeBucket = this.ensureTypeBucket(key.type);
     const tokenBucket = this.ensureTokenBucket(typeBucket, key.tokenHash);
     if (!tokenBucket.has(key.sessionId)) {
       this.localSessionIds.set(key.sessionId, (this.localSessionIds.get(key.sessionId) ?? 0) + 1);
     }
     tokenBucket.set(key.sessionId, t);
-    if (key.type === 'streamable-http') this.trackSession(key);
+    if (key.type === 'streamable-http') this.trackSession(key, holder);
+    if (key.type === 'sse') this.warnOfSessionsOverLimit();
     const generation = this.distributed ? this.scope.haManager?.livenessGeneration() : undefined;
     if (generation !== undefined) this.ownershipGeneration.set(key.sessionId, generation);
 

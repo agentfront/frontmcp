@@ -33,13 +33,14 @@ import {
   callerGenerationKey,
   generationKeysOfCall,
   identifyCaller,
+  keyByArguments,
   keyByValue,
-  stableValue,
   tokenIdentityOf,
   type CallerSource,
   type ValidatedInputs,
 } from './cache.keys';
 import { SingleFlight } from './cache.single-flight';
+import { PausedRetry, STORE_FAILED, StoreOutages } from './cache.store-outage';
 import { CacheAccessorToken, CacheCredentialChangesToken, CacheNoticesToken, CacheStoreToken } from './cache.symbol';
 import {
   type CacheInputFunction,
@@ -101,15 +102,35 @@ function assertMemoryLimits(options: CachePluginOptions): void {
   }
 }
 
+/** The longest delay a timer takes; a longer one ends at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** Refuse a `commandTimeout` that would fail each command at once, or never. */
+function assertCommandTimeout(options: CachePluginOptions): void {
+  const commandTimeout =
+    options.type === 'redis'
+      ? options.config?.commandTimeout
+      : options.type === 'global-store'
+        ? options.commandTimeout
+        : undefined;
+  if (commandTimeout === undefined) return;
+  if (Number.isInteger(commandTimeout) && commandTimeout > 0 && commandTimeout <= MAX_TIMER_MS) return;
+  throw new CachePluginConfigurationError(
+    `CachePlugin commandTimeout must be a whole number of milliseconds from 1 to ${MAX_TIMER_MS}, got ${String(commandTimeout)}.`,
+  );
+}
+
 /** What a call's lookup records when it resolved no key: its write stores nothing. */
 const NOT_CACHED = Symbol('not cached');
 
-/** What `keyByValues` answers for a call its `keyBy` cannot key: the call is neither served from the cache nor stored. */
+/** Stands for the arguments or `keyBy` values no key can hold: the call is neither served from the cache nor stored. */
 const UNKEYABLE = Symbol('unkeyable');
 
 /** How often a write's renewal of the generations it invalidates is tried, and the wait before the next try. */
 const RENEWAL_ATTEMPTS = 3;
 const RENEWAL_RETRY_MS = 50;
+/** A store that takes longer than this to fail is down, not busy: a write then tries once, and doesn't wait again. */
+const RENEWAL_RETRY_WITHIN_MS = 1_000;
 
 /** Added to the longest entry TTL a generation is kept for, so it outlives every entry it hid. */
 const GENERATION_TTL_MARGIN_SECONDS = 5 * 60;
@@ -323,6 +344,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
                   ...(redis.tls ? { tls: {} } : {}),
                   keyPrefix: redis.keyPrefix,
                   ...(redis.cluster !== undefined ? { cluster: redis.cluster } : {}),
+                  commandTimeout: globalOptions.commandTimeout,
                 },
                 defaultTTL: globalOptions.defaultTTL,
               });
@@ -399,7 +421,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
   private readonly unrenewedGenerations = new Map<string, number>();
   /** Counts the renewals the store did not take, so a renewal clears only the markers set before it started. */
   private renewalFailures = 0;
-  /** Tools whose `keyBy` failed, warned about once. */
+  /** Tools with a call no key could hold, warned about once. */
   private readonly unkeyableTools = new Set<string>();
   /** The key each call read under, which its write uses. */
   private readonly readKeys = new WeakMap<object, CallKey | typeof NOT_CACHED>();
@@ -408,12 +430,18 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
   /** The generation of each call's caller before the call read its credentials. */
   private readonly callerGenerations = new WeakMap<object, (string | null)[]>();
   private readonly singleFlight: SingleFlight | undefined;
+  /** Runs the store calls of a tool call, which a store that fails must not turn into an error. */
+  private readonly storeOutages = new StoreOutages((message, details) =>
+    this.get(FrontMcpLogger).warn(message, details),
+  );
+  private readonly renewalRetry = new PausedRetry();
 
   constructor(options: CachePluginOptions = CachePlugin.defaultOptions) {
     super();
     assertKnownCacheType(options.type);
     assertReadableBypassHeader(options.bypassHeader);
     assertMemoryLimits(options);
+    assertCommandTimeout(options);
     this.singleFlight = singleFlightOf(options);
     this.options = {
       defaultTTL: DEFAULT_TTL_SECONDS,
@@ -506,7 +534,12 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     if (callKey === undefined) return;
     const hash = callKey.key;
 
-    const cached = await cacheStore.getValue(hash);
+    const cached = await this.storeOutages.attempt('read', () => cacheStore.getValue(hash));
+    if (cached === STORE_FAILED) {
+      // The tool runs, and its result is not stored: a store that is down is not waited for again
+      this.readKeys.set(toolContext, NOT_CACHED);
+      return;
+    }
 
     if (cached !== undefined && cached !== null) {
       /**
@@ -514,7 +547,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
        * output schema, or an error result an earlier version cached, is dropped and the tool runs.
        */
       if (!isServable(tool, cached)) {
-        await cacheStore.delete(hash);
+        await this.storeOutages.attempt('write', () => cacheStore.delete(hash));
         return;
       }
 
@@ -522,7 +555,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       // `defaultTTL`. `cache: true` is the plugin defaults, and `slideWindow` defaults to false: it
       // used to slide on every hit, so an entry read often enough never expired (#678).
       if (typeof cache === 'object' && cache.slideWindow) {
-        await cacheStore.setValue(hash, cached, this.getTtl(cache));
+        await this.storeOutages.attempt('write', () => cacheStore.setValue(hash, cached, this.getTtl(cache)));
       }
 
       // A credential change that came while the entry was read or refreshed: the tool runs instead
@@ -531,7 +564,10 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       return;
     }
 
-    const shared = await this.singleFlight?.join(cacheStore, hash, toolContext);
+    const { singleFlight } = this;
+    if (!singleFlight) return;
+    const shared = await this.storeOutages.attempt('share', () => singleFlight.join(cacheStore, hash, toolContext));
+    if (shared === STORE_FAILED) return;
     if (shared !== undefined && shared !== null && isServable(tool, shared)) {
       if (!(await this.credentialChangesAllow(toolContext, 'read'))) return;
       serveFromCache(flowCtx, toolContext, shared);
@@ -564,17 +600,21 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       return;
     }
 
-    if (!(await this.credentialChangesAllow(toolContext, 'write'))) return;
     // The key the call read under, so an invalidation that came while the tool ran leaves what it computed unread
     const cacheStore = this.get(CacheStoreToken);
     const readKey = this.readKeys.get(toolContext);
     this.readKeys.delete(toolContext);
     if (readKey === NOT_CACHED) return;
+    if (!(await this.credentialChangesAllow(toolContext, 'write'))) return;
     const callKey = readKey ?? (await this.resolveKey(cacheStore, tool, toolContext, callSurfaceOf(flowCtx), cache));
     if (callKey === undefined) return;
 
-    const stored = await storeUnlessInvalidated(cacheStore, callKey, toolContext.output, this.getTtl(cache));
-    this.singleFlight?.finish(cacheStore, toolContext, stored ? toolContext.output : undefined);
+    // The tool has run: a store that does not take the result leaves it uncached, and the call keeps its answer
+    const { output } = toolContext;
+    const stored = await this.storeOutages.attempt('write', () =>
+      storeUnlessInvalidated(cacheStore, callKey, output, this.getTtl(cache)),
+    );
+    this.singleFlight?.finish(cacheStore, toolContext, stored === true ? output : undefined);
   }
 
   /** A call that ran the tool for identical waiting calls and stored nothing lets them run it themselves. */
@@ -607,7 +647,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
   /**
    * After a successful call of a tool that declares `invalidates`, invalidate the entries it names. The call has already
    * changed something, so a store that does not answer never turns it into an error: the renewal is tried again, and
-   * failing that, this instance neither serves nor stores those generations' entries, and renews them on its next lookup.
+   * failing that, this instance neither serves nor stores those generations' entries, and renews them on a later lookup.
    */
   @ToolHook.Did('execute', { priority: 1000 })
   async invalidateAfterWrite(flowCtx: FlowCtxOf<'tools:call-tool'>) {
@@ -619,11 +659,17 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     await this.renewGenerations(generationKeys);
   }
 
-  /** Renew generations, trying again on a failure; ones the store never takes are kept to renew on the next lookup. */
-  private async renewGenerations(generationKeys: readonly string[]): Promise<void> {
+  /**
+   * Renew generations, and keep the ones the store doesn't take to renew on a later lookup. A failure that comes fast is
+   * tried again, `attempts` times in all.
+   *
+   * @returns Whether the store took them
+   */
+  private async renewGenerations(generationKeys: readonly string[], attempts = RENEWAL_ATTEMPTS): Promise<boolean> {
     const cacheStore = this.get(CacheStoreToken);
     const ttl = generationTtlOf(this.options, this.get(ScopeEntry));
     const failuresBefore = this.renewalFailures;
+    const startedAt = Date.now();
     for (let attempt = 1; ; attempt += 1) {
       try {
         await cacheStore.renewGenerations?.(generationKeys, ttl);
@@ -631,20 +677,17 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
           const markedAt = this.unrenewedGenerations.get(generationKey);
           if (markedAt !== undefined && markedAt <= failuresBefore) this.unrenewedGenerations.delete(generationKey);
         }
-        return;
+        this.storeOutages.worked('renewal');
+        return true;
       } catch (error) {
-        if (attempt < RENEWAL_ATTEMPTS) {
+        if (attempt < attempts && Date.now() - startedAt < RENEWAL_RETRY_WITHIN_MS) {
           await delay(RENEWAL_RETRY_MS * attempt);
           continue;
         }
         this.renewalFailures += 1;
         for (const generationKey of generationKeys) this.unrenewedGenerations.set(generationKey, this.renewalFailures);
-        this.get(FrontMcpLogger).warn(
-          'CachePlugin could not renew the generations a write invalidates; this instance skips their entries ' +
-            'and tries again on its next lookup',
-          { error: error instanceof Error ? error.message : String(error) },
-        );
-        return;
+        this.storeOutages.failed('renewal', error);
+        return false;
       }
     }
   }
@@ -676,20 +719,15 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     const identities = identifyCaller(callerSourceOf(toolContext))?.invalidatedWith;
     const store = this.get(CacheStoreToken);
     if (identities === undefined || !store.readGenerations) return;
-    try {
-      // A renewal still pending for the caller is tried first, so the generation noted is the one it gives
-      await invalidation.allows(...identities);
-      this.callerGenerations.set(toolContext, await store.readGenerations(identities.map(callerGenerationKey)));
-    } catch (error) {
-      // Without the generation, the call can't tell a credential change from none: it neither reads nor stores
-      this.refusedReads.add(toolContext);
-      this.get(FrontMcpLogger).warn(
-        "CachePlugin does not cache this call: reading the caller's cache generation failed",
-        {
-          error: error instanceof Error ? error.name : typeof error,
-        },
-      );
-    }
+    // A renewal still pending for the caller is tried first, so the generation noted is the one it gives
+    const noted = (await invalidation.allows(...identities))
+      ? await this.storeOutages.attempt('generations', async () =>
+          store.readGenerations?.(identities.map(callerGenerationKey)),
+        )
+      : STORE_FAILED;
+    // Without the generation, the call can't tell a credential change from none: it neither reads nor stores
+    if (noted === STORE_FAILED || noted === undefined) this.refusedReads.add(toolContext);
+    else this.callerGenerations.set(toolContext, noted);
   }
 
   /** Whether the caller's generation is the one noted before the call read its credentials. */
@@ -718,7 +756,8 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
    * sites, and a key that differs between them silently disables the cache rather than
    * failing visibly. The call's surface is part of it: what a tool acting for the caller
    * (CodeCall's search and describe) returns depends on it. So are the generations of its
-   * tool, call, caller and tags once one was invalidated: renewing one gives the call a new key.
+   * tool, call, caller and tags once one was invalidated: renewing one gives the call a new key. A store that does not
+   * answer with those generations leaves the call uncached.
    */
   private async resolveKey(
     cacheStore: CacheStoreInterface,
@@ -740,15 +779,25 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     if (keyBy === UNKEYABLE) return undefined;
 
     const { input } = toolContext;
+    const keyedInput = this.keyedArguments(tool.name, input);
+    if (keyedInput === UNKEYABLE) return undefined;
     // Off, a lookup reads nothing more than in 1.15.0
     const generationKeys = this.options.invalidation
       ? generationKeysOfEntry(tool, input, identified?.invalidatedWith ?? [], cache)
       : undefined;
     if (generationKeys && this.unrenewedGenerations.size > 0) {
-      await this.renewGenerations([...this.unrenewedGenerations.keys()]);
+      const renewed = await this.renewalRetry.attempt(() =>
+        this.renewGenerations([...this.unrenewedGenerations.keys()], 1),
+      );
+      // A store that just failed the renewal is not waited for again
+      if (renewed === false) return undefined;
       if (generationKeys.some((generationKey) => this.unrenewedGenerations.has(generationKey))) return undefined;
     }
-    const generations = generationKeys && (await cacheStore.readGenerations?.(generationKeys));
+    const generations =
+      generationKeys &&
+      (await this.storeOutages.attempt('generations', async () => cacheStore.readGenerations?.(generationKeys)));
+    // Without the generations, an entry can't be told from an invalidated one
+    if (generations === STORE_FAILED) return undefined;
     // Left out until one is renewed, so the key of a call nothing invalidated is the key 1.15.0 built
     const invalidated = generations?.some((generation) => generation !== null) ? generations : undefined;
 
@@ -758,7 +807,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       JSON.stringify({
         identity,
         tool: tool.fullName,
-        input: stableValue(input),
+        input: keyedInput,
         surface,
         ...(invalidated && { generations: invalidated }),
         ...(keyBy !== undefined && { keyBy }),
@@ -767,7 +816,6 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     return { key, generationKeys, generations };
   }
 
-  /** What the plugin's and the tool's `keyBy` return for a call, or undefined when neither is set. */
   /**
    * What the plugin's and the tool's `keyBy` return for a call, or undefined when neither is set. A `keyBy` that throws
    * or returns a value it cannot key by leaves the call uncached ({@link UNKEYABLE}), with a warning once per tool.
@@ -785,14 +833,25 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       // An async mapper turns a keyBy that throws into a rejection, so no other keyBy's rejection goes unobserved
       return keyByValue(await Promise.all(keyBys.map(async (keyBy) => keyBy(toolContext as ToolContext))));
     } catch (error) {
-      if (!this.unkeyableTools.has(toolName)) {
-        this.unkeyableTools.add(toolName);
-        this.get(FrontMcpLogger).warn(`CachePlugin does not cache "${toolName}": its keyBy failed`, {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-      return UNKEYABLE;
+      return this.unkeyable(toolName, `CachePlugin does not cache "${toolName}": its keyBy failed`, error);
     }
+  }
+
+  /** The call's arguments as its key holds them; {@link UNKEYABLE}, with a warning once per tool, when none can. */
+  private keyedArguments(toolName: string, input: unknown): unknown {
+    try {
+      return keyByArguments(input);
+    } catch (error) {
+      return this.unkeyable(toolName, `CachePlugin does not cache a call of "${toolName}"`, error);
+    }
+  }
+
+  private unkeyable(toolName: string, message: string, error: unknown): typeof UNKEYABLE {
+    if (!this.unkeyableTools.has(toolName)) {
+      this.unkeyableTools.add(toolName);
+      this.get(FrontMcpLogger).warn(message, { error: error instanceof Error ? error.message : String(error) });
+    }
+    return UNKEYABLE;
   }
 
   /**
@@ -847,7 +906,13 @@ async function storeUnlessInvalidated(
 ): Promise<boolean> {
   await cacheStore.setValue(callKey.key, value, ttl);
   if (!callKey.generationKeys || !callKey.generations) return true;
-  if (sameGenerations(callKey.generations, await cacheStore.readGenerations?.(callKey.generationKeys))) return true;
+  try {
+    if (sameGenerations(callKey.generations, await cacheStore.readGenerations?.(callKey.generationKeys))) return true;
+  } catch (error) {
+    // Whether an invalidation came is not known, so the entry goes too; the failure is the one to report
+    await cacheStore.delete(callKey.key).catch(() => undefined);
+    throw error;
+  }
   await cacheStore.delete(callKey.key);
   return false;
 }

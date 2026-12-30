@@ -18,6 +18,9 @@ export interface PatternPlace {
   path: string;
 }
 
+/** The flags that the patterns of a schema are matched with, by the text of each: a JSON Schema has no place for them. */
+export type PatternFlags = ReadonlyMap<string, ReadonlySet<string>>;
+
 /** The first text found in a value that is not matched with a pattern of its schema; undefined where there is none. */
 export interface MatchLimitCheck {
   (value: unknown): UnmatchedText | undefined;
@@ -38,9 +41,14 @@ export interface MatchLimitCheck {
  *
  * @param reader - What checks the value after it. Without one, the limit holds for each of them, and takes the fewest forms
  *   of a `$ref`: see {@link readReferences}
+ * @param flags - The flags of the patterns that a library matches. A validator reads any other with `u` or without it
  */
-export function matchLimitCheck(schema: unknown, reader?: SchemaReader): MatchLimitCheck | undefined {
-  const limits = new SchemaLimits(schema, reader);
+export function matchLimitCheck(
+  schema: unknown,
+  reader?: SchemaReader,
+  flags?: PatternFlags,
+): MatchLimitCheck | undefined {
+  const limits = new SchemaLimits(schema, reader, flags);
   const { uncounted } = limits;
   if (uncounted) {
     const message =
@@ -198,6 +206,7 @@ class SchemaLimits {
   constructor(
     readonly root: unknown,
     reader?: SchemaReader,
+    private readonly flags?: PatternFlags,
   ) {
     const parts = new Set([root]);
     for (const part of parts) {
@@ -232,7 +241,7 @@ class SchemaLimits {
   private readPatterns(part: Json): void {
     for (const pattern of patternsIn(part)) {
       if (this.patterns.has(pattern)) continue;
-      const readings = readingsOf(pattern);
+      const readings = readingsOf(pattern, this.flags?.get(pattern));
       this.patterns.set(pattern, readings);
       if (!readings.every((reading) => this.linear.has(reading))) this.counted.add(pattern);
     }
@@ -268,7 +277,8 @@ class SchemaLimits {
   /** The ways to read a pattern that can take other steps for `text`, or answer otherwise. */
   readingsFor(pattern: string, text: string): Readings {
     const readings = this.patterns.get(pattern) ?? [];
-    return UNICODE_ESCAPE.test(pattern) || SURROGATE.test(text) ? readings : readings.slice(0, 1);
+    const isEach = this.flags?.has(pattern) || UNICODE_ESCAPE.test(pattern) || SURROGATE.test(text);
+    return isEach ? readings : readings.slice(0, 1);
   }
 }
 
@@ -368,9 +378,15 @@ class ValueReader {
   private read(place: Place, schemas: Schemas): UnmatchedText | undefined {
     if (isObject(place.value) && schemas.size > 0) this.open.push({ place, schemas });
     if (!isText(place)) return undefined;
+    // Branches of a union often have one pattern: its steps are counted once, for all of them
+    const matched = new Map<string, { schema: Json; times: number }>();
     for (const [schema, times] of schemas) {
-      const { pattern, maxLength } = schema;
-      const found = typeof pattern === 'string' ? this.count(schema, pattern, place, times, maxLength) : undefined;
+      if (typeof schema['pattern'] !== 'string') continue;
+      const { schema: first, times: before } = matched.get(schema['pattern']) ?? { schema, times: 0 };
+      matched.set(schema['pattern'], { schema: first, times: before + times });
+    }
+    for (const [pattern, { schema, times }] of matched) {
+      const found = this.count(schema, pattern, place, times, schema['maxLength']);
       if (found) return found;
     }
     return undefined;
@@ -492,7 +508,12 @@ function patternsIn({ pattern, patternProperties }: Json): string[] {
   return typeof pattern === 'string' || Array.isArray(pattern) ? [textOf(pattern), ...names] : names;
 }
 
-const readingsOf = (pattern: string): Readings => ['u', ''].flatMap((flags) => regExpOf(pattern, flags) ?? []);
+/** With the flags of the library. A pattern that only `v` can read is read as a validator does. */
+function readingsOf(pattern: string, ofLibrary?: ReadonlySet<string>): Readings {
+  const read = (flags: string[]) => flags.flatMap((it) => regExpOf(pattern, it) ?? []);
+  const own = read([...(ofLibrary ?? [])].map((it) => it.replace('v', 'u').replace(/[gy]/g, '')));
+  return own.length > 0 ? own : read(['u', '']);
+}
 
 /** Undefined for one the validator cannot read either: it says so itself, or leaves it out. */
 function regExpOf(pattern: string, flags: string): RegExp | undefined {

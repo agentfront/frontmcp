@@ -1,6 +1,6 @@
 // file: libs/sdk/src/skill/skill.instance.ts
 
-import { dirname, fileExists, getCwd, pathJoin, pathResolve, readJSON, startSharedWork } from '@frontmcp/utils';
+import { dirname, fileExists, getCwd, pathJoin, pathResolve, readJSON, SharedRun } from '@frontmcp/utils';
 
 import {
   normalizeToolRef,
@@ -52,8 +52,8 @@ export class SkillInstance extends SkillEntry {
   private cachedContent?: CachedSkillContent;
 
   /** The loads in progress, shared by concurrent callers and cleared when they settle */
-  private instructionsLoading?: Promise<string>;
-  private contentLoading?: Promise<CachedSkillContent>;
+  private readonly instructionsLoading = new SharedRun<string>();
+  private readonly contentLoading = new SharedRun<CachedSkillContent>();
 
   /** Tags for search indexing */
   private readonly tags: string[];
@@ -93,10 +93,10 @@ export class SkillInstance extends SkillEntry {
   }
 
   protected async initialize(): Promise<void> {
-    // Skills don't have hooks like tools do, so initialization is minimal
-    // We could pre-load instructions here if we wanted to fail fast,
-    // but lazy loading is more efficient for large skill sets
-    return Promise.resolve();
+    // Instructions are loaded on first use, which is more efficient for large skill sets
+    if (!this.getPublishedDir() && !this.metadata.resources) return;
+    const { warnHiddenFiles } = await import('./sep-2640/sep-2640.skill-entry.js');
+    await warnHiddenFiles(this, this.scope.logger);
   }
 
   /**
@@ -115,10 +115,7 @@ export class SkillInstance extends SkillEntry {
     if (this.cachedInstructions !== undefined) {
       return this.cachedInstructions;
     }
-    this.instructionsLoading ??= startSharedWork(() => this.resolveInstructions()).finally(() => {
-      this.instructionsLoading = undefined;
-    });
-    return this.instructionsLoading;
+    return this.instructionsLoading.join(() => this.resolveInstructions());
   }
 
   private async resolveInstructions(): Promise<string> {
@@ -212,10 +209,7 @@ export class SkillInstance extends SkillEntry {
     if (this.cachedContent !== undefined) {
       return this.cachedContent;
     }
-    this.contentLoading ??= startSharedWork(() => this.resolveContent()).finally(() => {
-      this.contentLoading = undefined;
-    });
-    return this.contentLoading;
+    return this.contentLoading.join(() => this.resolveContent());
   }
 
   private async resolveContent(): Promise<CachedSkillContent> {

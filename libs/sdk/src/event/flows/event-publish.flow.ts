@@ -1,6 +1,6 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { EventOccurrenceSchema, type EventOccurrence } from '@frontmcp/protocol';
-import { runEach, sha256Hex } from '@frontmcp/utils';
+import { runEach } from '@frontmcp/utils';
 
 import { CHANNEL_NOTIFICATION_METHOD } from '../../channel/channel.utils';
 import {
@@ -8,20 +8,20 @@ import {
   Flow,
   FlowBase,
   FlowHooksOf,
-  type EventAudience,
   type EventContext,
-  type EventSubscriber,
   type FlowPlan,
   type FlowRunOptions,
 } from '../../common';
 import { EVENT_PRIORITIES } from '../../common/metadata/event.metadata';
+import { isInAudience } from '../../common/utils/audience.utils';
 import { ownRequest } from '../../context/request-owner';
 import { EventNotRegisteredError, EventOwnerUnknownError } from '../../errors';
-import { callerAuthInfoOf, type RegisteredServer } from '../../notification/notification.service';
+import { callerAuthInfoOf, isSameCaller, type RegisteredServer } from '../../notification/notification.service';
+import { eventWebhookIdOf } from '../delivery/event-webhook-id';
 import { channelSessionReader, eventChannelMessage, type EventChannelMessage } from '../event-channel';
 import { EVENT_DIALECTS } from '../event-dialect';
 import { ownerRequestOf, type EventOwnerRequest } from '../event-owner';
-import { hasReauthorization, reauthorizeOwner, reauthorizeSubscriber } from '../event-reauthorization';
+import { hasReauthorization, namedSubscriber, reauthorizeOwner, reauthorizeSubscriber } from '../event-reauthorization';
 import type EventRegistry from '../event.registry';
 import { eventPriorityOf } from '../event.utils';
 import { type BufferedEvent } from '../poll/event-buffer';
@@ -106,32 +106,11 @@ declare global {
   }
 }
 
-/** The `webhook-id` of one event on one subscription: a publish the client repeats sends the same one, to deduplicate. */
-export function eventWebhookIdOf(subscriptionId: string, eventId: string): string {
-  return `msg_${sha256Hex(`${subscriptionId}\u0000${eventId}`).slice(0, 32)}`;
-}
-
 const name = 'events:publish' as const;
 const { Stage } = FlowHooksOf<'events:publish'>(name);
 const encoder = new TextEncoder();
-
-/** Whether a value is the one an audience names, or one of several. */
-function isNamed(wanted: string | string[] | undefined, actual: string | undefined): boolean {
-  if (wanted === undefined) return true;
-  if (actual === undefined) return false;
-  return Array.isArray(wanted) ? wanted.includes(actual) : wanted === actual;
-}
-
-/** Whether the owner of a subscription is in the audience of a published event. */
-export function isInAudience(audience: EventAudience | undefined, subscriber: EventSubscriber): boolean {
-  if (!audience) return true;
-  const { any: anyOf, all: allOf } = audience.roles ?? {};
-  const hasOneOf = !anyOf || anyOf.some((role) => subscriber.roles.includes(role));
-  const hasEveryOf = !allOf || allOf.every((role) => subscriber.roles.includes(role));
-  return (
-    isNamed(audience.sub, subscriber.sub) && isNamed(audience.tenantId, subscriber.tenantId) && hasOneOf && hasEveryOf
-  );
-}
+/** How often a channel message is checked for one session whose caller changes during the check. */
+const MAX_CALLER_CHECKS = 3;
 
 /** `events:publish`: queue one delivery of a published event for each subscription that should receive it. */
 @Flow({
@@ -186,7 +165,6 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
       return;
     }
     subscriptions.sweepIfDue();
-    await outbox.sweepIfDue();
 
     const { subscriptionId, occurrence } = this.input;
     let loaded: EventSubscriptionRecord[];
@@ -234,7 +212,7 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
   async filterByAudience() {
     const { audience } = this.input;
     const inAudience = this.state.required.subscriptions.filter((subscription) =>
-      isInAudience(audience, subscription.subscriber),
+      isInAudience(audience, namedSubscriber(this.scope, subscription)),
     );
     this.state.set('subscriptions', inAudience);
   }
@@ -339,7 +317,7 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
 
   /**
    * Hand one delivery per subscription to the outbox, with the `webhook-id` its dialect uses. One that cannot be queued
-   * fails the publish, after the others were queued.
+   * fails the publish, after the others were queued. Then the retries that are due are looked for, where no timer does.
    */
   @Stage('enqueue')
   async enqueue() {
@@ -364,6 +342,7 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
         failures.push(error);
       }
     });
+    await outbox.sweepIfDue();
     if (failures.length > 0) throw failures[0];
     this.events.metrics?.count('matched', this.input.occurrence.name, deliveries.length);
   }
@@ -414,15 +393,20 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
    * occurrence: the `audience`, then the event's `authorities` and `authorize()`, with no subscription arguments, in a
    * request of that caller. A session whose caller's credentials have expired is sent nothing.
    */
-  private async notifyChannelSession(session: RegisteredServer, message: EventChannelMessage): Promise<boolean> {
+  private async notifyChannelSession(
+    session: RegisteredServer,
+    message: EventChannelMessage,
+    checksLeft = MAX_CALLER_CHECKS,
+  ): Promise<boolean> {
     const { event, context } = this.state.required;
     const { occurrence, audience } = this.input;
+    const { caller } = session;
     try {
       const reader = channelSessionReader(this.scope, event, session);
-      if (!reader || !isInAudience(audience, reader.subscriber)) return false;
+      if (!reader || !isInAudience(audience, namedSubscriber(this.scope, reader))) return false;
       if (hasReauthorization(this.scope, event, context.authorize !== undefined)) {
         const { subscriber } = reader;
-        const { caller, sessionId, platformEnv } = session;
+        const { sessionId, platformEnv } = session;
         const asCaller = { authInfo: { ...callerAuthInfoOf(caller), sessionId }, sessionId, platformEnv };
         const access = await ownRequest(this.scope, asCaller).run(() =>
           reauthorizeSubscriber({
@@ -439,6 +423,10 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
       }
       // Another connection may have the session since the check, with a caller of its own
       if (this.scope.notifications.getRegisteredServer(session.sessionId) !== session) return false;
+      // The check was for the caller before: the one who has the session now gets a check of their own
+      if (!isSameCaller(session.caller, caller)) {
+        return checksLeft > 1 && (await this.notifyChannelSession(session, message, checksLeft - 1));
+      }
       const isThisSession = (registered: RegisteredServer) => registered.sessionId === session.sessionId;
       this.scope.notifications.sendCustomNotification(CHANNEL_NOTIFICATION_METHOD, message, isThisSession);
       return true;

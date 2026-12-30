@@ -138,6 +138,71 @@ describe('AuthStoreDurableObject alarm', () => {
   });
 });
 
+describe('AuthStoreDurableObject with more entries than one page', () => {
+  /** A storage that lists as Cloudflare's does: in key order, after `startAfter`, at most `limit` entries. */
+  function pagedStorage() {
+    const storage = fakeStorage();
+    const pageSizes: number[] = [];
+    const paged: DurableObjectKeyValueStorage = {
+      ...storage,
+      list: async ({ prefix = '', startAfter, limit = Infinity } = {}) => {
+        const keys = [...storage.rows.keys()]
+          .sort()
+          .filter((key) => key.startsWith(prefix) && (startAfter === undefined || key > startAfter))
+          .slice(0, limit);
+        pageSizes.push(keys.length);
+        return new Map(keys.map((key) => [key, storage.rows.get(key)]));
+      },
+    };
+    return { rows: storage.rows, pageSizes, paged };
+  }
+
+  it('cleans up one page per alarm, a minute apart, until every expired entry is gone', async () => {
+    const { rows, pageSizes, paged } = pagedStorage();
+    const alarms: number[] = [];
+    let alarmAt: number | null = null;
+    const start = Date.now();
+    jest.useFakeTimers({ now: start });
+    try {
+      const adapter = new DurableObjectStorageAdapter({
+        ...paged,
+        getAlarm: async () => alarmAt,
+        setAlarm: async (time: number) => void (alarmAt = time),
+      });
+      for (let entry = 0; entry < 250; entry++)
+        await adapter.set(`code:${entry}`, 'row', { ttlSeconds: 1 + (entry % 5) });
+      await adapter.set('kept', 'forever');
+
+      while (alarmAt !== null && alarms.length < 10) {
+        jest.setSystemTime(alarmAt);
+        alarms.push(alarmAt);
+        alarmAt = null;
+        await adapter.sweepExpired();
+      }
+
+      expect([...rows.keys()]).toEqual(['kept']);
+      expect(alarms[0]).toBe(start + 60_000);
+      for (let index = 1; index < alarms.length; index++) {
+        expect(alarms[index] - alarms[index - 1]).toBeGreaterThanOrEqual(60_000);
+      }
+      expect(Math.max(...pageSizes)).toBe(100);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('lists the keys of a pattern page by page, reading only those with its prefix', async () => {
+    const { pageSizes, paged } = pagedStorage();
+    const adapter = new DurableObjectStorageAdapter(paged);
+    for (let entry = 0; entry < 230; entry++) await adapter.set(`token:ada:${entry}`, 'row');
+    for (let entry = 0; entry < 230; entry++) await adapter.set(`token:bob:${entry}`, 'row');
+
+    expect(await adapter.keys('token:ada:*')).toHaveLength(230);
+    expect(pageSizes).toEqual([100, 100, 30]);
+    expect(await adapter.count()).toBe(460);
+  });
+});
+
 describe('AuthStoreDurableObject alarm under parallel writes', () => {
   it('keeps the earliest expiry when writes with different TTLs run at once', async () => {
     const storage = fakeStorage();
@@ -183,7 +248,8 @@ describe('DurableObjectStorageClient', () => {
   it('carries a sign-in across isolates: pending on one, its code redeemed once on another', async () => {
     const durableObject = new AuthStoreDurableObject({ storage: fakeStorage() });
     const env = { FRONTMCP_AUTH_STORE: bindingTo(durableObject) };
-    const isolate = () => new StorageAuthorizationStore(new DurableObjectStorageClient('FRONTMCP_AUTH_STORE', () => env));
+    const isolate = () =>
+      new StorageAuthorizationStore(new DurableObjectStorageClient('FRONTMCP_AUTH_STORE', () => env));
     const authorizeIsolate = isolate();
     const callbackIsolate = isolate();
     const tokenIsolate = isolate();
@@ -272,7 +338,9 @@ describe('DurableObjectStorageClient', () => {
     );
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: { name: 'TypeError', message: 'The auth store call is not JSON.' } });
+    expect(await response.json()).toEqual({
+      error: { name: 'TypeError', message: 'The auth store call is not JSON.' },
+    });
   });
 
   it('needs the Durable Object state storage', () => {

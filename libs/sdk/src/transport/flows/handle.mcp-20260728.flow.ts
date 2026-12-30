@@ -15,6 +15,7 @@
  * @see https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http
  */
 import { isAnonymousSubject } from '@frontmcp/auth';
+import { resolvePartitionKey } from '@frontmcp/guard';
 import { safeParseInput, internalZ as z } from '@frontmcp/lazy-zod';
 import {
   MCP_20260728_META,
@@ -38,12 +39,16 @@ import {
   type FlowRunOptions,
   type StdioRequestOrigin,
 } from '../../common';
+import { buildPartitionContext } from '../../common/utils/guard.utils';
 import { lookupTool } from '../../common/utils/tool-lookup.utils';
+import { QuotaExceededError } from '../../errors';
 import { resolvePlatformType, supportsChannels, type ClientCapabilities, type ClientInfo } from '../../notification';
 import { hasExpiredCaller, MAX_RESOURCE_SUBSCRIPTIONS, sessionCallerOf } from '../../notification/notification.service';
 import { type Scope } from '../../scope';
+import { errorTextForLog, idForLog } from '../../scope/flows/log-text';
 import { composeCallerInstructions } from '../../skill/skill-instructions.helper';
 import {
+  countListenStream,
   createSubscriptionStream,
   declaresProtocol20260728,
   dispatch20260728,
@@ -59,6 +64,7 @@ import {
 } from '../mcp-20260728';
 import { mcpRequestSurface } from '../mcp-handlers/mcp-surface';
 import { streamHeartbeatMs, withKeepAlive } from '../stream-keep-alive';
+import { DEFAULT_MAX_SESSIONS } from '../transport.types';
 
 export const plan = {
   pre: ['parseInput', 'validate', 'router'],
@@ -300,7 +306,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     });
 
     if (!result.ok) {
-      this.log.info('validate: rejected', { code: result.error.code, message: result.error.message });
+      this.log.info('validate: rejected', { code: result.error.code, message: errorTextForLog(result.error.message) });
       this.respond(errorResponse(result.status, result.error, body['id']));
       return;
     }
@@ -426,24 +432,37 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     if (stdioSignal?.aborted) abort();
     else stdioSignal?.addEventListener('abort', abort, { once: true });
 
+    const caller = sessionCallerOf(listenerAuthInfo);
+    const channels = await this.listenedChannels(
+      (body['params'] as { _meta?: Record<string, unknown> } | undefined)?._meta,
+    );
+    const { key, limit } = this.listener();
+    const stopCounting = countListenStream(this.scope, key, limit);
+    if (!stopCounting) {
+      const { error } = toJsonRpcError(new QuotaExceededError('subscriptions/listen stream'));
+      this.respond(errorResponse(429, error, subscriptionId.data));
+      return;
+    }
     const { acknowledged, stream } = createSubscriptionStream({
       scope: this.scope as unknown as Scope,
       subscriptionId: subscriptionId.data,
       requested,
-      channels: await this.listenedChannels((body['params'] as { _meta?: Record<string, unknown> } | undefined)?._meta),
+      channels,
+      caller,
       signal: controller.signal,
       // Not once its credentials expired; an update of a URI no resource names is checked as the URI it sits under
       mayReceiveUpdate: (uri, watchedUri) =>
         listenerMayReceive(
-          () => hasExpiredCaller({ caller: sessionCallerOf(listenerAuthInfo) }),
+          () => hasExpiredCaller({ caller }),
           () => inThisRequest.start(() => mayRead(this.scope.resources.findResourceForUri(uri) ? uri : watchedUri)),
         ),
       keepAliveMs: streamHeartbeatMs(this.scope.metadata.transport),
       endsAt: listenerExpiresAt === undefined ? undefined : listenerExpiresAt * 1000,
+      onEnd: stopCounting,
     });
 
     this.log.info('handleSubscriptions: stream opened', {
-      subscriptionId: body['id'],
+      subscriptionId: idForLog(body['id']),
       acknowledged: Object.keys(acknowledged),
     });
 
@@ -460,6 +479,17 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
         Connection: 'keep-alive',
       },
     });
+  }
+
+  /**
+   * Whom an open stream counts for, and how many that one may hold: the signed-in user, whatever address it calls from,
+   * else the address. A proxy or a NAT gives many callers one address, so it holds as many as a server holds sessions.
+   */
+  private listener(): { key: string; limit?: number } {
+    const context = buildPartitionContext(this.tryGetContext());
+    if (context?.userId) return { key: resolvePartitionKey('ip', { ...context, clientIp: undefined }) };
+    const maxSessions = this.scope.metadata.transport?.sessions?.maxSessions ?? DEFAULT_MAX_SESSIONS;
+    return { key: resolvePartitionKey('ip', context), limit: maxSessions || Infinity };
   }
 
   /**
@@ -523,7 +553,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       return;
     }
 
-    this.log.info('handleEventStream: stream opened', { subscriptionId: requestId.data });
+    this.log.info('handleEventStream: stream opened', { subscriptionId: idForLog(requestId.data) });
     this.respond({
       kind: 'sse',
       status: 200,

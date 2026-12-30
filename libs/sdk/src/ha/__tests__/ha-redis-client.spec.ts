@@ -37,6 +37,20 @@ describe("createHaRedisClient with the app's node-redis client", () => {
     expect(appClient.on).not.toHaveBeenCalled();
   });
 
+  it('keeps a command and what it carried out of the errors of the subscriber copy', async () => {
+    const refusal = Object.assign(new Error('NOAUTH Authentication required'), {
+      command: { name: 'subscribe', args: ['mcp:ha:session-42'] },
+    });
+    const copy = { ...nodeRedisClient(), subscribe: jest.fn(async () => Promise.reject(refusal)) };
+    const appClient = { ...nodeRedisClient(), duplicate: jest.fn(() => copy) };
+
+    const subscriber = createHaRedisClient({ client: appClient }, 'ha-subscriber');
+    const failure = await Promise.resolve(subscriber.subscribe('mcp:ha:session-42')).catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ message: 'NOAUTH Authentication required' });
+    expect(JSON.stringify(failure)).not.toContain('session-42');
+  });
+
   it("uses the app's client itself for commands, without a listener", () => {
     const appClient = nodeRedisClient();
 

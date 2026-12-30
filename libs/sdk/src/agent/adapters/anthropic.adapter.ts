@@ -207,6 +207,10 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
     this.temperatureRefused = false;
   }
 
+  get needsProviderToolNames(): boolean {
+    return true;
+  }
+
   private async getClient(): Promise<AnthropicClient> {
     if (this.providedClient) {
       return this.providedClient;

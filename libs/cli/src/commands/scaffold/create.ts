@@ -220,13 +220,13 @@ ${clientBlock}
 `;
 }
 
-const TEMPLATE_MAIN_TS = `
+const TEMPLATE_MAIN_TS = (serverName: string) => `
 import 'reflect-metadata';
 import { FrontMcp } from '@frontmcp/sdk';
 import { CalcApp } from './calc.app';
 
 @FrontMcp({
-  info: { name: 'Demo 🚀', version: '0.1.0' },
+  info: { name: '${serverName}', version: '0.1.0' },
   apps: [CalcApp],
 })
 export default class Server {}
@@ -711,10 +711,10 @@ compatibility_flags = ["nodejs_compat", "nodejs_compat_populate_process_env"]
 [vars]
 NODE_ENV = "production"
 
-# ── Required secrets (never commit these; set them with \`wrangler secret put\`) ──
-# NODE_ENV = "production" above makes this a production deployment, which means:
+# ── Secrets (never commit these; set them with \`wrangler secret put\`) ──
+# This Worker needs none. Only with \`sessions\` in the deployment of frontmcp.config.ts:
 #   wrangler secret put MCP_SESSION_SECRET   # openssl rand -hex 32 — session-ID encryption
-# and, if you enable auth.mode 'local' or 'remote' (which mint tokens):
+# Only with auth.mode 'local' or 'remote' (which mint tokens):
 #   wrangler secret put JWT_SECRET           # openssl rand -hex 32 — token signing
 #
 # ── Managed auto-update (only when using @frontmcp/edge createEdgeMcp) ──
@@ -725,7 +725,7 @@ NODE_ENV = "production"
 #
 # Cron Trigger that drives the \`scheduled\` refresh handler (set your cadence here):
 # [triggers]
-# crontabs = ["*/5 * * * *"]
+# crons = ["*/5 * * * *"]
 `;
 
 // =============================================================================
@@ -1758,7 +1758,7 @@ async function scaffoldProject(options: CreateOptions): Promise<void> {
   await runInit(targetDir);
 
   // Scaffold base files
-  await scaffoldFileIfMissing(targetDir, path.join(targetDir, 'src', 'main.ts'), TEMPLATE_MAIN_TS);
+  await scaffoldFileIfMissing(targetDir, path.join(targetDir, 'src', 'main.ts'), TEMPLATE_MAIN_TS(folder));
   await scaffoldFileIfMissing(targetDir, path.join(targetDir, 'src', 'calc.app.ts'), TEMPLATE_CALC_APP_TS);
   await scaffoldFileIfMissing(targetDir, path.join(targetDir, 'src', 'tools', 'add.tool.ts'), TEMPLATE_ADD_TOOL_TS);
 

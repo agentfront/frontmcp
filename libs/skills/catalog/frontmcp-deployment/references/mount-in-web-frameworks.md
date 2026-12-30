@@ -191,10 +191,10 @@ The sample uses `transparent` mode: the app's identity provider issues the token
 
 `createFetchHandler()` has no session store: it answers every request on its own, which is what a serverless function or an edge isolate can keep.
 
-| Client                        | What it gets                                                                                                                                                                                                                                                  |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Protocol 2026-07-28           | The stateless protocol: every request carries its version and capabilities in `_meta`, no `initialize`, no session. Nothing to configure.                                                                                                                     |
-| Protocol 2025-11-25 and older | Stateless Streamable HTTP: `initialize` answers with no `Mcp-Session-Id`, each later `POST` stands alone, `GET` (the notification stream) answers `405`. Set `MCP_SESSION_SECRET` in production, or their `initialize` answers `500 SESSION_SECRET_REQUIRED`. |
+| Client                        | What it gets                                                                                                                                                                                                                                                            |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Protocol 2026-07-28           | The stateless protocol: every request carries its version and capabilities in `_meta`, no `initialize`, no session. Nothing to configure.                                                                                                                               |
+| Protocol 2025-11-25 and older | Stateless Streamable HTTP: `initialize` answers with no `Mcp-Session-Id`, each later `POST` stands alone, `GET` (the notification stream) answers `405`. Nothing to configure: with no session there is no session id to encrypt, so no `MCP_SESSION_SECRET` is needed. |
 
 A client that needs a protocol session (server notifications between requests, a resumable stream, a session-scoped state) cannot get one from a route handler. Run FrontMCP as its own Node service (`deploy-to-node`), with `redis` configured when it runs as more than one instance so a session reaches every instance, or use Durable Object sessions on Cloudflare (`deploy-to-cloudflare`).
 
@@ -227,7 +227,6 @@ const response = await handle(
 - [ ] `POST /mcp` with `initialize` answers `200`, and a 2026-07-28 `tools/call` answers with `resultType: "complete"`
 - [ ] A `fetch` route answers through the framework
 - [ ] With auth: `POST /mcp` without a token answers `401`, and the `resource_metadata` URL it names answers `200`
-- [ ] `MCP_SESSION_SECRET` is set in production when clients older than 2026-07-28 connect
 
 ## Troubleshooting
 

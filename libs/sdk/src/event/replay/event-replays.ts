@@ -10,6 +10,7 @@ import {
 import { LeaseHolder, type LeaseStorage } from '../../duty/lease-holder';
 import { outlasts } from '../../provider/provider.lifecycle';
 import { type EventOutbox } from '../delivery/event-outbox';
+import { eventWebhookIdOf } from '../delivery/event-webhook-id';
 import { EVENT_DIALECTS } from '../event-dialect';
 import { newEventId } from '../event-publisher';
 import { type EventReauthorization } from '../event-reauthorization';
@@ -392,6 +393,8 @@ export class EventReplays {
       );
       return undefined;
     }
+    // One made anew has the same id, and its replay is no repeat
+    const subscription = `${record.id}\u0000${record.createdAt}`;
     const usesEventId = EVENT_DIALECTS[record.dialect].webhookId === 'eventId';
     return this.options.outbox.enqueue({
       kind: 'event',
@@ -399,9 +402,19 @@ export class EventReplays {
       principalKey: record.principalKey,
       eventName: event.name,
       body,
-      webhookId: usesEventId ? eventId : generateWebhookMessageId(),
+      webhookId: usesEventId ? eventId : eventWebhookIdOf(subscription, eventId),
       priority: eventPriorityOf(event.metadata),
     });
+  }
+
+  /** Whether a delivery of a batch is still stored; the last one is asked for first, as it is attempted last. */
+  private async isBatchPending(deliveryIds: readonly string[]): Promise<boolean> {
+    const { outbox } = this.options;
+    const last = deliveryIds.at(-1);
+    if (last === undefined) return false;
+    if (await outbox.isPending(last)) return true;
+    const others = await Promise.all(deliveryIds.slice(0, -1).map((id) => outbox.isPending(id)));
+    return others.some(Boolean);
   }
 
   /** Move the watermark past each leading batch whose deliveries are all acknowledged, dropped or abandoned. */
@@ -410,8 +423,7 @@ export class EventReplays {
     let { watermark } = replay;
     while (pending.length > 0) {
       const [oldest] = pending;
-      const stillPending = await Promise.all(oldest.deliveryIds.map((id) => this.options.outbox.isPending(id)));
-      if (stillPending.some(Boolean)) break;
+      if (await this.isBatchPending(oldest.deliveryIds)) break;
       watermark = oldest.cursor;
       pending.shift();
     }

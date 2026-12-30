@@ -2,6 +2,8 @@
 import type { AuthOptions } from '@frontmcp/auth';
 import { decodeJwtPayloadSafe, isOrchestratedMode } from '@frontmcp/auth/schemas';
 
+import { AuthorizationRequiredError } from '../errors/authorization-required.error';
+
 /**
  * Progressive/Incremental authorization support.
  *
@@ -119,13 +121,57 @@ export function mayReachApp(
   return skippedAppBehaviorOf(authOptions) === 'anonymous' && appAuth?.mode === 'public';
 }
 
+interface GrantScope {
+  apps: { getApps(): readonly GrantApp[] };
+  auth?: { options?: AuthOptions };
+}
+
 /**
- * The audience of an incremental-authorization ticket: the issuer and path of the scope it is minted for, so a
- * ticket from another server or endpoint that shares the signing secret is refused.
+ * Whether a caller may use a resource or a prompt of an app: always, unless `incrementalAuth.coverAllEntries` is on and the
+ * token does not name the app. An entry outside every app needs no grant.
  */
-export function incrementalTicketAudience(scope: { fullPath: string; auth?: unknown }): string {
+export function isAppGranted(
+  scope: GrantScope,
+  appId: string | undefined,
+  authInfo: AuthorizedAppsAuthInfoLike = {},
+): boolean {
+  const authOptions = scope.auth?.options;
+  if (!appId || !coversAllEntries(authOptions)) return true;
+  const app = scope.apps.getApps().find((each) => each.id === appId || grantAppId(each) === appId);
+  return !app || mayReachApp(authOptions, authInfo, app);
+}
+
+/** @throws AuthorizationRequiredError where {@link isAppGranted} says no */
+export function assertAppGranted(
+  scope: GrantScope,
+  { appId, name }: { appId: string | undefined; name: string },
+  authInfo: AuthorizedAppsAuthInfoLike | undefined,
+): void {
+  if (!appId || isAppGranted(scope, appId, authInfo)) return;
+  throw new AuthorizationRequiredError({
+    appId,
+    toolId: name,
+    message: `Authorization required for ${appId}. Please authorize the app to use ${name}: a call of one of its tools gives the link.`,
+  });
+}
+
+/** Whether `incrementalAuth.coverAllEntries` is on. */
+export function coversAllEntries(authOptions: AuthOptions | undefined): boolean {
+  if (!authOptions || !isOrchestratedMode(authOptions) || !isIncrementalAuthEnabled(authOptions)) return false;
+  return authOptions.incrementalAuth?.coverAllEntries === true;
+}
+
+/**
+ * The audience of an incremental-authorization ticket: the issuer, path and server name (`info.name`) of the scope it
+ * is minted for, so a ticket from another server or endpoint that shares the signing secret is refused.
+ */
+export function incrementalTicketAudience(scope: {
+  fullPath: string;
+  auth?: unknown;
+  metadata?: { info?: { name?: string } };
+}): string {
   const issuer = (scope.auth as { issuer?: unknown } | undefined)?.issuer;
-  return JSON.stringify([typeof issuer === 'string' ? issuer : '', scope.fullPath]);
+  return JSON.stringify([typeof issuer === 'string' ? issuer : '', scope.fullPath, scope.metadata?.info?.name ?? '']);
 }
 
 /**

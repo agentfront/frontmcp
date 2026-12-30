@@ -21,8 +21,10 @@ import {
   esmResourceRecord,
   esmSkillRecord,
   esmToolRecord,
+  withLeftOutWarning,
 } from '../../esm-loader/esm-entries';
 import { type FrontMcpPackageManifest } from '../../esm-loader/esm-manifest';
+import type { PackageEntryOptions } from '../../esm-loader/factories/esm-record-builders';
 import { normalizeJob } from '../../job/job.utils';
 import { PromptInstance } from '../../prompt/prompt.instance';
 import ProviderRegistry from '../../provider/provider.registry';
@@ -39,6 +41,9 @@ export interface EsmPackageTarget {
   namespace?: string;
   filter?: AppFilterConfig;
   logger: FrontMcpLogger;
+  packageName: string;
+  /** `applyDeclaredFields` of `App.esm()` */
+  applyDeclaredFields?: boolean;
 }
 
 /** The entries one loaded version of an ESM app's package serves. */
@@ -75,22 +80,26 @@ export class EsmPackageVersion {
         (kind: PrimitiveFilterKey) =>
         (record: { metadata: { name: string } }): boolean =>
           isPrimitiveIncluded(record.metadata.name.slice(prefixLength), kind, target.filter);
-      const recordsOf = <R extends { metadata: { name: string } }>(
-        kind: 'tools' | 'resources' | 'prompts',
-        recordOf: (raw: unknown, namespace?: string) => R | undefined,
-      ): R[] => esmManifestRecords(manifest[kind], (raw) => recordOf(raw, target.namespace)).filter(included(kind));
-
-      const toolRecords = recordsOf('tools', esmToolRecord);
+      const { packageName, applyDeclaredFields, logger, namespace } = target;
+      const [toolRecords, resourceRecords, promptRecords] = withLeftOutWarning(
+        { packageName, applyDeclaredFields, logger },
+        (options) => {
+          const recordsOf = <R extends { metadata: { name: string } }>(
+            kind: 'tools' | 'resources' | 'prompts',
+            recordOf: (raw: unknown, namespace?: string, options?: PackageEntryOptions) => R | undefined,
+          ): R[] =>
+            esmManifestRecords(manifest[kind], (raw) => recordOf(raw, namespace, options)).filter(included(kind));
+          return [
+            recordsOf('tools', esmToolRecord),
+            recordsOf('resources', esmResourceRecord),
+            recordsOf('prompts', esmPromptRecord),
+          ] as const;
+        },
+      );
       const [tools, resources, prompts] = await Promise.all([
         readyAll(toolRecords.map((record) => new ToolInstance(record, providers, target.owner))),
-        readyAll(
-          recordsOf('resources', esmResourceRecord).map(
-            (record) => new ResourceInstance(record, providers, target.owner),
-          ),
-        ),
-        readyAll(
-          recordsOf('prompts', esmPromptRecord).map((record) => new PromptInstance(record, providers, target.owner)),
-        ),
+        readyAll(resourceRecords.map((record) => new ResourceInstance(record, providers, target.owner))),
+        readyAll(promptRecords.map((record) => new PromptInstance(record, providers, target.owner))),
       ]);
 
       const toolNames = new Map(

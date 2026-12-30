@@ -2376,3 +2376,2227 @@ OpenapiAdapter.init({
 ```
 
 **Automatic fix:** no
+
+## BC-102: 1.15.14: authorities and authorize() of an event also run before each retry of a webhook delivery
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Before each retry of a webhook delivery, on every runtime, the event's `authorities` and then its `authorize()` are asked whether the owner of the subscription may still get the event. They run as they do on a publish: in a request of the owner, with the stored `subscriber` and arguments, and without a token or headers. Together they have `events.webhook.delivery.timeoutMs` (10 seconds) to answer. A delivery has up to four retries (`events.webhook.delivery.maxAttempts`, 5 attempts), so `authorize()` may be called several times for one delivery. The first attempt is checked too when it comes later than `events.subscriptions.reauthorizeEveryMs` (5 minutes) after the last check.
+
+- **A refusal** (the rule denies, or `authorize()` throws an `EventForbiddenError` or another `PublicMcpError`) ends the subscription and drops the delivery.
+- **A check that cannot be made** (`authorize()` throws any other error, needs the owner's token, or does not answer in time) refuses nothing: the last check holds until it is older than `reauthorizeEveryMs`. After that the delivery is kept, without using an attempt, and waits until a check can be made or the client refreshes the subscription, at most until `events.webhook.delivery.retryWindowMs` (15 minutes) is over.
+- **A hook that takes long:** an attempt whose hook of `events:deliver` needs longer than `timeoutMs` and 30 seconds counts as failed, and the event is sent again, also when the callback already took it.
+
+To change: let `authorize()` answer from data the server can read without the owner's request, such as the owner's stored claims or an upstream asked with the server's own credentials. Let it answer quickly, as the delivery waits for it, and let it change nothing, as it may be called several times for one delivery.
+
+**Before:**
+
+```typescript
+const invoicePaid = event({
+  name: 'invoice.paid',
+  inputSchema: { accountId: z.string() },
+  payloadSchema: { invoiceId: z.string() },
+  // needs the token of the owner's own request, which a retry does not have
+  async authorize({ accountId }) {
+    await this.callTool('crm:get_account', { accountId });
+  },
+});
+```
+
+**After:**
+
+```typescript
+const invoicePaid = event({
+  name: 'invoice.paid',
+  inputSchema: { accountId: z.string() },
+  payloadSchema: { invoiceId: z.string() },
+  // answers from what the server can read itself, and may run several times for one delivery
+  async authorize({ accountId }, subscriber) {
+    if (await memberships.has(accountId, subscriber.sub)) return;
+    throw new PublicMcpError('not a member of this account', 'NOT_A_MEMBER', 403);
+  },
+});
+```
+
+**Automatic fix:** no
+
+## BC-103: 1.15.14: an operation whose input schema can't be counted for its patterns refuses its inputs
+
+**Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+An operation whose input schema can't be counted for its patterns refuses its inputs, and says which keyword is the reason. Before a text is matched with a pattern that can take too long, the steps for it are counted. That needs every keyword to have its own type:
+
+- **`pattern`** is one text. As a list, it mostly can't be counted if one of its patterns can take too long, and it can never be counted beside such a pattern as below.
+- **`prefixItems`** is a list of schemas. Anything else can't be counted beside a pattern that can take too long in a `oneOf`, in `contains` or in `patternProperties`.
+
+This holds for the operations of a Skilled OpenAPI bundle, and for a tool of the OpenAPI adapter where `schemaTransforms.input` returns such a schema. For such a tool, a pattern in a `oneOf` beside the keyword is no reason.
+
+The call fails with `its texts are not matched with the patterns of its schema: they are not counted where that has pattern at /properties/code`, and nothing is sent.
+
+To change: correct the keyword that the message names, in the `inputSchema` of the operation in the bundle, or in what `schemaTransforms.input` returns.
+
+**Before:**
+
+```typescript
+// The `inputSchema` of an operation in a Skilled OpenAPI bundle
+const inputSchema = {
+  type: 'object',
+  properties: { code: { type: 'string', pattern: ['[a-z]+@', '[0-9]+@'] } },
+};
+```
+
+**After:**
+
+```typescript
+const inputSchema = {
+  type: 'object',
+  properties: { code: { type: 'string', pattern: '[a-z]+@|[0-9]+@' } },
+};
+```
+
+**Automatic fix:** no
+
+## BC-104: 1.15.14: a package's tool refuses arguments that take too many steps to match with its patterns
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A tool that a package gives as a plain object with a JSON Schema `inputSchema` (`App.esm()`, `Tool.esm()`) counts the steps that a pattern can take for a text before it matches them. A pattern whose time grows in proportion to the text, such as `^[a-z]+@`, has no limit. For any other, the tool refuses the arguments with `Invalid tool input` in two cases:
+
+- **A text needs too many steps.** All texts of one call can take 200,000,000 steps together. The message names the text and the pattern: `is not matched with the pattern [a-z]+@`.
+- **The schema can't be counted.** That is a schema with a `$ref` to a part of a definition, such as `#/$defs/pack/properties/names`, or with a keyword of another type than its own, such as a list as `pattern`. The message names the keyword: `they are not counted where that has $ref at /properties/names`.
+
+An answer to a question (`this.elicit()`) with a text that needs too many steps is refused in the same way.
+
+To change: write the pattern so that no two alternatives, and no two repetitions beside each other, can take the same character, and anchor it at its start: `^[a-z]+@` for `[a-z]+@`. Point the `$ref` at a definition itself: `#/$defs/names`.
+
+**Before:**
+
+```typescript
+// The `inputSchema` of a tool in the package
+const inputSchema = {
+  type: 'object',
+  properties: {
+    code: { type: 'string', pattern: '[a-z]+@' },
+    names: { $ref: '#/$defs/pack/properties/names' },
+  },
+  $defs: { pack: { type: 'object', properties: { names: { type: 'array' } } } },
+};
+```
+
+**After:**
+
+```typescript
+const inputSchema = {
+  type: 'object',
+  properties: {
+    code: { type: 'string', pattern: '^[a-z]+@' },
+    names: { $ref: '#/$defs/names' },
+  },
+  $defs: { names: { type: 'array' } },
+};
+```
+
+**Automatic fix:** no
+
+## BC-105: 1.15.14: the OTLP log sink sends an export again only when the collector was not reached or its answer asks for it
+
+**Package:** `@frontmcp/observability` | **Category:** change | **Severity:** low
+
+The OTLP log sink (`{ type: 'otlp', endpoint }` in `observability.logging.sinks`) follows the OTLP rules for a refused export:
+
+- **Sent again**: an export that did not reach the collector, or that it answered with 408, 429, 502, 503 or 504. The sink waits 5 seconds, or longer (up to 60 seconds) where `Retry-After` says so.
+- **Dropped**: an export with any other refusal, such as 400, 401, 413 or 500. The error output names the status and the number of entries: `[OtlpSink] Export failed: HTTP 401 (12 entries dropped)`. The sink does not follow redirects; configure the final address.
+
+One text in an export (a message, an error's message or stack, an attribute) has up to 32,768 characters, and the rest of a longer one is cut off. An entry has up to 128 attributes of its own; `droppedAttributesCount` is the number of the others. The other sinks get all of it.
+
+To change: nothing, where the collector or gateway answers as OTLP says. One that is unavailable for a while must answer 503 (or 429, 502, 504), not 500, for its entries to be sent again.
+
+**Before:**
+
+```typescript
+// The gateway in front of the collector, while it restarts
+response.status(500).end();
+```
+
+**After:**
+
+```typescript
+// 503 asks for the export again, after 10 seconds here
+response.status(503).set('Retry-After', '10').end();
+```
+
+**Automatic fix:** no
+
+## BC-106: 1.15.14: a `matches` rule denies a value that takes too many steps to match with its pattern
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+A `matches` condition of `authorities` counts the steps that its pattern can take for a value before it matches it. A pattern whose time grows in proportion to the value, such as `^\w+$`, has no limit. For any other, a value that needs more than 200,000,000 steps can't be checked, and access is denied. That holds below `not` too: a rule that denies on a match denies such a value. In `anyOf`, or with `operator: 'OR'`, another rule can still grant.
+
+The denial says `could not be checked: the pattern can take too long to match the value`.
+
+To change: write the pattern so that no two alternatives, and no two repetitions beside each other, can take the same character. For a fixed set of values, use a list with `op: 'in'`.
+
+**After:**
+
+```typescript
+@Tool({
+  name: 'read_report',
+  inputSchema: { kind: z.string() },
+  authorities: { attributes: { conditions: [{ path: 'input.kind', op: 'in', value: ['weekly', 'monthly'] }] } },
+})
+```
+
+**Automatic fix:** no
+
+## BC-107: 1.15.14: what the server reads for itself has a time limit until the answer is read
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+What the server reads from another address for itself has a time limit, which holds until the answer is read. Most of these answers have a limit for their size too:
+
+- **The instructions of a skill** (`instructions: { url }`): 30 seconds and 16 MiB.
+- **A package** (`App.esm()`, `Tool.esm()`): 15 seconds for its list of versions, and 30 seconds for its code.
+- **A provider that users sign in with** (`auth.provider`, `auth.providers`): 30 seconds for a token or a user, and 10 seconds for its metadata or the registration of a client. Each answer can have 1 MiB.
+- **A remote app with a client of its own** (`remoteAuth: { mode: 'oauth', clientId, clientSecret }`): 30 seconds for the token and for each metadata document, and 60 seconds for all metadata documents together. Each answer can have 16 MiB.
+
+A request that goes over a limit is ended, and what needs its answer fails. These limits have no option.
+
+To change: let the address answer within its limit. Instructions that need longer can be a file of the project, or the skill's class can read them itself in `loadInstructions()`.
+
+**Before:**
+
+```typescript
+@Skill({
+  name: 'review',
+  description: 'Review a change',
+  // The address needs longer than 30 seconds, or answers with more than 16 MiB
+  instructions: { url: 'https://docs.example.com/review.md' },
+})
+class ReviewSkill extends SkillContext {}
+```
+
+**After:**
+
+```typescript
+@Skill({
+  name: 'review',
+  description: 'Review a change',
+  instructions: { file: './review.md' },
+})
+class ReviewSkill extends SkillContext {}
+```
+
+**Automatic fix:** no
+
+## BC-108: 1.15.14: a sign-in belongs to the server that started it
+
+**Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+With a Redis or SQLite `auth.tokenStorage`, or an adapter of your own there, a server writes its `info.name` into what it stores about a sign-in: the pending sign-in, the sign-in at a provider, the authorization code and the refresh token. A record that names another server is not found. This holds in local and remote mode.
+
+The same holds for what a server signs: the links to authorize an app and to connect a credential name the server that made them, and another server does not accept them, also with the same `JWT_SECRET`.
+
+- **Update all servers that share a store together.** To end the sign-ins from before the update, give each server its own `keyPrefix` or SQLite file. Everybody then signs in again once, and what else the server kept in that store starts empty.
+- **All instances of a server need the same `info.name`.** Names are compared exactly, upper and lower case and spaces included. Instances with different names do not find each other's sign-ins, codes and refresh tokens.
+- **After a change of `info.name`, everybody signs in again once.**
+- **Give each server its own `info.name`.** Two servers with the same name still share these records on one store, and accept each other's links with one `JWT_SECRET`. Projects made with `frontmcp create` before 1.15.14 are all named `Demo 🚀` until you change it; a new one has the name of its project. Where two servers have to keep one name, give each its own `keyPrefix` on Redis, or its own SQLite file, and its own `JWT_SECRET`.
+- **During a rolling update**, a sign-in under way may have to be started again: an authorization code without a name is refused.
+- **A link made before the update** to authorize an app leads to the ordinary sign-in, and one to connect a credential is refused: run the tool again for a new one. If you sign a link yourself with `signCredentialResumeToken()`, give it the `info.name` as `server`.
+- **A call that asks several questions** (MCP 2026-07-28) and is under way during the update asks again what it had answers to. In a rolling update it does so each time it moves between an earlier and an updated instance.
+
+`StorageAuthorizationStore` and `StorageFederatedAuthSessionStore` have a new option, `serverName`. If you create one yourself without it, it finds every record.
+
+To change: give all instances of a server one `info.name`.
+
+**Before:**
+
+```typescript
+@FrontMcp({
+  info: { name: `desk-${process.env['HOSTNAME']}`, version: '1.0.0' },
+  apps: [DeskApp],
+  auth: { mode: 'local', tokenStorage: { redis: { host: 'redis' } } },
+})
+export default class Server {}
+```
+
+**After:**
+
+```typescript
+@FrontMcp({
+  info: { name: 'desk', version: '1.0.0' },
+  apps: [DeskApp],
+  auth: { mode: 'local', tokenStorage: { redis: { host: 'redis' } } },
+})
+export default class Server {}
+```
+
+**Automatic fix:** no
+
+## BC-109: 1.15.14: on Cloudflare Workers and other edge runtimes, a call over the limit of a host waits for a free place
+
+**Package:** `@frontmcp/plugin-skilled-openapi`, `@frontmcp/guard` | **Category:** change | **Severity:** low
+
+OpenAPI skills on Cloudflare Workers and other edge runtimes: a call over `outbound.maxConcurrencyPerHost` waits for a free place. Waiting calls are served in no fixed order.
+
+On an edge runtime such as Cloudflare Workers, a running call renews its place of a `concurrency` limit every 5 seconds, which is a write in a shared `throttle.storage`. A call that ends sooner renews nothing.
+
+To change: raise `maxConcurrencyPerHost` (10 by default) where more calls may run at one host at a time, as below.
+
+**Before:**
+
+```typescript
+// up to 10 calls run at one host at a time
+SkilledOpenApiPlugin.init({ source });
+```
+
+**After:**
+
+```typescript
+// up to 20 calls run at one host at a time
+SkilledOpenApiPlugin.init({ source, outbound: { maxConcurrencyPerHost: 20 } });
+```
+
+**Automatic fix:** no
+
+## BC-110: 1.15.14: a secret of only spaces counts as unset
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth`, `@frontmcp/plugin-codecall`, `@frontmcp/plugin-remember` | **Category:** change | **Severity:** low
+
+`MCP_SESSION_SECRET`, `MCP_ELICITATION_SECRET`, `MCP_EVENTS_SECRET`, `MCP_CODECALL_SECRET`, `MCP_SERVER_SECRET`, `REMEMBER_SECRET`, `MCP_MEMORY_SECRET`, `VAULT_SECRET` and `JWT_SECRET` count as unset when they hold only spaces, tabs or line breaks. The next variable in line is then used. Without one, the server behaves as without the secret: in production, a server that needs `MCP_SESSION_SECRET`, or that keeps event subscriptions in Redis or SQLite, does not start.
+
+If a deployment has such a value, set a real secret. Sessions, waiting questions and stored values from before the update do not open with it.
+
+A production server that keeps questions and answers (`elicitation`) in Redis or SQLite without a secret logs one warning, which names the variable to set: `MCP_ELICITATION_SECRET`. `MCP_SESSION_SECRET` or `MCP_SERVER_SECRET` does as well. After you set one, a persistent question that waited is asked again. 2.0 does not start without a secret there.
+
+To change: set each secret to the output of `openssl rand -hex 32`, the same value on every instance of a server.
+
+**Before:**
+
+```bash
+# counts as unset
+MCP_SESSION_SECRET="   "
+```
+
+**After:**
+
+```bash
+# openssl rand -hex 32
+MCP_SESSION_SECRET="<64 hex digits>"
+```
+
+**Automatic fix:** no
+
+## BC-111: 1.15.14: a stored provider token without an expiry is kept for 30 days
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+A token of a provider that users sign in with (`auth.provider`, `auth.providers`) and that has no expiry is kept for 30 days after it was last stored. The 30 days start again each time the client refreshes its access token, so a user keeps the provider for as long as the sign-in lasts.
+
+The same holds for `StorageOrchestratedTokenStore` and `InMemoryOrchestratedTokenStore` when you create one yourself without `defaultTtlMs`.
+
+To change: nothing for the sign-in of a server. For a store of your own that keeps such tokens for longer, set `defaultTtlMs`.
+
+**Before:**
+
+```typescript
+const tokens = new StorageOrchestratedTokenStore(storage, { encryptionKey });
+```
+
+**After:**
+
+```typescript
+const DAY_MS = 24 * 60 * 60 * 1000;
+const tokens = new StorageOrchestratedTokenStore(storage, { encryptionKey, defaultTtlMs: 90 * DAY_MS });
+```
+
+**Automatic fix:** no
+
+## BC-112: 1.15.14: in remote mode a link to authorize an app signs in at the provider
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In remote mode with `incrementalAuth`, a link to authorize an app sends the browser to the identity provider. The app is added only when the user who signs in there is the user the link was made for. Anyone else gets an error page and no code, and the link stays used. The token the client then gets has a provider token of its own, so `this.orchestration.getToken()` finds one.
+
+- **`incrementalAuth.requireSignIn` has no effect in remote mode.** The link signs in at the provider with `true`, with `false` and without the option, in every browser. A provider that still knows the user may send them back without asking anything.
+- **Remote mode has no page for the link**, so a custom `@AuthUi` page for the slot `incremental` is shown in local mode only.
+- **The link of an anonymous caller** (`allowDefaultPublic`) is an ordinary sign-in at the provider.
+- **A page of a link opened before the update** cannot be submitted any more: run the tool again for a new link.
+
+Local mode is the same as before. 2.0 has the same rule (BC2-219).
+
+To change: nothing. You can remove `requireSignIn` from the options of a server in remote mode.
+
+**Before:**
+
+```typescript
+auth: {
+  mode: 'remote',
+  provider: 'https://idp.example.com',
+  clientId: 'desk',
+  incrementalAuth: { enabled: true, requireSignIn: false },
+},
+```
+
+**After:**
+
+```typescript
+// the link signs in at the provider, with or without the option
+auth: {
+  mode: 'remote',
+  provider: 'https://idp.example.com',
+  clientId: 'desk',
+  incrementalAuth: { enabled: true },
+},
+```
+
+**Automatic fix:** no
+
+## BC-113: 1.15.14: a server without sessions needs no `MCP_SESSION_SECRET`
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A production server that keeps no sessions starts without `MCP_SESSION_SECRET`, and serves clients before MCP 2026-07-28 too: a Node server on `transport.protocol: 'stateless-api'`, `createFetchHandler()` (Next.js and other web frameworks), and a Cloudflare Worker without `sessions`. A route with `auth: true` (`http.routes`) needs no secret on any server. `/readyz` has no `session-secret` check on a server without sessions.
+
+A server that has the secret behaves as before.
+
+The secret stays the fallback for what a server stores: questions and answers (`elicitation`), event subscriptions, the runs of CodeCall and what Remember keeps. Where one of these is in Redis or SQLite, set `MCP_SESSION_SECRET` or the variable of that store.
+
+To change: nothing. Where the secret was set only for older clients, you can leave it out.
+
+**Before:**
+
+```bash
+# a server on Next.js, for clients before MCP 2026-07-28
+MCP_SESSION_SECRET="<64 hex digits>"
+```
+
+**After:**
+
+```bash
+# nothing to set
+```
+
+**Automatic fix:** no
+
+## BC-114: 1.15.14: a skill does not publish files whose names begin with a dot
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/adapters`, `frontmcp` | **Category:** change | **Severity:** low
+
+A file or folder in a skill's folder whose name begins with a dot, such as `.eslintrc.json` or `.github/`, is not part of the skill. The same holds for a link that leads to one, except into the `..data` folder of a mounted Kubernetes volume. Clients do not see it in `skills/list`, `skills/get` and `resources/directory/read`, reading it answers "not found", and `frontmcp build`, `frontmcp skills install`, `frontmcp skills export` and the `install` command of a built CLI do not copy it. This applies to a folder loaded with `skillDir()` and to the resource folders of a `@Skill`.
+
+Folders above the skill do not count: a skill in `.claude/skills` or in a package below `node_modules/.pnpm` works as before.
+
+At startup the server logs one warning for each skill folder with such files: the folder, and how many it leaves out. `frontmcp skills export --check` reports a copy that still has one: export the skill again.
+
+To change: give a file that clients need a name without the dot, and say in `SKILL.md` which name to save it under.
+
+**Before:**
+
+```text
+skills/lint-setup/
+  SKILL.md
+  assets/.eslintrc.json   # not published
+```
+
+**After:**
+
+```text
+skills/lint-setup/
+  SKILL.md                # says to save the file as .eslintrc.json
+  assets/eslintrc.json
+```
+
+**Automatic fix:** no
+
+## BC-115: 1.15.14: servers of one store can keep what they store apart
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth`, `@frontmcp/plugin-approval` | **Category:** change | **Severity:** medium
+
+`future: { storesPerServer: true }` gives a server its own space in a Redis, SQLite or KV store that other servers use too. Its keys or records name the server by its `info.name`, as they do by default in 2.0. The option is off by default, and what the server stored stays where it is.
+
+Servers of different names that share a store share these things while it is off:
+
+- the approvals of the Approval plugin,
+- the credentials of `authProvidersVault` and of `this.credentials`, and the secrets of `this.secureStore`,
+- the consent and the apps that a user approved, and the clients registered at `/oauth/register`,
+- sessions, elicitations that wait for an answer, and the tasks of a signed-in caller without a session.
+
+A server warns once at startup when a server of another name used its store before it. It looks in `auth.tokenStorage`, else in the Redis store of the tasks. For this it keeps its own name there, under the key `store-server`. A server that is alone on its store gives no warning. `storesPerServer: false` keeps the stores shared without the warning and the key. Servers that share nothing but another store, such as the `storage` of the Approval plugin or the SQLite file of the sessions, are not warned.
+
+**When you turn it on, the server does not find what it stored before:**
+
+- Clients open a new session, so people who are connected connect again. Sign-ins themselves stay valid, but consent is asked once more.
+- A tool that was approved or denied before asks again.
+- Users connect the credentials of `authProvidersVault` and `this.credentials` again. A `factory` runs again.
+- Secrets of `this.secureStore` have to be stored again.
+- Tasks that a caller started without a session are not found. Let them end first.
+
+Registered clients stay known. The old keys stay in the store until they expire or you delete them.
+
+What to know:
+
+- Turn it on for all instances of a server at once, and give them the same `info.name`. In a distributed deployment the sessions, the heartbeats and the messages between instances move together.
+- A prefix that you set stays as it is: `redis.keyPrefix` for the sessions, `namespace` of the Approval plugin, `authProvidersVault.namespace`. The default value written out counts as not set. Two servers with the same prefix still share what is under it.
+- After a change of `info.name` the server does not find what it stored under the old name.
+- Job runs, limits, cached results, remembered values and the runs of CodeCall are not part of the option. Give each server its own `jobs.store.keyPrefix` and `throttle.keyPrefix`, and its own `keyPrefix` or namespace in these plugins.
+
+Without the option, a database, a file or a key prefix of its own keeps each server apart. The SQLite store of the sessions has no prefix, so there it takes a file of its own.
+
+**Before:**
+
+```typescript
+// two servers, "desk" and "billing", on one Redis
+@FrontMcp({
+  info: { name: 'desk', version: '1.0.0' },
+  apps: [DeskApp],
+  redis: { host: 'redis' },
+})
+export default class Server {}
+```
+
+**After:**
+
+```typescript
+@FrontMcp({
+  info: { name: 'desk', version: '1.0.0' },
+  apps: [DeskApp],
+  redis: { host: 'redis' },
+  future: { storesPerServer: true },
+})
+export default class Server {}
+```
+
+**Automatic fix:** no
+
+## BC-116: 1.15.14: `login.subject` can tell accounts apart by letter case
+
+**Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+`auth.login.subject` with `strategy: 'per-account'` makes the `sub` of a login from the lower-case form of the field's value, so `Dana` and `dana` are one account. The new option `ignoreCase: false` takes the value as it was submitted, as 2.0 does by default.
+
+A server with `per-account` and no `ignoreCase` warns once at startup. Nothing else changes until you set the option.
+
+- **`ignoreCase: false`** is right where `authenticate()` tells the two values apart, as for an API key. An account whose value has a capital letter gets a new `sub` at its next sign-in: what the server and your tools keep under the old one is not found under the new one. Other accounts keep their `sub`.
+- **`ignoreCase: true`** is right for a value that `authenticate()` accepts in any letter case, such as an email address. It keeps every `sub`, also in 2.0.
+
+**Before:**
+
+```typescript
+login: { subject: { fromField: 'apiKey', strategy: 'per-account' } },
+```
+
+**After:**
+
+```typescript
+login: { subject: { fromField: 'apiKey', strategy: 'per-account', ignoreCase: false } },
+```
+
+**Automatic fix:** no
+
+## BC-117: 1.15.14: an app with its own sign-in keeps what callers store apart from other apps
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+On a server whose apps sign users in in more than one way (`splitByApp` or a standalone app with an `auth` of its own), a caller of such an app is named with the issuer of the app's sign-in in everything the server keeps per caller. Two people who have the same subject at two providers no longer share it. `user` credentials did this already.
+
+This is about what a caller without a session keeps:
+
+- the `session` credentials of `authProvidersVault`, and `this.secureStore`,
+- the results and budgets that CodeCall and the result handles plugin keep per caller,
+
+and about the approvals of the Approval plugin and the `userId` and `caller` limits, with or without a session. The `userId` that the Approval plugin writes into its records and webhook requests is `issuer-principal:<encoded issuer>:<subject>` for these callers.
+
+What such callers stored before is not found after the update: a tool asks for its approval again, and counts start anew.
+
+Nothing changes for a server with one sign-in, for the users of the server's own `auth`, and for apps whose own `auth` names the same transparent provider.
+
+To change: nothing in most servers. A webhook that reads the `userId` of an approval, and code that writes grants into the store, use `approvalUserId(sub, { principalIssuer })` of `@frontmcp/plugin-approval` with the issuer of the app's sign-in.
+
+**Before:**
+
+```typescript
+// the user 1042 who signs in at the provider of the app "payroll"
+await store.grantApproval({ toolId, userId: '1042', scope: ApprovalScope.USER, grantedBy });
+```
+
+**After:**
+
+```typescript
+const userId = approvalUserId('1042', { principalIssuer: 'https://payroll-idp.example.com' });
+await store.grantApproval({ toolId, userId, scope: ApprovalScope.USER, grantedBy });
+```
+
+**Automatic fix:** no
+
+## BC-118: 1.15.14: a provider can send people back to the public address, and sign-in links work with an entry path
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+**The return address of a provider.** In remote mode, and in local mode with `auth.providers`, FrontMCP tells the provider where to send people back to after the sign-in. That address starts with `local.issuer`, else with `http://<FRONTMCP_PUBLIC_HOST or localhost>:<port>`. It does not follow `FRONTMCP_PUBLIC_URL`, and it has the entry path in it (`http: { entryPath: '/mcp' }`), where the server answers 404.
+
+`future: { publicReturnAddress: true }` makes it `<public address>/oauth/provider/<id>/callback`, as in 2.0: `local.issuer` first, then `FRONTMCP_PUBLIC_URL`, then the address with `FRONTMCP_PUBLIC_HOST`, without the entry path. The path of an app with its own sign-in stays in it.
+
+The option is off by default, because the provider must allow the address first. A server warns once at startup for each provider whose address would change, and names both. To change it:
+
+1. Allow the new address at the provider, beside the old one.
+2. Set the option on all instances of the server. A sign-in under way may have to be started again.
+3. Remove the old address at the provider, and a proxy rule that rewrites `/mcp/oauth/...` to `/oauth/...`.
+
+With `providerConfig.dcrEnabled` the server registers itself again with the new address and gets a new client, so people sign in at the provider again.
+
+**What works now without an option,** on a server with an entry path:
+
+- The links to the page where a user connects an account (`/oauth/connect`), and the form of that page, lead to the page. They led to `/mcp/oauth/connect`, which answers 404. The links of `this.credentials` follow `FRONTMCP_PUBLIC_URL` too.
+- With a `local.issuer` that leaves out the entry path, the server answers `/.well-known/oauth-authorization-server` where that issuer leads a client, and `jwks_uri` leads to the keys.
+
+**Before:**
+
+```typescript
+// FRONTMCP_PUBLIC_URL=https://desk.example.com, entry path /mcp
+// the provider gets http://localhost:3000/mcp/oauth/provider/idp/callback
+auth: { mode: 'remote', provider: 'https://login.example.com', clientId: 'desk', providerConfig: { id: 'idp' } },
+```
+
+**After:**
+
+```typescript
+// the provider gets https://desk.example.com/oauth/provider/idp/callback
+auth: { mode: 'remote', provider: 'https://login.example.com', clientId: 'desk', providerConfig: { id: 'idp' } },
+future: { publicReturnAddress: true },
+```
+
+**Automatic fix:** no
+
+## BC-119: 1.15.14: a sign-in can end 90 days after it started
+
+**Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In local and remote mode each refresh returns a refresh token that lasts 30 days, however long ago the user signed in. `future: { limitGrantAge: true }` ends the refresh tokens of a sign-in 90 days after it, as 2.0 does. Each token still lasts 30 days, and none lasts longer than its sign-in.
+
+A refresh after the end answers 400 `invalid_grant`, as for an expired refresh token, and an MCP client then starts a sign-in. An app that is added without a sign-in (`incrementalAuth`) stays in the sign-in it adds to, and its link asks for a sign-in once that one has ended.
+
+The option is off by default. A server in remote mode without it warns once at startup, because there the provider may have removed the user in the meantime.
+
+Set the option on all instances of a server. Nobody signs in again because of the update: a refresh token stored before 1.15.14 counts from when it was issued. With the option, access tokens carry `frontmcp_grant_start`, which only the server writes; `authenticate()` cannot set a claim of that name.
+
+**Before:**
+
+```typescript
+auth: { mode: 'remote', provider: 'https://login.example.com', clientId: 'desk' },
+```
+
+**After:**
+
+```typescript
+auth: { mode: 'remote', provider: 'https://login.example.com', clientId: 'desk' },
+future: { limitGrantAge: true },
+```
+
+**Automatic fix:** no
+
+## BC-120: 1.15.14: a remembered consent holds for one tenant and one host the code returns to
+
+**Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In local and remote mode, `consent.rememberConsent` (the default) keeps that a user approved a client, and with `consent.enabled` the tools selected for it. It keeps this per user, tenant (`auth.tenant`), client and the host the authorization code returns to. A user is asked once for each: when the client returns to another host (`https://app.example.com`, then `https://beta.example.com`), and when the user signs in to another tenant.
+
+`localhost`, `127.0.0.1` and `[::1]` on any port are one host, so a native client that picks a new port each time asks once. For any other redirect URI the scheme and the host count, not the path.
+
+A consent remembered before 1.15.14 names no host, so each user is asked once more after the update. Tokens already issued stay valid, and `rememberConsent: false` asks every time, as before.
+
+To change: nothing for a server. Code that reads or deletes a record of a `ConsentStore` passes the host as the third argument of `get()` and `delete()`; `consentDestinationOf(redirectUri)` of `@frontmcp/auth` returns it. A record that your code writes names it as `destination`. A `ConsentStore` of your own that takes only the user and the client goes on working: it tells the hosts apart once it keeps `destination` with the record.
+
+**Before:**
+
+```typescript
+const record = await consentStore.get(user, clientId);
+```
+
+**After:**
+
+```typescript
+const record = await consentStore.get(user, clientId, consentDestinationOf(redirectUri));
+```
+
+**Automatic fix:** no
+
+## BC-121: 1.15.14: settings for servers that accept users of several issuers
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+A server accepts users of another issuer than its own with `providerConfig.additionalIssuers` or `providerConfig.verifyIssuer: false`, and in local mode with a provider that names its users (`federatedAuth.subjectFrom: 'provider'`). Two issuers can give two people the same subject, and each issuer can name any tenant. Nothing changes without the two settings below. A server with several issuers says at startup which one it could set.
+
+`future: { qualifiedSubjects: true }` names the issuer in what a rule compares. For a user of another issuer, `user.sub` in `authorities`, the `userSub` of a `relationshipResolver` and what `audience.sub` of an event is compared with are then `issuer-principal:<encoded issuer>:<subject>`. The server's own users keep the subject alone, and `this.auth.user.sub` stays the subject alone for everyone.
+
+`auth.issuerTenants` lists the tenants that each other issuer may name, or is a function `(issuer, tenant) => boolean`. With it, a token of such an issuer that names another tenant gets a 401 (with `tenantRequired: false` it is served without a tenant), and `user.tenantId` in a rule is `undefined` for it when `claimsMapping.tenantId` reads the tenant.
+
+New without a setting: a rule can read `user.subject`, the subject alone, and `user.principalIssuer`, the other issuer (`undefined` for the server's own users). The subscriber of an event has `principalIssuer` too.
+
+To change: where a rule, a relationship or an audience is meant for a user of another issuer, name that user with `qualifiedSubject(subject, { issuer })` from `@frontmcp/auth`, then turn `qualifiedSubjects` on. List the tenants of each additional issuer in `issuerTenants`. In 2.0 both hold without a setting, and an issuer that is not listed names no tenant.
+
+**Before:**
+
+```typescript
+auth: {
+  mode: 'transparent',
+  provider: IDP,
+  tenant: 'org_id',
+  providerConfig: { additionalIssuers: [PARTNER] },
+},
+```
+
+**After:**
+
+```typescript
+future: { qualifiedSubjects: true },
+auth: {
+  mode: 'transparent',
+  provider: IDP,
+  tenant: 'org_id',
+  providerConfig: { additionalIssuers: [PARTNER] },
+  issuerTenants: { [PARTNER]: ['globex'] },
+},
+```
+
+**Automatic fix:** no
+
+## BC-122: 1.15.14: `auth.connect.requireSignedInBrowser` opens a connect link only for its user
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+A connect link (the page of `this.credentials`, and the page of an `authProvidersVault` provider that declares `connect`) opens in any browser until it is used or ten minutes have passed. Whoever has an unused link can connect a credential for its user. That stays so by default. A server in local or remote mode that has connect pages, or makes such a link for the first time, names the new setting in one warning.
+
+With `auth.connect: { requireSignedInBrowser: true }` a sign-in that ends on this server leaves an HttpOnly cookie in the browser that names who signed in there, for 30 days. A connect link then opens only in a browser where its user signed in. In any other browser the page answers 403 `signed_in_browser_required`, no attempt is counted, and the link stays usable for its user. In `transparent`, `static` and `public` mode people don't sign in on the server, so the setting does not exist there.
+
+To change: set it to `true` when your users sign in to this server in a browser and open the links in the same browser. Users who signed in before you set it sign in once more. Leave it unset, or set `false` to turn the warning off, when callers get their tokens without a browser, such as with client credentials, because they could not open their links. In 2.0 it is `true` by default.
+
+**Before:**
+
+```typescript
+auth: { mode: 'local', authenticate },
+```
+
+**After:**
+
+```typescript
+auth: { mode: 'local', authenticate, connect: { requireSignedInBrowser: true } },
+```
+
+**Automatic fix:** no
+
+## BC-123: 1.15.14: `partitionBy: 'ip'` counts one client address once, however it is written
+
+**Package:** `@frontmcp/guard`, `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A rate or concurrency limit with `partitionBy: 'ip'`, the limit of refused sign-ins per address, and the sign-in limit of an HTTP route count an IPv4 client together with its IPv4-mapped form (`198.51.100.7` and `::ffff:198.51.100.7`), and an IPv6 client in its long, short and bracketed spelling together. Before, each spelling had a budget of its own.
+
+`metadata.clientIp` and what a `partitionBy` function gets stay as they arrive. The counters of clients whose spelling changes start anew once with the update.
+
+To change: nothing. In a `partitionBy` function of your own that returns `clientIp`, return `clientAddressKey(clientIp)` from `@frontmcp/utils` to count the same way.
+
+**Before:**
+
+```typescript
+partitionBy: ({ clientIp }) => clientIp ?? 'unknown',
+```
+
+**After:**
+
+```typescript
+partitionBy: ({ clientIp }) => (clientIp ? clientAddressKey(clientIp) : 'unknown'),
+```
+
+**Automatic fix:** no
+
+## BC-124: 1.15.14: what sign-in, tokens and rules answer in a few cases
+
+**Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+- **Own tokens with `foreignTokens: 'anonymous'`:** a token that names this server as its issuer and is no longer valid is answered with 401, so a client refreshes it. Only tokens of other issuers are read as anonymous.
+- **Error page:** the page set as `auth.ui.error` is shown in every sign-in flow, and `auth.extras` items reach the page after a sign-in at a provider. Before, some flows showed the built-in page.
+- **One answer per sign-in:** when a user answers a sign-in twice (two tabs, or approve and deny together), the first answer counts and the second gets a 400.
+- **Rules:** a condition with `contains`, `startsWith`, `endsWith` or `matches` that compares with a `{ fromInput }` or `{ fromClaims }` value denies when that value is an empty text, as it does when the value is absent. A rule whose `matches` pattern is a `{ fromInput }` works as before and is named in one warning at startup; 2.0 refuses it.
+- **Unverified email:** an access token whose email comes from a provider that answers `email_verified: false` carries `email_verified: false`, and `/oauth/userinfo` repeats it. Nothing is added when the provider says `true` or nothing.
+- **Provider keys:** an RSA key of a provider below 1024 bits verifies no token. After a fetch that finds no keys, the next one is made 5 seconds later.
+- **Logs:** a server that starts in production without `auth` logs one warning. A credential that cannot be loaded is logged with the name, code, status and shortened message of its error, not the whole error.
+
+To change: write the pattern of `matches` in the rule, or compare the argument with `eq` or `in`. Set `auth: { mode: 'public' }` when a server is open on purpose. Ask the operator of a provider with an RSA key below 1024 bits for a key of 2048 bits.
+
+**Before:**
+
+```typescript
+{ path: 'claims.org', op: 'matches', value: { fromInput: 'org' } }
+```
+
+**After:**
+
+```typescript
+{ path: 'claims.org', op: 'eq', value: { fromInput: 'org' } }
+```
+
+**Automatic fix:** no
+
+## BC-125: 1.15.14: a Node server can limit open connections and arriving bodies
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Two new options, both without a limit by default:
+
+- **`http.maxConnections`**: the connections the listener holds at once. It closes one more without an answer. An open SSE or Streamable HTTP stream holds its connection.
+- **`http.maxPendingBodies`**: the JSON and form requests whose body may still be arriving at the same time. One more answers the request that has waited longest with `503` and `Retry-After`.
+
+A production server that other machines can reach, and that sets neither, logs one warning at startup (`OPEN_REQUESTS_UNLIMITED`).
+
+To change: set both options above what your clients need, or keep such limits at your proxy.
+
+**Before:**
+
+```typescript
+http: { port: 3000 },
+```
+
+**After:**
+
+```typescript
+http: {
+  port: 3000,
+  maxConnections: 2_000,
+  maxPendingBodies: 200,
+},
+```
+
+**Automatic fix:** no
+
+## BC-126: 1.15.14: a request listener can check the names it answers to
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/nestjs` | **Category:** change | **Severity:** low
+
+`http.security.dnsRebindingProtection.embedded: true` checks `Host` and `Origin` where your own HTTP server hands requests to FrontMCP: `createRequestListener()`, `createHandler()` and `FrontMcpModule` of `@frontmcp/nestjs`. While that server listens on a loopback address, it answers `localhost`, `127.0.0.1` and `[::1]` at any port and the host of `FRONTMCP_PUBLIC_URL`. A request with another name in `Host` or `X-Forwarded-Host`, or another `Origin`, gets `403`.
+
+The default is as before: such a server answers any name, unless `allowedHosts` or `FRONTMCP_ALLOWED_HOSTS` is set. It logs one warning, which names the option, with the first request on a loopback address. A server on another address and a serverless platform are not checked and log nothing. 2.0 checks by default (BC2-256).
+
+To change: set `embedded: true`. Where a reverse proxy on the same machine passes the public name on, set `FRONTMCP_PUBLIC_URL` or `allowedHosts` as well.
+
+**Before:**
+
+```typescript
+const listener = await FrontMcpInstance.createRequestListener(config);
+http.createServer(listener).listen(3000, '127.0.0.1');
+```
+
+**After:**
+
+```typescript
+const listener = await FrontMcpInstance.createRequestListener({
+  ...config,
+  http: { security: { dnsRebindingProtection: { embedded: true } } },
+});
+http.createServer(listener).listen(3000, '127.0.0.1');
+```
+
+**Automatic fix:** no
+
+## BC-127: 1.15.14: a Worker can sign the caller in before it opens a session's object
+
+**Package:** `@frontmcp/edge`, `frontmcp` | **Category:** change | **Severity:** low
+
+For a Worker that keeps sessions in a Durable Object (`createEdgeMcp({ sessions })`, or `deployments[].sessions` in `frontmcp.config`):
+
+- **`sessions.admitFirst: true`** opens the object of a session only for an `initialize` whose caller is signed in, and gives the session an id the server issued. A request with another session id gets `404`, one without an id `400`. The default is as before: a request opens the object of the id it names. A Worker without the option logs one warning at startup. 2.0 always works this way (BC2-258).
+- **What an object stores is deleted** once its session went unused for `transport.sessions.idleTimeoutMs`, 30 minutes by default. With `false` or `0` it is kept.
+
+To change: set `admitFirst: true`. Clients whose session was open before then initialize again once.
+
+**Before:**
+
+```typescript
+const mcp = createEdgeMcp({ ...config, sessions: {} });
+```
+
+**After:**
+
+```typescript
+const mcp = createEdgeMcp({ ...config, sessions: { admitFirst: true } });
+```
+
+**Automatic fix:** no
+
+## BC-128: 1.15.14: an elicitation ends with the error its client answers
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Over HTTP (Streamable HTTP and SSE) a client may answer an elicitation with a JSON-RPC error, as when it can show no form. `this.elicit()` now throws at once: a `McpError` of `@frontmcp/protocol` with the code and message of the client. Before, Streamable HTTP refused that answer with `400`, and the tool waited until the time of the question was over, 5 minutes by default, for an `ElicitationTimeoutError`.
+
+The answers to the server's other questions arrive over Streamable HTTP too: `NotificationService.listRoots()` returns the roots of the client, where it returned an empty list after 30 seconds.
+
+To change: code that catches `ElicitationTimeoutError` to go on without an answer catches `McpError` too.
+
+**Before:**
+
+```typescript
+try {
+  return await this.elicit('Go on?', schema);
+} catch (error) {
+  if (error instanceof ElicitationTimeoutError) return goOnWithoutAnswer();
+  throw error;
+}
+```
+
+**After:**
+
+```typescript
+import { McpError } from '@frontmcp/protocol';
+
+try {
+  return await this.elicit('Go on?', schema);
+} catch (error) {
+  if (error instanceof ElicitationTimeoutError || error instanceof McpError) return goOnWithoutAnswer();
+  throw error;
+}
+```
+
+**Automatic fix:** no
+
+## BC-129: 1.15.14: requests that contradict themselves are refused, and a caller is counted per tenant
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/guard` | **Category:** change | **Severity:** low
+
+What a server answers differently, over HTTP:
+
+- **`DELETE` of a session** while the Redis or Upstash session store was not reached since the start: `503` with `Retry-After` and `SESSION_END_UNCONFIRMED`, where it was `204`. The session is ended in memory; a `DELETE` sent again once the store is reached answers `204`.
+- **A web-standard route on a Node host** whose request URL has another path than the one it was matched on (dot segments, backslashes): `400`.
+- **MCP 2026-07-28:** `400` for `tasks/get`, `tasks/update` and `tasks/cancel` with an `Mcp-Name` header that is not the task id (none is needed), and for a number in an `Mcp-Param-*` header that is not spelled in decimal, such as `0x10`. A `task` field in the params of a request is ignored: the server decides what runs as a task.
+- **MCP 2026-07-28:** `429` with `QUOTA_EXCEEDED` for a `subscriptions/listen` of a signed-in user who holds 500 such streams open. Callers who are not signed in count by address, and one address holds as many as `transport.sessions.maxSessions`, 10,000 by default: behind a reverse proxy, set `FRONTMCP_TRUST_PROXY` so that the server sees the clients' addresses.
+
+With `auth.tenant`, the same user in two tenants counts as two callers for `partitionBy: 'session'` without a session, for `partitionBy: 'ip'` where the host knows no address, and for detached job runs. Such counters start anew once. A `requestState` that a client of MCP 2026-07-28 got before the upgrade is refused once, and the tool asks again.
+
+To change: nothing for clients that follow the protocol. A `partitionBy` function that reads `ctx.sessionId` of requests without a session uses `ctx.userId` and `ctx.tenant`.
+
+**Before:**
+
+```text
+DELETE /  (session store not reached since the start)  ->  204
+```
+
+**After:**
+
+```text
+DELETE /  (session store not reached since the start)  ->  503, Retry-After, SESSION_END_UNCONFIRMED
+```
+
+**Automatic fix:** no
+
+## BC-130: 1.15.14: hooks of a provider that never run are named in a warning, and can be turned on
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+Some hooks a class declares never run in 1.x. The server now names them in warnings, those of the third group on the console (`stderr`) and not in `logging.transports`:
+
+- the hooks of a `ProviderScope.CONTEXT` provider with `useFactory` or `useValue`, and of the own `providers` of an `@Agent`;
+- the hooks of a provider whose value, factory or static `with()` gives nothing, or an instance of a class without those hooks;
+- the hooks on an `@App`, `@FrontMcp`, `@Skill`, `@Adapter`, `@Channel`, `@Workflow`, `@Event`, `@HttpRoute`, `@LogTransport` or `@AuthProvider` class.
+
+Most warnings come at startup. For an instance that is built for each request, the warning comes with the first call that builds it. Nothing else changes by default.
+
+`future: { strictProviderHooks: true }` turns on the 2.0 behaviour for the first two (BC2-338). The hooks of a provider are then those of the class it names, in `useClass` or else in `provide`, and they run however the provider is registered. A provider that gives no instance with those hooks stops the server at startup, or fails the call when its scope is `CONTEXT`.
+
+To change: set the option when a hook of a provider is a check that has to run. Move a hook from a class of the third group to a provider or a plugin.
+
+**Before:**
+
+```typescript
+// the hook of OwnerCheck does not run
+providers: [
+  { name: 'owner-check', provide: OwnerCheck, scope: ProviderScope.CONTEXT, inject: () => [], useFactory: () => new OwnerCheck() },
+],
+```
+
+**After:**
+
+```typescript
+providers: [
+  { name: 'owner-check', provide: OwnerCheck, scope: ProviderScope.CONTEXT, inject: () => [], useFactory: () => new OwnerCheck() },
+],
+future: { strictProviderHooks: true }, // in @FrontMcp: the hook runs
+```
+
+**Automatic fix:** no
+
+## BC-131: 1.15.14: the status of a task goes to the client that started it
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+`notifications/tasks/status` goes to the connection a task was started on, over HTTP and in process, also when another connection of the same caller cancels the task. Once that connection is closed, nobody gets it. A session that gets a new connection, because the server released it while it was idle or because another instance took it over, is not told about tasks started before. `tasks/get` and `tasks/result` answer as before. A task that was cancelled just before its start does not run its tool.
+
+What a widget's `ui/callServerTool` call sends with `this.notify()` goes to the client of that widget.
+
+`NotificationService.listRoots()`, `supportsRoots()` and `getCachedRoots()` take the `authInfo` of the request that asks, and then answer for the client of that request. Without it they answer for the client that has the session, as before. Roots that a client sent before it said that they changed are not kept.
+
+`this.listRoots()` and MCP 2026-07-28, which has no such notification, are unchanged. 2.0 has the same rule (BC2-336).
+
+To change: a client that waits for a task reads `tasks/get` too, as the specification asks, because the notification is optional. A tool that calls `listRoots()` of the service passes `this.authInfo`.
+
+**Before:**
+
+```typescript
+const roots = await this.scope.notifications.listRoots(sessionId);
+```
+
+**After:**
+
+```typescript
+// the client of this call, also where several clients share a session id
+const roots = await this.scope.notifications.listRoots(sessionId, { authInfo: this.authInfo });
+```
+
+**Automatic fix:** no
+
+## BC-132: 1.15.14: an answered question of a client without elicitation: what the tool's error says, and forms without fields
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+When a client without elicitation answers a question with `sendElicitationResult` and the tool then fails, the text after `Error re-invoking <tool>:` is what a call of the tool itself answers. In production an internal error is `Internal FrontMCP error. Please contact support with error ID: <id>`, and the log has the message under that id. A public error (`PublicMcpError`, `this.fail()` with one) keeps its message, and outside production every message is shown as before.
+
+A form with no fields (`z.object({})`) can be accepted with no `content`, and `result.content` is then `{}`. Before, such an answer failed with `INVALID_INPUT`.
+
+To change: throw a `PublicMcpError` for a failure that the user should read about.
+
+**Before:**
+
+```typescript
+throw new Error('The archive is closed'); // the client read this text, also in production
+```
+
+**After:**
+
+```typescript
+throw new PublicMcpError('The archive is closed', 'ARCHIVE_CLOSED', 409);
+```
+
+**Automatic fix:** no
+
+## BC-133: 1.15.14: `tasks.runner: 'cli'`: a warning names tasks that no limit counts, and an option counts them
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+With `tasks.runner: 'cli'` each task runs in a worker process, and the rate and concurrency limits of the server do not count it: neither the tool's `rateLimit` and `concurrency` nor those of `throttle`. The server now names the tools this is true for in a warning at startup.
+
+`future: { strictTaskLimits: true }` turns on the 2.0 behaviour (BC2-247). The server takes the place of each run in its limits before it starts the worker, and the concurrency slot is free again when the worker ended. A run that a limit refuses ends its task as `failed` with the error of a call (`RATE_LIMIT_EXCEEDED`, `CONCURRENCY_LIMIT` or `QUEUE_TIMEOUT`). A tool that the task's tool calls within the worker is not counted.
+
+To change: set the option. Set `concurrency.queueTimeoutMs` where tasks should wait for a slot, and raise the limits that your tasks need.
+
+**Before:**
+
+```typescript
+tasks: { runner: 'cli', sqlite: { path: 'tasks.db' } },
+```
+
+**After:**
+
+```typescript
+tasks: { runner: 'cli', sqlite: { path: 'tasks.db' } },
+future: { strictTaskLimits: true }, // tasks count in the limits
+```
+
+**Automatic fix:** no
+
+## BC-134: 1.15.14: a task that ended keeps its state
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/storage-sqlite` | **Category:** change | **Severity:** low
+
+A task that is `completed`, `failed` or `cancelled` does not change any more, also when a cancel and the end of its tool come at the same moment, on one instance or on several, with Redis, SQLite or memory: the first of them stays. `tasks/cancel` of a task that ended meanwhile answers that it ended already. A task that waits for input is resumed once when two `tasks/update` requests come together, and it is not marked as failed because the worker process that asked has ended.
+
+`update()` of a task store writes only over the record it read. It returns `null` for a task that ended, and takes a condition as its fourth argument (`{ ifStatus: ['working'] }`).
+
+To change: nothing on a server. Code that calls `update()` of a task store on a task that ended gets `null`.
+
+**Before:**
+
+```typescript
+await store.update(taskId, sessionId, { status: 'completed' }); // also replaced 'cancelled'
+```
+
+**After:**
+
+```typescript
+const updated = await store.update(taskId, sessionId, { status: 'completed' }); // null: it was cancelled
+```
+
+**Automatic fix:** no
+
+## BC-135: 1.15.14: apps with an endpoint of their own: each one's schedules run, and an option keeps their stored events apart
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+This concerns servers with `splitByApp` or standalone apps, where an app has an endpoint of its own.
+
+**Schedules.** Two apps with a `trigger: 'schedule'` workflow of the same name each run it. Before, they shared one lease, and only one of them ran. The lease of such an app has a new name (`:app:<app id>` at the end) and goes on from the last run under the old one, so while instances of the old and the new version run side by side, a scheduled time can start one run in each.
+
+**Stored events.** The event subscriptions, deliveries and cursors of all apps are under the one key prefix of `events.store`. With a store in Redis or SQLite the server names each such app in a warning at startup. `future: { eventKeysByApp: true }` turns on the 2.0 behaviour (BC2-259): each app keeps them under `<keyPrefix>app:<hash of its id>:`. Subscriptions stored before that are not found after it, and their clients subscribe again.
+
+A server with one endpoint is not affected.
+
+To change: set the option on a server whose apps have endpoints of their own and store events, at a time when clients can subscribe again.
+
+**Before:**
+
+```typescript
+@FrontMcp({ apps: [Desk, Partners], splitByApp: true, events: { store: { redis } } })
+```
+
+**After:**
+
+```typescript
+@FrontMcp({
+  apps: [Desk, Partners],
+  splitByApp: true,
+  events: { store: { redis } },
+  future: { eventKeysByApp: true }, // each app has its own keys
+})
+```
+
+**Automatic fix:** no
+
+## BC-136: 1.15.14: a webhook subscription is suspended only once its callback failed for 15 minutes, and a stop leaves deliveries that have not begun
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+**Suspension.** Before, the twentieth failed attempt in a row suspended a webhook subscription. With many events waiting, an outage of a second or two was enough, and later events skipped the subscription until its client called `events/subscribe` again. Now the first of those failures must also be at least 15 minutes ago, or one minute while more than 250 deliveries of the same owner wait for a slot in the process. On a serverless runtime 20 failures are enough, as before. A callback that stays away therefore gets attempts for longer, and `active: false` and `frontmcp_events_suspended_total` come later.
+
+**Stop of the server.** With `events.store.sqlite` or `events.store.redis`, a server that stops waits only for the deliveries under way. Those still waiting for a slot stay in the store for the next process. With the store in memory they are still made first.
+
+**Replay.** An item that `check()` returns again, with the same `eventId`, is sent with the same `webhook-id`, so a receiver that deduplicates drops the repeat.
+
+To change: nothing. An alert that expects a suspension within seconds of an outage should watch failed deliveries instead.
+
+**Before:**
+
+```typescript
+// 20 failed attempts within two seconds
+subscription.active === false;
+```
+
+**After:**
+
+```typescript
+// 20 failed attempts within two seconds: still active
+subscription.active === true;
+// 20 failed attempts over 15 minutes
+subscription.active === false;
+```
+
+**Automatic fix:** no
+
+## BC-137: 1.15.14: options that keep channel messages and runtime workflows to one tenant
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+Nothing changes for a server that sets neither option. Each has a startup warning that names it where it matters.
+
+**Channels.** `audience` on `@Channel`, on the notification that `onEvent()` returns, or on `channelNotifications.send(name, content, meta, { audience })` names who a message is for: `sub`, `tenantId` or `roles`, or `'everyone'`. Other sessions, `subscriptions/listen` streams and replays do not get it, and an anonymous caller is never named. Without one a message goes to every subscribed session. On a server with `auth.tenant` the startup warning names the channels without an audience; 2.0 does not send their messages (BC2-221).
+
+**Workflows registered at runtime** (`jobs.allowDynamicRegistration`). `future: { privateRuntimeEntries: true }` lists such a workflow to the caller who registered it only, and only they run it, or a caller its `execute` rules admit. Without the option every caller is listed it and runs it. 2.0 does so by default (BC2-253).
+
+To change: give each channel of a server with tenants an `audience`, and set the option on a server where callers of several tenants register workflows.
+
+**Before:**
+
+```typescript
+@FrontMcp({ jobs: { enabled: true, allowDynamicRegistration: true } })
+
+return { content: `Invoice ${id} paid` }; // every subscribed session
+```
+
+**After:**
+
+```typescript
+@FrontMcp({
+  jobs: { enabled: true, allowDynamicRegistration: true },
+  future: { privateRuntimeEntries: true },
+})
+
+return { content: `Invoice ${id} paid`, audience: { tenantId: invoice.tenantId } };
+```
+
+**Automatic fix:** no
+
+## BC-138: 1.15.14: jobs and workflows: refused scripts, a limit on runtime workflows, retries and error codes
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+- `register_job` answers `SCRIPT_JOB_NOT_SUPPORTED` and registers nothing. It answered success before, but `execute_job` could never run the script. Declare the job with `@Job`.
+- One caller keeps at most 1000 workflows registered with `register_workflow`, and gets `WORKFLOW_REGISTRATION_LIMIT` past that. Anonymous callers share one count, where the oldest makes room once it is an hour old. `jobs.maxRuntimeWorkflowsPerCaller` sets another number.
+- The job and workflow tools answer `JOBS_DISABLED`, `WORKFLOW_ALREADY_EXISTS`, `JOB_RUN_NOT_FOUND` and `INVALID_INPUT` where they answered a masked server error. Codes they already had are the same.
+- A failed attempt is retried, within `retry.maxAttempts`, after `LAZY_APP_LOAD_FAILED` that can pass and after `SKILL_BUNDLE_NOT_LOADED`.
+- A job that completed is not run again when a hook around `finalize` fails after `next()`. The caller gets the hook's error, and the run stays `completed`.
+- The owner of a run is the same caller whether their issuer ends in a slash or not.
+- A key of `jobs.store` that is not read (such as `host`) is named in a startup warning. 2.0 does not start with it (BC2-357).
+
+To change: put connection fields of `jobs.store` into `redis`, and raise the limit if one caller registers more than 1000 workflows.
+
+**Before:**
+
+```typescript
+jobs: { enabled: true, store: { host: 'cache.internal' } } // runs stayed in memory, without a word
+```
+
+**After:**
+
+```typescript
+jobs: { enabled: true, store: { redis: { host: 'cache.internal', port: 6379 } } }
+```
+
+**Automatic fix:** no
+
+## BC-139: 1.15.14: channels and lazy apps: reply errors in production, events of a call in a browser build, and lazy apps on Vercel, Lambda and Cloudflare
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+- **Reply errors.** When `onReply()` throws, `channel-reply` answers in production with the message of a `PublicMcpError` only, and with an error id for any other error. The server's log has the text. In development nothing changes.
+- **Events of a call.** In a browser build without `AsyncContext`, a channel handles an app event, or the end of a job or an agent, after the call that raised it. Before, it was handled inside that call, which waited for the channel.
+- **Lazy apps in serverless builds.** `frontmcp build` for `vercel`, `lambda` and `cloudflare` puts the manifest of a server with lazy apps into the bundle. Before, such a server did not start in production, because it looked for the manifest next to the script that the platform starts.
+- **Plugins installed once per server** (`oncePerServer`). A lazy app that lists one can load again after a load that failed.
+- **Kept channels.** A client that comes back to its session has the channels it followed, also when several others had the session in between and chose none.
+
+To change: throw a `PublicMcpError` from `onReply()` when the client is to read why a reply did not go out.
+
+**Before:**
+
+```typescript
+async onReply(text: string) {
+  throw new Error('This chat is muted until noon'); // read by the client in production
+}
+```
+
+**After:**
+
+```typescript
+async onReply(text: string) {
+  throw new PublicMcpError('This chat is muted until noon', 'CHAT_MUTED', 409);
+}
+```
+
+**Automatic fix:** no
+
+## BC-140: 1.15.14: the cache keys arguments by value
+
+**Package:** `@frontmcp/plugin-cache` | **Category:** change | **Severity:** low
+
+The key of a cached call holds the arguments as the tool's input schema returned them, each by its value: plain JSON, bigints, numbers that are not finite, `Date`, `URL`, `Map`, `Set` and typed arrays. Two calls with different dates have an entry each, and a call with a bigint is cached. A call with anything else in its arguments, such as an instance of your own class, runs uncached, and the plugin warns once per tool: `CachePlugin does not cache a call of "<tool>"`. `keyBy` results and `keyByCredential()` are read in the same way.
+
+The keys of plain JSON arguments did not change. Calls whose arguments hold one of the other values, or an object key that starts with `$`, miss the cache once after the update.
+
+**Servers that share a cache with `invalidation`:** update all of them at once. A server of an earlier version does not drop the entries this version keeps for such arguments, nor the other way round. If a cached tool takes objects whose keys its caller chooses, start with an empty cache or a new `keyPrefix`.
+
+To change: nothing for plain JSON arguments. For the warning, have the schema return a plain object and build the instance in `execute()`. 2.0 has the same rule (BC2-248).
+
+**Before:**
+
+```typescript
+// each call with a class instance in its arguments shared one entry per tool
+const inputSchema = { price: z.string().transform((text) => new Money(text)) };
+```
+
+**After:**
+
+```typescript
+// a plain object is cached; the tool builds the instance
+const inputSchema = { price: z.string().transform((text) => ({ amount: text, currency: 'EUR' })) };
+```
+
+**Automatic fix:** no
+
+## BC-141: 1.15.14: a cached tool runs while the cache's store does not answer
+
+**Package:** `@frontmcp/plugin-cache` | **Category:** change | **Severity:** low
+
+A store that fails costs a call its cache, never its answer. When a lookup fails, the tool runs and its result is not stored. When the store does not take a result, the call keeps it. An outage gives one warning for each thing the store no longer does (lookups, writes, locks, invalidations), once a minute at most.
+
+In an outage identical calls each run the tool. The cache is no guard against a repeated effect: for a tool that sends or charges something, use an idempotency key.
+
+An invalidation the store did not take is tried again by one later lookup at a time, with a pause of 5 seconds after a try that failed. Until the store takes it, that instance does not serve the entries it names. `this.cache.invalidate()` still rejects when the store does not take it.
+
+A call waits until the store's client gives up. `commandTimeout` (milliseconds, off unless set) limits that for a Redis host or cluster: in `config` with `type: 'redis'`, beside `type` with `type: 'global-store'`. 2.0 waits 2 seconds by default (BC2-342).
+
+To change: nothing. Set `commandTimeout` where calls should not wait for a Redis that hangs.
+
+**Before:**
+
+```typescript
+// a call failed when Redis did not answer, also after the tool had run
+CachePlugin.init({ type: 'redis', config: { host, port } });
+```
+
+**After:**
+
+```typescript
+// the tool runs uncached; a command waits 2 seconds at most
+CachePlugin.init({ type: 'redis', config: { host, port, commandTimeout: 2000 } });
+```
+
+**Automatic fix:** no
+
+## BC-142: 1.15.14: a tool for the app page only is not offered to a model
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+A tool whose `_meta.ui.visibility` leaves out `'model'` (`visibility: ['app']`) is one the MCP Apps page calls. Since 1.12.3 only a client that renders pages finds it. Three more places leave it out now:
+
+- **CodeCall:** `codecall:search` does not find it, `codecall:describe` lists it under `notFound`, and a script or `codecall:invoke` cannot call it.
+- **Formats for a model:** `connectOpenAI()`, `connectClaude()`, `connectLangChain()`, `connectVercelAI()` and `formatToolsForPlatform()` leave it out; the `raw` format keeps it. A client in process that renders pages declares the MCP Apps extension in its `capabilities`, also one named after OpenAI.
+- **Agents with `execution.inheritParentTools: true`** do not inherit it. An agent that has it in its own `tools` keeps it.
+
+The page's own calls and `this.callTool()` did not change.
+
+**Scripts that call such a tool:** `codecall: { enabledInCodeCall: true }` on the tool keeps it in CodeCall, and the server names it in a warning at startup. In 2.0 that setting does not keep it (BC2-225).
+
+To change: a tool that scripts or the model use names both, `_meta: { ui: { visibility: ['model', 'app'] } }`. A tool for the page alone needs no change.
+
+**Before:**
+
+```typescript
+// a script of codecall:execute calls the tool
+@Tool({ name: 'confirm_order', inputSchema: {}, _meta: { ui: { visibility: ['app'] } } })
+class ConfirmOrderTool extends ToolContext {}
+```
+
+**After:**
+
+```typescript
+// for the page and for the model
+@Tool({ name: 'confirm_order', inputSchema: {}, _meta: { ui: { visibility: ['model', 'app'] } } })
+class ConfirmOrderTool extends ToolContext {}
+```
+
+**Automatic fix:** no
+
+## BC-143: 1.15.14: an agent's tools get parsed arguments without the tool flow, and its invoke tool runs that agent
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+**Agents with `execution.useToolFlow: false`:** their own tools get the arguments the tool's `inputSchema` gives, as through the tool flow: defaults filled in and transforms applied. The tool's `authorities` decide on that same value. Arguments the schema refuses do not run the tool: the model reads `Invalid tool input` with the fields, and can call again.
+
+Arguments the `inputSchema` does not declare still reach such a tool, and the server warns once per tool. `execution.stripUndeclaredInput: true` leaves them out, as 2.0 does (BC2-250). In nested objects the schema leaves them out in either case.
+
+**Two apps with an agent of the same id:** `<app>:invoke_<id>` runs the agent of its own app, with that agent's hooks and the peers it sees (`swarm`). It ran the agent registered last.
+
+**The functions of an input schema run once per call,** also for a tool with `authorities` and for an agent, so an agent's schema may transform an argument into another type. They run again only when a hook changed the arguments in between.
+
+**Code that runs the `agents:call-agent` flow itself:** its input takes the agent to run as `agent`, and `gatedBy: 'tools:call-tool'` leaves the checks to the tool flow for that agent only.
+
+**Tool names a provider refuses:** OpenAI and Anthropic take only letters, digits, `_` and `-` in a tool's name, 64 characters at most. The model now reads `codecall_search` for `codecall:search`, also at an OpenAI-compatible endpoint that took the longer form, and a call comes back under the MCP name. Write the names in an agent's `systemInstructions` the same way.
+
+To change: declare in the `inputSchema` every argument the tool reads. For the warning, set `stripUndeclaredInput: true` afterwards.
+
+**Before:**
+
+```typescript
+// the tool got { city: ' Lisbon ' }
+@Tool({ name: 'forecast', inputSchema: { city: z.string().trim(), days: z.number().default(3) } })
+class ForecastTool extends ToolContext {}
+@Agent({ name: 'weather', tools: [ForecastTool], execution: { useToolFlow: false }, llm })
+class WeatherAgent extends AgentContext {}
+```
+
+**After:**
+
+```typescript
+// the tool gets { city: 'Lisbon', days: 3 }, and nothing its inputSchema does not declare
+@Agent({ name: 'weather', tools: [ForecastTool], execution: { useToolFlow: false, stripUndeclaredInput: true }, llm })
+class WeatherAgent extends AgentContext {}
+```
+
+**Automatic fix:** no
+
+## BC-144: 1.15.14: `tools.global.write` decides who writes global memory through the memory tools
+
+**Package:** `@frontmcp/plugin-remember` | **Category:** change | **Severity:** low
+
+`global` memory is shared by every caller: what one stores with `remember_this`, every other caller's `recall` reads. `tools.global.write` decides who may store and forget it through the tools: `'none'`, `'authenticated'` (signed-in callers) or `'any'` (every caller, anonymous ones included).
+
+Without the option every caller may, as before, and a server with `tools.enabled: true` warns at startup. From 2.0 the default is `'none'` (BC2-154). `tools.allowedScopes` without `'global'` leaves the scope out of all four tools, and needs no option. Reading global memory through the tools, and `this.remember` in your own code, did not change.
+
+The plugin also works without `REMEMBER_SECRET` in a browser, a Web Worker and an edge runtime: it uses a random secret in memory and warns once.
+
+To change: set `tools.global.write`. `'any'` keeps what a server does today, without the warning.
+
+**Before:**
+
+```typescript
+// every caller stores and forgets global memory; the server warns at startup
+RememberPlugin.init({ type: 'memory', tools: { enabled: true } });
+```
+
+**After:**
+
+```typescript
+// only signed-in callers do
+RememberPlugin.init({ type: 'memory', tools: { enabled: true, global: { write: 'authenticated' } } });
+```
+
+**Automatic fix:** no
+
+## BC-145: 1.15.14: an approval request names the call's arguments, and an `alwaysPrompt` approval is for that call
+
+**Package:** `@frontmcp/plugin-approval` | **Category:** change | **Severity:** low
+
+**New fields:** a request to `webhook.url` and a poll of `recheck.url` carry `arguments`, the call's arguments as the client sent them, and `argumentsDigest`, the SHA-256 of their JSON with sorted keys. Arguments over 16 KiB are left out, and `argumentsOmitted` is `true`. `webhook.includeArguments: false` and `recheck.includeArguments: false` send the digest alone.
+
+**Tools with `alwaysPrompt: true`:** an approval by webhook lets one call through, with the arguments the request named. A call with other arguments sends a request of its own, and polls `recheck.url` with a `requestId` of its own. An approval your server grants itself (`this.approval`), or one kept by an earlier version, names no arguments and lets any one call through, as before. `this.approval.isApproved()` does not report an approval that is for one call's arguments. A denial refuses every call of the tool in the session while it lasts, as before.
+
+**A limit on pending requests:** `webhook.maxPendingRequests` is `{ perUser: 50, withoutUser: 500 }` by default: requests that wait for a decision of one signed-in user, and of all callers without a user together. Past it a call is refused as pending without a request, and the server warns once a minute at most. A decision frees the place; without one, it is free after twice `challengeTtl` at most. A storage that cannot count, such as Cloudflare KV, sets no limit.
+
+**A store of your own:** `getApprovals()` gets the digest as a fifth argument, and a grant may have `argumentsDigest`. A store that ignores both works as before.
+
+To change: nothing. Let the approval system show `arguments` to the people who decide. If its schema refuses unknown fields, allow the new ones.
+
+**Before:**
+
+```typescript
+// the request named the tool alone; the next call of the tool used the approval, whatever its arguments
+@Tool({ name: 'send_money', approval: { required: true, alwaysPrompt: true } })
+class SendMoneyTool extends ToolContext {}
+```
+
+**After:**
+
+```typescript
+// the request carries `arguments`; leave them out where the approval system must not see them
+ApprovalPlugin.init({ mode: 'webhook', webhook: { url, secret, includeArguments: false } });
+```
+
+**Automatic fix:** no
+
+## BC-146: A tool's exact name is found before a name that differs in - and \_
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Nothing to change, unless a server has two tools whose names differ only in `-` and `_`: check which of them your clients call. `tools/call`, `this.callTool()` and CodeCall find a tool the same way.
+
+**Before:**
+
+```typescript
+// With close_order and close-order on one server, a call of either name reached
+// whichever was registered first.
+await client.callTool('close-order', {});
+```
+
+**After:**
+
+```typescript
+// The tool of the exact name is called. The other spelling is used only when no tool has the name.
+await client.callTool('close-order', {});
+```
+
+**Automatic fix:** no
+
+## BC-147: CodeCall budgets count anonymous callers without a session by their address
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+If the shared count was meant to limit all anonymous calls together, set a `throttle.global` rate limit on the server. Behind a proxy, turn on proxy trust (`FRONTMCP_TRUST_PROXY`), else every caller has the address of the proxy and shares one count, as before. The server now also warns at startup when `budgets.storage.memory.maxEntries` is set, since a full store drops its oldest counts: leave the option out.
+
+**Before:**
+
+```typescript
+// Every anonymous caller without a session shared one count.
+CodeCallPlugin.init({ budgets: { limits: [{ name: 'calls', counts: 'toolCalls', limit: 100, windowSeconds: 3600 }] } });
+```
+
+**After:**
+
+```typescript
+// Each client address has a count of its own; calls whose address is unknown still share one.
+CodeCallPlugin.init({ budgets: { limits: [{ name: 'calls', counts: 'toolCalls', limit: 100, windowSeconds: 3600 }] } });
+```
+
+**Automatic fix:** no
+
+## BC-148: In production an agent's model reads an error id for an internal error of a tool
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+If an agent's model acts on the message of a failed tool, throw a `PublicMcpError` (or pass one to `this.fail()`) with text meant for it. Outside production the model still reads the text of any error. The full error stays in the server log.
+
+**Before:**
+
+```typescript
+// The model read the text of any error a tool threw.
+throw new Error('No table in this page');
+```
+
+**After:**
+
+```typescript
+// In production it reads what a client that calls the tool is told: an error id for an Error,
+// the message of a public error.
+throw new PublicMcpError('No table in this page');
+```
+
+**Automatic fix:** no
+
+## BC-149: The dashboard page takes its token out of the address bar, and its cookie ends after 12 hours
+
+**Package:** `@frontmcp/plugin-dashboard` | **Category:** change | **Severity:** low
+
+Bookmark the link with the token yourself if you open the dashboard from it, and open that link again when the page answers `401`. The page also loads exact versions of React, React DOM and React Flow from `esm.sh`; set `cdn` to load others. Its answer is sent with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+
+**Before:**
+
+```typescript
+// https://example.com/dashboard?token=... stayed in the address bar and the history,
+// and the cookie the page set was accepted for as long as the token was.
+DashboardPlugin.init({ auth: { enabled: true, token: process.env.DASHBOARD_TOKEN } });
+```
+
+**After:**
+
+```typescript
+// The address becomes https://example.com/dashboard once the page loads,
+// and the cookie is accepted for 12 hours after the page was loaded.
+DashboardPlugin.init({ auth: { enabled: true, token: process.env.DASHBOARD_TOKEN } });
+```
+
+**Automatic fix:** no
+
+## BC-150: 1.15.14: the check of a remote tool's answer ends at a limit
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+The answers of a remote app's tools, and those a client of `connect()` gets, are checked with the output schema of their tool. That check now takes about a second at most. An answer above that is passed on without the check, and a warning says so once: `has a tool whose answers are not checked with its output schema: checking them takes more reads than the limit of a check`. Ordinary answers stay far below it, a table of 100,000 rows with 20 columns too.
+
+An output schema that cannot be compiled no longer empties the list of tools of its app. Its answers are passed on without the check, and a warning gives the reason. On a Cloudflare Worker, which cannot compile any of them, that holds for each output schema of a remote app.
+
+Where an answer has more than 100 problems, the error names the first 100.
+
+To change: nothing. Where the warning names a tool that you own, simplify its output schema: fewer unions that hold themselves, no `uniqueItems` for long lists of objects.
+
+**Before:**
+
+```typescript
+// "totals" has an output schema that cannot be compiled:
+// no tool of the remote app is listed
+await client.listTools();
+```
+
+**After:**
+
+```typescript
+// all tools of the remote app are listed, and a warning names the schema
+await client.listTools();
+```
+
+**Automatic fix:** no
+
+## BC-151: 1.15.14: a remote app's circuit breaker counts the failures of the remote
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Every tool call of a remote app (`App.remote()`) that failed counted for the app's circuit breaker, for its health (`/readyz`) and for the reconnect after three failures. Now the calls count that the remote itself fails: an HTTP 5xx answer, or no answer (a timeout, a lost connection) while the gateway's own check of the remote, a `tools/list`, fails too. A call that the remote refuses with another HTTP status or a JSON-RPC error counts no more.
+
+A lost connection is opened again after `autoReconnectDelayMs`, then after a pause that doubles for `maxAutoReconnectAttempts` attempts and stays the same from there on. The pause did not grow before.
+
+A remote's answer whose `resultType` is not `complete`, a question or a task, fails the call with `REMOTE_UNFINISHED_RESULT`. It was passed on as if it were the result.
+
+To change: nothing.
+
+**Before:**
+
+```typescript
+// five calls of one client with wrong arguments:
+// { "isError": true, "_meta": { "code": "REMOTE_CIRCUIT_OPEN" } } for everybody
+```
+
+**After:**
+
+```typescript
+// the next call reaches the remote; 5 calls in a row that end with HTTP 503 open the circuit
+```
+
+**Automatic fix:** no
+
+## BC-152: 1.15.14: the server's own resources serve a URI before a remote app's
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A resource URI that two apps name was served by the app that `apps` lists first, and a resource's exact URI before any template. Now the resources and templates of the server's own apps (local and npm apps) serve a URI before those of an `App.remote()` app or a `Resource.remote()` entry, in any order. The remote resource is then not in `resources/list`, and a warning names both.
+
+Unchanged: the URIs that only a remote app names, those of `skill://` and `ui://`, and the order between two local or two remote apps.
+
+To change: to serve the remote app's resource, remove or rename the resource or template of the server that matches its URI.
+
+**Before:**
+
+```typescript
+// 'docs://policy' of both was the partner's, listed first
+apps: [App.remote('https://partner.example.com/mcp', { name: 'partner' }), DocsApp];
+```
+
+**After:**
+
+```typescript
+// 'docs://policy' of both is that of DocsApp, in any order
+apps: [App.remote('https://partner.example.com/mcp', { name: 'partner' }), DocsApp];
+```
+
+**Automatic fix:** no
+
+## BC-153: 1.15.14: what the plain-object entries of a package declare
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+A tool, resource or prompt that a package exports as a plain object (`App.esm()`, `Tool.esm()`, a package specifier string) is served with its name, description, schemas and code. Other fields that it declares, such as `authorities`, `enabled`, `availableWhen`, `approval` or `rateLimit`, are left out. That stays the default. A warning at startup now names the limits that are left out, and the new option `applyDeclaredFields: true` of the `.esm()` entry applies every field, as on a decorated class.
+
+The arguments of such a tool are now checked where its `inputSchema` is a whole `z.object()` or a schema of another library (Standard Schema): a call that does not match it is refused. They reached the tool unchecked before. The tool still gets them as they were sent; with `applyDeclaredFields: true` it gets the checked value, with the defaults and transforms of the schema. For an `inputSchema` that cannot be read, a warning says that nothing checks the arguments; with `applyDeclaredFields: true` it stops the load.
+
+A warning also names the options of an `@App` or `@FrontMcp` that a package exports and that are not loaded, such as `plugins`, `adapters` and `authorities`.
+
+The cache of downloaded packages keeps the bundles of each server apart, so each package is downloaded once more after the update.
+
+To change: where the warning names a limit that you rely on, set `applyDeclaredFields: true`. Declare a guard plugin of a package on your own server.
+
+**Before:**
+
+```typescript
+// served as if nobody had switched it off, and without a word
+App.esm('@acme/bank@^1.0.0', { name: 'bank' });
+```
+
+**After:**
+
+```typescript
+// 'enabled', 'authorities' and the other fields apply; without the option, a warning names them
+App.esm('@acme/bank@^1.0.0', { name: 'bank', applyDeclaredFields: true });
+```
+
+**Automatic fix:** no
+
+## BC-154: 1.15.14: use Zod 4.6.1 or later
+
+**Package:** `@frontmcp/lazy-zod` | **Category:** change | **Severity:** low
+
+FrontMCP 1.15 takes any Zod 4 that your project installs (`^4.0.0`). With one before 4.5, checking an input with many levels can take seconds, and the limits for large inputs apply from 4.6.1 on.
+
+To change: `npm install zod@^4.6.1` (`yarn add` or `pnpm add` with the same specifier).
+
+**Before:**
+
+```typescript
+{ "dependencies": { "@frontmcp/sdk": "^1.15.13", "zod": "~4.4.0" } }
+```
+
+**After:**
+
+```typescript
+{ "dependencies": { "@frontmcp/sdk": "^1.15.14", "zod": "^4.6.1" } }
+```
+
+**Automatic fix:** no
+
+## BC-155: 1.15.14: `this.fetch` can refuse internal addresses
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+`this.fetch` connects to any address, one that is built from a model's or a caller's input too. That stays the default. With the new option `fetch.egress` (`egress: {}` for its defaults) it refuses loopback, private, carrier-grade NAT, link-local and cloud metadata addresses with `EgressDeniedError` (`EGRESS_DENIED`). A name is judged by all addresses it resolves to, on Node.js the connection goes to the addresses that were checked, and each redirect is checked the same way.
+
+The option has the names and the meaning of 2.0, where it is on by default: `allowPrivate: true` opens loopback and private addresses, `allow` and `deny` list hosts, `*.` domains, IP addresses and CIDR ranges, and `strict: true` refuses a request whose connection cannot be pinned, as behind a proxy. In a browser or on an edge runtime, which resolve names themselves, only the host in the URL is judged.
+
+A server without the option logs one warning when `this.fetch` first sends a request to an internal address.
+
+To change: set `fetch: { egress: {} }` where a URL can come from a model or a caller, and list the internal services that the server needs in `allow`.
+
+**Before:**
+
+```typescript
+// a tool fetches any URL, internal ones too
+await this.fetch('http://10.0.4.12/orders'); // sent
+```
+
+**After:**
+
+```typescript
+// opt in: loopback, private, link-local and metadata addresses are refused, but for those in allow
+@FrontMcp({
+  info,
+  apps: [OrdersApp],
+  fetch: { egress: { allow: ['orders.internal', '10.0.4.0/24'] } },
+})
+export default class Server {}
+```
+
+**Automatic fix:** no
+
+## BC-156: 1.15.14: `publicAccess` and `incrementalAuth` can cover resources
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+Two settings that limit tools can now limit resources too. Both are off unless you set them, and one startup warning names each where it applies.
+
+`publicAccess.resources` is `'all'` or a list of URIs, URI templates and names. A resource that is not listed is left out of `resources/list` and `resources/templates/list`, and `resources/read`, `resources/subscribe` and its completion answer `PUBLIC_ACCESS_DENIED`. A read counts against `publicAccess.rateLimit`. The widget of a tool is readable when `tools` lists the tool, and `skill://` files follow the rules of skills. Without the setting, anonymous callers read every resource and no read is counted, as before. In 2.0 `resources` follows `tools` when it is left out.
+
+`incrementalAuth.coverAllEntries: true` asks for the grant of an app (`authorized_apps` in the token) before its resources and prompts are used. Without the grant, `resources/read`, `resources/subscribe` and `prompts/get` answer `AUTHORIZATION_REQUIRED`, and a completion has no values. The error has no link: a call of one of the app's tools gives it. The lists still name every entry, as `tools/list` does. Jobs, events and channels are not covered in 1.x. In 2.0 the grant is always needed.
+
+To change: set each option where its warning appears, or set `resources: 'all'` or `coverAllEntries: false` to keep the present behavior without the warning.
+
+**Before:**
+
+```typescript
+// only `search` is public, yet anonymous callers read every resource
+auth: { mode: 'public', publicAccess: { tools: ['search'] } }
+```
+
+**After:**
+
+```typescript
+// opt in: anonymous callers read only the resources in the list
+auth: { mode: 'public', publicAccess: { tools: ['search'], resources: ['docs://readme', 'catalog://{sku}'] } }
+
+// opt in: an app's resources and prompts need its grant, as its tools do
+auth: { mode: 'local', incrementalAuth: { enabled: true, coverAllEntries: true } }
+```
+
+**Automatic fix:** no
+
+## BC-157: 1.15.14: a widget page is read by the names of its tool, and follows its rules
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+The page of a widget is kept for its tool, and is read by every name that `tools/list` gives the tool: its `id`, else its name, and `app:tool` where two apps have a tool of that name. Each of two such tools has its own page and its own `ui.csp`; the bare name still reads the page of the last one that clients can call. Before, a tool with an `id` had a listed address that nothing answered, and two tools of one name shared one page.
+
+Who reads a page follows the tool that the page was made for. A caller that may not see the tool gets "Resource not found": a tool with `visibility: 'internal'`, one that is switched off or not offered to clients, and one whose `authorities` refuse the caller whatever the arguments are. The page is gone with its tool. The route of a `'direct-url'` widget answers 404 while its tool is switched off; where the switch asks who the caller is, the route stays open, because a frame sends no credentials.
+
+When two tools of one name set the same `ui.directPath`, the one that answers the bare name keeps it, and the other gets the default route of its full name.
+
+Nothing to change, unless a host reads the page of an internal tool: give the page to a tool that clients can call.
+
+**Before:**
+
+```typescript
+// tools/list names ui://widget/sales_report.html for a tool with an id
+@Tool({ name: 'report', id: 'sales_report', ui: { template, servingMode: 'static' } })
+// reading that address answers "Resource not found"
+```
+
+**After:**
+
+```typescript
+// the listed address reads the page of the tool
+// two apps with a `report` tool: ui://widget/sales%3Areport.html and ui://widget/support%3Areport.html, a page each
+```
+
+**Automatic fix:** no
+
+## BC-158: 1.15.14: a remote tool is listed without a page that another app answers
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A host shows the results of a tool in the page that the tool names, and reads the page from your server. When a widget or a resource of your server, or another remote app, answers that address, the tool of the remote app is now listed without the address (`_meta.ui.resourceUri`, `ui/resourceUri` and `openai/outputTemplate`). Its results then show as text, not in a page that is not its own. Two apps at the same URL count as one server.
+
+A `ui://widget/` address that no tool of your server has is now read from the remote app that lists it. Before, it answered "Resource not found".
+
+To change: when the log says that a remote tool is listed without its page, give the page another address on one of the two servers, such as `ui://<server>/<page>`.
+
+**Before:**
+
+```typescript
+// two remote apps both name ui://report/page: the tools of both are listed with it,
+// and reading it answers the page of the first app
+two:report -> _meta.ui.resourceUri = 'ui://report/page'
+```
+
+**After:**
+
+```typescript
+// only the app that answers the address keeps it
+two:report -> no _meta.ui.resourceUri, and a warning in the log names the tool and the address
+```
+
+**Automatic fix:** no
+
+## BC-159: 1.15.14: the comparison of two skill bundles covers their services and auth bindings
+
+**Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+`diffBundles()` of `@frontmcp/adapters/skills` compares every field of a skill and of an operation, in any key order; before, it compared some of them. Its result has two more fields: `changedServices` (`{ id, from?, to? }`, each address as origin and path) and `changedAuthBindingRefs`. `isNoOp` is true only when nothing but `generatedAt`, `sourceDigest` and `integrity` differs.
+
+The log line `[bundle-sync] applied <bundle>@<version> (...)` names each service that moved and each auth binding that changed; for the first bundle, all of them. `details.lastSync.status` of the `skilled-openapi:bundle-sync` readiness check reads `applied` where it read `unchanged` for such a bundle.
+
+To change: nothing. A log filter that matches the whole summary allows for more text after `ops`.
+
+**Before:**
+
+```typescript
+// the same version, with a service at another base URL
+diffBundles(served, pulled).isNoOp; // true
+formatDiffSummary(diffBundles(served, pulled)); // 'no-op'
+```
+
+**After:**
+
+```typescript
+diffBundles(served, pulled).isNoOp; // false
+formatDiffSummary(diffBundles(served, pulled));
+// '+0/-0/~0 skills, +0/-0/~0 ops, service billing: https://api.example.com/ -> https://api2.example.com/'
+```
+
+**Automatic fix:** no
+
+## BC-160: 1.15.14: a call of an OpenAPI operation can be held back until it has every credential
+
+**Package:** `@frontmcp/adapters` | **Category:** change | **Severity:** low
+
+The OpenAPI adapter has the option `requireAllCredentials`. With `true`, a call goes out only when it has every credential of one alternative of the operation's `security`, from any source, `additionalHeaders` and `headersMapper` included. Otherwise it fails with `Authentication required for tool '...'`, which names the missing schemes. An alternative with a client certificate counts only with `staticAuth.clientCertificate` or a `securityResolver`.
+
+Without the option nothing changes: a request with a part of the credentials is sent too. The server warns once at startup when the document has operations that need several.
+
+To change: set `requireAllCredentials: true`, and give the adapter each credential that the document asks for. Set `false` to leave out the warning. FrontMCP 2.0 always asks for every credential.
+
+**Before:**
+
+```typescript
+// GET /reports has `security: [{ UserToken: [], AppKey: [] }]`
+OpenapiAdapter.init({
+  name: 'desk',
+  url,
+  baseUrl,
+  authProviderMapper: { UserToken: tokenOf, AppKey: () => appKey },
+});
+// a request with one of the two is sent
+```
+
+**After:**
+
+```typescript
+OpenapiAdapter.init({
+  name: 'desk',
+  url,
+  baseUrl,
+  requireAllCredentials: true,
+  authProviderMapper: { UserToken: tokenOf, AppKey: () => appKey },
+});
+// a call without one of the two fails, and nothing is sent
+```
+
+**Automatic fix:** no
+
+## BC-161: 1.15.14: an OpenAPI call is checked against the rest of its schema beside a keyword that is not checked
+
+**Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+A tool of the OpenAPI adapter and an action of the Skilled OpenAPI plugin leave out a keyword of the input schema that they can't check by itself: `not` (other than `not: {}`), `if` with `then` and `else`, `unevaluatedProperties`, `unevaluatedItems`, `dependentSchemas`, `dependentRequired`, and a pattern that JavaScript can't read. The rest of the schema is checked. Before, one of them left the whole call unchecked. The warning at startup names the place of each keyword.
+
+A pattern with `\p{...}` or `\u{...}` is read as Unicode, so `^\p{L}+$` takes `Zoë`. Before, it refused such a text.
+
+To change: nothing for calls within their schema. Where the document is stricter than the API, correct it, with an overlay (`loadOptions.overlays`) for a document that is not yours.
+
+**Before:**
+
+```yaml
+# inputSchema of createRefund
+type: object
+required: [amount]
+properties:
+  amount: { type: integer }
+if: { required: [reason] }
+then: { required: [note] }
+# { amount: 'ten' } is sent to the API
+```
+
+**After:**
+
+```yaml
+# the same inputSchema
+# { amount: 'ten' } is refused; only `if` and `then` are left to the API
+```
+
+**Automatic fix:** no
+
+## BC-162: 1.15.14: what a Skilled OpenAPI action shows, sends and returns
+
+**Package:** `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+- **The question of `confirm`** shows the whole input of an action, up to 8,192 characters. Before, it was cut at 1,000. A question about a longer input says how many characters it does not show. Characters that don't show as themselves, such as a zero-width space, are written as escapes (`\u200b`).
+- **Defaults** of the input schema are filled in at every depth, before the rules are asked and the request is sent. Before, a default two or more objects deep was left out. Where a schema that contains itself has defaults without an end, one level is filled in as before.
+- **The error of a failed action** has `[REDACTED]` where the API repeats the credential of the request.
+- **A script of `run_workflow`** can return up to 8 MiB of JSON. A longer result fails the run.
+
+To change: return only what is needed from a script. Where the API must not get a deep default, take it out of the schema.
+
+**Before:**
+
+```text
+Run createRefund: Refund an invoice (POST /refunds) with {"note":"... the first 1,000 characters …?
+```
+
+**After:**
+
+```text
+Run createRefund: Refund an invoice (POST /refunds) with {"note":"... the whole input ...","amount":500}?
+```
+
+**Automatic fix:** no
+
+## BC-163: 1.15.14: a cookie credential of an OpenAPI operation can be sent as it is given
+
+**Package:** `@frontmcp/adapters` | **Category:** change | **Severity:** low
+
+The OpenAPI adapter has the option `rawCookieCredentials`. With `true`, the credential of a cookie security scheme is sent as it is given, for an API that compares it as it arrives. A call whose credential a cookie can't carry (a space, a double quote, a comma, a semicolon, a backslash or a character outside ASCII) fails, without the credential in its message.
+
+Without the option nothing changes: the credential is percent-encoded. The server warns when that changes a credential.
+
+A header or cookie that the server sends as a credential, or as a cookie of `staticAuth.cookies`, is the server's alone. A parameter of the operation with the same name is left out when the document requires it or gives it as a default, and the server warns once. A call that gives an optional one fails with `INVALID_HEADER_PARAMETER` or `INVALID_COOKIE_PARAMETER`, and the message names the input to leave out. The same holds for the bundles of the Skilled OpenAPI plugin. To keep such a parameter out of the tool, take it out of the document, with an overlay (`loadOptions.overlays`) for one that is not yours.
+
+To change: set `rawCookieCredentials: true` where the API refuses the encoded cookie. Set `false` to leave out the warning. FrontMCP 2.0 always sends the credential as it is given.
+
+**Before:**
+
+```typescript
+// the scheme is `{ type: 'apiKey', in: 'cookie', name: 'sid' }`
+OpenapiAdapter.init({ name: 'desk', url, baseUrl, staticAuth: { apiKey: 'dGVzdA==' } });
+// Cookie: sid=dGVzdA%3D%3D
+```
+
+**After:**
+
+```typescript
+OpenapiAdapter.init({ name: 'desk', url, baseUrl, rawCookieCredentials: true, staticAuth: { apiKey: 'dGVzdA==' } });
+// Cookie: sid=dGVzdA==
+```
+
+**Automatic fix:** no
+
+## BC-164: 1.15.14: an OpenAPI body that is a list or a text is sent as that value
+
+**Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** medium
+
+A request body that is one list, number or text in the document was sent as an object with the field `body`, which no such API reads. It is sent as that value now: as JSON for `application/json` and the `+json` types, and as the text itself, with the declared `content-type`, for `text/*` and XML.
+
+To change: nothing. A `bodyMapper` gets `{ body: value }` as before. What it returns is sent; for an object that holds only `body`, that value is sent. Where `inputTransforms` fills a field of the body, a list or a text is sent in the field `body` as before.
+
+`buildRequest()` returns `wholeBody` for such a request: pass it to the new `serializeBody(body, headers, wholeBody)` in place of `JSON.stringify(body)`.
+
+The server also warns at startup of operations whose body is sent as `application/json` though the document gives it another media type, such as a form or a file. FrontMCP 2.0 sends those in the declared type.
+
+**Before:**
+
+```typescript
+// requestBody.content['application/json'].schema is `{ type: 'array', items: { type: 'string' } }`
+await callTool('putTags', { body: ['a', 'b'] });
+// PUT /tags, content-type: application/json, {"body":["a","b"]}
+```
+
+**After:**
+
+```typescript
+await callTool('putTags', { body: ['a', 'b'] });
+// PUT /tags, content-type: application/json, ["a","b"]
+```
+
+**Automatic fix:** no
+
+## BC-165: 1.15.14: what `ContentView` keeps of a tool's output
+
+**Package:** `@frontmcp/ui` | **Category:** change | **Severity:** low
+
+The renderers of `@frontmcp/ui/renderer` keep an output inside its own box:
+
+- The HTML and Markdown renderers leave out `<style>`, `<link>`, forms and frames, and the attributes that act on other parts of the page: `data-tool-call`, `data-tool-args`, `form`, `formaction`, `popover` and `command` with their targets. What a form holds stays. The HTML renderer keeps `style` attributes, with `static`, `relative` or `absolute` as the only `position`.
+- In a chart's JSON, a row sets the `fill` of its shape and no other attribute. In a flow's JSON, `domAttributes` of a node or an edge has no effect.
+- `ContentView` and `renderContent()` still run a text that looks like the source of a React component. The browser console says so once. `registerAllRenderers({ jsx: false })` leaves that renderer out, and the source is shown as text. In 2.0 this is the only behavior.
+
+`ui.contentSecurity` reads `position` in `style` attributes in the same way: `static`, `relative` and `absolute` stay.
+
+To change: put styles for an output into `style` attributes or your app's own style sheet. Call `registerAllRenderers({ jsx: false })`, and show a component you wrote with `reactJsxRenderer.render(source)`.
+
+**Before:**
+
+```tsx
+registerAllRenderers();
+const preview = <ContentView content={greetingSource} />; // runs the component
+```
+
+**After:**
+
+```tsx
+registerAllRenderers({ jsx: false });
+const preview = reactJsxRenderer.render(greetingSource); // a component you wrote
+const shown = <ContentView content={toolOutput} />; // never run
+```
+
+**Automatic fix:** no
+
+## BC-166: 1.15.14: messages, links and saved state of a widget
+
+**Package:** `@frontmcp/ui` | **Category:** change | **Severity:** low
+
+The bridge of a widget page, from `@frontmcp/ui` and `@frontmcp/uipack`:
+
+- `sendMessage()` sends a message in the format of the MCP Apps specification, and as `{ prompt }` in ChatGPT. It fails when the host answers that it did not deliver the message.
+- Tool calls, messages and links wait up to 5 minutes, since the host may ask the person to allow them. Every other request waits 10 seconds, as before.
+- `openLink()` fails for `javascript:`, `vbscript:`, `data:`, `blob:` and `file:` URLs. Every other URL goes to the host, as before.
+- The widget state in `localStorage` is kept by the server's `info.name` and the tool's name. State that an earlier version saved is not found once.
+- A widget in a sandboxed page, which has no `localStorage`, starts.
+
+To change: nothing in most widgets. Where one opens a `data:` or `blob:` URL, link to an `https:` page instead.
+
+**Before:**
+
+```tsx
+await sendMessage('I hold A1'); // hosts refused the message, and the call ended after 10 seconds
+await openLink('data:text/html,<p>Report</p>');
+```
+
+**After:**
+
+```tsx
+await sendMessage('I hold A1'); // is in the chat, or fails when the host does not deliver it
+await openLink('https://example.com/report');
+```
+
+**Automatic fix:** no
+
+## BC-167: 1.15.14: `ui.fileBundleOptions` works, and `html` checks URLs
+
+**Package:** `@frontmcp/uipack` | **Category:** change | **Severity:** low
+
+- `ui.fileBundleOptions` of a `{ file }` widget works: `minify` (default `false`), `sourceMaps` (default `false`) and `target` (default `'es2020'`). Without it, the page stays as it was. `sourceMaps: true` puts the widget's source code into the page. In 2.0 the page is minified by default.
+- In a template, `` html`<a href="${url}">` `` writes `#` for a `javascript:` or `vbscript:` URL that fills an attribute such as `href`, `src` or `action`. A value from `trustedHtml()` stays as it is.
+- A widget whose code holds an HTML comment and a script tag in a text is shown.
+- The error of a page shell that cannot be fetched names the address by its host.
+
+To change: a tool that already sets `fileBundleOptions` gets what it asks for. Take the option out to keep the page as it was.
+
+**Before:**
+
+```typescript
+ui: {
+  template: { file: widgetPath },
+  fileBundleOptions: { minify: true }, // had no effect
+}
+```
+
+**After:**
+
+```typescript
+ui: {
+  template: { file: widgetPath },
+  fileBundleOptions: { minify: true }, // the page is minified
+}
+```
+
+**Automatic fix:** no
+
+## BC-168: 1.15.14: `future.sandboxedWidgetPages` gives a `'direct-url'` widget page an origin of its own
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+The page of a widget with `ui.servingMode: 'direct-url'` runs on the origin of the server, as before. `future: { sandboxedWidgetPages: true }` turns on what 2.0 does: the route sends a `sandbox` policy, and the page has an origin of its own. Its scripts run, but it has no cookies and no storage, and its requests to the server are cross-origin.
+
+A server with local or remote auth that serves such a widget without the setting warns once at startup.
+
+To change: set `future: { sandboxedWidgetPages: true }`. A widget that reads cookies or storage, or that calls the server with `fetch()`, uses the bridge for it: `callTool()` and `setWidgetState()`.
+
+**Before:**
+
+```typescript
+@FrontMcp({
+  auth: { mode: 'local' },
+  // a widget with servingMode: 'direct-url' runs on the server's origin
+})
+```
+
+**After:**
+
+```typescript
+@FrontMcp({
+  auth: { mode: 'local' },
+  future: { sandboxedWidgetPages: true },
+})
+```
+
+**Automatic fix:** no
+
+## BC-169: 1.15.14: `requireEncryptedStorage` encrypts the keys a browser keeps in IndexedDB
+
+**Package:** `@frontmcp/utils` | **Category:** change | **Severity:** low
+
+In a browser, `createKeyPersistence()` keeps its key records in IndexedDB as clear text, as before, and now warns once in the console. With `requireEncryptedStorage: true` or an `encryptionKey`, the records are encrypted at rest: with that key, or with a non-extractable key that the browser keeps. The first start with the option encrypts the clear-text records and deletes them. In 2.0 the records are always encrypted.
+
+`new KeyPersistence({ storage, requireEncryptedStorage: true })` refuses an `IndexedDBStorageAdapter` without an `encryptionKey`, as it refuses such a `LocalStorageAdapter`. `IndexedDBStorageAdapter` takes `encryptionKey` and `bindRecordKey`.
+
+To change: set `requireEncryptedStorage: true`, and load every open tab again after the first start: a tab of an earlier version does not find the encrypted records. A page that already passes `encryptionKey` gets encrypted IndexedDB records with this version.
+
+**Before:**
+
+```typescript
+const keys = await createKeyPersistence(); // in a browser: clear text in IndexedDB
+```
+
+**After:**
+
+```typescript
+const keys = await createKeyPersistence({ requireEncryptedStorage: true });
+```
+
+**Automatic fix:** no
+
+## BC-170: 1.15.14: what the stores answer for refused writes, claims and queues
+
+**Package:** `@frontmcp/utils` | **Category:** change | **Severity:** low
+
+- `mset()` of the Redis store fails when Redis refuses one of its writes. It resolved before, although a value was not stored. The other values of the call can be stored.
+- `set()` with `ifNotExists` on the filesystem store creates the file in one step: of several processes on one folder, one sets the key.
+- `keys()` on Workers KV finds the keys of an id that holds `*`, `?` or `\`, given with `escapeGlob()`.
+- A pub/sub queue on Upstash ends 24 hours after its last message. A message that no server reads in that time is gone.
+
+To change: nothing, unless your code relies on `mset()` to resolve whatever Redis answers.
+
+**Before:**
+
+```typescript
+await redis.mset(entries); // resolved, although Redis refused a write
+```
+
+**After:**
+
+```typescript
+try {
+  await redis.mset(entries);
+} catch (error) {
+  // Redis refused one of the writes, for example because it is out of memory
+}
+```
+
+**Automatic fix:** no
+
+## BC-171: 1.15.14: what spans and structured logs hold, and log lines at a stop
+
+**Package:** `@frontmcp/observability` | **Category:** change | **Severity:** low
+
+- The span of a `this.fetch()` names the scheme, host, path and query names of the URL, with `REDACTED` for each query value and for a user name and password, and no fragment. When the request fails, the spans of the call leave those values out of their status and `exception` event too.
+- The structured log writes an object as `JSON.stringify()` does: what its `toJSON()` returns. `redactFields` also hides a field of a class instance inside a logged object or list; such an instance is a plain object in the entry. The same holds for `redactFields()` of `@frontmcp/utils`.
+- When the server stops, or the last client of `connect()` closes, each log sink is closed, for at most 3 seconds, so the entries that waited for the next OTLP export are sent.
+
+To change: nothing for most servers. A dashboard that reads a query value from `url.full` reads an attribute you set yourself with `this.telemetry.setAttributes()`.
+
+**Before:**
+
+```typescript
+// the client span of this.fetch('https://api.example.com/items?cursor=c2&limit=50')
+'url.full': 'https://api.example.com/items?cursor=c2&limit=50'
+```
+
+**After:**
+
+```typescript
+'url.full': 'https://api.example.com/items?cursor=REDACTED&limit=REDACTED'
+```
+
+**Automatic fix:** no
+
+## BC-172: 1.15.14: how `TestServer` stops a server, and what `startRedisContainer()` publishes
+
+**Package:** `@frontmcp/testing` | **Category:** change | **Severity:** low
+
+- `TestServer.stop()` sends SIGTERM to the server first and to the processes it was started through afterwards, so a server started with `tsx` can finish its shutdown.
+- `TestServer.start()` goes on with another port when another process holds the port on the other loopback address (`::1` or `127.0.0.1`).
+- `startRedisContainer()` starts Redis with 512 MB of memory and publishes its port on 127.0.0.1. With Docker on another machine the port stays published on every address.
+
+To change: nothing for most tests. Tests that keep more than 512 MB in that Redis start their own container.
+
+**Before:**
+
+```typescript
+const redis = await startRedisContainer(); // no memory limit, port on every address
+```
+
+**After:**
+
+```typescript
+const redis = await startRedisContainer(); // 512 MB, port on 127.0.0.1
+```
+
+**Automatic fix:** no
+
+## BC-173: 1.15.14: what `frontmcp install`, `create`, `dev`, `test` and the MCPB build do
+
+**Package:** `frontmcp` | **Category:** change | **Severity:** low
+
+- `frontmcp install`: Enter on an empty answer takes the default of the step, and asks again for a required one. Look at the `.env` of an app you installed before: an answer you left empty can hold the description of its step. `frontmcp configure <app>` asks again.
+- `frontmcp install` warns when a package has no bundle under the name its manifest gives. It installs it as before; 2.0 refuses it.
+- When a second install of an app fails or is stopped, the app keeps its `package.json`. A declined native addon that another package needs is named with that package.
+- `frontmcp create` gives the server the name of the project. The `wrangler.toml` of a new Worker says that it needs no secret without `sessions`, and its Cron example has the key `crons`.
+- `frontmcp dev --stdio` restarts one server at a time, also after a change of a `.mts` or `.cts` file. The client's answer to a question goes only to the server that asked it.
+- `frontmcp test` and the Jest preset of `@frontmcp/testing` transform an ES-module package that npm installed inside another one.
+- A build for MCPB leaves the default of a sensitive input in `deployments[].userConfig` out of the bundle and says so. The person who installs the bundle is asked for the value.
+
+To change: nothing, unless an `.env` holds such a description.
+
+**Before:**
+
+```bash
+frontmcp install ./desk   # Enter on an empty answer saved the description of the step in .env
+```
+
+**After:**
+
+```bash
+frontmcp install ./desk   # Enter takes the default, or asks again for a required answer
+```
+
+**Automatic fix:** no
+
+## BC-174: 1.15.14: `this.orchestration`, `this.secureStore` and `this.credentials` are typed
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+The published types of `@frontmcp/sdk` declare `this.orchestration`, `this.secureStore` and `this.credentials` in tools and other contexts. What they do at run time has not changed.
+
+To change: remove a declaration of these names that you added to `ExecutionContextBase` yourself. With another type than the one of FrontMCP it fails with TS2717. Rename a member with one of these names in your own tool class: it fails with TS2415 or TS2416, unless its type fits.
+
+**Before:**
+
+```typescript
+const token = await this.orchestration.getToken('github'); // TS2339, although it runs
+```
+
+**After:**
+
+```typescript
+const token = await this.orchestration.getToken('github');
+```
+
+**Automatic fix:** no
+
+## BC-175: 1.15.14: a built command-line program sends only the yes/no options it is given, and installs with its packages
+
+**Package:** `frontmcp` | **Category:** change | **Severity:** low
+
+What `frontmcp build --target cli` and `--target node` write does this after a new build:
+
+- An optional yes/no option that is left out is not sent, so the tool's own case for it applies. 1.15.13 sends `false`. `--no-<option>` and `--<option> false` send `false`. A required yes/no option that is left out still counts as `false`, and a default in the input's schema is sent as before.
+- A list of numbers (`--ids 1 2`), a choice between numbers, an input whose name starts with `no`, and an object input with a default reach the tool. Up to 1.15.13 such a call fails, or leaves the value out.
+- `dist/cli` and `dist/node` have a `package.json`. It marks the bundles as CommonJS, so a project with `"type": "module"` builds and runs, and lists the packages the bundles load from `node_modules`. A `package.json` of your own there stays as it is, and the list is in `<name>.package.json`.
+- `install-<name>.sh` and `<name> install` copy the whole program and run `npm install` for these packages. Up to 1.15.13 the installed program stops with `Cannot find module '@frontmcp/sdk'`. When npm fails, the install fails, unless the packages are already found from the install folder. A single executable needs no npm.
+- The start script works through a symlink, such as the one npm makes for a global program. When the bundle is beside the symlink, that one runs, as before.
+- `frontmcp dev` in a project without `tsx` names the command that installs it.
+
+The error of a tool stays on stdout, with exit code 1. In 2.0 it is on stderr.
+
+To change: nothing, unless a script needs the `false` of an optional option that it does not give: add `--no-<option>` there.
+
+**Before:**
+
+```bash
+my-server find-orders               # sends { "late": false }, although nobody said so
+```
+
+**After:**
+
+```bash
+my-server find-orders               # sends {}
+my-server find-orders --no-late     # sends { "late": false }, as --late false does
+```
+
+**Automatic fix:** no

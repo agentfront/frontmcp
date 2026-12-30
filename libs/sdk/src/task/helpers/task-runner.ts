@@ -64,6 +64,7 @@ export function runTaskInBackground(params: RunTaskParams): Promise<void> {
 async function executeTask(params: RunTaskParams): Promise<void> {
   const { record, cleanedRequestParams, ctx, scope, store, registry, notifier, logger } = params;
   const { taskId, sessionId } = record;
+  const connection = registry.connectionOf(record, (ctx as { authInfo?: object }).authInfo);
 
   // Bootstrap runs inside the try/finally guard so a failing subscribeCancel()
   // still releases the registry slot and we can record a terminal failure.
@@ -85,6 +86,13 @@ async function executeTask(params: RunTaskParams): Promise<void> {
         controller.abort('tasks/cancel');
       }
     });
+    // A cancel before the line above reached nobody here. A record that can't be read yet keeps no task from its run
+    const beforeStart = await store.get(taskId, sessionId).catch(() => null);
+    if (beforeStart && isTerminal(beforeStart.status)) {
+      logger?.debug('[task-runner] task ended before its start', { taskId, status: beforeStart.status });
+      registry.forgetConnection(taskId);
+      return;
+    }
 
     // Re-dispatch the underlying tools/call through the same flow, minus the
     // `task` param so we execute the tool normally this time.
@@ -119,16 +127,21 @@ async function executeTask(params: RunTaskParams): Promise<void> {
           return;
         }
 
-        const paused = await store.update(taskId, sessionId, {
-          status: 'input_required',
-          statusMessage: 'The task is waiting for additional input.',
-          inputRequests: err.inputRequests,
-        });
+        const paused = await store.update(
+          taskId,
+          sessionId,
+          {
+            status: 'input_required',
+            statusMessage: 'The task is waiting for additional input.',
+            inputRequests: err.inputRequests,
+          },
+          { ifStatus: ['working'] },
+        );
         logger?.info('[task-runner] task paused awaiting input', {
           taskId,
           keys: Object.keys(err.inputRequests),
         });
-        if (paused) notifier.sendStatus(paused);
+        if (paused) notifier.sendStatus(paused, connection);
         return;
       }
       // The same outcome an inline call gets: an `isError` result, or a JSON-RPC error for a protocol-level one.
@@ -156,7 +169,8 @@ async function executeTask(params: RunTaskParams): Promise<void> {
       // Publish anyway so any waiter on tasks/result gets unblocked by the
       // already-terminal record.
       await store.publishTerminal(current);
-      notifier.sendStatus(current);
+      notifier.sendStatus(current, connection);
+      registry.forgetConnection(taskId);
       return;
     }
 
@@ -176,9 +190,12 @@ async function executeTask(params: RunTaskParams): Promise<void> {
           : undefined,
     });
 
-    if (updated) {
-      await store.publishTerminal(updated);
-      notifier.sendStatus(updated);
+    // A cancel that landed since the read above stays: the store wrote nothing
+    const settled = updated ?? (await store.get(taskId, sessionId));
+    if (settled && isTerminal(settled.status)) {
+      await store.publishTerminal(settled);
+      notifier.sendStatus(settled, connection);
+      registry.forgetConnection(taskId);
     }
   } catch (err) {
     // Any failure below the inner try/catch (store.get/update/publishTerminal,
@@ -204,7 +221,8 @@ async function executeTask(params: RunTaskParams): Promise<void> {
         } catch {
           // best effort — publish failure is already logged by the store
         }
-        notifier.sendStatus(failed);
+        notifier.sendStatus(failed, connection);
+        registry.forgetConnection(taskId);
       }
     } catch {
       // If even the bookkeeping write fails, there's nothing more we can do.

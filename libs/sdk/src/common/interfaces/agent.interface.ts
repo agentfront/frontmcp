@@ -1,5 +1,6 @@
 import { type ZodType } from '@frontmcp/lazy-zod';
 
+import { withProviderToolNames } from '../../agent/adapters/provider-tool-names.adapter';
 import {
   AgentExecutionLoop,
   type AgentExecutionResult,
@@ -527,7 +528,7 @@ export class AgentContext<
     tools?: AgentToolDefinition[],
     options?: AgentCompletionOptions,
   ): Promise<AgentCompletion> {
-    return this.llmAdapter.completion(prompt, tools, options);
+    return this.modelAdapter().completion(prompt, tools, options);
   }
 
   /**
@@ -541,13 +542,18 @@ export class AgentContext<
     tools?: AgentToolDefinition[],
     options?: AgentCompletionOptions,
   ): AsyncGenerator<AgentCompletionChunk> {
-    if (!this.llmAdapter.streamCompletion) {
+    const adapter = this.modelAdapter();
+    if (!adapter.streamCompletion) {
       // Fallback: wrap non-streaming completion as a single chunk
       const result = await this.completion(prompt, tools, options);
       yield { type: 'done', completion: result };
       return;
     }
-    yield* this.llmAdapter.streamCompletion(prompt, tools, options);
+    yield* adapter.streamCompletion(prompt, tools, options);
+  }
+
+  private modelAdapter(): AgentLlmAdapter {
+    return this.llmAdapter.needsProviderToolNames ? withProviderToolNames(this.llmAdapter) : this.llmAdapter;
   }
 
   /**

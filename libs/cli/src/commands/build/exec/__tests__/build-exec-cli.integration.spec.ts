@@ -13,6 +13,7 @@ import * as os from 'os';
 jest.mock('@frontmcp/utils', () => ({
   ensureDir: jest.fn().mockResolvedValue(undefined),
   fileExists: jest.fn().mockResolvedValue(false),
+  rm: jest.fn().mockResolvedValue(undefined),
   runCmd: jest.fn().mockResolvedValue(undefined),
   writeJSON: jest.fn().mockResolvedValue(undefined),
 }));
@@ -28,6 +29,15 @@ jest.mock('../../../../core/tsconfig', () => ({
 jest.mock('../esbuild-bundler', () => ({
   bundleWithEsbuild: jest.fn(),
   formatSize: (bytes: number) => `${bytes} B`,
+}));
+
+jest.mock('../output-package', () => ({
+  claimOutputPackage: jest.fn(),
+  isEsModuleFolder: jest.fn(),
+  markCompiledFilesCommonJs: jest.fn(),
+  outputDependencies: jest.fn(),
+  outputPackageFile: jest.requireActual('../output-package').outputPackageFile,
+  writeOutputPackage: jest.fn(),
 }));
 
 jest.mock('../config', () => {
@@ -104,7 +114,7 @@ jest.mock('../../copy-widgets', () => ({
 import { buildExec } from '../index';
 import { loadExecConfig } from '../config';
 import { bundleWithEsbuild } from '../esbuild-bundler';
-import { runCmd, fileExists } from '@frontmcp/utils';
+import { runCmd, fileExists, rm } from '@frontmcp/utils';
 import { validateStepGraph } from '../setup';
 
 // Get typed mock references
@@ -162,7 +172,7 @@ beforeEach(() => {
     const name = options?.outputName || config.name;
     const bundlePath = path.join(outDirPath, `${name}.bundle.js`);
     fs.writeFileSync(bundlePath, '// fake server bundle\nmodule.exports = {};');
-    return { bundlePath, bundleSize: 1024 };
+    return { bundlePath, bundleSize: 1024, externalImports: ['@frontmcp/sdk'] };
   });
 
   // Setup SEA builder mock
@@ -220,7 +230,7 @@ beforeEach(() => {
   cli.bundleCliWithEsbuild.mockImplementation(async (_entry: string, outDirPath: string, config: { name: string }) => {
     const bundlePath = path.join(outDirPath, `${config.name}-cli.bundle.js`);
     fs.writeFileSync(bundlePath, '#!/usr/bin/env node\n// fake CLI bundle');
-    return { bundlePath, bundleSize: 2048 };
+    return { bundlePath, bundleSize: 2048, externalImports: ['sharp'] };
   });
 });
 
@@ -730,6 +740,79 @@ describe('buildExec() integration', () => {
       } finally {
         process.chdir(originalCwd);
       }
+    });
+  });
+
+  describe('package.json of the output', () => {
+    const outputPackage = jest.requireMock('../output-package') as Record<string, jest.Mock>;
+
+    async function build(opts: Record<string, unknown>): Promise<void> {
+      const originalCwd = process.cwd();
+      process.chdir(tmpDir);
+      try {
+        await buildExec({ outDir, ...opts } as any);
+      } finally {
+        process.chdir(originalCwd);
+      }
+    }
+
+    it('lists what both bundles import', async () => {
+      const dependencies = { dependencies: { '@frontmcp/sdk': '1.15.0' } };
+      outputPackage.claimOutputPackage.mockResolvedValueOnce(true);
+      outputPackage.outputDependencies.mockResolvedValueOnce(dependencies);
+
+      await build({ cli: true });
+
+      expect(outputPackage.outputDependencies).toHaveBeenCalledWith(expect.any(String), ['@frontmcp/sdk', 'sharp']);
+      expect(outputPackage.writeOutputPackage).toHaveBeenCalledWith(
+        path.join(outDir, 'package.json'),
+        expect.any(String),
+        dependencies,
+      );
+    });
+
+    it('is left alone when no build wrote it, and the list goes into a file of its own', async () => {
+      const dependencies = { dependencies: { '@frontmcp/sdk': '2.0.0' } };
+      outputPackage.claimOutputPackage.mockResolvedValueOnce(false);
+      outputPackage.outputDependencies.mockResolvedValueOnce(dependencies);
+
+      await build({ cli: false });
+
+      expect(outputPackage.markCompiledFilesCommonJs).not.toHaveBeenCalled();
+      expect(outputPackage.writeOutputPackage.mock.calls).toEqual([
+        [path.join(outDir, 'test-app.package.json'), expect.any(String), dependencies],
+      ]);
+      expect(fs.readFileSync(path.join(outDir, 'install-test-app.sh'), 'utf-8')).toContain('test-app.package.json');
+    });
+
+    it.each([
+      ['is removed when the compile fails, so that the next build claims the output', true],
+      ['is left alone when the compile fails and no build wrote it', false],
+    ])('%s', async (_label, isClaimed) => {
+      const removed = jest.mocked(rm).mockImplementation(async (file, options) => fs.rmSync(file, options));
+      const file = path.join(outDir, 'package.json');
+      outputPackage.claimOutputPackage.mockResolvedValueOnce(isClaimed);
+      mockRunCmd.mockImplementation(async () => {
+        fs.writeFileSync(file, '{"type":"module"}');
+        throw new Error('tsc failed');
+      });
+
+      await expect(build({ cli: false })).rejects.toThrow('tsc failed');
+
+      expect(fs.existsSync(file)).toBe(!isClaimed);
+      removed.mockReset();
+    });
+
+    it('is left alone, with a warning, when it makes the output an ES module', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      outputPackage.claimOutputPackage.mockResolvedValueOnce(false);
+      outputPackage.isEsModuleFolder.mockResolvedValueOnce(true);
+
+      await build({ cli: false });
+
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/sets "type": "module".*--out-dir/));
+      expect(outputPackage.writeOutputPackage.mock.calls[0][0]).toBe(path.join(outDir, 'test-app.package.json'));
+      warn.mockRestore();
     });
   });
 

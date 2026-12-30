@@ -52,14 +52,13 @@ function openable(context: Partial<EventContext> = {}, overrides: Partial<EventS
       return data;
     },
   } as unknown as EventEntry;
+  const ada = { sub: 'ada', roles: ['admin'], permissions: [], scopes: [], claims: {} };
   const stream = new EventStream({
     requestId: 7,
     event,
     context: context as EventContext,
-    reader: {
-      principalKey: 'principal:ada',
-      subscriber: { sub: 'ada', roles: ['admin'], permissions: [], scopes: [], claims: {} },
-    },
+    reader: { principalKey: 'principal:ada', subscriber: ada },
+    namedReader: ada,
     subscription: streamSubscription(),
     arguments: { status: 'paid' },
     cursor: null,

@@ -43,6 +43,8 @@ export {
   buildAuthUiPage,
   formActionSources,
 } from './auth-ui.render';
+export { authErrorResponse } from './auth-ui.error-page';
+export { addedItemsOf, keepAddedItems } from './auth-ui.items';
 export {
   buildLoginState,
   buildConsentState,

@@ -42,7 +42,15 @@ class PickUsernameTool extends ToolContext {
   }
 }
 
-@App({ id: 'shop', name: 'Shop', tools: [OrderShirtTool, PickUsernameTool] })
+@Tool({ name: 'enter_code', inputSchema: {} })
+class EnterCodeTool extends ToolContext {
+  async execute() {
+    const answer = await this.elicit('Which code?', z.object({ code: z.string().regex(/[a-z]+@/) }));
+    return { status: answer.status, length: answer.content?.code.length };
+  }
+}
+
+@App({ id: 'shop', name: 'Shop', tools: [OrderShirtTool, PickUsernameTool, EnterCodeTool] })
 class ShopApp {}
 
 const ELICITATION_CAPABILITIES = { elicitation: { form: {} } };
@@ -114,6 +122,17 @@ describe('elicitation under MCP 2026-07-28', () => {
 
     expect(answered?.structuredContent).toBeUndefined();
     expect([-32602, 'INVALID_INPUT']).toContain(refusalCode);
+  });
+
+  it('refuses an answer with a text that needs more steps than the limit for its pattern', async () => {
+    const letters = 'a'.repeat(12_000);
+    const { answered } = await acceptFirstElicitation('enter_code', { code: `${letters}@` });
+    expect(answered?.structuredContent).toEqual({ status: 'accept', length: 12_001 });
+
+    const { answered: refused, refusalCode } = await acceptFirstElicitation('enter_code', { code: letters });
+    expect(refused?.structuredContent).toBeUndefined();
+    expect([-32602, 'INVALID_INPUT']).toContain(refusalCode);
+    expect(JSON.stringify(refused)).toContain('a text of 12000 characters is not matched with the pattern [a-z]+@');
   });
 
   it('does not list sendElicitationResult to a client that declares the elicitation capability', async () => {

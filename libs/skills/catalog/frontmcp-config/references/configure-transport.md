@@ -192,8 +192,10 @@ transport: {
   stream, or runs a long tool call, is never idle.
 - A public-mode session is released when its `auth.sessionTtl` ends, as its id stops resuming it then.
 - An `initialize` the server refuses (invalid params) keeps no session.
-- A new session past `maxSessions` releases the session unused the longest; when every session has a request
-  or stream open, the `initialize` is answered `503` (`SESSION_LIMIT_REACHED`).
+- A new session past `maxSessions` releases a session of the caller that holds the most: its least recently used one
+  without an open request or stream, or, when all of them have one and it holds at least two more than the new caller,
+  its least recently used one all the same. Otherwise the new caller gives up an unused session of its own; without
+  one, the `initialize` is answered `503` (`SESSION_LIMIT_REACHED`). Callers who are not signed in count as one caller.
 - The limit is per server (scope) and per process; sessions are looked over at least once a minute and when a
   session opens. **Since 1.14**; up to 1.13 a session stayed until the client sent `DELETE` or closed its SSE
   stream. `{ idleTimeoutMs: false, maxSessions: false }` turns idle and capacity release off; a public-mode

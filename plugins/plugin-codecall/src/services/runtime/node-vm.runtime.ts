@@ -69,6 +69,10 @@ const UNAVAILABLE_IN_WORKERS =
   "CodeCall vm.runtime 'node-vm' needs Node.js (node:vm); it is not available in Cloudflare Workers. " +
   "Set vm.runtime: 'interpreter' to run scripts in a Worker.";
 
+const CANNOT_LOAD =
+  `CodeCall vm.runtime 'node-vm' could not load ${NODE_VM_PACKAGE}, so codecall:execute runs no scripts: it needs ` +
+  "Node.js with node:vm. Set vm.runtime: 'interpreter' where a bundler leaves the package out, or outside Node.js.";
+
 /** How the runtime loads the barrel; replaced in tests. */
 export type NodeVmModuleLoader = () => Promise<NodeVmModule>;
 
@@ -153,11 +157,14 @@ export function createNodeVmRuntime(loader: NodeVmModuleLoader = loadNodeVmModul
   };
   return {
     name: 'node-vm',
-    preload(): void {
-      if (isCloudflareWorkersRuntime()) return;
+    preload(report?: (reason: string) => void): void {
+      if (isCloudflareWorkersRuntime()) {
+        report?.(UNAVAILABLE_IN_WORKERS);
+        return;
+      }
       const { runtime, deployment } = getRuntimeContext();
       if (runtime !== 'node' || deployment === 'serverless') return;
-      setImmediate(() => void load().catch(() => undefined)).unref();
+      setImmediate(() => void load().catch(() => report?.(CANNOT_LOAD))).unref();
     },
     async replaysCallTimes(): Promise<boolean> {
       return (
@@ -172,12 +179,7 @@ export function createNodeVmRuntime(loader: NodeVmModuleLoader = loadNodeVmModul
       try {
         module = await load();
       } catch {
-        throw new CodeCallRuntimeError(
-          'RUNTIME_UNAVAILABLE',
-          'node-vm',
-          `CodeCall vm.runtime 'node-vm' could not load ${NODE_VM_PACKAGE}: it needs Node.js with node:vm. ` +
-            "Set vm.runtime: 'interpreter' outside Node.js.",
-        );
+        throw new CodeCallRuntimeError('RUNTIME_UNAVAILABLE', 'node-vm', CANNOT_LOAD);
       }
       if (typeof module?.Enclave !== 'function') {
         throw new CodeCallRuntimeError(

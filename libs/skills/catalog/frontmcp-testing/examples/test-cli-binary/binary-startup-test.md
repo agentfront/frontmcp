@@ -6,8 +6,8 @@ description: 'Verify that a compiled CLI binary starts correctly and responds to
 tags: [testing, cli, binary, startup]
 features:
   - 'Using `execSync` to test that `--help` flag exits with code 0 and prints usage info'
-  - 'Spawning the binary as a child process with `PORT=0` for dynamic port assignment'
-  - 'Waiting for the "listening" log message before sending requests'
+  - 'Starting the server with the `serve` command and its `--port` option'
+  - 'Waiting for the "MCP HTTP" log line before sending requests'
   - 'Testing the `/health` endpoint for server readiness'
   - 'Cleaning up the child process with `child.kill()`'
 ---
@@ -23,7 +23,7 @@ Verify that a compiled CLI binary starts correctly and responds to health checks
 import { execSync, spawn } from 'child_process';
 import * as path from 'path';
 
-const BINARY = path.resolve(__dirname, '../dist/my-server');
+const BINARY = path.resolve(__dirname, '../../dist/cli/my-server');
 
 describe('CLI Binary', () => {
   it('should exit with code 0 on --help', () => {
@@ -32,19 +32,19 @@ describe('CLI Binary', () => {
   });
 
   it('should start and respond to health check', async () => {
-    const child = spawn(BINARY, [], {
-      env: { ...process.env, PORT: '0' },
+    // Without a command the program prints its help; `serve` starts the server
+    const port = 3001;
+    const child = spawn(BINARY, ['serve', '--port', String(port)], {
+      env: { ...process.env, NODE_ENV: 'test' },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
-    // Wait for server to start and parse the actual port from stdout
-    const port = await new Promise<string>((resolve, reject) => {
+    await new Promise<void>((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error('Server did not start within 10s')), 10_000);
       child.stdout.on('data', (data: Buffer) => {
-        const match = data.toString().match(/listening.*?:(\d+)/i);
-        if (match) {
+        if (data.toString().includes('MCP HTTP')) {
           clearTimeout(timeout);
-          resolve(match[1]);
+          resolve();
         }
       });
       child.on('error', (err) => {
@@ -54,7 +54,6 @@ describe('CLI Binary', () => {
     });
 
     try {
-      // Test health endpoint on the dynamically assigned port
       const res = await fetch(`http://localhost:${port}/health`);
       expect(res.ok).toBe(true);
     } finally {
@@ -67,8 +66,8 @@ describe('CLI Binary', () => {
 ## What This Demonstrates
 
 - Using `execSync` to test that `--help` flag exits with code 0 and prints usage info
-- Spawning the binary as a child process with `PORT=0` for dynamic port assignment
-- Waiting for the "listening" log message before sending requests
+- Starting the server with the `serve` command and its `--port` option
+- Waiting for the "MCP HTTP" log line before sending requests
 - Testing the `/health` endpoint for server readiness
 - Cleaning up the child process with `child.kill()`
 

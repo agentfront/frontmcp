@@ -84,6 +84,18 @@ describe('setIfEquals()', () => {
       expect(client.eval).toHaveBeenCalledWith(COMPARE_AND_SET_SCRIPT, 1, 'app:board', 'v1', 'v2');
     });
 
+    it('stores the time to live in the same script, for a caller that gives one', async () => {
+      const client = { ping: jest.fn().mockResolvedValue('PONG'), eval: jest.fn().mockResolvedValue(1) };
+      const adapter = new RedisStorageAdapter({ client: client as unknown as import('ioredis').Redis });
+      const root = createRootStorage(adapter);
+      await root.connect();
+
+      await expect(root.setIfEquals('board', 'v1', 'v2', { ttlSeconds: 60 })).resolves.toBe(true);
+
+      expect(client.eval.mock.calls).toEqual([[COMPARE_AND_SET_SCRIPT, 1, 'board', 'v1', 'v2', '60']]);
+      expect(COMPARE_AND_SET_SCRIPT).toContain("redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])");
+    });
+
     it('compares with GET and writes with SET inside the script', () => {
       expect(COMPARE_AND_SET_SCRIPT).toContain("redis.call('GET', KEYS[1]) == ARGV[1]");
       expect(COMPARE_AND_SET_SCRIPT).toContain("redis.call('SET', KEYS[1], ARGV[2])");

@@ -59,6 +59,9 @@ export const HELD_EXPORT_DELAY_MS = 12_000;
 /** How many events an invoice's history holds, more than the operation's `maxResponseBytes` lets through. */
 const INVOICE_EVENT_COUNT = 200;
 
+/** An invoice the API answers with an error that repeats the credential of the request. */
+export const ECHOING_INVOICE = 'inv_echo';
+
 const JSON_MEDIA_TYPE = /^\s*application\/json\s*(;|$)/i;
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -131,6 +134,9 @@ export async function startMockBillingApi(options: MockBillingApiOptions): Promi
     }
 
     if (invoiceId && path === `/v1/invoices/${invoiceId}`) {
+      if (invoiceId === ECHOING_INVOICE) {
+        return reply(res, 422, { error: `refused for ${record.authorization?.replace('Bearer ', '')}` });
+      }
       if (!invoice) return reply(res, 404, { error: 'invoice not found' });
       if (method === 'GET') return reply(res, 200, { id: invoice.id, status: invoice.status, amount: invoice.amount });
       if (method === 'DELETE') {

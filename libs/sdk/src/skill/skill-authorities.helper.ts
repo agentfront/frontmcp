@@ -12,7 +12,7 @@
  *
  * Behaviour preserved from the rest of the framework:
  *   - When no authorities engine + context builder is configured on the scope,
- *     every check is a no-op (skills behave exactly as before).
+ *     a skill with `authorities` is served to no one.
  *   - Skills WITHOUT an `authorities` field are never gated.
  *
  * Discovery filtering ({@link filterSkillsByAuthorities}) evaluates policies

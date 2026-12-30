@@ -209,6 +209,21 @@ describe('SkillsExtensionClient checks', () => {
     });
   });
 
+  it('reads only files inside the directory of a dynamic skill', async () => {
+    const request = jest.fn();
+    const client = new SkillsExtensionClient({ request });
+    const skill: SkillsExtensionEntry = {
+      uri: 'skill://team/demo/SKILL.md',
+      frontmatter: { name: 'demo', description: 'Demo' },
+      resources: 'dynamic',
+    };
+
+    for (const ref of ['../other/notes.md', 'skill://team/demo-2/a.md', 'docs%2F..%2F..%2Fother/a.md']) {
+      await expect(client.read(skill, ref)).rejects.toThrow('is not a file of the skill skill://team/demo/SKILL.md');
+    }
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it('reads a dynamic skill unverified', async () => {
     const { client, skill } = clientServing(SKILL_MD);
 

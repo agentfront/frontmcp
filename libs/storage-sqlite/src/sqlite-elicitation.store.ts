@@ -23,6 +23,7 @@ export interface PendingElicitRecord {
   message: string;
   mode: string;
   requestedSchema?: Record<string, unknown>;
+  requestId?: string | number;
 }
 
 /**
@@ -84,14 +85,19 @@ export interface SqliteElicitationStoreOptions extends SqliteStorageOptions {
  */
 export interface ElicitationStoreInterface {
   setPending(record: PendingElicitRecord): Promise<void>;
-  getPending(sessionId: string): Promise<PendingElicitRecord | null>;
-  deletePending(sessionId: string): Promise<void>;
+  getPending(sessionId: string, elicitId?: string): Promise<PendingElicitRecord | null>;
+  deletePending(sessionId: string, elicitId?: string, requestId?: string | number): Promise<void>;
   subscribeResult<T = unknown>(
     elicitId: string,
     callback: ElicitResultCallback<T>,
     sessionId?: string,
   ): Promise<ElicitUnsubscribe>;
-  publishResult<T = unknown>(elicitId: string, sessionId: string, result: ElicitResult<T>): Promise<void>;
+  publishResult<T = unknown>(
+    elicitId: string,
+    sessionId: string,
+    result: ElicitResult<T>,
+    requestId?: string | number,
+  ): Promise<void>;
   destroy?(): Promise<void>;
   setPendingFallback(record: PendingElicitFallback): Promise<void>;
   getPendingFallback(elicitId: string, sessionId?: string): Promise<PendingElicitFallback | null>;
@@ -111,7 +117,8 @@ export interface ElicitationStoreInterface {
  * SQLite-backed elicitation store with EventEmitter-based pub/sub.
  *
  * Storage layout:
- * - `pending:{sessionId}` - Pending elicitation records
+ * - `pending:{sessionId}` - The session's latest pending elicitation record
+ * - `pending-elicit:{sessionId}:{elicitId}` - Each pending elicitation record, so open ones never mix
  * - `fallback:{elicitId}` - Fallback context
  * - `resolved:{elicitId}` - Pre-resolved results
  *
@@ -135,6 +142,10 @@ export class SqliteElicitationStore implements ElicitationStoreInterface {
     return `${this.keyPrefix}pending:${sessionId}`;
   }
 
+  private elicitationPendingKey(sessionId: string, elicitId: string): string {
+    return `${this.keyPrefix}pending-elicit:${resultRoute(sessionId, elicitId)}`;
+  }
+
   private fallbackKey(elicitId: string): string {
     return `${this.keyPrefix}fallback:${elicitId}`;
   }
@@ -155,14 +166,24 @@ export class SqliteElicitationStore implements ElicitationStoreInterface {
     const ttlMs = record.expiresAt - Date.now();
     if (ttlMs <= 0) return;
     this.kv.setJSON(this.pendingKey(record.sessionId), record, ttlMs);
+    this.kv.setJSON(this.elicitationPendingKey(record.sessionId, record.elicitId), record, ttlMs);
   }
 
-  async getPending(sessionId: string): Promise<PendingElicitRecord | null> {
-    return this.kv.getJSON<PendingElicitRecord>(this.pendingKey(sessionId));
+  async getPending(sessionId: string, elicitId?: string): Promise<PendingElicitRecord | null> {
+    return this.kv.getJSON<PendingElicitRecord>(
+      elicitId === undefined ? this.pendingKey(sessionId) : this.elicitationPendingKey(sessionId, elicitId),
+    );
   }
 
-  async deletePending(sessionId: string): Promise<void> {
-    this.kv.del(this.pendingKey(sessionId));
+  async deletePending(sessionId: string, elicitId?: string, requestId?: string | number): Promise<void> {
+    const latest = this.kv.getJSON<PendingElicitRecord>(this.pendingKey(sessionId));
+    const target = elicitId ?? latest?.elicitId;
+    if (target === undefined) return;
+    for (const key of [this.pendingKey(sessionId), this.elicitationPendingKey(sessionId, target)]) {
+      const record = this.kv.getJSON<PendingElicitRecord>(key);
+      const isMeant = requestId === undefined || record?.requestId === requestId;
+      if (record?.elicitId === target && isMeant) this.kv.del(key);
+    }
   }
 
   async subscribeResult<T = unknown>(
@@ -179,9 +200,14 @@ export class SqliteElicitationStore implements ElicitationStoreInterface {
     };
   }
 
-  async publishResult<T = unknown>(elicitId: string, sessionId: string, result: ElicitResult<T>): Promise<void> {
-    // Clean up pending record
-    this.kv.del(this.pendingKey(sessionId));
+  async publishResult<T = unknown>(
+    elicitId: string,
+    sessionId: string,
+    result: ElicitResult<T>,
+    requestId?: string | number,
+  ): Promise<void> {
+    // Clean up the pending record of this elicitation
+    await this.deletePending(sessionId, elicitId, requestId);
     // Emit result to subscribers
     this.emitter.emit(this.resultChannel(sessionId, elicitId), result);
   }

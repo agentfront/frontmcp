@@ -37,7 +37,7 @@ Build your FrontMCP server as a distributable CLI binary using Node.js Single Ex
 frontmcp build --target cli
 ```
 
-Produces a Node.js Single Executable Application — a single binary embedding your server code and the Node.js runtime.
+Produces a Node.js Single Executable Application: `dist/cli/<name>-cli-bin`, one binary with your server, its packages and the Node.js runtime, and the script `dist/cli/<name>` that starts it. `<name>` is the `name` in `frontmcp.config`, or the unscoped one in `package.json`. The binary runs without `node_modules`.
 
 ### JS Bundle Only
 
@@ -45,7 +45,18 @@ Produces a Node.js Single Executable Application — a single binary embedding y
 frontmcp build --target cli --js
 ```
 
-Produces a bundled JS file without the native binary wrapper. Run with `node dist/server.js`.
+Produces the same program as JavaScript, for a computer with Node.js. `dist/cli/` then has:
+
+| File                   | What it is                                                                                                 |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `<name>`               | The program: a script that checks Node.js and starts the next file. It also works through a symlink        |
+| `<name>-cli.bundle.js` | The commands. `node dist/cli/<name>-cli.bundle.js` runs them too; use it as `bin` in `package.json`        |
+| `<name>.bundle.js`     | Your server, which the commands load                                                                       |
+| `package.json`         | Marks the bundles as CommonJS, also in a project with `"type": "module"`, and lists the packages they load |
+| `install-<name>.sh`    | Installs the program (see "Installing the program")                                                        |
+
+The bundles do not hold every package: `@frontmcp/*`, `reflect-metadata` and native addons are loaded from
+`node_modules`. Run the program in the project, publish it to npm with these packages in `dependencies` (see `mcp-client-integration`), or install it.
 
 ### Options
 
@@ -131,8 +142,38 @@ deployments: [
   `minify`) and `build.dependencies.nativeAddons` (kept external). A `--target cli` SEA binary is self-contained, so
   `external` doesn't apply to it (see `configure-deployment-targets`, "Build Options").
 
+### Options of a command
+
+Each input of a tool is an option, in kebab-case. When a person leaves one out, the
+tool gets the input's default, which `--help` shows, or nothing, so its "not given" case applies.
+
+| Input               | On the command line                                                                 |
+| ------------------- | ----------------------------------------------------------------------------------- |
+| `z.boolean()`       | `--late` or `--late true` sends `true`; `--no-late` or `--late false` sends `false` |
+| `z.number()`        | `--limit 20`                                                                        |
+| `z.enum([...])`     | `--step packed`; another value is a usage error that lists the choices              |
+| `z.array(...)`      | `--ids 1 2 3`, or `--ids 1 --ids 2`; numbers are read as numbers                    |
+| `z.object({ ... })` | One JSON string: `--where '{"city":"Oslo"}'`                                        |
+
+Up to 1.15.13 every yes/no option left out was sent as `false`, so a tool with an optional yes/no filter got it on each
+call, and there was no way to say no on purpose. A required one that is left out still counts as no.
+
+### Installing the program
+
+```bash
+bash dist/cli/install-my-server.sh --yes      # to ~/.frontmcp/apps/my-server
+dist/cli/my-server install                    # the same folder, and a link in /usr/local/bin or ~/.local/bin
+```
+
+Both copy the program and, for a `--js` build, run `npm install` there for the packages in `dist/cli/package.json`, so
+they need npm and its registry. When npm fails, the install fails, unless the packages are already found from there.
+
 ### Usage errors and failed calls
 
+- A tool's error is on stdout, as `Error: <message>`, so check the exit code before you use the output. With
+  `--output json` it is the whole result as one JSON document, with `"isError": true` and the error's code in
+  `_meta.code`.
+- The exit code is 0 for success, 1 when the tool or the server fails, and 2 for a wrong command, option or input.
 - An unknown command exits 2 with `error: unknown command '<name>'`, followed
   by `(Did you mean <command>?)` when a command is close to it. With no command,
   the CLI prints its help and exits 0. Up to 1.11.0, an unknown command said
@@ -318,17 +359,17 @@ fallback tool was a command. That tool is no longer one.
 ## Requirements
 
 - **Node.js 24+** required for the SEA path (`frontmcp build --target cli`). The plain JS bundle path (`--target cli --js`) only requires the Node version your entry file supports.
-- The entry file must export or instantiate a `@FrontMcp` decorated class
+- The entry file must export the `@FrontMcp` decorated class, or the server's config object, as its default export
 - SEA binaries are platform-specific (build on macOS for macOS, Linux for Linux)
 
 ## CLI Target vs Node Target
 
-| Aspect   | `--target cli`                     | `--target node`                |
-| -------- | ---------------------------------- | ------------------------------ |
-| Output   | Single binary or JS bundle         | JS files for server deployment |
-| Runtime  | Embedded Node.js (SEA) or external | Requires Node.js installed     |
-| Use case | Distribution to end users          | Server deployment (Docker, VM) |
-| Includes | Bundled dependencies               | External node_modules          |
+| Aspect   | `--target cli`                                  | `--target node`                |
+| -------- | ----------------------------------------------- | ------------------------------ |
+| Output   | Single binary, or JS bundles                    | JS bundle and a start script   |
+| Runtime  | Embedded Node.js (SEA) or external              | Requires Node.js installed     |
+| Use case | Distribution to end users                       | Server deployment (Docker, VM) |
+| Packages | In the binary; with `--js`, from `node_modules` | From `node_modules`            |
 
 ## Server Configuration for CLI Mode
 
@@ -359,10 +400,10 @@ The top-level `redis` is read as the server reads it too, in every form (`url`, 
 frontmcp build --target cli
 
 # Test the binary
-./dist/my-server --help
+./dist/cli/my-server --help
 
-# Or test JS bundle
-node dist/my-server.cjs.js
+# Or, after a build with --js, the JS bundle
+node dist/cli/my-server-cli.bundle.js --help
 ```
 
 ## Unix Socket Daemon Mode
@@ -420,7 +461,7 @@ frontmcp service uninstall my-server
 | Pattern               | Correct                                              | Incorrect                        | Why                                                         |
 | --------------------- | ---------------------------------------------------- | -------------------------------- | ----------------------------------------------------------- |
 | Node.js version       | Node.js 24+ for SEA builds (not required for `--js`) | Using SEA flow on Node < 24      | SEA support requires Node.js 24+; `--js` bundles do not     |
-| Entry file            | Export or instantiate a `@FrontMcp` decorated class  | Export a plain function          | The build expects a FrontMcp entry point                    |
+| Entry file            | `export default` the `@FrontMcp` decorated class     | A class that is not exported     | The program loads the server from the default export        |
 | Transport for CLI     | `socketPath` or stdin/stdout                         | TCP port binding                 | CLI tools run locally; ports may conflict                   |
 | Cross-platform binary | Build on each target OS separately                   | Build on macOS and ship to Linux | SEA binaries are platform-specific                          |
 | JS-only bundle        | `frontmcp build --target cli --js`                   | `frontmcp build --target node`   | `--target node` assumes server deployment with node_modules |
@@ -430,7 +471,7 @@ frontmcp service uninstall my-server
 **Build**
 
 - [ ] `frontmcp build --target cli` completes without errors
-- [ ] Output directory contains the expected binary or `.cjs.js` file
+- [ ] `dist/cli/` contains `<name>` with `<name>-cli-bin`, or with `<name>-cli.bundle.js` after `--js`
 - [ ] Output directory contains `frontmcp.manifest.json`, the server manifest every target gets (see `build-manifest`)
 - [ ] Binary file size is reasonable (no unexpected bloat)
 
@@ -438,7 +479,7 @@ frontmcp service uninstall my-server
 
 - [ ] Binary runs without Node.js installed on a clean machine
 - [ ] `--help` flag prints usage information
-- [ ] JS bundle runs correctly with `node dist/my-server.cjs.js`
+- [ ] JS bundle runs correctly with `node dist/cli/<name>-cli.bundle.js --help`
 
 **Distribution**
 
@@ -448,18 +489,19 @@ frontmcp service uninstall my-server
 
 ## Troubleshooting
 
-| Problem                      | Cause                                       | Solution                                                                 |
-| ---------------------------- | ------------------------------------------- | ------------------------------------------------------------------------ |
-| SEA build fails              | Node.js version below 24                    | Upgrade to Node.js 24+                                                   |
-| Binary crashes on startup    | Missing `@FrontMcp` decorated entry         | Ensure entry file exports or instantiates a decorated class              |
-| Binary too large             | All dependencies bundled including dev deps | Review dependencies and remove unused packages from bundle               |
-| Permission denied on binary  | Missing execute permission                  | Run `chmod +x dist/my-server`                                            |
-| Binary fails on different OS | SEA binaries are platform-specific          | Build on the target OS or use CI matrix builds                           |
-| `run_workflow` exits 1       | The workflow failed (`success: false`)      | Read the error on stderr; it names the API's status and error body       |
-| `fetch` isn't available      | Only `callTool`, `Math` and `JSON` exist    | Reach the API through `callTool(actionId, input)`; the script didn't run |
-| `execute` exits 1            | The action failed, or the user declined it  | Read the error on stderr; `--output json` prints `{ ok, status, data? }` |
-| `execute` exits 1, declined  | No terminal to confirm a destructive action | Run it again with `--yes`                                                |
-| `error: unknown command`     | A mistyped or missing command               | Run `<bin> --help`; on a server with tools, use `<bin> skills ...`       |
+| Problem                              | Cause                                            | Solution                                                                 |
+| ------------------------------------ | ------------------------------------------------ | ------------------------------------------------------------------------ |
+| SEA build fails                      | Node.js version below 24                         | Upgrade to Node.js 24+                                                   |
+| Build stops with a `ZodError`        | The entry has no default export                  | `export default` the `@FrontMcp` decorated class                         |
+| `Cannot find module '@frontmcp/sdk'` | A `--js` program was copied without its packages | Install it with `install-<name>.sh` or `<name> install`                  |
+| Binary too large                     | All dependencies bundled including dev deps      | Review dependencies and remove unused packages from bundle               |
+| Permission denied on binary          | Missing execute permission                       | Run `chmod +x dist/cli/my-server`                                        |
+| Binary fails on different OS         | SEA binaries are platform-specific               | Build on the target OS or use CI matrix builds                           |
+| `run_workflow` exits 1               | The workflow failed (`success: false`)           | Read the error on stderr; it names the API's status and error body       |
+| `fetch` isn't available              | Only `callTool`, `Math` and `JSON` exist         | Reach the API through `callTool(actionId, input)`; the script didn't run |
+| `execute` exits 1                    | The action failed, or the user declined it       | Read the error on stderr; `--output json` prints `{ ok, status, data? }` |
+| `execute` exits 1, declined          | No terminal to confirm a destructive action      | Run it again with `--yes`                                                |
+| `error: unknown command`             | A mistyped or missing command                    | Run `<bin> --help`; on a server with tools, use `<bin> skills ...`       |
 
 ## Examples
 

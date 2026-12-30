@@ -54,7 +54,8 @@ export function setEnv(key: string, value: string): void {
 
 export function isEdgeRuntime(): boolean {
   if (hasEdgeGlobalScope()) return true;
-  return process.env['EDGE_RUNTIME'] !== undefined && process.env['VERCEL_ENV'] !== undefined;
+  const env = typeof process === 'undefined' ? undefined : process.env;
+  return env?.['EDGE_RUNTIME'] !== undefined && env['VERCEL_ENV'] !== undefined;
 }
 
 export function isServerless(): boolean {

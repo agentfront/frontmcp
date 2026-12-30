@@ -65,6 +65,19 @@ test.describe('a DELETE action on a server that confirms them', () => {
     expect(requestsSent()).toEqual(['POST /v1/invoices']);
   });
 
+  test('shows a long input to its end, with characters that change how it reads as escapes', async ({
+    server,
+    auth,
+  }) => {
+    const { client, asked } = await adminAnswering({ server, auth }, 'decline');
+    const id = `inv_${'a'.repeat(1_000)}\u202e_end`;
+
+    await executeAction(client, 'voidInvoice', { id });
+
+    expect(asked).toEqual([expect.stringContaining(`{"id":"inv_${'a'.repeat(1_000)}\\u202e_end"}`)]);
+    expect(requestsSent()).toEqual([]);
+  });
+
   test('asks once for a workflow that voids several invoices, before any of its requests', async ({ server, auth }) => {
     const { client, asked } = await adminAnswering({ server, auth }, 'accept');
     const script = [

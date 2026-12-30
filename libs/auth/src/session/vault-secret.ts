@@ -1,4 +1,4 @@
-import { getEnv } from '@frontmcp/utils';
+import { getEnv, secretFromEnv } from '@frontmcp/utils';
 
 /** The secret stored credentials are keyed with, as the environment gives it. */
 export interface VaultSecretFromEnv {
@@ -10,6 +10,8 @@ export interface VaultSecretFromEnv {
 
 export function vaultSecretFromEnv(): VaultSecretFromEnv {
   const vaultSecret = getEnv('VAULT_SECRET');
-  const secret = [vaultSecret, getEnv('JWT_SECRET')].find((value): value is string => !!value?.trim());
-  return { secret, blankVaultSecret: vaultSecret !== undefined && !vaultSecret.trim() };
+  return {
+    secret: secretFromEnv('VAULT_SECRET') ?? secretFromEnv('JWT_SECRET'),
+    blankVaultSecret: vaultSecret !== undefined && vaultSecret.trim().length === 0,
+  };
 }

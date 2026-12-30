@@ -309,16 +309,15 @@ export abstract class BaseAdapter implements PlatformAdapter {
    * Load widget state from localStorage.
    */
   protected _loadWidgetState(): void {
-    if (typeof localStorage === 'undefined') return;
-
     try {
+      if (typeof localStorage === 'undefined') return;
       const key = this._getStateKey();
       const stored = localStorage.getItem(key);
       if (stored) {
         this._widgetState = JSON.parse(stored);
       }
     } catch {
-      // Ignore storage errors
+      // A sandboxed page cannot read `localStorage` at all
     }
   }
 
@@ -326,13 +325,12 @@ export abstract class BaseAdapter implements PlatformAdapter {
    * Persist widget state to localStorage.
    */
   protected _persistWidgetState(): void {
-    if (typeof localStorage === 'undefined') return;
-
     try {
+      if (typeof localStorage === 'undefined') return;
       const key = this._getStateKey();
       localStorage.setItem(key, JSON.stringify(this._widgetState));
     } catch {
-      // Ignore storage errors
+      // A sandboxed page cannot read `localStorage` at all
     }
   }
 
@@ -341,8 +339,9 @@ export abstract class BaseAdapter implements PlatformAdapter {
    */
   protected _getStateKey(): string {
     if (typeof window !== 'undefined') {
-      const toolName = (window as any).__mcpToolName || 'unknown';
-      return `frontmcp:widget:${toolName}`;
+      const { __mcpServerName: serverName, __mcpToolName: toolName } = window as any;
+      const server = serverName ? `@${encodeURIComponent(serverName)}` : '';
+      return `frontmcp:widget${server}:${toolName || 'unknown'}`;
     }
     return 'frontmcp:widget:unknown';
   }

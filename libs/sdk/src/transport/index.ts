@@ -116,6 +116,7 @@ export type {
  */
 export { runWebStandardMcp, buildPersistentWebStandardMcp } from './web-standard-mcp';
 export type { WebStandardMcpPair, RunWebStandardMcpOptions } from './web-standard-mcp';
+export { isHostedSessionId, openHostedSession } from './hosted-session';
 export type { PersistentSessionOwnerStore } from './persistent-session-owner';
 
 /** Shared MCP server-options/capability builder used across transports. */

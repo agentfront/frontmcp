@@ -1,4 +1,5 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
+import { sha256Hex } from '@frontmcp/utils';
 
 import { createSessionId } from '../../auth/session/utils/session-id.utils';
 import {
@@ -18,6 +19,7 @@ import {
 } from '../../common';
 import { TransportServiceNotAvailableError } from '../../errors';
 import { applyNodeAffinity } from '../../ha/ha-headers';
+import { idForLog, textForLog } from '../../scope/flows/log-text';
 import { detectSkillsOnlyMode } from '../../skill/skill-mode.utils';
 
 export const plan = {
@@ -267,18 +269,18 @@ export default class HandleSseFlow extends FlowBase<typeof name> {
         // Session existed but was terminated/evicted → HTTP 404 (client should re-initialize)
         logger.info('Session expired - client should re-initialize', {
           sessionId: session.id?.slice(0, 20),
-          tokenHash: token.slice(0, 8),
-          method: body?.['method'],
-          requestId: body?.['id'],
+          tokenHash: sha256Hex(token).slice(0, 12),
+          method: textForLog(body?.['method']),
+          requestId: idForLog(body?.['id']),
         });
         this.respond(httpRespond.sessionExpired('session expired'));
       } else {
         // Session was never created → HTTP 404 (per user requirement: invalid/missing session = 404)
         logger.warn('Session not initialized - client attempted request without initializing', {
           sessionId: session.id?.slice(0, 20),
-          tokenHash: token.slice(0, 8),
-          method: body?.['method'],
-          requestId: body?.['id'],
+          tokenHash: sha256Hex(token).slice(0, 12),
+          method: textForLog(body?.['method']),
+          requestId: idForLog(body?.['id']),
           userAgent: (request.headers?.['user-agent'] as string | undefined)?.slice(0, 50),
         });
         this.respond(httpRespond.sessionNotFound('session not initialized'));

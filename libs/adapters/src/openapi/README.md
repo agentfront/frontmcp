@@ -136,7 +136,8 @@ const adapter = new OpenapiAdapter({
     // A schema over this many nodes is cut shallower (default: 25,000; 100,000 up to 1.12.2, when its tool was dropped)
     maxSchemaNodes: 25000,
 
-    // All tools together over this many nodes stop the server at startup (default: 10,000,000, more for a large document)
+    // All tools together over this many nodes stop the server at startup (default: 10,000,000, more for a large document).
+    // Set a lower one for a document you did not write: at the default, a small one can take 500 MB for a few seconds
     maxTotalSchemaNodes: 20000000,
 
     // Security (see Authentication section)
@@ -347,6 +348,10 @@ const adapter = new OpenapiAdapter({
 });
 ```
 
+`apiKey` fills an operation with one API key scheme. Where an operation has several, give each key under the header, query parameter or cookie it is sent in: `apiKeys: { 'X-App-Key': appKey, 'X-Org-Key': orgKey }`.
+
+For `http: digest` and other schemes whose `Authorization` header is made for each request, give a function that returns the whole header: `customResolver: () => digestHeader()`.
+
 #### Approach 4: Hybrid Authentication (Per-Scheme Control)
 
 When you need some security schemes to be provided by the user in tool inputs while others are resolved from context (session/headers), use `securitySchemesInInput`:
@@ -434,6 +439,16 @@ a `headersMapper` gives it, map its scheme in `authProviderMapper` too (`userTok
 refused unless the `headersMapper` sets the credential. Where the API does not need it for an operation, take the scheme
 out with an overlay (`loadOptions.overlays`):
 `{ target: "$.paths['/reports'].get.security[0].userToken", remove: true }`.
+
+Set `requireAllCredentials: true` (since 1.15.14) for an API whose operations need several credentials at once, such as
+a user token and an app key: a call then goes out only with every credential of one alternative of the operation's
+`security`, from any of the sources above, `additionalHeaders` and `headersMapper` included. Without the option a request
+with a part of them is sent too, and the server warns at startup where the document has such operations. An alternative
+with a client certificate counts only with `staticAuth.clientCertificate` or a `securityResolver`.
+
+The credential of a cookie scheme is sent percent-encoded (`a=b` as `a%3Db`), and a warning says so when that changes it.
+For an API that compares the cookie as it arrives, set `rawCookieCredentials: true` (since 1.15.14); `false` keeps the
+encoding without the warning.
 
 Cookies in `staticAuth.cookies` that no security scheme of the document names go out with every request, also beside the
 credential of a caller, except one whose name a returned `Cookie` header already has. Keep the session cookie of an
@@ -1332,8 +1347,9 @@ security requirements that can't be read:
 
 A `$ref` that stays unresolved (one to another document without `loadOptions.refResolution`, or any with
 `dereference: false`) takes any value, and the other arguments are checked. In a schema that `schemaTransforms.input`
-returns, also in a changed copy of the one it is given, `#` is that schema, and it is checked too. A warning at startup
-names up to ten places of the tool's input schema that are not:
+returns, also in a changed copy of the one it is given, `#` is that schema, and it is checked too. A keyword that the
+adapter can't check is left out in the same way: `not`, `if` with `then` and `else`, `unevaluatedProperties`,
+`unevaluatedItems`, `dependentSchemas` and `dependentRequired`. A warning at startup names up to ten places of the tool's input schema that are not:
 
 ```text
 [createRefund] Arguments are not checked against /properties/customer/$ref of the input schema, only by the API
@@ -1426,6 +1442,11 @@ re-validates every redirect hop. FrontMCP's secure defaults:
 - **Internal/private targets are blocked** for the spec URL and `$ref`s alike
   (loopback, RFC 1918, CGNAT, link-local / cloud-metadata, multicast, IPv6
   ULA/link-local); hostnames are DNS-resolved and re-checked.
+- **On Cloudflare Workers**, documents are read with `fetch`. With `nodejs_compat`, hostnames
+  are resolved and their addresses checked before each request, as on Node.js, but the
+  connection is not pinned to the checked address. Restrict `allowedHosts` where that matters.
+  `polling` does not run there: the document is read when the server starts in an isolate, so
+  isolates that start later see a change, and a new deploy reads it again.
 
 `loadOptions.refResolution` (`allowedHosts` / `blockedHosts` / `allowInternalIPs`)
 governs **both** the spec URL and `$ref`s. `blockedHosts` matches an address
@@ -1443,7 +1464,7 @@ for the full reference.
 | ---------------- | ---------------- | -------------------------------------------------------- |
 | Bearer Token     | `http: bearer`   | `authProviderMapper` / `securityResolver` / `staticAuth` |
 | Basic Auth       | `http: basic`    | Custom resolver                                          |
-| Digest Auth      | `http: digest`   | Custom resolver                                          |
+| Digest Auth      | `http: digest`   | `customResolver`                                         |
 | API Key (Header) | `apiKey: header` | `additionalHeaders`                                      |
 | API Key (Query)  | `apiKey: query`  | `additionalHeaders`                                      |
 | OAuth2           | `oauth2`         | `authProviderMapper` / `securityResolver` / `staticAuth` |

@@ -74,7 +74,7 @@ afterAll(async () => {
   await provider.shutdown();
 });
 
-type FetchingToolContext = { fetch: (url: string, init?: RequestInit) => Promise<Response> };
+type FetchingToolContext = { fetch: (url: string | URL, init?: RequestInit) => Promise<Response> };
 
 function makeFlowCtx(traceId = 'a'.repeat(32), parentId = 'b'.repeat(16)) {
   return {
@@ -444,6 +444,44 @@ describe('Auto-instrumentation Hooks', () => {
   });
 
   describe('Fetch instrumentation', () => {
+    it('records a failed request without the query values of its URL, in every span of the call', async () => {
+      const ctx = makeFlowCtx();
+      onToolWillParse(DEFAULT_OPTS, ctx);
+      onToolWillExecute(DEFAULT_OPTS, ctx);
+      const url = 'https://api.example.com/items?cursor=page-cursor-2';
+      const refusal = new TypeError(`Failed to fetch ${url}`);
+      ctx.state.toolContext = { fetch: jest.fn().mockRejectedValue(refusal) };
+
+      wrapContextFetch(DEFAULT_OPTS, ctx);
+      await expect((ctx.state.toolContext as FetchingToolContext).fetch(url)).rejects.toBe(refusal);
+      ctx.state.flowError = new Error('No items after page-cursor-2', { cause: refusal });
+      onToolDidFinalize(ctx);
+
+      const spans = exporter.getFinishedSpans();
+      const recorded = spans.map(({ attributes, status, events }) => JSON.stringify({ attributes, status, events }));
+      expect(spans).toHaveLength(3);
+      expect(recorded.filter((span) => span.includes('page-cursor-2'))).toEqual([]);
+      expect(spans[0].attributes['url.full']).toBe('https://api.example.com/items?cursor=REDACTED');
+      expect(spans[0].status.message).toBe('Failed to fetch [REDACTED]');
+    });
+
+    it('sends a request whose address is an object of another library, as fetch() does', async () => {
+      const ctx = makeFlowCtx();
+      onToolWillParse(DEFAULT_OPTS, ctx);
+      onToolWillExecute(DEFAULT_OPTS, ctx);
+      const response = { status: 200 } as Response;
+      ctx.state.toolContext = { fetch: jest.fn().mockResolvedValue(response) };
+      const address = { toString: () => 'https://api.example.com/items?cursor=page-cursor-2' };
+
+      wrapContextFetch(DEFAULT_OPTS, ctx);
+
+      const { fetch } = ctx.state.toolContext as FetchingToolContext;
+      await expect(fetch(address as unknown as URL)).resolves.toBe(response);
+      expect(exporter.getFinishedSpans()[0].attributes['url.full']).toBe(
+        'https://api.example.com/items?cursor=REDACTED',
+      );
+    });
+
     it('should wrap context fetch with span', async () => {
       const ctx = makeFlowCtx();
       onToolWillParse(DEFAULT_OPTS, ctx);

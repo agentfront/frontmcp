@@ -475,6 +475,7 @@ describe('OAuth Callback Flow — tool consent on an incremental authorization',
     await (scope.auth as any).consentStore.set({
       userSub: 'user-1',
       clientId: 'local-client',
+      destination: 'loopback',
       selectedToolIds: ['notes:create'],
       seenToolIds: TOOL_IDS,
       updatedAt: Date.now(),
@@ -552,6 +553,7 @@ describe('OAuth Callback Flow — an incremental authorization of a user of anot
     await (scope.auth as any).consentStore.set({
       userSub: 'user-1',
       clientId: 'local-client',
+      destination: 'loopback',
       selectedToolIds: ['notes:create'],
       seenToolIds: TOOL_IDS,
       updatedAt: Date.now(),

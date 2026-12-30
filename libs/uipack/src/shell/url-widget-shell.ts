@@ -16,6 +16,11 @@ export interface UrlWidgetShellOptions {
   url: string;
   /** Accessible name of the frame, e.g. the tool name. */
   title?: string;
+  /**
+   * The page is served with a `sandbox` policy without `allow-same-origin`, so it has an opaque origin instead of the
+   * one of its URL.
+   */
+  sandboxed?: boolean;
 }
 
 const FRAME_ID = 'frontmcp-widget';
@@ -48,7 +53,8 @@ function parseWidgetUrl(url: string): URL {
  *
  * - Messages from the framed page (its origin only) go to the host.
  * - Messages from the host go to the framed page, addressed to its origin, so a page the
- *   frame navigated to elsewhere never receives them.
+ *   frame navigated to elsewhere never receives them. The page's own policy (`frame-src`) keeps
+ *   the frame on that origin, also when the page is `sandboxed` and has none to address.
  * - When the host's Content Security Policy blocks the frame, the page says so.
  */
 export function buildUrlWidgetShell(options: UrlWidgetShellOptions): string {
@@ -67,12 +73,12 @@ export function buildUrlWidgetShell(options: UrlWidgetShellOptions): string {
 </head>
 <body>
   <iframe id="${FRAME_ID}" src="${escapeAttribute(href)}" title="${escapeAttribute(title)}"></iframe>
-  <script>${buildRelayScript(origin)}</script>
+  <script>${buildRelayScript(origin, options.sandboxed ?? false)}</script>
 </body>
 </html>`;
 }
 
-function buildRelayScript(widgetOrigin: string): string {
+function buildRelayScript(widgetOrigin: string, sandboxed: boolean): string {
   const originLiteral = JSON.stringify(widgetOrigin).replace(/</g, '\\u003c');
   return `(function () {
   var frame = document.getElementById(${JSON.stringify(FRAME_ID)});
@@ -80,11 +86,11 @@ function buildRelayScript(widgetOrigin: string): string {
   var hostOrigin = null;
   window.addEventListener('message', function (event) {
     if (event.source === frame.contentWindow) {
-      if (event.origin !== widgetOrigin) return;
+      if (event.origin !== ${sandboxed ? "'null'" : 'widgetOrigin'}) return;
       window.parent.postMessage(event.data, hostOrigin || '*');
     } else if (event.source === window.parent) {
       if (!hostOrigin && event.origin && event.origin !== 'null') hostOrigin = event.origin;
-      if (frame.contentWindow) frame.contentWindow.postMessage(event.data, widgetOrigin);
+      if (frame.contentWindow) frame.contentWindow.postMessage(event.data, ${sandboxed ? "'*'" : 'widgetOrigin'});
     }
   });
   document.addEventListener('securitypolicyviolation', function (event) {

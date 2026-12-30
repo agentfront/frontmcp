@@ -117,6 +117,14 @@ describe('buildPartitionContext', () => {
     });
   });
 
+  it('names the user of a request without a session together with its tenant', () => {
+    const partitionOf = (tenant?: string) =>
+      buildPartitionContext({ sessionId: 'anon:5', authInfo: { clientId: 'user-1', extra: { tenant } } })?.sessionId;
+
+    expect(partitionOf('acme')).toBe('~user:["acme","user-1"]');
+    expect(partitionOf()).toBe('user:user-1');
+  });
+
   it('returns undefined without a request context', () => {
     expect(buildPartitionContext(undefined)).toBeUndefined();
   });

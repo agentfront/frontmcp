@@ -29,17 +29,19 @@ import {
   buildInsufficientScopeHeader,
   buildInvalidTokenHeader,
   buildUnauthorizedHeader,
+  decodeJwtPayloadSafe,
   deriveTypedUser,
   extractBearerToken,
   isAnonymousSubject,
   isJwt,
   JwksService,
   tokenTenantOf,
+  UNLISTED_TENANT_MESSAGE,
   validateAudience,
   type AuthPrincipal,
   type PrincipalResolver,
   type ProviderVerifyRef,
-  type TenantResolver,
+  type TokenTenantOptions,
   type VerifyResult,
 } from '@frontmcp/auth';
 import {
@@ -57,12 +59,13 @@ import { detectPlatformFromUserAgent } from '../../notification/notification.ser
 import { detectSkillsOnlyMode } from '../../skill/skill-mode.utils';
 import { transparentPrincipalIssuer } from '../caller-identity';
 import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
+import { withSignInIssuer } from '../session-scope-identity';
 import { decryptPublicSession, parseSessionHeader } from '../session/utils/session-id.utils';
 import { transparentTokenAudiences } from '../transparent-audience';
 
 const inputSchema = httpRequestInputSchema.extend({
   /**
-   * The request is served without a session (MCP 2026-07-28): an anonymous or static-key caller is
+   * The request is served without a session (MCP 2026-07-28, or no secret for one): an anonymous or static-key caller is
    * identified for this request only, and no session is minted for it (#629). Minting one needs
    * `MCP_SESSION_SECRET`, for a session id the client would never present.
    */
@@ -258,6 +261,12 @@ interface AnonymousSessionOptions {
 export default class SessionVerifyFlow extends FlowBase<typeof name> {
   logger = this.scopeLogger.child('SessionVerifyFlow');
 
+  /** A signed-in caller carries the issuer of the scope's sign-in, on a server with several. */
+  override respond(output: Parameters<FlowBase<typeof name>['respond']>[0]) {
+    if (output.kind !== 'authorized') return super.respond(output);
+    return super.respond({ ...output, authorization: withSignInIssuer(this.scope, output.authorization) });
+  }
+
   private maskSub(sub: string | undefined): string {
     if (!sub) return '***';
     if (sub.length <= 10) return '***' + sub.slice(-4);
@@ -273,7 +282,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
     this.logger.verbose('createAnonymousSession', { authMode, hasExistingSession: !!sessionIdHeader });
     const sessionPrincipal = (user: Record<string, unknown>): AuthPrincipal => detectPrincipalForMode(user, authMode);
 
-    // A sessionless request (MCP 2026-07-28) has no session to resume or to start: the caller is
+    // A sessionless request has no session to resume or to start: the caller is
     // identified for this request only, and nothing is encrypted for it (#629).
     if (this.rawInput.sessionless) {
       const user = anonymousCallerClaims(options, randomUUID());
@@ -687,6 +696,8 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
     }
 
     let verify: Promise<VerifyResult>;
+    /** The issuers that this server's own tokens name. */
+    let ownIssuers: string[] = [];
     const authOptions = auth.options;
 
     // Transparent mode uses remote provider's keys, all other modes use local keys
@@ -720,6 +731,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       // The issuer the token endpoint named for a request like this one, or one of the issuers of the
       // other `expectedAudience` addresses (`LocalPrimaryAuth.acceptedIssuersFor`).
       const issuer = (auth as Partial<LocalPrimaryAuth>).acceptedIssuersFor?.(this.rawInput.request);
+      ownIssuers = [auth.issuer].concat(issuer ?? []);
       verify = auth.verifyGatewayToken(token, this.state.required.baseUrl, configuredAudience ?? resource, issuer);
     }
 
@@ -798,9 +810,11 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
 
       return;
     }
-    if (isPublicMode(authOptions)) {
-      // A JWT this public server does not verify is not its own: with `foreignTokens: 'anonymous'` it is
-      // ignored like a bearer that is not a JWT, and the request gets exactly what one without a token gets.
+    const namedIssuer = decodeJwtPayloadSafe(token)?.['iss'];
+    const isOwnToken = typeof namedIssuer === 'string' && ownIssuers.includes(namedIssuer);
+    if (isPublicMode(authOptions) && !isOwnToken) {
+      // With `foreignTokens: 'anonymous'` the JWT of another issuer is ignored like a bearer that is not a JWT, and
+      // the request gets exactly what one without a token gets. A token of its own that fails a check is invalid.
       if (authOptions.foreignTokens === 'anonymous') {
         this.logger.verbose('verifyIfJwt: serving a JWT this server does not verify as an anonymous caller');
         this.servePublicAnonymously(authOptions);
@@ -863,10 +877,19 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       });
       return;
     }
-    const tenantOptions = this.scope.auth?.options as { tenant?: TenantResolver; tenantRequired?: boolean } | undefined;
-    const { tenant, accepted } = tokenTenantOf(this.state.required.jwtPayload ?? {}, tenantOptions);
+    const tenantOptions = this.scope.auth?.options as TokenTenantOptions | undefined;
+    const { principalIssuer, required } = this.state;
+    const { tenant, accepted, unlistedTenant } = tokenTenantOf(
+      required.jwtPayload ?? {},
+      tenantOptions,
+      principalIssuer,
+    );
+    if (unlistedTenant !== undefined) {
+      const named = { issuer: principalIssuer, tenant: unlistedTenant };
+      this.logger.warn(`deriveUser: ${UNLISTED_TENANT_MESSAGE}`, named);
+    }
     if (!accepted) {
-      this.logger.warn('deriveUser: verified token names no tenant and tenantRequired is set, returning 401');
+      this.logger.warn('deriveUser: verified token names no tenant that this server accepts, returning 401');
       this.respond({
         kind: 'unauthorized',
         prmMetadataHeader: buildInvalidTokenHeader(this.state.required.prmUrl, 'Token names no tenant'),

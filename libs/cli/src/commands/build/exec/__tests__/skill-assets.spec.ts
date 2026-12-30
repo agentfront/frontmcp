@@ -39,6 +39,19 @@ describe('copySkillAssets', () => {
     expect(fs.readFileSync(dest, 'utf-8')).toBe('# hi');
   });
 
+  it('leaves files and folders whose names begin with a dot, and links to them, out of the copy', () => {
+    const references = path.join(srcDir, '.work', 'references');
+    fs.mkdirSync(path.join(references, '.drafts'), { recursive: true });
+    fs.writeFileSync(path.join(references, 'guide.md'), 'guide');
+    fs.writeFileSync(path.join(references, '.notes.md'), 'notes');
+    fs.writeFileSync(path.join(references, '.drafts', 'next.md'), 'next');
+    fs.symlinkSync('.notes.md', path.join(references, 'linked.md'));
+
+    copySkillAssets(tmpDir, [{ skillName: 'alpha', resourceDirs: { references } }]);
+
+    expect(fs.readdirSync(path.join(tmpDir, '_skills', 'alpha--references'))).toEqual(['guide.md']);
+  });
+
   it('copies resource directories recursively and emits manifest', () => {
     const refDir = path.join(srcDir, 'references');
     fs.mkdirSync(refDir, { recursive: true });

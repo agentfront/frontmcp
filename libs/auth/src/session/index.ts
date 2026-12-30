@@ -47,7 +47,7 @@ export type {
 export type { AuthorizationKeyHashSecret } from './authorization-row-names';
 
 // Verified sign-in kept on a pending authorization during consent
-export { sealPendingLogin, openPendingLogin } from './pending-login';
+export { openPendingItems, openPendingLogin, sealPendingItems, sealPendingLogin } from './pending-login';
 export type { PendingLoginState } from './pending-login';
 
 // Sign-in bound to the browser that started it
@@ -60,6 +60,15 @@ export {
   signinBindingMatches,
 } from './signin-binding';
 export type { SigninBinding, SigninBindingCookieOptions } from './signin-binding';
+
+// Users who signed in in a browser
+export {
+  BROWSER_SIGNIN_MAX_AGE_SECONDS,
+  browserSigninCookieName,
+  browserSigninCookieValue,
+  connectPageOpensIn,
+  readBrowserSignins,
+} from './browser-signin';
 
 // Storage-backed Authorization Store (memory / Redis / SQLite via StorageAdapter)
 export { StorageAuthorizationStore } from './storage-authorization.store';
@@ -143,6 +152,7 @@ export {
   DEFAULT_INCREMENTAL_TICKET_TTL_MS,
 } from './incremental-auth-ticket';
 export type { IncrementalAuthTicketPayload } from './incremental-auth-ticket';
+export { GRANT_START_CLAIM, grantEndsAt, grantStartOf, grantStartOfClaims } from './grant-start';
 
 // Credentials accessor (`this.credentials` ToolContext API)
 export { CREDENTIALS_ACCESSOR } from './credentials-accessor';
@@ -350,6 +360,7 @@ export type { StorageFederatedAuthSessionStoreOptions } from './storage-federate
 // Remembered Consent Store (per-(user, client) tool selection)
 export {
   InMemoryConsentStore,
+  consentDestinationOf,
   consentRecordKey,
   consentRecordOwner,
   consentRecordUser,

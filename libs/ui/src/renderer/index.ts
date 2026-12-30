@@ -65,11 +65,21 @@ export { isMap } from './maps';
 export { isVideo, isAudio, isMedia } from './media';
 export { isReactJsx } from './react';
 
+export interface RegisterAllRenderersOptions {
+  /**
+   * Whether `ContentView` may choose `reactJsxRenderer`, which runs a text that looks like the source of a React
+   * component. With `false`, `ContentView` shows such a text as text.
+   *
+   * @default true
+   */
+  jsx?: boolean;
+}
+
 /**
  * Register all built-in renderers with the auto-detect registry.
  * Call this once at app startup if you want all renderers available.
  */
-export function registerAllRenderers(): void {
+export function registerAllRenderers(options: RegisterAllRenderersOptions = {}): void {
   const all = [
     pdfRenderer,
     chartsRenderer,
@@ -87,6 +97,7 @@ export function registerAllRenderers(): void {
   ];
 
   for (const renderer of all) {
+    if (renderer === reactJsxRenderer && options.jsx === false) continue;
     registerRenderer(renderer);
   }
 }

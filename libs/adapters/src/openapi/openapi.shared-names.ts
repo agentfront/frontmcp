@@ -63,8 +63,9 @@ export function linesOfSharedNames(
     ];
   };
 
-  return generated.flatMap((tool, index) =>
-    renamed[index].name === tool.name
+  const isRenamed = generated.some(({ name }, index) => renamed[index].name !== name);
+  return generated.flatMap((_tool, index) =>
+    !isRenamed
       ? lineOf(index, generated, { ...byGeneratedName, ...byFinalName })
       : [...lineOf(index, generated, byGeneratedName), ...lineOf(index, renamed, byFinalName)],
   );

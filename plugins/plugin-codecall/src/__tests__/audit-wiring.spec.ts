@@ -17,6 +17,9 @@ import EnclaveService from '../services/enclave.service';
 import ExecuteTool from '../tools/execute.tool';
 
 jest.mock('@frontmcp/sdk', () => ({
+  // Names are found, and tools for the app page only told apart, as the SDK does it
+  lookupTool: jest.requireActual('@frontmcp/sdk').lookupTool,
+  isAppOnlyTool: jest.requireActual('@frontmcp/sdk').isAppOnlyTool,
   // CodeCall's error classes extend this
   PublicMcpError: jest.requireActual('@frontmcp/sdk').PublicMcpError,
   // The caller's surface CodeCall passes on; these specs run tools outside a tool call.

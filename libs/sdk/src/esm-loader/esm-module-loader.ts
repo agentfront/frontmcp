@@ -7,7 +7,7 @@
  * - **Browser**: fetch → in-memory cache → evaluate via Function constructor
  */
 
-import { isNode, sha256Hex } from '@frontmcp/utils';
+import { isNode, readTextWithLimit, sha256Hex, shownAddress, withShownAddresses } from '@frontmcp/utils';
 
 import { importComputed } from '#import-computed';
 
@@ -15,7 +15,7 @@ import { type FrontMcpLogger } from '../common';
 import { EsmCacheError, EsmManifestInvalidError, EsmPackageLoadError } from '../errors/esm.errors';
 import { resolveRegistryToken, type EsmRegistryAuth } from './esm-auth.types';
 import { type EsmCacheEntry, type EsmCacheManager } from './esm-cache';
-import { normalizeEsmExport, type FrontMcpPackageManifest } from './esm-manifest';
+import { normalizeEsmExport, optionsNotLoaded, type FrontMcpPackageManifest } from './esm-manifest';
 import {
   applyImportMap,
   buildEsmShUrl,
@@ -23,7 +23,7 @@ import {
   importMapPackages,
   type ParsedPackageSpecifier,
 } from './package-specifier';
-import { VersionResolver } from './version-resolver';
+import { MAX_PACKAGE_ANSWER_BYTES, VersionResolver } from './version-resolver';
 
 /** Where this process writes the ESM bundles it imports from source text (Node.js), made on first use. */
 let moduleDirectory: Promise<string> | undefined;
@@ -120,25 +120,34 @@ export class EsmModuleLoader {
     }
 
     // Step 3: Fetch from the bundle server
-    this.logger?.debug(`Cache miss, fetching ${specifier.fullName}@${resolvedVersion} from ${this.bundleServer}`);
+    this.logger?.debug(
+      `Cache miss, fetching ${specifier.fullName}@${resolvedVersion} from ${shownAddress(this.bundleServer)}`,
+    );
     return this.fetchAndCache(specifier, resolvedVersion, cacheVersion);
   }
 
-  /** The version a bundle is cached under: a bundle rewritten by an import map is cached apart, per map. */
+  /** The version a bundle is cached under: apart per server it comes from, and per import map that rewrites it. */
   private cacheVersionOf(resolvedVersion: string): string {
     const entries = Object.entries(this.importMap).sort(([a], [b]) => a.localeCompare(b));
-    return entries.length > 0
-      ? `${resolvedVersion}+import-map.${sha256Hex(JSON.stringify(entries)).slice(0, 12)}`
-      : resolvedVersion;
+    return `${resolvedVersion}+${sha256Hex(JSON.stringify([this.bundleServer, entries])).slice(0, 16)}`;
   }
 
   /** The manifest of `rawModule`, or an {@link EsmManifestInvalidError} naming the package. */
   private manifestOf(rawModule: unknown, specifier: ParsedPackageSpecifier): FrontMcpPackageManifest {
+    let manifest: FrontMcpPackageManifest;
     try {
-      return normalizeEsmExport(rawModule);
+      manifest = normalizeEsmExport(rawModule);
     } catch (error) {
       throw new EsmManifestInvalidError(specifier.fullName, (error as Error).message);
     }
+    const left = optionsNotLoaded(rawModule);
+    if (left.length > 0) {
+      this.logger?.warn(
+        `The package ${specifier.fullName} declares ${left.join(', ')}, which a loaded package does not apply: its ` +
+          'entries run without them. Declare what they need on this server.',
+      );
+    }
+    return manifest;
   }
 
   /**
@@ -212,7 +221,7 @@ export class EsmModuleLoader {
 
     const manifest = this.manifestOf(rawModule, specifier);
 
-    this.logger?.info(`Loaded ${specifier.fullName}@${resolvedVersion} from ${this.bundleServer}`);
+    this.logger?.info(`Loaded ${specifier.fullName}@${resolvedVersion} from ${shownAddress(this.bundleServer)}`);
 
     return {
       manifest,
@@ -256,11 +265,13 @@ export class EsmModuleLoader {
     const timeoutId = setTimeout(() => controller.abort(), this.timeout);
 
     let response: Response;
+    let bundle: string | undefined;
     try {
       response = await fetch(url, {
         headers: this.bundleHeaders(),
         signal: controller.signal,
       });
+      bundle = response.ok ? await readTextWithLimit(response, MAX_PACKAGE_ANSWER_BYTES) : undefined;
     } catch (error) {
       if ((error as Error).name === 'AbortError') {
         throw new Error(
@@ -268,21 +279,24 @@ export class EsmModuleLoader {
           { cause: error },
         );
       }
+      const { message } = error as Error;
+      const reason = withShownAddresses(message);
       throw new Error(
-        `Failed to fetch ESM bundle for "${specifier.fullName}@${resolvedVersion}": ${(error as Error).message}`,
-        { cause: error },
+        `Failed to fetch ESM bundle for "${specifier.fullName}@${resolvedVersion}": ${reason}`,
+        reason === message ? { cause: error } : undefined,
       );
     } finally {
       clearTimeout(timeoutId);
+      controller.abort();
     }
 
-    if (!response.ok) {
+    if (bundle === undefined) {
       throw new Error(
-        `${this.bundleServer} returned ${response.status} for "${specifier.fullName}@${resolvedVersion}": ${response.statusText}`,
+        `${shownAddress(this.bundleServer)} returned ${response.status} for "${specifier.fullName}@${resolvedVersion}": ${response.statusText}`,
       );
     }
 
-    const bundleContent = applyImportMap(await response.text(), this.importMap);
+    const bundleContent = applyImportMap(bundle, this.importMap);
     const etag = response.headers.get('etag') ?? undefined;
 
     // Cache the bundle (disk + memory in Node.js, memory-only in browser)
@@ -339,7 +353,7 @@ export class EsmModuleLoader {
    * Heuristic: content uses ESM export/import syntax at line boundaries.
    */
   private looksLikeEsm(content: string): boolean {
-    return /^\s*(export\s|import\s)/m.test(content);
+    return /^[^\S\r\n\u2028\u2029]*(?:export|import)\s/m.test(content);
   }
 
   /**

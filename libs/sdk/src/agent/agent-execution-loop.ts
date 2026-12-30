@@ -1,5 +1,7 @@
 // file: libs/sdk/src/agent/agent-execution-loop.ts
 
+import { isProduction } from '@frontmcp/utils';
+
 import {
   supportsStreaming,
   type AgentCompletion,
@@ -11,7 +13,15 @@ import {
   type AgentToolDefinition,
   type FrontMcpLogger,
 } from '../common';
-import { AgentLlmError, AgentLoopExceededError, AgentTimeoutError, isPublicError, McpError } from '../errors';
+import {
+  AgentLlmError,
+  AgentLoopExceededError,
+  AgentTimeoutError,
+  AgentToolExecutionError,
+  AgentToolNotFoundError,
+  McpError,
+  toMcpError,
+} from '../errors';
 import { detachableAbortController } from '../utils/abort.utils';
 
 // ============================================================================
@@ -720,11 +730,15 @@ export class AgentExecutionLoop {
 }
 
 /**
- * What the model reads of a failed tool call: a public error's public message, which carries what a direct call is
- * told (an `InvalidInputError` adds the issues its arguments had), or the message of any other error.
+ * What the model reads of a failed tool call is what a client that calls the tool is told: a public error's public
+ * message (an `InvalidInputError` adds the issues its arguments had), and for any other error an error id, or the
+ * message in development. The agent's own errors, for a tool it doesn't have or one that
+ * answered with an error result, are written for the model.
  */
 function toolErrorMessage(error: Error): string {
-  return isPublicError(error) ? error.getPublicMessage() : error.message;
+  if (error instanceof AgentToolNotFoundError || error instanceof AgentToolExecutionError) return error.message;
+  const answer = toMcpError(error);
+  return answer.isPublic || isProduction() ? answer.getPublicMessage() : answer.message;
 }
 
 /** The fields of a streamed tool call that the chunk sets: a later chunk adds to an earlier one. */

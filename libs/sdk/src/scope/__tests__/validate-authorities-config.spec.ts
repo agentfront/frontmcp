@@ -21,7 +21,13 @@ const collectEntriesWithAuthorities = (Scope.prototype as unknown as Record<stri
 ] as () => Array<{ label: string; authorities: unknown }>;
 
 /** An engine mock whose rules and profiles are all valid. */
-const validEngine = () => ({ evaluate: jest.fn(), findProfileProblems: () => [], findRuleProblems: () => [] });
+const validEngine = () => ({
+  evaluate: jest.fn(),
+  findProfileProblems: () => [],
+  findRuleProblems: () => [],
+  profilesTakingPatternFromInput: () => [],
+  ruleTakesPatternFromInput: () => false,
+});
 
 interface MockEntry {
   name: string;

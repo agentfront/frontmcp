@@ -2,14 +2,20 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { runCmd } from '@frontmcp/utils';
+import { runCmd, writeFileAtomic } from '@frontmcp/utils';
 
 import { type ParsedArgs } from '../../../core/args';
 import { getSelfDependencyRange } from '../../../core/version';
 import { normalizeConfig } from '../../build/exec/config';
 import { generateManifest, type ExecManifest } from '../../build/exec/manifest';
 import { writeServerManifest } from '../../build/server-manifest';
-import { finalInstallPackages, runInstall, selectNativeAddons } from '../install';
+import {
+  finalInstallPackages,
+  findInstalledDeclinedAddons,
+  installWithoutSavedDependencies,
+  runInstall,
+  selectNativeAddons,
+} from '../install';
 import { runQuestionnaire, writeEnvFile } from '../questionnaire';
 import { registerApp } from '../registry';
 import { fetchFromGit } from '../sources/git';
@@ -30,6 +36,7 @@ jest.mock('@frontmcp/utils', () => ({
   // the child-process runner.
   ...jest.requireActual('@frontmcp/utils'),
   runCmd: jest.fn(),
+  writeFileAtomic: jest.fn((...args: unknown[]) => jest.requireActual('@frontmcp/utils').writeFileAtomic(...args)),
 }));
 
 jest.mock('../questionnaire', () => ({
@@ -480,10 +487,12 @@ describe('runInstall', () => {
       writePackage({ name: 'demo-app', bundle: 'bundle.js' });
       fs.symlinkSync(hostSecret, path.join(packageDir, 'bundle.js'));
 
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
       await install();
 
       const copied = path.join(appsDir, 'demo-app', 'bundle.js');
       expect(fs.existsSync(copied)).toBe(false);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('the package has no file "bundle.js"'));
       expect(registerApp).toHaveBeenCalled();
     });
 
@@ -1654,6 +1663,308 @@ describe('runInstall', () => {
 
         expect(npmInstallArgs()[0]).toEqual(expect.arrayContaining(['ioredis@^5.4.0', 'ioredis']));
         expect(registerApp).toHaveBeenCalled();
+      });
+    });
+
+    describe('the saved package.json when npm does not finish', () => {
+      const savedPackage = JSON.stringify({
+        name: 'demo-app',
+        dependencies: { '@frontmcp/sdk': '1.0.0', sharp: '^0.34.0' },
+      });
+
+      function declineSharpOnReinstall(): string {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(false);
+        const installDir = path.join(appsDir, 'demo-app');
+        fs.mkdirSync(installDir, { recursive: true });
+        fs.writeFileSync(path.join(installDir, 'package.json'), savedPackage, 'utf-8');
+        writePackage(
+          { name: 'demo-app', bundle: 'bundle.js', dependencies: { system: [], nativeAddons: ['sharp@^0.34.0'] } },
+          { 'bundle.js': '1;' },
+        );
+        return path.join(installDir, 'package.json');
+      }
+
+      it('is put back as it was when npm install fails', async () => {
+        const file = declineSharpOnReinstall();
+        const seenByNpm: string[] = [];
+        (runCmd as jest.Mock).mockImplementation(async (cmd: string, args: string[]) => {
+          if (cmd !== 'npm' || args[0] !== 'install') return;
+          seenByNpm.push(fs.readFileSync(file, 'utf-8'));
+          throw new Error('npm exited with code 1');
+        });
+
+        await expect(install()).rejects.toThrow('npm exited with code 1');
+
+        expect(JSON.parse(seenByNpm[0]).dependencies).toEqual({ '@frontmcp/sdk': '1.0.0' });
+        expect(fs.readFileSync(file, 'utf-8')).toBe(savedPackage);
+        expect(registerApp).not.toHaveBeenCalled();
+      });
+
+      it.each(['SIGINT', 'SIGTERM', 'SIGHUP'] as const)(
+        'is put back as it was when %s arrives during npm install, and the signal then ends the process',
+        async (signal) => {
+          const file = declineSharpOnReinstall();
+          const listenersBefore = process.listenerCount(signal);
+          let restoredBeforeKill: string | undefined;
+          const kill = jest.spyOn(process, 'kill').mockImplementation(() => {
+            restoredBeforeKill = fs.readFileSync(file, 'utf-8');
+            return true;
+          });
+          (runCmd as jest.Mock).mockImplementation(async (cmd: string, args: string[]) => {
+            if (cmd !== 'npm' || args[0] !== 'install') return;
+            process.emit(signal, signal);
+            throw new Error(`npm exited with signal ${signal}`);
+          });
+
+          await expect(install()).rejects.toThrow(`npm exited with signal ${signal}`);
+
+          expect(kill).toHaveBeenCalledWith(process.pid, signal);
+          expect(restoredBeforeKill).toBe(savedPackage);
+          expect(fs.readFileSync(file, 'utf-8')).toBe(savedPackage);
+          expect(process.listenerCount(signal)).toBe(listenersBefore);
+        },
+      );
+
+      it('forwards the signal to npm and puts the file back only once npm has exited', async () => {
+        const file = declineSharpOnReinstall();
+        const kill = jest.spyOn(process, 'kill').mockImplementation(() => true);
+        let forwarded: unknown;
+        let restoredWhileNpmRan: boolean | undefined;
+        (runCmd as jest.Mock).mockImplementation(
+          async (cmd: string, args: string[], opts: { signal?: AbortSignal }) => {
+            if (cmd !== 'npm' || args[0] !== 'install') return;
+            process.emit('SIGTERM', 'SIGTERM');
+            forwarded = opts.signal?.aborted ? opts.signal.reason : undefined;
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            restoredWhileNpmRan = fs.readFileSync(file, 'utf-8') === savedPackage;
+            // npm saves its own package.json as it stops.
+            fs.writeFileSync(file, JSON.stringify({ name: 'demo-app', dependencies: { '@frontmcp/sdk': '1.0.0' } }));
+            throw Object.assign(new Error('npm was stopped'), { name: 'AbortError' });
+          },
+        );
+
+        await expect(install()).rejects.toThrow('npm was stopped');
+
+        expect(forwarded).toBe('SIGTERM');
+        expect(restoredWhileNpmRan).toBe(false);
+        expect(fs.readFileSync(file, 'utf-8')).toBe(savedPackage);
+        expect(kill).toHaveBeenCalledWith(process.pid, 'SIGTERM');
+      });
+
+      it('finishes the edit before putting the file back when a signal arrives during it, and does not run npm', async () => {
+        const file = declineSharpOnReinstall();
+        const kill = jest.spyOn(process, 'kill').mockImplementation(() => true);
+        const actualWrite = jest.requireActual('@frontmcp/utils').writeFileAtomic as typeof writeFileAtomic;
+        (writeFileAtomic as jest.Mock).mockImplementationOnce(async (...args: Parameters<typeof writeFileAtomic>) => {
+          process.emit('SIGINT', 'SIGINT');
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          await actualWrite(...args);
+        });
+        const npm = jest.fn(async () => undefined);
+
+        await expect(installWithoutSavedDependencies(path.dirname(file), ['sharp'], npm)).rejects.toThrow(
+          'Install stopped by SIGINT.',
+        );
+
+        expect(npm).not.toHaveBeenCalled();
+        expect(fs.readFileSync(file, 'utf-8')).toBe(savedPackage);
+        expect(kill).toHaveBeenCalledWith(process.pid, 'SIGINT');
+      });
+
+      it('puts the file back and ends the process when a signal arrives as npm finishes', async () => {
+        const file = declineSharpOnReinstall();
+        const listenersBefore = process.listenerCount('SIGHUP');
+        let listenersAtKill: number | undefined;
+        const kill = jest.spyOn(process, 'kill').mockImplementation(() => {
+          listenersAtKill = process.listenerCount('SIGHUP');
+          return true;
+        });
+
+        await installWithoutSavedDependencies(path.dirname(file), ['sharp'], async () => {
+          process.emit('SIGHUP', 'SIGHUP');
+        });
+
+        expect(fs.readFileSync(file, 'utf-8')).toBe(savedPackage);
+        expect(kill).toHaveBeenCalledWith(process.pid, 'SIGHUP');
+        // The signal sent again must reach the default handler, which ends the process.
+        expect(listenersAtKill).toBe(listenersBefore);
+      });
+
+      it('finishes writing the edited file before npm install starts', async () => {
+        const file = declineSharpOnReinstall();
+        const actualWrite = jest.requireActual('@frontmcp/utils').writeFileAtomic as typeof writeFileAtomic;
+        (writeFileAtomic as jest.Mock).mockImplementationOnce(async (...args: Parameters<typeof writeFileAtomic>) => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          await actualWrite(...args);
+        });
+        const seenByNpm: string[] = [];
+        (runCmd as jest.Mock).mockImplementation(async (cmd: string, args: string[]) => {
+          if (cmd === 'npm' && args[0] === 'install') seenByNpm.push(fs.readFileSync(file, 'utf-8'));
+        });
+
+        await install();
+
+        expect(JSON.parse(seenByNpm[0]).dependencies).toEqual({ '@frontmcp/sdk': '1.0.0' });
+      });
+
+      it('keeps the edited file and stops listening for signals once npm install succeeds', async () => {
+        const file = declineSharpOnReinstall();
+        const listenersBefore = process.listenerCount('SIGINT');
+
+        await install();
+
+        expect(JSON.parse(fs.readFileSync(file, 'utf-8')).dependencies).toEqual({ '@frontmcp/sdk': '1.0.0' });
+        expect(process.listenerCount('SIGINT')).toBe(listenersBefore);
+        expect(registerApp).toHaveBeenCalled();
+      });
+    });
+
+    describe('a declined addon that npm installs as a dependency of another package', () => {
+      function writeInstalled(installDir: string, lock: unknown, lockFile = 'package-lock.json'): void {
+        fs.mkdirSync(path.join(installDir, 'node_modules', 'sharp'), { recursive: true });
+        fs.writeFileSync(path.join(installDir, 'node_modules', 'sharp', 'package.json'), '{}', 'utf-8');
+        if (lock !== undefined) {
+          fs.mkdirSync(path.dirname(path.join(installDir, lockFile)), { recursive: true });
+          fs.writeFileSync(path.join(installDir, lockFile), JSON.stringify(lock), 'utf-8');
+        }
+      }
+
+      const lockWithImageKit = {
+        packages: {
+          '': { dependencies: { 'image-kit': '^1.0.0' } },
+          'node_modules/image-kit': { dependencies: { sharp: '^0.34.0' } },
+          'node_modules/sharp': {},
+        },
+      };
+
+      it('is reported as installed as a dependency of the package that needs it, not as skipped', async () => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(false);
+        writePackage(
+          {
+            name: 'demo-app',
+            bundle: 'bundle.js',
+            dependencies: { system: [], nativeAddons: ['sharp@^0.34.0', 'canvas'] },
+          },
+          { 'bundle.js': '1;' },
+        );
+        (runCmd as jest.Mock).mockImplementation(async (cmd: string, args: string[]) => {
+          if (cmd === 'npm' && args[0] === 'install') writeInstalled(path.join(appsDir, 'demo-app'), lockWithImageKit);
+        });
+
+        await install();
+
+        const logged = (console.log as jest.Mock).mock.calls.map(([line]) => String(line));
+        expect(logged).toContainEqual(
+          expect.stringContaining(
+            'native addon sharp was not confirmed, and was installed as a dependency of image-kit; it stays installed',
+          ),
+        );
+        const skippedLine = logged.find((line) => line.includes('skipped native addons'));
+        expect(skippedLine).toContain('skipped native addons canvas;');
+        expect(skippedLine).not.toContain('sharp');
+        expect(fs.existsSync(path.join(appsDir, 'demo-app', 'node_modules', 'sharp'))).toBe(true);
+      });
+
+      it('finds the dependents in a nested tree, scoped names included', async () => {
+        const installDir = path.join(homeDir, 'nested');
+        const nested = path.join(installDir, 'node_modules', '@img', 'kit', 'node_modules', '@img', 'sharp-native');
+        fs.mkdirSync(nested, { recursive: true });
+        fs.writeFileSync(path.join(nested, 'package.json'), '{}', 'utf-8');
+        writeInstalled(installDir, {
+          packages: {
+            '': {},
+            'node_modules/@img/kit': { optionalDependencies: { '@img/sharp-native': '1.0.0' } },
+            'node_modules/@img/kit/node_modules/@img/sharp-native': {},
+            'node_modules/viewer': { peerDependencies: { '@img/sharp-native': '*' } },
+          },
+        });
+
+        await expect(findInstalledDeclinedAddons(installDir, ['@img/sharp-native', 'canvas'])).resolves.toEqual(
+          new Map([['@img/sharp-native', ['@img/kit', 'viewer']]]),
+        );
+      });
+
+      it('does not count a lockfile entry whose package npm left off the disk', async () => {
+        // npm keeps the entry of an optional dependency it skipped, for example one restricted to another OS.
+        const installDir = path.join(homeDir, 'skipped-optional');
+        fs.mkdirSync(installDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(installDir, 'package-lock.json'),
+          JSON.stringify({
+            packages: {
+              '': { dependencies: { 'image-kit': '^1.0.0' } },
+              'node_modules/image-kit': { optionalDependencies: { sharp: '^0.34.0' } },
+              'node_modules/sharp': { optional: true, os: ['no-such-os'] },
+              'node_modules/image-kit/node_modules/canvas': { optional: true, os: ['no-such-os'] },
+            },
+          }),
+          'utf-8',
+        );
+
+        await expect(findInstalledDeclinedAddons(installDir, ['sharp', 'canvas'])).resolves.toEqual(new Map());
+      });
+
+      it('reports an addon npm skipped as skipped, with the command that adds it', async () => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(false);
+        writePackage(
+          { name: 'demo-app', bundle: 'bundle.js', dependencies: { system: [], nativeAddons: ['sharp@^0.34.0'] } },
+          { 'bundle.js': '1;' },
+        );
+        (runCmd as jest.Mock).mockImplementation(async (cmd: string, args: string[]) => {
+          if (cmd !== 'npm' || args[0] !== 'install') return;
+          // The lockfile names sharp, but npm did not install it.
+          fs.writeFileSync(
+            path.join(appsDir, 'demo-app', 'package-lock.json'),
+            JSON.stringify(lockWithImageKit),
+            'utf-8',
+          );
+        });
+
+        await install();
+
+        const logged = (console.log as jest.Mock).mock.calls.map(([line]) => String(line));
+        expect(logged).toContainEqual(expect.stringContaining('skipped native addons sharp@^0.34.0;'));
+        expect(logged).not.toContainEqual(expect.stringContaining('was installed as a dependency'));
+      });
+
+      it('reads the hidden lockfile when there is no package-lock.json', async () => {
+        const installDir = path.join(homeDir, 'hidden-lock');
+        writeInstalled(installDir, lockWithImageKit, path.join('node_modules', '.package-lock.json'));
+
+        await expect(findInstalledDeclinedAddons(installDir, ['sharp'])).resolves.toEqual(
+          new Map([['sharp', ['image-kit']]]),
+        );
+      });
+
+      it('without a lockfile, reports an addon in node_modules with no dependents', async () => {
+        const installDir = path.join(homeDir, 'no-lock');
+        writeInstalled(installDir, undefined);
+
+        await expect(findInstalledDeclinedAddons(installDir, ['sharp', 'canvas'])).resolves.toEqual(
+          new Map([['sharp', []]]),
+        );
+      });
+
+      it('says "another package" when it cannot tell which package needs the addon', async () => {
+        setTerminal(true);
+        confirmPrompt.mockResolvedValue(false);
+        writePackage(
+          { name: 'demo-app', bundle: 'bundle.js', dependencies: { system: [], nativeAddons: ['sharp'] } },
+          { 'bundle.js': '1;' },
+        );
+        (runCmd as jest.Mock).mockImplementation(async (cmd: string, args: string[]) => {
+          if (cmd === 'npm' && args[0] === 'install') writeInstalled(path.join(appsDir, 'demo-app'), undefined);
+        });
+
+        await install();
+
+        expect(console.log).toHaveBeenCalledWith(
+          expect.stringContaining('native addon sharp was not confirmed, and was installed as a dependency of another'),
+        );
+        expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining('skipped native addons'));
       });
     });
 

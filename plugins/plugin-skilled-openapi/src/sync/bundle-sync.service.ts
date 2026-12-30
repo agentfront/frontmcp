@@ -1,11 +1,11 @@
 // file: plugins/plugin-skilled-openapi/src/sync/bundle-sync.service.ts
 
 import {
-  bundleDigest,
   bundleSkillToActions,
   compareBundleVersions,
   diffBundles,
   formatDiffSummary,
+  isSameBundle,
   resolveSkillLoadOrder,
   SkillDependencyCycleError,
   SkillDependencyMissingError,
@@ -32,7 +32,7 @@ import {
   type SkillContent,
   type SkillRegistryInterface,
 } from '@frontmcp/sdk';
-import { escapeControlCharacters, startSharedWork } from '@frontmcp/utils';
+import { escapeControlCharacters, SharedRun, SharedTurns, startSharedWork } from '@frontmcp/utils';
 
 import { uncheckedInputsOf } from '../executor/schema-cache';
 import { type HiddenOpEntry, type HiddenOpRegistry } from '../registry/hidden-op.registry';
@@ -114,17 +114,19 @@ export class BundleSyncService {
 
   /** The configured bundle source; wired by the DI factory via {@link attachSource}. */
   private source?: StartableBundleSource;
-  private readyPromise?: Promise<void>;
+  private readonly starting = new SharedRun<void>();
+  private hasStarted = false;
+  private stopListening?: () => void;
   /** Why the last load failed, in a form clients may read; cleared when a bundle is applied. */
   private loadFailure?: string;
   /** What the last bundle sync came to: a bundle pulled or pushed, or a pull that failed. */
   private lastSync?: BundleSyncOutcome;
-  /** The last queued apply: the source's bundles and pushed ones apply one at a time, in the order they arrive. */
-  private applyQueue?: Promise<BundleApplyResult>;
+  /** The source's bundles and pushed ones apply one at a time, in the order they arrive. */
+  private readonly applies = new SharedTurns();
   /** The source's last bundle while it is not applied and no bundle serves: the next {@link ensureReady} applies it again. */
   private unappliedBundle?: { bundle: ResolvedBundle; origin?: BundleOrigin };
   /** The apply of {@link unappliedBundle} in progress. */
-  private retryingApply?: Promise<BundleApplyResult>;
+  private readonly retryingApply = new SharedRun<BundleApplyResult>();
 
   constructor(
     private readonly skillRegistry: SkillRegistryInterface,
@@ -163,18 +165,18 @@ export class BundleSyncService {
   async ensureReady(): Promise<void> {
     const source = this.source;
     if (!source) return;
-    const startsSource = this.readyPromise === undefined;
-    this.readyPromise ??= startSharedWork(() => this.bootstrap(source));
-    await this.readyPromise;
-    if (startsSource) return;
+    if (!this.hasStarted) {
+      let startsSource = false;
+      await this.starting.join(async () => {
+        startsSource = true;
+        await this.bootstrap(source);
+        this.hasStarted = true;
+      });
+      if (startsSource) return;
+    }
     const unapplied = this.unappliedBundle;
     if (!unapplied || this.bundleStore.current()) return;
-    this.retryingApply ??= startSharedWork(() => this.enqueueSourceApply(unapplied.bundle, unapplied.origin)).finally(
-      () => {
-        this.retryingApply = undefined;
-      },
-    );
-    await this.retryingApply;
+    await this.retryingApply.join(() => this.enqueueSourceApply(unapplied.bundle, unapplied.origin));
   }
 
   /**
@@ -207,7 +209,7 @@ export class BundleSyncService {
    * applies and keeps the bundle, so no second pull follows.
    */
   async refresh(): Promise<BundleSyncOutcome> {
-    if (this.readyPromise === undefined) return this.start();
+    if (!this.hasStarted && !this.starting.isRunning) return this.start();
     await this.ensureReady();
     try {
       await startSharedWork(async () => this.source?.refresh?.());
@@ -281,7 +283,8 @@ export class BundleSyncService {
     // Wire onChange HERE (request context). The first emit drives `firstApply`;
     // later emits re-apply in order. The source waits for each apply, so a Cron
     // refresh ends once its bundle is applied and kept.
-    source.onChange(async (bundle, origin) => {
+    this.stopListening?.();
+    const stopBundles = source.onChange(async (bundle, origin) => {
       const applied = this.enqueueSourceApply(bundle, origin);
       if (!firstSettled) {
         firstSettled = true;
@@ -289,7 +292,13 @@ export class BundleSyncService {
       }
       await applied;
     });
-    source.onPullFailure?.((reason, tokenFailure) => this.recordPullFailure(reason, false, tokenFailure));
+    const stopFailures = source.onPullFailure?.((reason, tokenFailure) =>
+      this.recordPullFailure(reason, false, tokenFailure),
+    );
+    this.stopListening = () => {
+      stopBundles();
+      stopFailures?.();
+    };
     try {
       await source.start();
       // Only await the first apply when the source actually emitted during
@@ -327,10 +336,7 @@ export class BundleSyncService {
    * never breaks. `origin.pullFailure` is set when the bundle is the cached one, served because the pull failed.
    */
   private enqueueApply(bundle: ResolvedBundle, origin?: BundleOrigin): Promise<BundleApplyResult> {
-    const previous = this.applyQueue ?? Promise.resolve(undefined);
-    const applied = previous.then(() => this.applyInTurn(bundle, origin));
-    this.applyQueue = applied;
-    return applied;
+    return this.applies.run(() => this.applyInTurn(bundle, origin));
   }
 
   /** Apply a bundle in its turn; while none serves, as on a cold start, through {@link applyAtColdStart}. */
@@ -529,7 +535,7 @@ export class BundleSyncService {
     const diff = diffBundles(previous, bundle);
 
     // The bundle served pulled again: its skills and tools stay registered, so clients get no list_changed for it.
-    if (previous && bundleDigest(previous) === bundleDigest(bundle)) {
+    if (previous && isSameBundle(previous, bundle)) {
       this.bundleStore.swap(bundle);
       return { applied: true, bundleId: bundle.bundleId, bundleVersion: bundle.version, diff };
     }

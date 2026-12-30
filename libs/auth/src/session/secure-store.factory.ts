@@ -64,6 +64,8 @@ export interface CreateSecureStoreOptions {
    * reported `kind`). Ignored for the `{ backend }` (custom) path.
    */
   storage?: StorageAdapter;
+  /** What the keys of the built-in backings start with. @default 'mcp:secret:' */
+  keyPrefix?: string;
   /** Scoped logger. */
   logger?: AuthLogger;
 }
@@ -176,6 +178,7 @@ export async function createSecureStore(options: CreateSecureStoreOptions): Prom
   const backend = new EncryptedStorageSecureStoreBackend({
     storage: adapter,
     pepper: effectivePepper,
+    keyPrefix: options.keyPrefix,
     logger,
   });
 

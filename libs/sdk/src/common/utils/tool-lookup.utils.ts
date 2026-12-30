@@ -20,7 +20,7 @@ export function toolAliasesOf(tool: Pick<ToolEntry, 'metadata'>): readonly strin
 }
 
 /**
- * Finds a tool by one of its aliases, then by name, in the scope, then in remote apps whose tools have not reached
+ * Finds a tool by one of its aliases, then by its exact name, then by its hyphen ↔ underscore spelling, in the scope, then in remote apps whose tools have not reached
  * the scope yet. A name that finds nothing is read as `owner.name`, the full name `owner:name`, so `tools/call` and
  * `this.callTool()` reach the same tools. An alias wins over that reading: `review.list` reaches the tool that
  * declares it, not `review:list`.
@@ -28,10 +28,14 @@ export function toolAliasesOf(tool: Pick<ToolEntry, 'metadata'>): readonly strin
 export function lookupTool(scope: ToolLookupScope, name: string): ToolEntry | undefined {
   const fullName = ownerQualifiedName(name);
   const scopeTools = scope.tools.getTools(true);
+  const named = (wanted: string) =>
+    toolNameCandidates(wanted)
+      .map((candidate) => findTool(scope, scopeTools, matchesName(candidate)))
+      .find((entry) => entry !== undefined);
   return (
     findTool(scope, scopeTools, (entry) => toolAliasesOf(entry).includes(name)) ??
-    findTool(scope, scopeTools, matchesName(name)) ??
-    (fullName === undefined ? undefined : findTool(scope, scopeTools, matchesName(fullName)))
+    named(name) ??
+    (fullName === undefined ? undefined : named(fullName))
   );
 }
 
@@ -72,8 +76,7 @@ export function describeToolAliasConflicts(tools: readonly ToolAliasCandidate[])
 }
 
 function matchesName(name: string): (entry: ToolEntry) => boolean {
-  const candidateNames = toolNameCandidates(name);
-  return (entry) => candidateNames.includes(entry.fullName) || candidateNames.includes(entry.name);
+  return (entry) => entry.fullName === name || entry.name === name;
 }
 
 function findTool(

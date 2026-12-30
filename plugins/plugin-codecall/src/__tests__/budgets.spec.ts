@@ -139,7 +139,18 @@ describe('budgetCallerOf', () => {
     expect(budgetCallerOf(callerContext('static:3f2a9c'))).toBe('caller:principal:static:3f2a9c');
   });
 
-  it('counts an anonymous caller by its verified session, and all anonymous callers without one together', () => {
+  it('counts an anonymous caller without a session by its address, where the server knows it', () => {
+    const calledFrom = (clientIp: string, session?: string) => {
+      const request = { ...callerContext(undefined, session).tryGetContext(), metadata: { clientIp } };
+      return budgetCallerOf({ ...callerContext(undefined), tryGetContext: () => request });
+    };
+
+    expect(calledFrom('192.0.2.1')).toBe('ip:192.0.2.1');
+    expect(calledFrom('192.0.2.2')).not.toBe(calledFrom('192.0.2.1'));
+    expect(calledFrom('192.0.2.1', 's1')).toBe('session:s1');
+  });
+
+  it('counts an anonymous caller by its verified session, and those without one or an address together', () => {
     expect(budgetCallerOf(callerContext(undefined, 's1'))).toBe('session:s1');
     expect(budgetCallerOf(callerContext(undefined))).toBe('anonymous');
   });
@@ -305,6 +316,22 @@ describe('budget counts', () => {
 
     await expect(useCalls(ada, 0)).resolves.toBeUndefined();
     expect(await decisionOf(ada)).toMatchObject({ decision: 'denied' });
+  });
+
+  it('gives back the count and the approval of a call that ended while it was claiming them, and stops it', async () => {
+    const store = new CodeCallBudgetStore(storage, [CALLS_PER_HOUR], clock);
+    await useCalls(meterFor(store, 'subject:ada'), 0, CALLS_PER_HOUR.limit);
+    const reference = referenceOf(CALLS_PER_HOUR.name);
+    const grantedByPerson = new Set([reference.id]);
+    const ada = meterFor(store, 'subject:ada', { grantedByPerson });
+    const call = ada.startCall(ARCHIVE);
+
+    const entering = call.dispatch.beforeExecute();
+    await call.end();
+
+    await expect(entering).rejects.toThrow('Execution ended');
+    expect([...grantedByPerson]).toEqual([reference.id]);
+    expect(await decisionOf(ada)).toEqual({ decision: 'allow' });
   });
 
   it('counts the records a call reported once when it ends, and a report after it ended as it comes', async () => {

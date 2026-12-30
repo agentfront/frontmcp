@@ -39,6 +39,8 @@ export interface SecurityAuditConfig {
   publicUrl?: string;
   /** The path of `/metrics` when it is served with `auth: 'public'` */
   publicMetricsPath?: string;
+  /** Whether `http.maxConnections` or `http.maxPendingBodies` is set; unknown when omitted */
+  boundsOpenRequests?: boolean;
 }
 
 /**
@@ -186,6 +188,14 @@ function auditReachableServer(config: SecurityAuditConfig, isProduction: boolean
       code: 'METRICS_PUBLIC',
       message: `${config.publicMetricsPath} answers every caller: metrics are on with auth 'public' and the server ${reach}.`,
       recommendation: "Set metrics.auth to 'token' (with FRONTMCP_METRICS_TOKEN) or { token }.",
+    });
+  }
+  if (isProduction && config.boundsOpenRequests === false) {
+    findings.push({
+      level: 'warn',
+      code: 'OPEN_REQUESTS_UNLIMITED',
+      message: `The server ${reach} and has no limit of its own for open connections and unfinished request bodies.`,
+      recommendation: 'Set http.maxPendingBodies and http.maxConnections, or keep both limits at your proxy.',
     });
   }
   return findings;

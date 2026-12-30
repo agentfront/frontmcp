@@ -298,6 +298,10 @@ export class OpenAIAdapter extends BaseLlmAdapter implements AgentLlmAdapter {
     this.apiMode = config.api ?? 'chat';
   }
 
+  get needsProviderToolNames(): boolean {
+    return true;
+  }
+
   private async getClient(): Promise<OpenAIClient> {
     if (this.providedClient) {
       return this.providedClient;

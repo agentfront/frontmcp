@@ -53,6 +53,7 @@ export type {
   RememberPluginOptions,
   RememberPluginOptionsInput,
   RememberSetOptions,
+  RememberGlobalWrite,
   RememberGetOptions,
   RememberForgetOptions,
   RememberKnowsOptions,

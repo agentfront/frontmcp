@@ -20,7 +20,9 @@ import {
 } from '../common';
 import { type SkillContent, type SkillExampleInfo, type SkillReferenceInfo } from '../common/interfaces';
 import { isExternalEntryRecord, unsupportedExternalEntry } from '../common/utils/external-entry.utils';
-import { InvalidInstructionSourceError, InvalidSkillError, SkillInstructionFetchError } from '../errors';
+import { InvalidInstructionSourceError, InvalidSkillError } from '../errors';
+import { warnOfClassHooks } from '../hooks/entry-class-hooks';
+import { isHiddenFile } from './skill-hidden-files';
 
 /**
  * Collect skill metadata from a decorated class.
@@ -67,6 +69,7 @@ export function normalizeSkill(item: unknown): SkillRecord {
 
   // Check if it's a class with @Skill decorator
   if (isClass(item)) {
+    warnOfClassHooks('Skill', item);
     const metadata = collectSkillMetadata(item as SkillType);
     if (!metadata.name) {
       const className = (item as object).constructor?.name ?? String(item);
@@ -119,6 +122,23 @@ export function isSkillRecord(item: unknown): item is SkillRecord {
 }
 
 /**
+ * Whether two records are of one skill: one class or `skill()` result, or one folder that `skillDir()` read twice, with
+ * the same metadata. Their tools may differ: a package's skill names them with the namespace of the app that loads it.
+ */
+export function isSameSkill(a: SkillRecord, b: SkillRecord): boolean {
+  const isSameFolder = a.kind === SkillKind.FILE && b.kind === SkillKind.FILE && a.filePath === b.filePath;
+  if (a.provide !== b.provide && !isSameFolder) return false;
+  const functions: unknown[] = [];
+  const textOf = (metadata: SkillMetadata) =>
+    JSON.stringify({ ...metadata, tools: undefined }, (_key, value: unknown) => {
+      if (typeof value !== 'function') return value;
+      if (!functions.includes(value)) functions.push(value);
+      return `function ${functions.indexOf(value)}`;
+    });
+  return textOf(a.metadata) === textOf(b.metadata);
+}
+
+/**
  * Get dependency tokens from a skill record for DI graph validation.
  *
  * @param rec - The skill record
@@ -164,16 +184,8 @@ export async function loadInstructions(source: SkillInstructionSource, basePath?
   }
 
   if (isUrlInstructions(source)) {
-    // Fetch from URL
-    const response = await fetch(source.url);
-    if (!response.ok) {
-      throw new SkillInstructionFetchError(source.url, response.status, response.statusText);
-    }
-    // A fetched SKILL.md carries its own front matter. Strip it like the file
-    // branch does, so the served SKILL.md has only the front matter built from
-    // the skill's metadata.
-    const { stripFrontmatter } = await import('./skill-md-parser.js');
-    return stripFrontmatter(await response.text());
+    const { fetchInstructions } = await import('./skill-instructions-url.js');
+    return fetchInstructions(source.url);
   }
 
   throw new InvalidInstructionSourceError();
@@ -255,6 +267,13 @@ function buildExamplesTable(examples: SkillExampleInfo[]): string {
   return lines.join('\n');
 }
 
+/** The names in `dir`, in order, without the files and folders hidden in `root`. */
+async function publishedNames(dir: string, root = dir): Promise<string[]> {
+  const names = (await readdir(dir)).sort();
+  const hidden = await Promise.all(names.map((name) => isHiddenFile(root, pathJoin(dir, name))));
+  return names.filter((_name, position) => !hidden[position]);
+}
+
 /**
  * Scan an examples/ directory for .md files organized by reference subdirectories.
  * Parses YAML frontmatter for name, description, reference, and level.
@@ -267,7 +286,7 @@ export async function resolveExamples(examplesDir: string): Promise<SkillExample
 
   let refDirs: string[];
   try {
-    refDirs = (await readdir(examplesDir)).sort();
+    refDirs = await publishedNames(examplesDir);
   } catch {
     return undefined;
   }
@@ -285,7 +304,7 @@ export async function resolveExamples(examplesDir: string): Promise<SkillExample
 
     let files: string[];
     try {
-      files = (await readdir(refPath)).filter((f: string) => f.endsWith('.md')).sort();
+      files = (await publishedNames(refPath, examplesDir)).filter((f) => f.endsWith('.md'));
     } catch {
       continue;
     }
@@ -343,7 +362,7 @@ export async function resolveReferences(refsDir: string): Promise<SkillReference
 
   let files: string[];
   try {
-    files = (await readdir(refsDir)).filter((f: string) => f.endsWith('.md')).sort();
+    files = (await publishedNames(refsDir)).filter((f) => f.endsWith('.md'));
   } catch {
     return undefined;
   }

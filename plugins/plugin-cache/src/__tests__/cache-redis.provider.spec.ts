@@ -57,6 +57,18 @@ describe('CacheRedisProvider', () => {
       );
     });
 
+    it('gives a command the limit the config names, and none without one', () => {
+      const Redis = require('ioredis');
+      jest.clearAllMocks();
+
+      new CacheRedisProvider({ type: 'redis', config: { host: 'localhost', port: 6379 } });
+      new CacheRedisProvider({ type: 'redis', config: { host: 'localhost', port: 6379, commandTimeout: 500 } });
+
+      const [[unlimited], [limited]] = Redis.mock.calls;
+      expect(unlimited).not.toHaveProperty('commandTimeout');
+      expect(limited).toMatchObject({ commandTimeout: 500 });
+    });
+
     it('should accept existing redis client', () => {
       const existingClient = {
         set: jest.fn(),
@@ -110,7 +122,7 @@ describe('CacheRedisProvider', () => {
       const testError = new Error('Test error');
       errorCall[1](testError); // Invoke the callback
 
-      expect(consoleSpy).toHaveBeenCalledWith('[Redis] Error:', testError);
+      expect(consoleSpy).toHaveBeenCalledWith('[Redis] Error:', 'Test error');
       consoleSpy.mockRestore();
     });
   });

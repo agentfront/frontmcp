@@ -57,19 +57,33 @@ describe('schemaToCommander', () => {
     });
   });
 
-  it('should convert boolean property to flag (no value)', () => {
+  it('gives a yes/no property a --name and a --no-name form, and no default', () => {
+    const result = schemaToCommander({ type: 'object', properties: { verbose: { type: 'boolean' } } });
+
+    expect(result.options).toEqual([
+      expect.objectContaining({ flags: '--verbose [boolean]', required: false, coercion: 'readBoolean' }),
+      expect.objectContaining({ flags: '--no-verbose', negates: true }),
+    ]);
+    expect(result.options[0].defaultValue).toBeUndefined();
+  });
+
+  it('counts a required yes/no property without a default as no', () => {
     const result = schemaToCommander({
       type: 'object',
-      properties: {
-        verbose: { type: 'boolean', description: 'Enable verbose output' },
-      },
+      properties: { notify: { type: 'boolean' }, urgent: { type: 'boolean', default: true } },
+      required: ['notify', 'urgent'],
     });
 
-    expect(result.options[0]).toMatchObject({
-      flags: '--verbose',
-      required: false, // booleans are never required
-      defaultValue: false,
-    });
+    expect(result.options.filter((option) => !option.negates).map((option) => option.defaultValue)).toEqual([
+      false,
+      true,
+    ]);
+  });
+
+  it('gives an object default as the JSON text the option takes', () => {
+    const properties = { where: { type: 'object', default: { city: 'Rome' } } };
+
+    expect(schemaToCommander({ type: 'object', properties }).options[0].defaultValue).toBe('{"city":"Rome"}');
   });
 
   it('should convert boolean with explicit default true', () => {
@@ -119,7 +133,7 @@ describe('schemaToCommander', () => {
     });
   });
 
-  it('should convert array of numbers with coercion', () => {
+  it('leaves the items of an integer list as text', () => {
     const result = schemaToCommander({
       type: 'object',
       properties: {
@@ -130,13 +144,11 @@ describe('schemaToCommander', () => {
       },
     });
 
-    expect(result.options[0]).toMatchObject({
-      variadic: true,
-      coercion: 'parseInt',
-    });
+    expect(result.options[0]).toMatchObject({ variadic: true });
+    expect(result.options[0].coercion).toBeUndefined();
   });
 
-  it('should convert array of floats with parseFloat coercion', () => {
+  it('leaves the items of a number list as text', () => {
     const result = schemaToCommander({
       type: 'object',
       properties: {
@@ -151,7 +163,6 @@ describe('schemaToCommander', () => {
     expect(result.options[0]).toMatchObject({
       flags: '--values <items...>',
       variadic: true,
-      coercion: 'parseFloat',
     });
   });
 
@@ -166,9 +177,8 @@ describe('schemaToCommander', () => {
       },
     });
 
-    expect(result.options[0]).toMatchObject({
-      variadic: true,
-    });
+    expect(result.options[0]).toMatchObject({ variadic: true });
+    expect(result.options[0].coercion).toBeUndefined();
     expect(result.options[0].coercion).toBeUndefined();
   });
 
@@ -180,9 +190,8 @@ describe('schemaToCommander', () => {
       },
     });
 
-    expect(result.options[0]).toMatchObject({
-      variadic: true,
-    });
+    expect(result.options[0]).toMatchObject({ variadic: true });
+    expect(result.options[0].coercion).toBeUndefined();
     expect(result.options[0].coercion).toBeUndefined();
   });
 

@@ -11,13 +11,7 @@ import { UserContentConfigurationError } from '../../errors/transport.errors';
 import { buildCspHeaderValue, getCspHeaderName } from '../middleware/csp.middleware';
 import { createHostValidationMiddleware } from '../middleware/host-validation.middleware';
 import { deriveAllowedHosts, shouldEnforceDerivedHosts } from '../security/resolve-allowed-hosts';
-import {
-  assertSafeSocketDirectory,
-  clearStaleSocket,
-  enforceOwnerOnly,
-  hasSocketFileMode,
-  listenOwnerOnly,
-} from '../security/unix-socket-guard';
+import { HttpListener, type OnListenerBound } from './host-adapter.shared';
 
 const SERVER_DRAIN_MS = 5_000;
 
@@ -52,6 +46,7 @@ type HostValidation = ReturnType<typeof createHostValidationMiddleware>;
 
 /** The `http.userContent` listener: static files under `root`, and a 404 for everything else, MCP and API routes included. */
 export class UserContentListener {
+  private listener?: HttpListener;
   private httpServer?: http.Server;
   private hostValidation?: HostValidation;
 
@@ -83,44 +78,34 @@ export class UserContentListener {
     if (!isDirectory) throw new UserContentConfigurationError(`root ${root} is not a directory`);
     const realRoot = await realpath(root);
 
-    const server = http.createServer(this.createApp(root, realRoot, this.responseHeaders()));
-    this.httpServer = server;
-    server.keepAliveTimeout = 75_000;
-
-    if (socketPath) {
-      const ownerOnly = hasSocketFileMode();
-      if (ownerOnly) {
-        await assertSafeSocketDirectory(socketPath);
-        await clearStaleSocket(socketPath);
-      }
-      await new Promise<void>((resolve, reject) => {
-        server.on('error', reject);
-        if (ownerOnly) listenOwnerOnly(server, socketPath, resolve);
-        else server.listen(socketPath, resolve);
-      });
-      if (ownerOnly) {
-        try {
-          await enforceOwnerOnly(socketPath);
-        } catch (error) {
-          await this.stop(0);
-          throw error;
-        }
-      }
-      console.log(`User content on unix://${socketPath} (files from ${root})`);
-      return;
+    const app = this.createApp(root, realRoot, this.responseHeaders());
+    const listener = new HttpListener(() => {
+      const server = http.createServer(app);
+      server.keepAliveTimeout = 75_000;
+      this.httpServer ??= server;
+      return server;
+    }, 'user content');
+    this.listener = listener;
+    const onBound: OnListenerBound = (portOrSocketPath, address, loopbackNames) => {
+      if (typeof portOrSocketPath === 'string' || this.options.allowedHosts?.length) return;
+      const derivation = { bindAddress: address, port: portOrSocketPath, loopbackNames };
+      if (!shouldEnforceDerivedHosts(derivation)) return;
+      const allowedHosts = deriveAllowedHosts(derivation);
+      this.hostValidation = createHostValidationMiddleware({ enabled: true, allowedHosts });
+    };
+    const announce = () => {
+      const bound = this.address();
+      const place = typeof bound === 'object' && bound ? `${bindAddress}:${bound.port}` : `unix://${socketPath}`;
+      console.log(`User content on ${place} (files from ${root})`);
+    };
+    const isListening = await listener.listen(socketPath ?? port, bindAddress, onBound, announce);
+    // A routable bind cannot know the names it is reached by
+    if (isListening && !socketPath && !this.hostValidation) {
+      console.warn(
+        `[frontmcp] http.userContent is not checking the Host header: it binds a routable address (${bindAddress}) ` +
+          'and no allowed hosts are configured. Set http.userContent.allowedHosts to the content origin hostname(s).',
+      );
     }
-
-    await new Promise<void>((resolve, reject) => {
-      server.on('error', reject);
-      server.listen(port, bindAddress, () => {
-        const bound = server.address();
-        const boundPort = typeof bound === 'object' && bound ? bound.port : port;
-        const boundAddress = typeof bound === 'object' && bound ? bound.address : bindAddress;
-        this.hostValidation ??= this.derivedHostValidation(boundAddress, boundPort);
-        console.log(`User content on ${bindAddress}:${boundPort} (files from ${root})`);
-        resolve();
-      });
-    });
   }
 
   /** The address the listener is bound to, once started. */
@@ -130,17 +115,10 @@ export class UserContentListener {
 
   /** Stop accepting connections and give requests in flight `drainMs` to finish, as the MCP listener does. */
   async stop(drainMs = SERVER_DRAIN_MS): Promise<void> {
-    const server = this.httpServer;
-    if (!server) return;
+    const { listener } = this;
+    this.listener = undefined;
     this.httpServer = undefined;
-    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
-    server.closeIdleConnections();
-    const forceClose = setTimeout(() => server.closeAllConnections(), drainMs);
-    try {
-      await closed;
-    } finally {
-      clearTimeout(forceClose);
-    }
+    await listener?.close(drainMs);
   }
 
   private createApp(root: string, realRoot: string, headers: Record<string, string>): express.Application {
@@ -196,19 +174,6 @@ export class UserContentListener {
         next,
       );
     };
-  }
-
-  /** A routable bind cannot know the names it is reached by, so without `allowedHosts` it warns instead. */
-  private derivedHostValidation(bindAddress: string, port: number): HostValidation | undefined {
-    const derivation = { bindAddress, port };
-    if (!shouldEnforceDerivedHosts(derivation)) {
-      console.warn(
-        `[frontmcp] http.userContent is not checking the Host header: it binds a routable address (${bindAddress}) ` +
-          'and no allowed hosts are configured. Set http.userContent.allowedHosts to the content origin hostname(s).',
-      );
-      return undefined;
-    }
-    return createHostValidationMiddleware({ enabled: true, allowedHosts: deriveAllowedHosts(derivation) });
   }
 
   private responseHeaders(): Record<string, string> {

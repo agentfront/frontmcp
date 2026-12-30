@@ -2,7 +2,7 @@ import { SpanKind, SpanStatusCode, type Tracer } from '@opentelemetry/api';
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
 
 import { FrontMcpAttributes, HttpAttributes, RpcAttributes } from '../otel/otel.types';
-import { setFetchResponseStatus, startFetchSpan } from '../otel/spans/fetch.span';
+import { redactedPartsOf, setFetchResponseStatus, spanUrlOf, startFetchSpan } from '../otel/spans/fetch.span';
 import { recordHookEvent, startHookSpan } from '../otel/spans/hook.span';
 import { setHttpResponseStatus, startHttpServerSpan } from '../otel/spans/http-server.span';
 import { startPromptSpan } from '../otel/spans/prompt.span';
@@ -51,6 +51,28 @@ describe('Span Utilities', () => {
       expect(spans[0].status.code).toBe(SpanStatusCode.ERROR);
       expect(spans[0].status.message).toBe('something broke');
       expect(spans[0].events).toHaveLength(1); // recordException
+    });
+
+    it('shows the start of a long text, and its length', () => {
+      const long = 'x'.repeat(40_000);
+      const { span } = startSpan(tracer, { name: long, attributes: { 'app.note': long } });
+      endSpanError(span, new Error(long));
+      endSpanOk(startResourceSpan(tracer, { uri: long }).span);
+
+      const startOf = (length: number) => `${'x'.repeat(length)}... (40000 characters)`;
+      const [failed, resource] = exporter.getFinishedSpans();
+      expect(failed.name).toBe(startOf(200));
+      expect(failed.attributes).toEqual({ 'app.note': startOf(32_768) });
+      expect(failed.status.message).toBe(startOf(4_000));
+      expect(failed.events[0].attributes?.['exception.message']).toBe(startOf(4_000));
+      expect(String(failed.events[0].attributes?.['exception.stacktrace']).length).toBeLessThan(4_100);
+      expect(resource.attributes['mcp.resource.uri']).toBe(startOf(4_000));
+    });
+
+    it('takes an error whose stack is no text', () => {
+      endSpanError(startSpan(tracer, { name: 'fail-op' }).span, Object.assign(new Error('no'), { stack: 7 }));
+
+      expect(exporter.getFinishedSpans()[0].events[0].attributes?.['exception.stacktrace']).toBe('7');
     });
 
     it('should handle string error messages', () => {
@@ -320,6 +342,34 @@ describe('Span Utilities', () => {
       expect(exported.attributes[HttpAttributes.METHOD]).toBe('GET');
       expect(exported.attributes[HttpAttributes.URL_FULL]).toBe('https://api.example.com/data');
       expect(exported.attributes[HttpAttributes.STATUS_CODE]).toBe(200);
+    });
+  });
+
+  describe('the URL of a fetch span', () => {
+    it.each([
+      ['a URL without a query', 'https://api.example.com', 'https://api.example.com'],
+      [
+        'the names of a query',
+        'https://api.example.com/items?page=2&sort=a%26b&&all#top',
+        'https://api.example.com/items?page=REDACTED&sort=REDACTED&&REDACTED',
+      ],
+      [
+        'a URL with a user name and password',
+        'https://ann:letmein@api.example.com/items',
+        'https://REDACTED:REDACTED@api.example.com/items',
+      ],
+      ['a URL with a user name', 'https://ann@api.example.com/', 'https://REDACTED@api.example.com/'],
+      ['a path', '/items?page=2', '/items'],
+      ['a text that is no URL', 'https://ann:let/me?in@api.example.com:port/items#top', 'api.example.com:port/items'],
+    ])('records %s', (_, url, recorded) => {
+      expect(spanUrlOf(url)).toBe(recorded);
+    });
+
+    it('lists what the recorded URL leaves out, short words apart', () => {
+      expect(redactedPartsOf('https://api.example.com/items')).toEqual([]);
+      expect(redactedPartsOf('/items?page=2')).toEqual(['/items?page=2']);
+      const url = 'https://ann:pass@api.example.com/items?sort=asc&cursor=next%2Fpage-2&whole-entry';
+      expect(redactedPartsOf(url)).toEqual([url, url, 'pass', 'next/page-2', 'whole-entry']);
     });
   });
 });

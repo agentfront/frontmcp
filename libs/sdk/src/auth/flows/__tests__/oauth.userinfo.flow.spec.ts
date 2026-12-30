@@ -82,6 +82,19 @@ describe('OAuth UserInfo Flow — GET /oauth/userinfo', () => {
     expect(output.body).toEqual({ sub: 'anon-1' });
   });
 
+  it('says email_verified: false beside the email of a token that says so, and nothing otherwise', async () => {
+    for (const [says, answered] of [
+      [{ email_verified: false }, { email_verified: false }],
+      [{ email_verified: true }, {}],
+      [{}, {}],
+    ]) {
+      const claims = { sub: 'user-123', email: 'u@example.com' };
+      const flow = makeFlow({ ok: true, payload: { ...claims, ...says } }, 'valid.jwt.token');
+      const { output } = await runFlowStages(flow, ['parseInput', 'verifyAndRespond']);
+      expect(output.body).toEqual({ ...claims, ...answered });
+    }
+  });
+
   it('returns 401 when the Authorization header is MISSING', async () => {
     const flow = makeFlow({ ok: true, sub: 'never', payload: { sub: 'never' } });
     const { output } = await runFlowStages(flow, ['parseInput', 'verifyAndRespond']);

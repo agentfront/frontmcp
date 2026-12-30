@@ -21,8 +21,10 @@ import { type ConfirmOptions } from '../skilled-openapi.types';
 import { needsConfirmation, type ConfirmAction } from './action-confirmation';
 import { unknownActionError } from './action-outcome';
 import type { CallerAuthInfo } from './credential-resolver';
+import { credentialTextsOf, userInfoTextsOf } from './credential-texts';
 import { executeOperation, type OpenApiRuntimeDeps } from './openapi-runtime';
 import { getCompiledOpSchemas } from './schema-cache';
+import { redactSecrets } from './secret-values';
 
 /** Structured result envelope (the structured envelope the skill-action executor returns). */
 export interface SkillActionResult {
@@ -69,19 +71,40 @@ interface CallInput {
   problem?: string;
 }
 
+/** The most rounds of filling in defaults, each of which can bring an object with defaults of its own. */
+const MAX_DEFAULT_ROUNDS = 32;
+/** The most characters of JSON that defaults add. Those of a schema that contains itself have no end. */
+const MAX_DEFAULTS_LENGTH = 100_000;
+
 /**
  * The input with its schema's defaults filled in, and a required parameter that is absent or `null` given its spec
- * default, as `buildRequest` sends it. The schema is applied twice, so an object that is a default gets its own ones too,
- * one level deep.
+ * default, as `buildRequest` sends it. An object that is a default gets its own ones too, however deep; where they
+ * have no end, one level deep.
  */
 export function callInputOf(entry: HiddenOpEntry, input: Record<string, unknown>): CallInput {
   const { inputFor } = getCompiledOpSchemas(entry.op);
-  const given = safeParseInput(inputFor(input), input);
-  if (!given.success) return { values: input, problem: formatZodIssues(given.error.issues) };
-  const filled = withRequiredDefaults(entry, given.data as Record<string, unknown>);
-  const checked = safeParseInput(inputFor(filled), filled);
-  if (!checked.success) return { values: filled, problem: formatZodIssues(checked.error.issues) };
-  return { values: checked.data as Record<string, unknown> };
+  const rounds: Record<string, unknown>[] = [input];
+  const longest = (jsonOf(input)?.length ?? 0) + MAX_DEFAULTS_LENGTH;
+  while (rounds.length <= MAX_DEFAULT_ROUNDS) {
+    const values = rounds[rounds.length - 1];
+    const checked = safeParseInput(inputFor(values), values);
+    if (!checked.success) return { values, problem: formatZodIssues(checked.error.issues) };
+    const filled = withRequiredDefaults(entry, checked.data as Record<string, unknown>);
+    const text = jsonOf(filled);
+    const isTwice = rounds.push(filled) > 2;
+    if (text === undefined ? isTwice : text === jsonOf(values)) return { values: filled };
+    if (isTwice && text !== undefined && text.length > longest) break;
+  }
+  return { values: rounds[2] };
+}
+
+/** Undefined for an input that is no JSON, as the server's own code can pass. */
+function jsonOf(input: Record<string, unknown>): string | undefined {
+  try {
+    return JSON.stringify(input);
+  } catch {
+    return undefined;
+  }
 }
 
 function withRequiredDefaults(entry: HiddenOpEntry, input: Record<string, unknown>): Record<string, unknown> {
@@ -252,7 +275,9 @@ export async function executeSkillAction(args: {
     logger,
   };
 
-  // 5) Execute the outbound call.
+  // 5) Execute the outbound call. A failure repeats no credential of the request, whatever ended it.
+  let credentials = userInfoTextsOf(entry.service.baseUrl);
+  const withoutCredentials = <T>(value: T): T => redactSecrets(value, credentials) as T;
   let result: Awaited<ReturnType<typeof executeOperation>>;
   try {
     result = await executeOperation({
@@ -261,11 +286,26 @@ export async function executeSkillAction(args: {
       input: callInput.values,
       authInfo,
       signal,
+      onCredentials: (context) => {
+        credentials = [...credentials, ...credentialTextsOf(context)];
+      },
       deps: runtimeDeps,
     });
   } catch (e) {
-    detach(audit?.writer.writeHttpCallFailure(decidedAuditCtx, { status: 0, error: e }), 'http-call-failure');
-    throw e;
+    const message = e instanceof Error ? e.message : String(e);
+    const redacted = withoutCredentials(message);
+    const error = redacted === message ? e : new Error(redacted);
+    detach(audit?.writer.writeHttpCallFailure(decidedAuditCtx, { status: 0, error }), 'http-call-failure');
+    throw error;
+  }
+  if (!result.ok) {
+    const { data, contentType, error } = result;
+    result = {
+      ...result,
+      data: withoutCredentials(data),
+      contentType: withoutCredentials(contentType),
+      error: withoutCredentials(error),
+    };
   }
   if (!result.ok) {
     detach(
@@ -282,7 +322,8 @@ export async function executeSkillAction(args: {
   if (result.ok && isJsonResponse && result.data !== undefined && result.data !== null) {
     const outputParse = getCompiledOpSchemas(entry.op).outputFor(result.data).safeParse(result.data);
     if (!outputParse.success) {
-      const error = `upstream response failed output schema: ${formatZodIssues(outputParse.error.issues)}`;
+      const problem = formatZodIssues(outputParse.error.issues);
+      const error = withoutCredentials(`upstream response failed output schema: ${problem}`);
       detach(
         audit?.writer.writeHttpCallFailure(decidedAuditCtx, { status: result.status, error }),
         'http-call-failure',
@@ -290,7 +331,7 @@ export async function executeSkillAction(args: {
       return {
         ok: false,
         status: result.status,
-        ...(result.contentType ? { contentType: result.contentType } : {}),
+        ...(result.contentType ? { contentType: withoutCredentials(result.contentType) } : {}),
         error,
       };
     }

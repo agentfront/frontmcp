@@ -1,4 +1,4 @@
-import { isClass, type Token } from '@frontmcp/di';
+import { isClass, ProviderKind, tokenName, type Token } from '@frontmcp/di';
 
 import {
   HookKind,
@@ -10,10 +10,13 @@ import {
   type HookRecord,
   type ProviderType,
 } from '../common';
-import { classesOf, hooksOfClass, hooksToRegister } from '../common/decorators/class-hooks';
+import { classesOf, hooksOfClass, hooksToRegister, isSameHookPoint } from '../common/decorators/class-hooks';
+import { ProviderConstructionError } from '../errors';
 import type ProviderRegistry from '../provider/provider.registry';
 import { normalizeProvider } from '../provider/provider.utils';
+import { isStoreNotOpened } from '../provider/store.provider';
 import { warnNotAFunction } from './entry-class-hooks';
+import { checkGivenInstance, labelsOf, missingHooksOf, promisedClassOf, reportIdleHooks } from './provider-class-hooks';
 
 /** The hooks a class declares and inherits, with either kind of decorator. */
 export function collectHook(cls: Token): HookMetadata[] {
@@ -73,20 +76,35 @@ export function normalizeHooksFromCls(source: any): HookRecord[] {
  */
 export function normalizeHooksFromProviders(providers: ProviderRegistry, only?: ReadonlySet<Token>): HookRecord[] {
   const records: HookRecord[] = [];
+  const rules = providers.hookRules;
   const singletons = [...providers.getAllSingletons()].filter(([token]) => !only || only.has(token));
+  for (const [token, instance] of singletons) {
+    if (!isStoreNotOpened(instance)) checkGivenInstance(providers.getProviderInfo(token).def, instance, rules);
+  }
   // One instance can be provided under several tokens
   for (const instance of new Set(singletons.map(([, instance]) => instance))) {
     if (typeof instance === 'object' && instance !== null) records.push(...normalizeHooksFromCls(instance));
   }
-  for (const { token, cls } of providers.getContextScopedClasses()) {
+  for (const { token, def } of providers.getContextProviders()) {
     if (only && !only.has(token)) continue;
-    for (const record of normalizeHooksFromCls(cls)) {
-      // A static hook needs no instance; an instance hook runs on the run's own instance.
-      records.push(
-        record.metadata.static
-          ? record
-          : { ...record, metadata: { ...record.metadata, contextTarget: contextInstanceOf(providers, token) } },
+    const cls = promisedClassOf(def);
+    const hooks = cls ? normalizeHooksFromCls(cls) : [];
+    if (hooks.length === 0) continue;
+    const buildsClass = def.kind === ProviderKind.CLASS || def.kind === ProviderKind.CLASS_TOKEN;
+    if (!buildsClass && !rules.strict) {
+      const labels = labelsOf(hooks.map(({ metadata }) => metadata));
+      reportIdleHooks(
+        `The provider "${tokenName(token)}" declares hooks that never run: ${labels}. A CONTEXT-scoped provider with ` +
+          `useFactory or useValue runs no hooks.`,
+        rules,
       );
+      continue;
+    }
+    if (def.kind === ProviderKind.VALUE) checkGivenInstance(def, def.useValue, rules);
+    const contextTarget = contextInstanceOf(providers, token);
+    for (const record of hooks) {
+      // A static hook needs no instance; an instance hook runs on the run's own instance.
+      records.push(record.metadata.static ? record : { ...record, metadata: { ...record.metadata, contextTarget } });
     }
   }
   return records;
@@ -96,7 +114,7 @@ export function normalizeHooksFromProviders(providers: ProviderRegistry, only?: 
  * Hook records of the providers a server declares (`@FrontMcp({ providers })`), owned by its scope so
  * they run for every app's entries. The framework's own scope providers are left out.
  */
-export function serverProviderHooks(
+export function declaredProviderHooks(
   providers: ProviderRegistry,
   declared: readonly ProviderType[] | undefined,
   owner: EntryOwnerRef,
@@ -109,19 +127,34 @@ export function serverProviderHooks(
   }));
 }
 
+/** The providers whose missing instance was reported. */
+const reportedProviders = new WeakSet<object>();
+
 /** Builds (or reuses) a CONTEXT-scoped provider's instance for a flow run, as the run's entries resolve it. */
 function contextInstanceOf(providers: ProviderRegistry, token: Token): NonNullable<HookMetadata['contextTarget']> {
+  const { def } = providers.getProviderInfo(token);
+  const { strict, warn } = providers.hookRules;
   return async ({ sessionKey, contextProviders, contextSource }: HookContextRun) => {
     const views = await providers.buildViews(sessionKey, new Map(contextProviders), contextSource);
     const instance = views.context.get(token);
-    return typeof instance === 'object' && instance !== null ? instance : undefined;
+    const isObject = typeof instance === 'object' && instance !== null;
+    const missing = isObject && !strict ? [] : missingHooksOf(def, instance);
+    if (missing.length > 0) {
+      const given = isObject ? `an instance of ${instance.constructor?.name}` : String(instance);
+      const problem = `its class declares ${labelsOf(missing)}, and the provider gave ${given}`;
+      if (strict) throw new ProviderConstructionError(tokenName(token), problem, 'context-scoped');
+      if (!reportedProviders.has(def)) {
+        reportedProviders.add(def);
+        reportIdleHooks(`The hooks of the provider "${tokenName(token)}" did not run for a call: ${problem}.`, {
+          strict,
+          warn,
+        });
+      }
+    }
+    return isObject ? instance : undefined;
   };
 }
 
-/**
- * Give each hook declared on a CONTEXT-scoped provider the instance of that provider for this flow run;
- * other hooks are returned as they are.
- */
 /** The registry metadata each bound copy was made from, so a run can find the hooks of a registry entry again. */
 const boundFrom = new WeakMap<HookMetadata, HookMetadata>();
 
@@ -130,6 +163,24 @@ export function sourceMetadataOf(metadata: HookMetadata): HookMetadata {
   return boundFrom.get(metadata) ?? metadata;
 }
 
+/** Whether the hook runs already on `instance`, which another provider gave too. */
+function isTakenByAnother(
+  hook: HookMetadata,
+  instance: object,
+  hooks: readonly Pick<HookEntry, 'metadata'>[],
+  bound: readonly Pick<HookEntry, 'metadata'>[],
+): boolean {
+  const others = [...bound, ...hooks.filter(({ metadata }) => !metadata.contextTarget)];
+  return others.some(({ metadata: other }) => {
+    const isOwn = sourceMetadataOf(other).contextTarget === hook.contextTarget;
+    return !isOwn && other.target === (instance as HookMetadata['target']) && isSameHookPoint(other, hook);
+  });
+}
+
+/**
+ * Give each hook declared on a CONTEXT-scoped provider the instance of that provider for this flow run;
+ * other hooks are returned as they are.
+ */
 export async function bindContextHookTargets<T extends Pick<HookEntry, 'metadata'>>(
   hooks: readonly T[],
   run: HookContextRun,
@@ -144,7 +195,7 @@ export async function bindContextHookTargets<T extends Pick<HookEntry, 'metadata
     }
     const target = await contextTarget(run);
     // `target` holds the object a hook method runs on (an instance, here), as `hooksBoundTo` stores it.
-    if (target) {
+    if (target && !isTakenByAnother(hook.metadata, target, hooks, bound)) {
       const metadata = { ...hook.metadata, target: target as HookMetadata['target'], contextTarget: undefined };
       boundFrom.set(metadata, hook.metadata);
       bound.push({ metadata });

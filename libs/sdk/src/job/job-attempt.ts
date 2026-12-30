@@ -15,9 +15,12 @@ import {
   JobCancelledError,
   JobInterruptedError,
   JobTimeoutError,
+  LazyAppLoadError,
   PublicMcpError,
 } from '../errors';
+import { shortenZodMessage } from '../errors/validation-issues';
 import { outlasts } from '../provider/provider.lifecycle';
+import { SkillBundleNotLoadedError } from '../skill/errors/skill-bundle-not-loaded.error';
 import { type JobAdmissionGate, type JobAdmissionSlot } from './job-admission';
 import { type JobRunProgress } from './store/job-state.interface';
 
@@ -158,12 +161,14 @@ export function parseJobInput(job: JobEntry, input: unknown): ReturnType<JobEntr
  * Whether a failed attempt is followed by another one. A result that failed the job's `outputSchema`
  * is not retried, because the job ran to completion and running it again would repeat its side
  * effects; nor is a `PublicMcpError` (bad input, a denial, a cancel, a shutdown, an admission refusal,
- * or a failure the job chose to report), which another attempt would only repeat. A timeout is.
+ * or a failure the job chose to report), which another attempt would only repeat. A timeout is, and so is an error that
+ * says to call again later: a lazy app that did not load this time, or no skill bundle loaded yet.
  */
 export function willRetryJobAttempt(error: unknown, attempt: number, maxAttempts: number): boolean {
   if (attempt >= maxAttempts) return false;
   const cause = error instanceof FlowControl ? ((error as { originalError?: unknown }).originalError ?? error) : error;
-  if (cause instanceof JobTimeoutError) return true;
+  if (cause instanceof JobTimeoutError || cause instanceof SkillBundleNotLoadedError) return true;
+  if (cause instanceof LazyAppLoadError) return cause.retryable;
   return !(cause instanceof PublicMcpError || cause instanceof InvalidOutputError);
 }
 
@@ -235,5 +240,6 @@ export function retryDelayMs(retry: JobRetryConfig, attempt: number): number {
 
 /** An Error for anything thrown, as the run record keeps it. */
 export function toJobError(error: unknown): Error {
+  shortenZodMessage(error);
   return error instanceof Error ? error : new Error(String(error));
 }

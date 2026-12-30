@@ -90,16 +90,16 @@ skill's `requiredAuthorities`, validates the input against the operation's `inpu
 bundle's auth binding, checks a JSON answer against `outputSchema`, and writes the audit records.
 
 A `$ref` of an `inputSchema` that leads outside the schema, or to nothing, takes any value, and the rest of the input is
-checked. An `inputSchema` with a keyword the plugin can't check, such as `if`, is not checked at all. When the bundle is
+checked. A keyword the plugin can't check, such as `if` or `not`, is left out in the same way. When the bundle is
 applied, the server logs a warning for each such operation:
 
 ```text
 [bundle-sync] operation "createInvoice" is not checked against inputSchema /properties/customer/$ref, only by the API
-[bundle-sync] operation "sendInvoice" is not checked against its inputSchema, only by the API
+[bundle-sync] operation "sendInvoice" is not checked against inputSchema /if, /then, only by the API
 ```
 
-A failed call throws, which ends the script with `success: false`. A script may make up to 25 calls and run for up to
-8 seconds.
+A failed call throws, which ends the script with `success: false`. A script may make up to 25 calls, run for up to
+8 seconds, and return up to 8 MiB of JSON.
 
 A script can use `callTool`, `Math` and `JSON`, and no other global. One that names another, such as `fetch`,
 `process` or `console`, is refused before it runs, with a message that names it as the script wrote it:
@@ -224,7 +224,8 @@ yes/no form:
 
 - **One action**, through `execute_action` or an operation tool, asks after the call is authorized and its input
   checked, and before its request: `Run voidInvoice: Void an invoice (DELETE /invoices/{id}) with {"id":"inv_1"}?`.
-  A call that is refused or has invalid input doesn't ask.
+  A call that is refused or has invalid input doesn't ask. The question shows the input as JSON, up to 8,192
+  characters, and says how many more a longer one has. Characters that don't show as themselves are written as escapes.
 - **A workflow** asks once, before its script starts, about the matching actions the script names as strings, such as
   `callTool('voidInvoice', …)`, and the caller may run. A yes covers every call of those actions in that run, so a
   script that voids twelve invoices asks once. It asks before the script because the wait would count against the
@@ -379,7 +380,7 @@ for a bad one.
 | `allowPrivateNetworks`    | `false`              | Allow services on private and loopback addresses. Link-local and cloud metadata addresses stay blocked. Logs a warning.                |
 | `defaultTimeoutMs`        | `30000`              | How long a request may take, in milliseconds. An operation's `timeoutMs` overrides it.                                                 |
 | `defaultMaxResponseBytes` | `262144`             | The largest response read (256 KB). An operation's `maxResponseBytes` overrides it.                                                    |
-| `maxConcurrencyPerHost`   | `10`                 | Requests in flight to one host; more wait their turn.                                                                                  |
+| `maxConcurrencyPerHost`   | `10`                 | Requests in flight to one host; more wait for a free place.                                                                            |
 | `egressProxy`             |                      | A proxy URL every request to your API goes through. Needs `undici` on Node.js.                                                         |
 | `egressProxyConnectTo`    | `'approved-address'` | `'approved-address'` asks the proxy for an address the outbound check approved; `'hostname'` for the hostname (warns; SOCKS needs it). |
 | `errorBodies`             | `'include'`          | `'include'` adds your API's error body, redacted and cut to 2 KB, to a failed call's error; `'status-only'` names the status alone.    |

@@ -65,6 +65,12 @@ export interface BridgeStateMachine {
   bufferDepth(): number;
 }
 
+/** Whether a frame of the client answers a question of the server. */
+function isAnswer(frame: JsonRpcFrame): boolean {
+  const hasId = frame.id !== undefined && frame.id !== null;
+  return hasId && frame.method === undefined && (frame.result !== undefined || frame.error !== undefined);
+}
+
 export function createBridgeStateMachine(options: BridgeStateMachineOptions): BridgeStateMachine {
   const { log, bufferSize, reloadDeadlineMs, respond, forward } = options;
   let state: BridgeState = 'Idle';
@@ -72,6 +78,8 @@ export function createBridgeStateMachine(options: BridgeStateMachineOptions): Br
   // Frames `requeue` put back in front of the buffer: they were sent before the frames a drain had not sent yet
   const requeued = new WeakSet<JsonRpcFrame>();
   const inflight = new Map<string | number, InflightRequest>();
+  /** The ids of the questions the current child asked the client, whose answers go to that child only. */
+  const openQuestions = new Set<string | number>();
   let reloadTimer: NodeJS.Timeout | undefined;
   let degradedDetail: Record<string, unknown> | undefined;
   // Monotonic token bumped every time the FSM leaves Ready. The async
@@ -117,6 +125,13 @@ export function createBridgeStateMachine(options: BridgeStateMachineOptions): Br
     inflight.clear();
   }
 
+  /** Forget the questions of a child that is gone, and the answers that wait for the next one. */
+  function forgetQuestions(): void {
+    openQuestions.clear();
+    const kept = buffer.filter((frame) => !isAnswer(frame));
+    buffer.splice(0, buffer.length, ...kept);
+  }
+
   const machine: BridgeStateMachine = {
     get state() {
       return state;
@@ -146,7 +161,8 @@ export function createBridgeStateMachine(options: BridgeStateMachineOptions): Br
             await keepUnsent(drain.slice(index));
             return;
           }
-          const requestId = typeof f.id === 'string' || typeof f.id === 'number' ? f.id : null;
+          const hasRequestId = (typeof f.id === 'string' || typeof f.id === 'number') && !isAnswer(f);
+          const requestId = hasRequestId ? (f.id as string | number) : null;
           // Re-mark as inflight when forwarding; relayUpstream will clear it.
           if (requestId !== null) {
             inflight.set(requestId, { frame: f, forwardedAt: Date.now() });
@@ -172,6 +188,7 @@ export function createBridgeStateMachine(options: BridgeStateMachineOptions): Br
     onChildExit(reason) {
       log.warn('child-exit', { reason, state });
       if (state === 'Stopping') return; // expected
+      forgetQuestions();
       // Treat as a reload trigger if we were Ready; otherwise stay where we are.
       if (state === 'Ready' || state === 'Booting') {
         // Invalidate any in-progress drain that captured the prior readyGen.
@@ -209,6 +226,7 @@ export function createBridgeStateMachine(options: BridgeStateMachineOptions): Br
       // Invalidate any in-progress drain so it stops forwarding into
       // the child that's about to be killed.
       readyGen++;
+      forgetQuestions();
       transition('Reloading', { trigger });
       // Inflight requests will likely be killed when supervisor kills the
       // child. Respond now so the client spinner clears immediately.
@@ -227,7 +245,12 @@ export function createBridgeStateMachine(options: BridgeStateMachineOptions): Br
     },
 
     async enqueue(frame: JsonRpcFrame) {
-      const isRequest = frame.id !== undefined && frame.id !== null;
+      const answers = isAnswer(frame);
+      if (answers && !openQuestions.delete(frame.id as string | number)) {
+        log.warn('drop-answer', { reason: 'no_open_question' });
+        return;
+      }
+      const isRequest = !answers && frame.id !== undefined && frame.id !== null;
 
       if (state === 'Ready') {
         if (isRequest) {
@@ -281,6 +304,8 @@ export function createBridgeStateMachine(options: BridgeStateMachineOptions): Br
       // Clear inflight if this is a response to a known id
       if (frame.id !== undefined && frame.id !== null && (frame.result !== undefined || frame.error !== undefined)) {
         inflight.delete(frame.id);
+      } else if (frame.method !== undefined && frame.id !== undefined && frame.id !== null) {
+        openQuestions.add(frame.id);
       }
       await respond(frame);
     },

@@ -18,6 +18,12 @@ export type TaskCancelCallback = () => void;
 /** Unsubscribe handle returned by subscribe* methods. */
 export type TaskUnsubscribe = () => Promise<void>;
 
+/** A condition on the stored status that `update()` checks in the same step as its write. */
+export interface TaskUpdateCondition {
+  /** Write only while the stored status is one of these; any other status leaves the record as it is. */
+  ifStatus?: ReadonlyArray<TaskRecord['status']>;
+}
+
 /** Result of a paginated list operation. */
 export interface TaskListPage {
   tasks: TaskRecord[];
@@ -44,11 +50,15 @@ export interface TaskStore {
   get(taskId: string, sessionId: string): Promise<TaskRecord | null>;
 
   /**
-   * Apply a partial patch. Returns the updated record, or `null` if the task
-   * no longer exists / belongs to a different session. Implementations should
-   * treat this as a read-modify-write (no external CAS requirement).
+   * Apply a partial patch, unless another write came first: a terminal task never changes. Returns the updated record,
+   * or `null` if the task no longer exists, belongs to a different session, is terminal or does not meet `condition`.
    */
-  update(taskId: string, sessionId: string, patch: Partial<TaskRecord>): Promise<TaskRecord | null>;
+  update(
+    taskId: string,
+    sessionId: string,
+    patch: Partial<TaskRecord>,
+    condition?: TaskUpdateCondition,
+  ): Promise<TaskRecord | null>;
 
   /**
    * Delete a task record. No-op if not found.

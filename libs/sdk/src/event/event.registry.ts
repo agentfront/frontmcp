@@ -64,8 +64,7 @@ export default class EventRegistry
   /** Publishes the server's events; set once the registry is ready. */
   publisher?: EventPublisher;
 
-  /** The pending deliveries, on a server that delivers by webhook. */
-  outbox?: EventOutbox;
+  private scopeOutbox?: EventOutbox;
 
   /** Counts what happens to published events; set once the registry is ready. */
   metrics?: EventMetrics;
@@ -116,6 +115,15 @@ export default class EventRegistry
     this.logger = providers.get(FrontMcpLogger).child('EventRegistry');
     this.buildGraph();
     this.ready = this.initialize();
+  }
+
+  /** The pending deliveries, on a server that delivers by webhook; on an edge runtime with the running request's slots. */
+  get outbox(): EventOutbox | undefined {
+    return this.scopeOutbox?.forRequest();
+  }
+
+  set outbox(outbox: EventOutbox | undefined) {
+    this.scopeOutbox = outbox;
   }
 
   /** Turns the listed events into records keyed by their token. */

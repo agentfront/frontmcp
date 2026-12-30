@@ -5,7 +5,9 @@
  */
 
 import {
+  callerOf,
   DynamicPlugin,
+  isAnonymousSubject,
   isEntryGatedBy,
   Plugin,
   ProviderNotAvailableError,
@@ -14,6 +16,7 @@ import {
   type FlowCtxOf,
   type Reference,
 } from '@frontmcp/sdk';
+import { canonicalJson, sha256Hex } from '@frontmcp/utils';
 
 import { ApprovalRequiredError } from '../approval';
 import { isUnidentifiedSession, resolveApprovalIdentity } from '../approval.identity';
@@ -32,6 +35,32 @@ type GatedTool = NonNullable<CallToolState['tool']>;
  * the same stores, so the first one to run decides the call and the others let it be.
  */
 const decidedCalls = new WeakSet<object>();
+
+/**
+ * The arguments of a call as the client sent them, with their digest: a number JSON has no text for, such as `1e999`, as
+ * a text. Undefined when they are nested too deep to write.
+ */
+function sentArgumentsOf(
+  flowCtx: FlowCtxOf<'tools:call-tool'>,
+): { arguments: Record<string, unknown>; argumentsDigest: string } | undefined {
+  try {
+    const canonical = canonicalTextOf(flowCtx.state.input?.arguments ?? {});
+    return { arguments: JSON.parse(canonical) as Record<string, unknown>, argumentsDigest: sha256Hex(canonical) };
+  } catch {
+    return undefined;
+  }
+}
+
+function canonicalTextOf(sent: Record<string, unknown>): string {
+  try {
+    return canonicalJson(sent);
+  } catch {
+    const text = JSON.stringify(sent, (_key, value: unknown) =>
+      typeof value === 'bigint' || (typeof value === 'number' && !Number.isFinite(value)) ? String(value) : value,
+    );
+    return canonicalJson(JSON.parse(text));
+  }
+}
 
 /** An approval or denial, with the store that holds it. */
 interface StoredApproval {
@@ -99,9 +128,12 @@ export default class ApprovalCheckPlugin extends DynamicPlugin<Record<string, ne
     const callerContext = toolContext.tryGetContext?.();
     const { sessionId, userId } = resolveApprovalIdentity(callerContext);
     const currentContext = this.getCurrentContext(flowCtx);
+    const sentArguments = sentArgumentsOf(flowCtx);
+    // An approval of an alwaysPrompt tool that was asked for one call admits a call with the same arguments
+    const boundTo = approvalConfig.alwaysPrompt ? sentArguments?.argumentsDigest : undefined;
     const stored: StoredApproval[] = [];
     for (const store of stores) {
-      const records = await this.readApprovals(store, tool.fullName, sessionId, userId, currentContext);
+      const records = await this.readApprovals(store, tool.fullName, sessionId, userId, currentContext, boundTo);
       stored.push(...records.map((record) => ({ store, record })));
     }
     const records = stored.map(({ record }) => record);
@@ -136,7 +168,11 @@ export default class ApprovalCheckPlugin extends DynamicPlugin<Record<string, ne
     // Only an approval the tool's policy accepts opens the gate: a scope in `allowedScopes`, and
     // not older than `maxTtlMs`, however it was recorded.
     const now = Date.now();
-    const usable = stored.filter(({ record }) => isApprovalUsable(record, approvalConfig, now));
+    const usable = stored.filter(
+      ({ record }) =>
+        isApprovalUsable(record, approvalConfig, now) &&
+        (record.argumentsDigest === undefined || record.argumentsDigest === boundTo),
+    );
 
     if (approvalConfig.alwaysPrompt) {
       // Every call needs an approval of its own: one lets exactly this call through and is used up
@@ -148,14 +184,18 @@ export default class ApprovalCheckPlugin extends DynamicPlugin<Record<string, ne
       return;
     }
 
-    const external = isUnidentifiedSession(sessionId) ? undefined : this.optional(ExternalApproverToken);
+    // Nobody can approve one call without being told which
+    const canAsk = !isUnidentifiedSession(sessionId) && (sentArguments !== undefined || !approvalConfig.alwaysPrompt);
+    const external = canAsk ? this.optional(ExternalApproverToken) : undefined;
     const outcome = await external?.requestApproval({
       toolId: tool.fullName,
       toolName: tool.name,
       sessionId,
       userId,
+      isSignedIn: !isAnonymousSubject(callerOf(callerContext?.authInfo)?.sub),
       context: currentContext,
       requirement: approvalConfig,
+      ...sentArguments,
       accessToken: callerContext?.authInfo?.token,
       signal: toolContext.signal,
     });
@@ -249,9 +289,10 @@ export default class ApprovalCheckPlugin extends DynamicPlugin<Record<string, ne
     sessionId: string,
     userId: string | undefined,
     context: ApprovalContext | undefined,
+    argumentsDigest: string | undefined,
   ): Promise<ApprovalRecord[]> {
     if (store.getApprovals) {
-      return store.getApprovals(toolId, sessionId, userId, context);
+      return store.getApprovals(toolId, sessionId, userId, context, argumentsDigest);
     }
     const record = await store.getApproval(toolId, sessionId, userId, context);
     return record ? [record] : [];

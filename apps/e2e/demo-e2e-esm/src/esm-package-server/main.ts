@@ -8,6 +8,7 @@
  * - @test/esm-tools v1.0.0 — 2 tools: echo, add (plain objects)
  * - @test/esm-multi v1.0.0 — 1 tool + 1 resource + 1 prompt (plain objects)
  * - @test/esm-decorated v1.0.0 — 2 tools + 1 resource + 1 prompt (real @Tool/@Resource/@Prompt decorators, esbuild-transpiled)
+ * - @test/esm-limited v1.0.0 — 2 plain-object tools, one with a whole Standard Schema and one that is switched off
  * - @test/esm-full v1.0.0 — a provider, a tool, a skill, an agent, a job and a workflow (esbuild-transpiled)
  *
  * URL patterns (same as esm.sh / npm registry):
@@ -26,6 +27,27 @@ const port = Number.isInteger(rawPort) && rawPort > 0 && rawPort <= 65535 ? rawP
 // ═══════════════════════════════════════════════════════════════════
 // FIXTURE BUNDLES (CJS format — the cache bridge unwraps the nested default on import)
 // ═══════════════════════════════════════════════════════════════════
+
+const ESM_LIMITED_BUNDLE = `
+const isAmount = (value) => value !== null && typeof value === 'object' && Number.isInteger(value.amount);
+const amount = {
+  '~standard': {
+    version: 1,
+    vendor: 'own',
+    validate: (value) => (isAmount(value) ? { value } : { issues: [{ message: 'amount must be an integer' }] }),
+  },
+};
+module.exports = {
+  default: {
+    name: '@test/esm-limited',
+    version: '1.0.0',
+    tools: [
+      { name: 'pay', inputSchema: amount, execute: async (input) => 'paid ' + input.amount },
+      { name: 'refund', enabled: false, execute: async () => 'refunded' },
+    ],
+  },
+};
+`;
 
 const ESM_TOOLS_BUNDLE = `
 module.exports = {
@@ -175,6 +197,12 @@ const packages = new Map<string, PackageEntry>();
 packages.set('@test/esm-tools', {
   name: '@test/esm-tools',
   versions: { '1.0.0': createVersionEntry('@test/esm-tools', '1.0.0', ESM_TOOLS_BUNDLE) },
+  'dist-tags': { latest: '1.0.0' },
+});
+
+packages.set('@test/esm-limited', {
+  name: '@test/esm-limited',
+  versions: { '1.0.0': createVersionEntry('@test/esm-limited', '1.0.0', ESM_LIMITED_BUNDLE) },
   'dist-tags': { latest: '1.0.0' },
 });
 

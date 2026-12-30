@@ -5,6 +5,8 @@
 import { buildAuthContext } from '../../context/frontmcp-auth-context.factory';
 import { localAuthSchema } from '../../options/orchestrated.schema';
 import { transparentAuthOptionsSchema } from '../../options/transparent.schema';
+import { mayIssuerNameTenant } from '../../utils/issuer-tenants';
+import { qualifiedSubject } from '../../utils/principal-identity';
 import { AuthoritiesContextBuilder, idTextOf, resolveTenant, tenantOf, tokenTenantOf } from '../authorities.context';
 import { evaluateAbac } from '../authorities.evaluator';
 
@@ -136,5 +138,51 @@ describe('tokenTenantOf', () => {
     });
     expect(tokenTenantOf({ org: '' }, { tenant: 'org', tenantRequired: true }).accepted).toBe(false);
     expect(tokenTenantOf({ org: 'acme' }, { tenantRequired: true }).accepted).toBe(false);
+  });
+});
+
+describe('a user whom another issuer named', () => {
+  const PARTNER = 'https://partner.example';
+  const partnerUser = { user: { sub: '1042', org: 'acme' }, extra: { principalIssuer: PARTNER } };
+  const ownUser = { user: { sub: '1042', org: 'acme' } };
+
+  it('is told apart by user.principalIssuer, and by user.sub when subjects are qualified', () => {
+    const builder = new AuthoritiesContextBuilder();
+    const qualifying = builder.forServer({ qualifiesSubjects: true });
+
+    expect(builder.build(partnerUser).user).toMatchObject({ sub: '1042', subject: '1042', principalIssuer: PARTNER });
+    expect(qualifying.build(partnerUser).user).toMatchObject({
+      sub: qualifiedSubject('1042', { issuer: PARTNER }),
+      subject: '1042',
+    });
+    expect(qualifying.build(ownUser).user).toMatchObject({ sub: '1042', subject: '1042' });
+    expect(qualifying.build(ownUser).user.principalIssuer).toBeUndefined();
+    expect(qualifying.build({}).user.sub).toBeUndefined();
+  });
+
+  it('has only the tenants auth.issuerTenants lists for the issuer', () => {
+    const options = { tenant: 'org', issuerTenants: { [`${PARTNER}/`]: ['globex'] } };
+
+    expect(tokenTenantOf({ org: 'globex' }, options, PARTNER)).toEqual({ tenant: 'globex', accepted: true });
+    expect(tokenTenantOf({ org: 'acme' }, options, PARTNER)).toEqual({
+      tenant: undefined,
+      accepted: false,
+      unlistedTenant: 'acme',
+    });
+    expect(tokenTenantOf({ org: 'acme' }, { ...options, tenantRequired: false }, PARTNER).accepted).toBe(true);
+    expect(tokenTenantOf({ org: 'acme' }, options)).toEqual({ tenant: 'acme', accepted: true });
+    expect(tokenTenantOf({ org: 'acme' }, { tenant: 'org' }, PARTNER)).toEqual({ tenant: 'acme', accepted: true });
+  });
+
+  it('has only those in user.tenantId of claimsMapping.tenantId too', () => {
+    const issuerTenants = (issuer: string, tenant: string) => issuer === PARTNER && tenant === 'globex';
+    const builder = new AuthoritiesContextBuilder({ claimsMapping: { tenantId: 'org' } }).forServer({
+      mayIssuerNameTenant: (issuer, tenant) => mayIssuerNameTenant({ issuerTenants }, issuer, tenant),
+    });
+    const ofGlobex = { ...partnerUser, user: { sub: '1042', org: 'globex' } };
+
+    expect(builder.build(partnerUser).user.tenantId).toBeUndefined();
+    expect(builder.build(ofGlobex).user.tenantId).toBe('globex');
+    expect(builder.build(ownUser).user.tenantId).toBe('acme');
   });
 });

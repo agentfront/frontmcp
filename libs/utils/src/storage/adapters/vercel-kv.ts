@@ -7,6 +7,7 @@
 
 import { StorageConfigError, StorageConnectionError } from '../errors';
 import type { SetOptions, VercelKvAdapterOptions } from '../types';
+import { hidingCommandsInErrors, withoutCommand } from '../utils/client-errors';
 import { COMPARE_AND_DELETE_SCRIPT, COMPARE_AND_EXPIRE_SCRIPT, EXTEND_TTL_SCRIPT } from '../utils/compare-and-delete';
 import { assertValidPattern } from '../utils/pattern';
 import { validateTTL } from '../utils/ttl';
@@ -105,7 +106,12 @@ export async function createVercelKvClient<TClient = VercelKvClient>(
   }
   const { createClient } = await loadVercelKv();
   warnVercelKvDeprecated();
-  return createClient({ url, token, cache: undefined, automaticDeserialization: false }) as unknown as TClient;
+  try {
+    const client = createClient({ url, token, cache: undefined, automaticDeserialization: false });
+    return hidingCommandsInErrors(client) as unknown as TClient;
+  } catch (error) {
+    throw withoutCommand(error);
+  }
 }
 
 /**

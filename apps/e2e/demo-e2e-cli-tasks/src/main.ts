@@ -15,6 +15,7 @@ const dbPath = process.env['FRONTMCP_TASKS_DB'] ?? '/tmp/frontmcp-cli-tasks.sqli
   logging: { level: LogLevel.Info, enableConsole: true },
   http: { port },
   auth: { mode: 'public' },
+  future: { strictTaskLimits: process.env['STRICT_TASK_LIMITS'] === '1' },
   tasks: {
     enabled: true,
     // Spawn each task as a detached child process that writes its outcome to SQLite.

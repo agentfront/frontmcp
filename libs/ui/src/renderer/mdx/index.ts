@@ -12,6 +12,7 @@ import React, { useMemo } from 'react';
 import { sanitizeHtml } from '@frontmcp/uipack/shell';
 
 import { createLazyImport, esmShUrl, runtimeImportWithFallback } from '../common/lazy-import';
+import { FORBIDDEN_OUTPUT_ATTRIBUTES, FORBIDDEN_OUTPUT_TAGS } from '../common/output-policy';
 import { useLazyModule } from '../common/use-lazy-module';
 import type { ContentRenderer, RenderOptions } from '../types';
 
@@ -54,6 +55,8 @@ const lazyRehypeRaw = createLazyImport<{ default: unknown }>('rehype-raw', async
 
 interface HastNode {
   type: string;
+  tagName?: string;
+  properties?: Record<string, unknown>;
   value?: string;
   children?: HastNode[];
 }
@@ -68,6 +71,29 @@ function rehypeSanitizeRawHtml(): (tree: HastNode) => void {
     for (let node = pending.pop(); node; node = pending.pop()) {
       if (node.type === 'raw') node.value = sanitizeHtml(node.value ?? '', RAW_HTML_POLICY);
       for (const child of node.children ?? []) pending.push(child);
+    }
+  };
+}
+
+/** A form gives way to what it holds; the other forbidden elements go with their content. */
+function withoutForbiddenElements(children: HastNode[]): HastNode[] {
+  return children.flatMap((child) => {
+    if (!FORBIDDEN_OUTPUT_TAGS.includes(child.tagName ?? '')) return [child];
+    return child.tagName === 'form' ? withoutForbiddenElements(child.children ?? []) : [];
+  });
+}
+
+/** A rehype plugin for the parsed document: leaves out what would act outside the output's own box. */
+function rehypeKeepInsideBox(): (tree: HastNode) => void {
+  return (tree) => {
+    const pending: HastNode[] = [tree];
+    for (let node = pending.pop(); node; node = pending.pop()) {
+      for (const name of Object.keys(node.properties ?? {})) {
+        if (FORBIDDEN_OUTPUT_ATTRIBUTES.includes(name.toLowerCase())) delete node.properties?.[name];
+      }
+      if (!node.children) continue;
+      node.children = withoutForbiddenElements(node.children);
+      pending.push(...node.children);
     }
   };
 }
@@ -199,7 +225,7 @@ function MarkdownView({ content, className }: MarkdownViewProps): React.ReactEle
 
     if (remarkGfmMod) remarkPlugins.push(remarkGfmMod.default);
     if (rehypeHighlightMod) rehypePlugins.push(rehypeHighlightMod.default);
-    if (rehypeRawMod) rehypePlugins.push(rehypeSanitizeRawHtml, rehypeRawMod.default);
+    if (rehypeRawMod) rehypePlugins.push(rehypeSanitizeRawHtml, rehypeRawMod.default, rehypeKeepInsideBox);
 
     return React.createElement(
       MarkdownRoot,
@@ -271,7 +297,8 @@ export class MdxRenderer implements ContentRenderer {
       /import\s+/.test(content) ||
       /<[A-Z]/.test(content) ||
       /^#{1,6}\s+\S/m.test(content) ||
-      /^\s*[-*+]\s+\S/m.test(content)
+      // Spaces before the bullet stay on its line, so no two line starts scan the same spaces
+      /^[^\S\n\r\u2028\u2029]*[-*+]\s+\S/m.test(content)
     );
   }
 

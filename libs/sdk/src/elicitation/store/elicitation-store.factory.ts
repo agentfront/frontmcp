@@ -10,7 +10,14 @@
  * @module elicitation/store/elicitation-store.factory
  */
 
-import { createMemoryStorage, createStorage, getEnv, type RootStorage, type StorageConfig } from '@frontmcp/utils';
+import {
+  createMemoryStorage,
+  createStorage,
+  getEnv,
+  MemoryStorageAdapter,
+  type RootStorage,
+  type StorageConfig,
+} from '@frontmcp/utils';
 
 import {
   isVercelKvProvider,
@@ -26,6 +33,7 @@ import { hasSqliteDriver, SQLITE_ON_EDGE_REMEDY } from '../../storage/sqlite-on-
 import { isElicitationEncryptionAvailable } from './elicitation-encryption';
 import { type ElicitationStore } from './elicitation.store';
 import { EncryptedElicitationStore } from './encrypted-elicitation.store';
+import { notePlainQuestions } from './plain-questions.warning';
 import { StorageElicitationStore } from './storage-elicitation.store';
 
 /**
@@ -268,6 +276,8 @@ export async function createElicitationStore(options: ElicitationStoreOptions = 
     } else if (encryptionEnabled === 'auto' && hasSecret) {
       sqliteStore = new EncryptedElicitationStore(sqliteStore, { secret: encryptionSecret, logger });
       encrypted = true;
+    } else if (encryptionEnabled === 'auto' && !sqlite.encryption) {
+      notePlainQuestions('sqlite', logger);
     }
     logger?.info('[ElicitationStoreFactory] Created elicitation store', {
       type: 'sqlite',
@@ -366,6 +376,8 @@ export async function createElicitationStore(options: ElicitationStoreOptions = 
     // Auto mode with secret available - enable encryption
     store = new EncryptedElicitationStore(store, { secret: encryptionSecret, logger });
     encrypted = true;
+  } else if (encryptionEnabled === 'auto' && !(storage.root instanceof MemoryStorageAdapter)) {
+    notePlainQuestions(type, logger);
   }
   // encryptionEnabled === false or 'auto' without secret - no encryption
 

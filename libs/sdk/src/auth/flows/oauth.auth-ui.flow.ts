@@ -21,6 +21,7 @@
  *
  * @packageDocumentation
  */
+import { type PendingAuthorizationRecord } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import {
@@ -35,7 +36,7 @@ import {
   type FlowPlan,
   type FlowRunOptions,
 } from '../../common';
-import { type AuthUiRegistry } from '../auth-ui';
+import { addedItemsOf, keepAddedItems, type AuthUiRegistry } from '../auth-ui';
 import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -141,35 +142,37 @@ export default class OauthAuthUiExtraFlow extends FlowBase<typeof extraName> {
 
     // CSRF: verify against the token minted at SSR time. Check the persisted
     // pending-record token first (cross-node), then the in-memory registry.
-    const ok = await this.verifyExtraCsrf(pendingAuthId, csrf, authUi);
+    const localAuth = this.scope.auth as LocalPrimaryAuth;
+    const record = pendingAuthId ? await this.pendingRecordOf(localAuth, pendingAuthId) : undefined;
+    const ok = record?.authUiCsrf
+      ? csrf !== undefined && timingSafeEqualStr(record.authUiCsrf, csrf)
+      : authUi.verifyCsrf(pendingAuthId, csrf);
     if (!ok) {
       this.logger.warn('Auth-UI extra CSRF mismatch');
       this.respond(httpRespond.json({ ok: false, error: 'Invalid or missing CSRF token' }, { status: 400 }));
       return;
     }
 
+    if (record) addedItemsOf(authUi, localAuth, record);
     const result = await authUi.runExtra(action, pendingAuthId, payload ?? {});
+    if (record && result.ok) {
+      await keepAddedItems(authUi, localAuth, record.id).catch((error: Error) =>
+        this.logger.warn(`Added items stay on this instance only: ${error.message}`),
+      );
+    }
     this.respond(httpRespond.json(result, { status: result.ok ? 200 : 400 }));
   }
 
-  /** Verify the extra's CSRF token against the pending record + registry. */
-  private async verifyExtraCsrf(
-    pendingAuthId: string | undefined,
-    submitted: string | undefined,
-    authUi: AuthUiRegistry,
-  ): Promise<boolean> {
-    if (!pendingAuthId || !submitted) return false;
-    // Prefer the persisted token (survives across nodes); fall back to registry.
+  /** The pending authorization the page belongs to; undefined when it ended or the store cannot be read. */
+  private async pendingRecordOf(
+    localAuth: LocalPrimaryAuth,
+    pendingAuthId: string,
+  ): Promise<PendingAuthorizationRecord | undefined> {
     try {
-      const localAuth = this.scope.auth as LocalPrimaryAuth;
-      const record = await localAuth.authorizationStore.getPendingAuthorization(pendingAuthId);
-      if (record?.authUiCsrf) {
-        return timingSafeEqualStr(record.authUiCsrf, submitted);
-      }
+      return (await localAuth.authorizationStore.getPendingAuthorization(pendingAuthId)) ?? undefined;
     } catch {
-      // Fall through to the in-memory registry check.
+      return undefined;
     }
-    return authUi.verifyCsrf(pendingAuthId, submitted);
   }
 }
 

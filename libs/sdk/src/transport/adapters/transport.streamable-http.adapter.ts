@@ -3,7 +3,10 @@ import { type RequestId } from '@frontmcp/protocol';
 
 import { type ServerResponse } from '../../common';
 import { type ElicitOptions, type ElicitResult } from '../../elicitation';
-import { ElicitationTimeoutError, InternalMcpError } from '../../errors';
+import { cleanUpElicitation } from '../../elicitation/helpers/clean-up-elicitation';
+import { InternalMcpError } from '../../errors';
+import { sessionIdHash } from '../../logger/session-id-hash';
+import { idForLog, textForLog } from '../../scope/flows/log-text';
 import { type AuthenticatedServerRequest } from '../../server/server.types';
 import { createPlainNamesEventStore } from '../event-stores/plain-names.event-store';
 import { createSessionScopedEventStore } from '../event-stores/session-scoped.event-store';
@@ -59,7 +62,9 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
       },
       onsessioninitialized: (sessionId) => {
         if (sessionId) {
-          this.logger.verbose('[StreamableHttpAdapter] session initialized', { sessionId: sessionId.slice(0, 40) });
+          this.logger.verbose('[StreamableHttpAdapter] session initialized', {
+            sessionIdHash: sessionIdHash(sessionId),
+          });
         } else {
           this.logger.verbose('[StreamableHttpAdapter] stateless session initialized');
         }
@@ -78,12 +83,12 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
 
     this.logger.verbose('[StreamableHttpAdapter] initialize() called', {
       method: req.method,
-      sessionId: this.key.sessionId.slice(0, 30),
-      bodyMethod: (req.body as { method?: string })?.method,
-      bodyJsonrpc: (req.body as { jsonrpc?: string })?.jsonrpc,
-      bodyId: (req.body as { id?: number })?.id,
+      sessionIdHash: sessionIdHash(this.key.sessionId),
+      bodyMethod: textForLog((req.body as { method?: unknown })?.method),
+      bodyJsonrpc: textForLog((req.body as { jsonrpc?: unknown })?.jsonrpc),
+      bodyId: idForLog((req.body as { id?: unknown })?.id),
       bodyType: typeof req.body,
-      bodyKeys: req.body && typeof req.body === 'object' ? Object.keys(req.body) : [],
+      bodyKeys: req.body && typeof req.body === 'object' ? textForLog(Object.keys(req.body).join(', ')) : undefined,
     });
 
     // Wait for server connection to complete before handling request
@@ -123,7 +128,7 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
       }
       adapter.logger.verbose('[StreamableHttpAdapter] initialize response', {
         statusCode: res.statusCode,
-        headers: res.getHeaders?.() ?? {},
+        headerNames: Object.keys(res.getHeaders?.() ?? {}),
         bodyLength: responseBody.length,
       });
       return originalEnd.call(this, chunk, encodingOrCb, cb);
@@ -219,84 +224,11 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
     } catch (error) {
       this.logger.error('[StreamableHttpAdapter] sendElicitRequest: transport.send() failed', error);
       // Clean up pending record to avoid stale state
-      try {
-        await store.deletePending(sessionId);
-        this.logger.verbose('[StreamableHttpAdapter] sendElicitRequest: cleaned up pending record after send failure');
-      } catch (cleanupError) {
-        this.logger.warn('[StreamableHttpAdapter] sendElicitRequest: failed to clean up pending record', cleanupError);
-      }
+      void cleanUpElicitation(this.logger, elicitId, () => store.deletePending(sessionId, elicitId, requestId));
       throw error;
     }
 
-    // Create promise with timeout and store subscription
-    // Uses settlement guard to prevent double resolution from concurrent paths
-    return new Promise<ElicitResult<S extends ZodType<infer O> ? O : unknown>>((resolve, reject) => {
-      let settled = false;
-      let unsubscribe: (() => Promise<void>) | undefined;
-
-      const cleanup = () => {
-        clearTimeout(timeoutHandle);
-        this.pendingElicit = undefined;
-        void unsubscribe?.();
-      };
-
-      const safeResolve = (result: ElicitResult<unknown>) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve(result as ElicitResult<S extends ZodType<infer O> ? O : unknown>);
-      };
-
-      const safeReject = (err: unknown) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        reject(err);
-      };
-
-      // Set timeout to throw ElicitationTimeoutError (kills execution)
-      const timeoutHandle = setTimeout(async () => {
-        if (settled) return;
-        settled = true;
-        this.pendingElicit = undefined;
-        await unsubscribe?.();
-        await store.deletePending(sessionId);
-        reject(new ElicitationTimeoutError(elicitId, ttl));
-      }, ttl);
-
-      // Subscribe to results via the store (for distributed mode)
-      // Pass sessionId for encrypted stores to enable decryption
-      store
-        .subscribeResult<S extends ZodType<infer O> ? O : unknown>(
-          elicitId,
-          (result) => {
-            safeResolve(result);
-          },
-          sessionId,
-        )
-        .then((unsub) => {
-          unsubscribe = unsub;
-        })
-        .catch(async (err) => {
-          // Fail fast on subscription error instead of waiting for timeout
-          if (settled) return;
-          settled = true;
-          clearTimeout(timeoutHandle);
-          this.pendingElicit = undefined;
-          await unsubscribe?.();
-          await store.deletePending(sessionId);
-          reject(err);
-        });
-
-      // Also store local pending elicit (for single-node mode and error handling)
-      this.pendingElicit = {
-        elicitId,
-        requestId,
-        timeoutHandle,
-        resolve: safeResolve,
-        reject: safeReject,
-      };
-    });
+    return this.awaitElicitAnswer(store, { elicitId, requestId, ttl });
   }
 
   override get isInitialized(): boolean {

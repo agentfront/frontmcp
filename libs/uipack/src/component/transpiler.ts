@@ -10,6 +10,7 @@
 
 import type { BuildOptions, TransformOptions } from 'esbuild';
 
+import type { FileBundleOptions } from '../types/ui-config';
 import { isFrontmcpUiResolvable } from './ui-availability';
 
 /**
@@ -128,6 +129,8 @@ export interface BundleFileSourceOptions {
    * it with `hydrateRoot` and the data the page carries, instead of rendering into an empty root.
    */
   hydrate?: boolean;
+  /** `ui.fileBundleOptions`. */
+  bundleOptions?: FileBundleOptions;
 }
 
 export function bundleFileSource(
@@ -152,6 +155,7 @@ export function bundleFileSource(
 
   const esbuild = loadEsbuild(filename);
   const hydrate = options.hydrate === true;
+  const { minify = false, sourceMaps = false, target = 'es2020' } = options.bundleOptions ?? {};
 
   const mountCode = `
 // --- Auto-generated mount ---
@@ -235,7 +239,9 @@ ${hydrate ? '' : INJECTED_DATA_RENDER}  // 3. Listen for bridge tool-result (ext
       bundle: true,
       write: false,
       format: 'esm',
-      target: 'es2020',
+      target,
+      minify,
+      sourcemap: sourceMaps ? 'inline' : false,
       jsx: 'automatic',
       // When `bundleReact` is set (resourceMode: 'inline'), React itself is
       // bundled — required for hosts that block external script execution

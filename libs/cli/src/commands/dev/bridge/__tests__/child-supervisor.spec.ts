@@ -313,4 +313,49 @@ process.on('message', (m) => process.send({ jsonrpc: '2.0', id: m.id, result: 'p
       await supervisor.stop();
     }
   }, 20_000);
+
+  it('stop() ends a restart that waits for a child that never becomes ready', async () => {
+    const entry = path.join(dir, 'server.js');
+    const booted = path.join(dir, 'booted');
+    fs.writeFileSync(
+      entry,
+      `const fs = require('node:fs');
+if (!fs.existsSync(${JSON.stringify(booted)})) { fs.writeFileSync(${JSON.stringify(booted)}, ''); process.send({ __frontmcp: 'ready' }); }
+setInterval(() => {}, 1000);\n`,
+    );
+    const onReady = jest.fn();
+    const supervisor = createChildSupervisor({ mode: 'pipe', entry, log: silentLog(), onReady, onExit: jest.fn() });
+    await supervisor.start();
+    const first = supervisor.current();
+    const restart = supervisor.restart();
+    restart.catch(() => undefined);
+    while (supervisor.current() === first || supervisor.current() === undefined) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const booting = supervisor.current();
+
+    const startedAt = Date.now();
+    await supervisor.stop();
+
+    await expect(restart).rejects.toThrow('child exited during boot');
+    expect(Date.now() - startedAt).toBeLessThan(10_000);
+    expect(booting?.exitCode !== null || booting?.signalCode !== null).toBe(true);
+    expect(onReady).toHaveBeenCalledTimes(1);
+  }, 20_000);
+
+  it('a restart that has not spawned its child when stop() runs spawns none', async () => {
+    const entry = path.join(dir, 'server.js');
+    fs.writeFileSync(entry, `process.send({ __frontmcp: 'ready' });\nsetInterval(() => {}, 1000);\n`);
+    const onReady = jest.fn();
+    const supervisor = createChildSupervisor({ mode: 'pipe', entry, log: silentLog(), onReady, onExit: jest.fn() });
+    await supervisor.start();
+
+    const restart = supervisor.restart();
+    restart.catch(() => undefined);
+    await supervisor.stop();
+
+    await expect(restart).rejects.toThrow('the child supervisor is stopped');
+    expect(supervisor.current()).toBeUndefined();
+    expect(onReady).toHaveBeenCalledTimes(1);
+  }, 20_000);
 });

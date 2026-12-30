@@ -10,6 +10,7 @@ import type { AuthLogger } from '../../common/auth-logger.interface';
 import type { Credential } from '../../session';
 import type { NormalizedProviderConfig } from '../auth-providers.registry';
 import type { CredentialFactoryContext, ResolvedCredential } from '../auth-providers.types';
+import { logCredentialError } from '../credential-error-log';
 import { askForCredential, extractCredentialExpiry } from '../credential-helpers';
 
 /** What tells one load apart: the provider, and the session and user the factory loads it for. */
@@ -89,7 +90,7 @@ export class LazyCredentialLoader {
       return resolved;
     } catch (error) {
       const duration = Date.now() - startTime;
-      this.logger?.warn(`Failed to load lazy credential "${config.name}" after ${duration}ms:`, error);
+      logCredentialError(this.logger, `Failed to load lazy credential "${config.name}" after ${duration}ms`, error);
       throw error;
     }
   }
@@ -133,7 +134,7 @@ export class LazyCredentialLoader {
       return resolved;
     } catch (error) {
       const duration = Date.now() - startTime;
-      this.logger?.warn(`Failed to refresh credential "${config.name}" after ${duration}ms:`, error);
+      logCredentialError(this.logger, `Failed to refresh credential "${config.name}" after ${duration}ms`, error);
       throw error;
     }
   }

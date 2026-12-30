@@ -8,12 +8,18 @@ import { generateStandardWebhookSecret, signingKeyOf, verifyWebhookSignature } f
 
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, event, Plugin, type FlowCtxOf } from '../../common';
+import { isLongLivedProcess } from '../../duty/lease-store';
 import { EventDeliverHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
-import { type EventDeliveryOutcome, type EventDeliveryRecord } from '../delivery/event-outbox';
+import { type EventDeliveryOutcome, type EventDeliveryRecord, type EventOutbox } from '../delivery/event-outbox';
 import { SUSPEND_AFTER_FAILURES } from '../flows/event-deliver.flow';
 import { type EventSubscriptionRecord } from '../subscription/event-subscription.store';
 import { type EventSubscriptions } from '../subscription/event-subscriptions';
+
+jest.mock('../../duty/lease-store', () => {
+  const actual = jest.requireActual('../../duty/lease-store');
+  return { ...actual, isLongLivedProcess: jest.fn(actual.isLongLivedProcess) };
+});
 
 const SECRET = generateStandardWebhookSecret();
 const OLD_SECRET = generateStandardWebhookSecret();
@@ -25,6 +31,8 @@ const BODY = JSON.stringify({
 });
 
 const orderCreated = event({ name: 'order.created', payloadSchema: { orderId: z.string().optional() } });
+const reviewAccess = jest.fn();
+const reviewPosted = event({ name: 'review.posted', payloadSchema: {}, authorize: () => reviewAccess() });
 const attempts = jest.fn();
 
 @Plugin({ name: 'delivery-audit' })
@@ -35,7 +43,7 @@ class DeliveryAuditPlugin {
   }
 }
 
-@App({ id: 'shop', name: 'Shop', events: [orderCreated] })
+@App({ id: 'shop', name: 'Shop', events: [orderCreated, reviewPosted] })
 class ShopApp {}
 
 interface Received {
@@ -54,6 +62,8 @@ describe('events:deliver', () => {
   function subscriptions(): EventSubscriptions {
     return scope.events?.subscriptions as EventSubscriptions;
   }
+
+  const outbox = () => scope.events?.outbox as EventOutbox;
 
   async function storedSubscription(
     overrides: Partial<EventSubscriptionRecord> = {},
@@ -313,6 +323,53 @@ describe('events:deliver', () => {
       expect(stored?.status.failures).toBe(SUSPEND_AFTER_FAILURES);
       expect(stored?.status.suspendedSince).toBeGreaterThanOrEqual(before);
     });
+
+    describe('that began less than 15 minutes ago', () => {
+      afterEach(() => {
+        jest.restoreAllMocks();
+      });
+
+      const failingFor = (milliseconds: number) =>
+        storedSubscription({ status: { failedSince: Date.now() - milliseconds, failures: SUSPEND_AFTER_FAILURES } });
+      const isActiveAfterFailure = async ({ id }: EventSubscriptionRecord) => {
+        answerWith = 500;
+        await deliver(deliveryTo(id));
+        return (await subscriptions().store.get(id))?.active;
+      };
+
+      it('keep the subscription active', async () => {
+        await expect(isActiveAfterFailure(await failingFor(600_000))).resolves.toBe(true);
+      });
+
+      it.each([
+        { minutes: 2, waiting: 251, active: false },
+        { minutes: 2, waiting: 250, active: true },
+        { minutes: 0.5, waiting: 251, active: true },
+      ])('with $waiting deliveries waiting for $minutes minutes: active is $active', async (failing) => {
+        const subscription = await failingFor(failing.minutes * 60_000);
+        jest.spyOn(outbox(), 'waitingCount').mockReturnValue(failing.waiting);
+
+        await expect(isActiveAfterFailure(subscription)).resolves.toBe(failing.active);
+      });
+
+      it('suspend the subscription in a serverless process', async () => {
+        jest.mocked(isLongLivedProcess).mockReturnValueOnce(false);
+
+        await expect(isActiveAfterFailure(await failingFor(1_000))).resolves.toBe(false);
+      });
+    });
+
+    it('counts the time from the first failure after a refresh', async () => {
+      const subscription = await storedSubscription({ status: { failedSince: 1000 } });
+      const before = Date.now();
+      answerWith = 500;
+
+      await deliver(deliveryTo(subscription.id));
+
+      const stored = await subscriptions().store.get(subscription.id);
+      expect(stored?.status.failures).toBe(1);
+      expect(stored?.status.failedSince).toBeGreaterThanOrEqual(before);
+    });
   });
 
   describe('a delivery without a live subscription', () => {
@@ -339,6 +396,61 @@ describe('events:deliver', () => {
       expect(received[0].body).toBe(envelope);
       expect(received[0].headers['webhook-id']).toBe('msg_terminated_1');
       expect(received[0].headers['x-mcp-subscription-id']).toBe('sub_removed');
+    });
+  });
+
+  describe('a delivery attempted long after its publish', () => {
+    const LONG_AGO_MS = 600_000;
+    const retry = { eventName: 'review.posted', attempt: 1 };
+
+    beforeEach(() => reviewAccess.mockReset().mockResolvedValue(undefined));
+
+    const reviewSubscription = (checkedMsAgo: number, overrides: Partial<EventSubscriptionRecord> = {}) =>
+      storedSubscription({ eventName: 'review.posted', lastAuthorizedAt: Date.now() - checkedMsAgo, ...overrides });
+
+    it('is sent once authorize() grants, asked on each retry; a check that was due is noted', async () => {
+      const subscription = await reviewSubscription(LONG_AGO_MS);
+      const before = Date.now();
+
+      await expect(deliver(deliveryTo(subscription.id, retry))).resolves.toEqual({ result: 'delivered' });
+      await expect(deliver(deliveryTo(subscription.id, retry))).resolves.toEqual({ result: 'delivered' });
+
+      expect(reviewAccess).toHaveBeenCalledTimes(2);
+      const stored = await subscriptions().store.get(subscription.id);
+      expect(stored?.lastAuthorizedAt).toBeGreaterThanOrEqual(before);
+    });
+
+    it('waits while authorize() cannot answer once the last check is too old, and is sent until then', async () => {
+      reviewAccess.mockRejectedValue(new Error('policy service down'));
+      const checkedLongAgo = await reviewSubscription(LONG_AGO_MS);
+      const checkedJustNow = await reviewSubscription(1_000);
+
+      await expect(deliver(deliveryTo(checkedLongAgo.id, retry))).resolves.toEqual({ result: 'waiting' });
+      expect(received).toHaveLength(0);
+      await expect(deliver(deliveryTo(checkedJustNow.id, retry))).resolves.toEqual({ result: 'delivered' });
+      expect(reviewAccess).toHaveBeenCalledTimes(2);
+    });
+
+    it('is not sent when the subscription ended during the check', async () => {
+      const subscription = await reviewSubscription(1_000);
+      reviewAccess.mockImplementationOnce(() => subscriptions().store.delete(subscription.id));
+
+      await expect(deliver(deliveryTo(subscription.id, retry))).resolves.toEqual({ result: 'dropped', reason: 'gone' });
+      expect(received).toHaveLength(0);
+    });
+
+    it('is sent without a check on a first attempt soon after the last one, and where the event has none', async () => {
+      const recent = await reviewSubscription(1_000);
+      const withoutRule = await storedSubscription({
+        lastAuthorizedAt: Date.now() - LONG_AGO_MS,
+        principalKey: 'a key that names nobody',
+      });
+
+      const first = { ...retry, attempt: 0 };
+      await expect(deliver(deliveryTo(recent.id, first))).resolves.toEqual({ result: 'delivered' });
+      await expect(deliver(deliveryTo(withoutRule.id, { attempt: 1 }))).resolves.toEqual({ result: 'delivered' });
+
+      expect(reviewAccess).not.toHaveBeenCalled();
     });
   });
 

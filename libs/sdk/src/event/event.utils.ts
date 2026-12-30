@@ -8,6 +8,7 @@ import { EVENT_PRIORITIES, type EventMetadata, type EventPriority } from '../com
 import { EventKind, type EventRecord } from '../common/records';
 import { FrontMcpEventTokens } from '../common/tokens/event.tokens';
 import { InvalidEntityError } from '../errors';
+import { warnOfClassHooks } from '../hooks/entry-class-hooks';
 
 /** Whether a listed item is already a record, as a registry adopting another registry's events passes. */
 function isEventRecord(item: unknown): item is EventRecord {
@@ -19,6 +20,7 @@ export function normalizeEvent(item: EventType | EventRecord): EventRecord {
   if (isEventRecord(item)) return item;
 
   if (isEventClass(item)) {
+    warnOfClassHooks('Event', item);
     return {
       kind: EventKind.CLASS_TOKEN,
       provide: item as Type<EventContext>,

@@ -41,17 +41,20 @@ export default class Server {}
 
 ```dockerfile
 # ci/Dockerfile
-FROM node:20-slim
+FROM node:24-slim
 WORKDIR /app
+ENV NODE_ENV=production
+# The server binds 127.0.0.1 by default, which a published container port cannot reach.
+ENV FRONTMCP_BIND_ADDRESS=all
 COPY dist/ ./dist/
-COPY package.json ./
-RUN npm ci --production
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
 EXPOSE 3001
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD curl -f http://localhost:3001/healthz || exit 1
+  CMD node -e "fetch('http://127.0.0.1:3001/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
 
-CMD ["node", "dist/main.js"]
+CMD ["node", "dist/node/my-server.bundle.js"]
 ```
 
 Test the endpoints:

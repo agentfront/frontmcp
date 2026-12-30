@@ -1,3 +1,5 @@
+import { textForLog } from './log-text';
+
 /**
  * What the debug request log may write of each request header.
  *
@@ -75,5 +77,10 @@ export function headerValueForLog(name: string, value: unknown): unknown {
 
 /** Request headers as the debug log may show them. */
 export function headersForLog(headers: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(headers).map(([key, value]) => [key, headerValueForLog(key, value)]));
+  return Object.fromEntries(
+    Object.entries(headers).map(([key, value]) => {
+      const shown = headerValueForLog(key, value);
+      return [key, textForLog(shown) ?? shown];
+    }),
+  );
 }

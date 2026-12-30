@@ -17,7 +17,7 @@
  */
 import 'reflect-metadata';
 
-import { extractBearerToken } from '@frontmcp/auth';
+import { extractBearerToken, isUnverifiedEmail } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import {
@@ -29,6 +29,7 @@ import {
   httpInputSchema,
   HttpJsonSchema,
   httpRespond,
+  NO_STORE_HEADERS,
   StageHookOf,
   type FlowPlan,
   type FlowRunOptions,
@@ -73,6 +74,7 @@ const Stage = StageHookOf(name);
   middleware: {
     method: 'GET',
     path: '/oauth/userinfo',
+    responseHeaders: NO_STORE_HEADERS,
   },
 })
 export default class OauthUserInfoFlow extends FlowBase<typeof name> {
@@ -148,7 +150,10 @@ export default class OauthUserInfoFlow extends FlowBase<typeof name> {
 
     // Standard OIDC userinfo claims — only emit optional claims when present.
     const body: Record<string, unknown> = { sub };
-    if (typeof payload['email'] === 'string') body['email'] = payload['email'];
+    if (typeof payload['email'] === 'string') {
+      body['email'] = payload['email'];
+      if (isUnverifiedEmail(payload)) body['email_verified'] = false;
+    }
     if (typeof payload['name'] === 'string') body['name'] = payload['name'];
     if (typeof payload['picture'] === 'string') body['picture'] = payload['picture'];
 

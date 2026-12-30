@@ -295,7 +295,7 @@ export interface RelationshipResolver {
    * @param type - Relationship type (e.g., 'member', 'owner')
    * @param resource - Resource type (e.g., 'site', 'org')
    * @param resourceId - Resolved resource identifier
-   * @param userSub - User subject identifier
+   * @param userSub - Who the caller is, as `ctx.user.sub`
    * @param ctx - Full evaluation context
    */
   check(
@@ -318,8 +318,15 @@ export interface RelationshipResolver {
 export interface AuthoritiesEvaluationContext {
   /** Resolved user information */
   user: {
-    /** User subject identifier; undefined for anonymous callers */
+    /**
+     * User subject identifier; undefined for anonymous callers. With `future.qualifiedSubjects` a user whom another
+     * issuer than the server's own named is `issuer-principal:<encoded issuer>:<subject>`.
+     */
     sub?: string;
+    /** The subject as its issuer names it (or the claim `claimsMapping.userId` names), whichever issuer that is */
+    subject?: string;
+    /** The issuer that named the subject, when it is not the server's own */
+    principalIssuer?: string;
     /** User roles (extracted via claimsMapping) */
     roles: string[];
     /** User permissions (extracted via claimsMapping) */

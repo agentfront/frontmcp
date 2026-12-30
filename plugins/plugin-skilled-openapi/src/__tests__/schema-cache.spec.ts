@@ -19,6 +19,29 @@ describe('schema-cache', () => {
     expect(getCompiledOpSchemas(before).input.safeParse({ id: 'INV-1' }).success).toBe(true);
   });
 
+  it('checks an input against the rest of its schema where a keyword is not checked', () => {
+    const inputSchema = {
+      type: 'object',
+      properties: { id: { type: 'string', pattern: '^\\p{L}+$' } },
+      required: ['id'],
+      dependentRequired: { id: ['to'] },
+    };
+    const { inputFor, inputConversionFailed } = getCompiledOpSchemas({ inputSchema, outputSchema: {} });
+    const isTaken = (value: object) => inputFor(value).safeParse(value).success;
+
+    expect(inputConversionFailed).toBe(false);
+    expect(uncheckedInputsOf({ inputSchema, outputSchema: {} })).toEqual({
+      all: false,
+      places: ['/dependentRequired'],
+    });
+    expect([isTaken({ id: 'Zoë' }), isTaken({ id: '1' }), isTaken({ id: 1 }), isTaken({})]).toEqual([
+      true,
+      false,
+      false,
+      false,
+    ]);
+  });
+
   it('checks a text with the pattern of its schema, in an input and in an answer', () => {
     const schema = { type: 'object', properties: { name: { type: 'string', pattern: '^[a-z]+ [a-z]+$' } } };
     const { inputFor, outputFor } = getCompiledOpSchemas({ inputSchema: schema, outputSchema: schema });
@@ -69,6 +92,43 @@ describe('schema-cache', () => {
     expect(isTaken({ count: 1 })).toBe(false);
     expect(isTaken({ values: [1, 2] })).toBe(false);
     expect(isTaken({ labels: { 'x-a': 'one' } })).toBe(false);
+  });
+
+  describe('a pattern with a limit that decides more than its own text', () => {
+    const word = { type: 'string', pattern: '[a-z]+@' };
+    const schemaOf = ($defs: Record<string, unknown>, properties: Record<string, unknown>) => ({
+      type: 'object',
+      additionalProperties: false,
+      required: ['size'],
+      $defs,
+      properties: { size: { type: 'integer' }, scope: { type: 'string', default: 'team' }, ...properties },
+    });
+    const parse = (inputSchema: Record<string, unknown>, input: Record<string, unknown>) =>
+      getCompiledOpSchemas({ inputSchema, outputSchema: {} }).inputFor(input).safeParse(input);
+
+    it.each([
+      ['word', '#/$defs/word'],
+      ['a/b', '#/$defs/a~1b'],
+    ])('checks an input where the definition is %s', (name, $ref) => {
+      const schema = schemaOf({ [name]: word }, { one: { oneOf: [{ $ref }, { type: 'integer' }] } });
+
+      expect(parse(schema, { size: 1, one: 'a@' }).data).toEqual({ size: 1, one: 'a@', scope: 'team' });
+      for (const input of [{ size: 'big' }, {}, { size: 1, other: 1 }, { size: 1, one: 'a' }, { size: 1, one: true }]) {
+        expect(parse(schema, input).success).toBe(false);
+      }
+      expect(parse(schema, { size: 1, one: 'a'.repeat(12_000) }).error?.issues[0].message).toBe(
+        'a text reaches the step limit of the patterns',
+      );
+    });
+
+    it('refuses an input, and says why, where the texts of the schema are not counted', () => {
+      const one = { oneOf: [word, { type: 'integer' }] };
+      const schema = schemaOf({}, { one, code: { type: 'string', pattern: ['a+b'] } });
+
+      expect(parse(schema, { size: 1 }).error?.issues[0].message).toContain(
+        'they are not counted where that has pattern at /properties/code',
+      );
+    });
   });
 
   it('rejects missing required fields on the input schema', () => {

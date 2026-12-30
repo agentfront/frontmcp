@@ -49,11 +49,12 @@ import {
   type SkillIndexCache,
   type WebFetchHandler,
 } from '@frontmcp/sdk';
+import { runWithPlatformContext, type PlatformContext } from '@frontmcp/utils';
 
 import type { EdgeBundleCacheFactory, EdgeBundleCacheStore } from './kv-cache';
 import { buildManagedOpenApiPluginOptions, type ManagedEdgeOptions } from './managed';
 import { PushReplayDurableObject, resolvePushReplayStore, type EdgePushReplayStore } from './push-replay';
-import { createEdgeSessionDurableObject, createEdgeSessionRouter } from './session-host';
+import { createEdgeSessionDurableObject, createEdgeSessionRouter, type EdgeSessionsOptions } from './session-host';
 import { kvSkillIndexCacheFromEnv, type EdgeSkillIndexCacheFactory } from './skill-index-cache';
 import { logStartFailure } from './start-failure';
 
@@ -233,7 +234,7 @@ export type EdgeMcpConfig = BaseConfig & {
    * bind it in `wrangler.toml` under this `binding` name (default
    * `FRONTMCP_SESSIONS`). When omitted, the worker is stateless.
    */
-  sessions?: { binding?: string };
+  sessions?: EdgeSessionsOptions;
   /**
    * Enable a **KV-backed skill search-index cache** for fast cold starts. The
    * built TF-IDF/BM25 index (embeddings + IDF model) is persisted to a Cloudflare
@@ -314,7 +315,10 @@ export interface EdgeMcp {
    * export const FrontMcpSession = mcp.SessionDurableObject;
    * ```
    */
-  SessionDurableObject: new (state: unknown, env: unknown) => { fetch(request: Request): Promise<Response> };
+  SessionDurableObject: new (
+    state: unknown,
+    env: unknown,
+  ) => { fetch(request: Request): Promise<Response>; alarm(): Promise<void> };
   /**
    * The **Durable Object class** that keeps the push tokens' `jti`s, with
    * `managed.enableWebhook`. Re-export it from the worker entry and bind it under
@@ -356,7 +360,7 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
   // to resolve the cache; the handler is built once (see `server` below), so it
   // runs once. `buildScope` is ALSO called by the Durable Object (in its own
   // isolate) to build a session-local scope.
-  const buildScope = async (env: unknown): Promise<Scope> => {
+  const buildScope = async (env: unknown, noteController?: (built: EdgeRefreshController) => void): Promise<Scope> => {
     const { managed, sessions: _sessions, skillIndex: _skillIndex, ...rest } = config;
     // The edge serves via the web-fetch handler, NOT an HTTP listen server, so
     // tell the scope `serve: false`. That selects the no-op `FrontMcpServer`
@@ -367,12 +371,13 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
     let frontmcpConfig = base;
 
     if (managed) {
-      controller = new EdgeRefreshController(
+      const ownController = new EdgeRefreshController(
         resolveCache(managed.cache, env),
         managed.enableWebhook
           ? resolvePushReplayStore(managed.pushReplay, env, `push-jti:${managed.expectedAudience}`)
           : undefined,
       );
+      noteController?.(ownController);
       // Wire the skilled-openapi plugin (SaaS source) so the bundle is pulled
       // on boot and auto-refreshed. Lazy-imported so non-managed edges never
       // evaluate it; it is a dependency, so wrangler always resolves the literal specifier (#769).
@@ -393,7 +398,7 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
         plugins: [...existingPlugins, plugin],
         providers: [
           ...existingProviders,
-          { name: 'edge:skilled-openapi-runtime-deps', provide: RUNTIME_DEPS_TOKEN, useValue: controller },
+          { name: 'edge:skilled-openapi-runtime-deps', provide: RUNTIME_DEPS_TOKEN, useValue: ownController },
         ],
       } as BaseConfig;
     }
@@ -415,11 +420,12 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
   // to a per-session DO so the GET notification stream + server push work. The
   // router falls back to stateless handling if the binding isn't bound in `env`.
   const sessionRouter = config.sessions
-    ? createEdgeSessionRouter(config.sessions.binding ?? DEFAULT_SESSION_BINDING)
+    ? createEdgeSessionRouter(config.sessions.binding ?? DEFAULT_SESSION_BINDING, config.sessions.admitFirst)
     : undefined;
 
   const build = async (env: unknown): Promise<WebFetchHandler> => {
-    const scope = await buildScope(env);
+    // A Durable Object in this isolate builds a server of its own: the Cron run is for the one that answers here
+    const scope = await buildScope(env, (built) => (controller = built));
     // The web-fetch handler derives entryPath / cors / sse from the scope's
     // `http` + `transport` config (same surface the decorator path uses). The
     // sessionRouter (if any) routes MCP requests to the Durable Object.
@@ -441,8 +447,8 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
       ),
   });
   let serverBuilt = false;
-  const ensureHandler = async (env: unknown): Promise<WebFetchHandler> => {
-    const handler = await server.get(env);
+  const ensureHandler = async (env: unknown, ctx: unknown): Promise<WebFetchHandler> => {
+    const handler = await server.get(env, (ctx ?? {}) as FetchHandlerCtx);
     serverBuilt = true;
     return handler;
   };
@@ -452,7 +458,7 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
       bridgeEnvToProcessEnv(env);
       let handler: WebFetchHandler;
       try {
-        handler = await ensureHandler(env);
+        handler = await ensureHandler(env, ctx);
       } catch (error) {
         // A failed build is answered, never thrown to the platform (whose own 500 says nothing):
         // a configuration fault as 500 `server_misconfigured`, anything else as 503
@@ -472,14 +478,16 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
   };
 
   if (config.managed) {
-    mcp.scheduled = async (_event?: unknown, env?: unknown): Promise<void> => {
+    mcp.scheduled = async (_event?: unknown, env?: unknown, ctx?: unknown): Promise<void> => {
       bridgeEnvToProcessEnv(env);
       // Ensure the scope is built (which resolves the cache from `env` and
       // attaches the plugin's scheduler to the controller), then pull + hot-swap.
       // A run that builds it only starts the bundle sync: its first pull is this run's pull.
       const buildsServer = !serverBuilt;
-      await ensureHandler(env);
-      const outcome = await (buildsServer ? controller?.start() : controller?.refresh());
+      await ensureHandler(env, ctx);
+      const outcome = await runWithPlatformContext(ctx as PlatformContext | undefined, () =>
+        buildsServer ? controller?.start() : controller?.refresh(),
+      );
       if (outcome) assertBundleSynced(outcome);
     };
   }

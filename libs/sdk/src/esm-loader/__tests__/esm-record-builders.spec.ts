@@ -96,6 +96,70 @@ describe('esm-record-builders', () => {
     });
   });
 
+  describe('the arguments of a tool with a JSON Schema', () => {
+    const word = { type: 'string', pattern: '[a-z]+@' };
+    const longText = 'a'.repeat(12_000);
+
+    async function callWith(properties: Record<string, unknown>, input: Record<string, unknown>): Promise<unknown> {
+      const inputSchema = {
+        type: 'object',
+        additionalProperties: false,
+        required: ['size'],
+        properties: { size: { type: 'integer' }, scope: { type: 'string', default: 'team' }, ...properties },
+        $defs: { pack: { type: 'array', items: { type: 'string' } } },
+      };
+      const execute = jest.fn();
+      const { provide } = buildEsmToolRecord({ name: 'pack', inputSchema, execute });
+      const context = Object.create(provide.prototype) as { execute(input: unknown): Promise<unknown> };
+      await context.execute(input);
+      return execute.mock.calls[0][0];
+    }
+    const refused = (message: unknown) =>
+      expect.objectContaining({ validationErrors: [expect.objectContaining({ message })] });
+
+    it('are checked, and get the defaults of the schema', async () => {
+      expect(await callWith({ code: word }, { size: 1, code: 'tea@' })).toEqual({
+        size: 1,
+        code: 'tea@',
+        scope: 'team',
+      });
+      for (const input of [{ size: 1, code: 'tea' }, { size: 'big' }, {}, { size: 1, other: 1 }]) {
+        await expect(callWith({ code: word }, input)).rejects.toThrow('Invalid tool input');
+      }
+    });
+
+    it.each([
+      ['its own text', word, longText, ['code']],
+      ['a branch of a oneOf', { oneOf: [word, { type: 'integer' }] }, longText, ['code']],
+      ['the name of a property', { type: 'object', patternProperties: { '[a-z]+@': {} } }, { [longText]: 1 }, ['code']],
+    ])(
+      'are refused where a text needs more steps than the limit for a pattern of %s',
+      async (_name, code, value, path) => {
+        const message = expect.stringMatching(/ is not matched with the pattern \[a-z\]\+@: /);
+
+        await expect(callWith({ code }, { size: 1, code: value })).rejects.toEqual(refused(message));
+        await expect(callWith({ code }, { size: 1, code: value })).rejects.toMatchObject({
+          validationErrors: [{ path }],
+        });
+      },
+    );
+
+    it('are taken where a long text matches its pattern within the limit', async () => {
+      const input = { size: 1, code: `${'a'.repeat(12_000)}@` };
+
+      expect(await callWith({ code: word }, input)).toEqual({ ...input, scope: 'team' });
+    });
+
+    it.each([
+      ['a pattern that is a list', { names: { type: 'string', pattern: ['a+b'] } }, 'pattern at /properties/names'],
+      ['a $ref into a definition', { names: { $ref: '#/$defs/pack/items' } }, '$ref at /properties/names'],
+    ])('are refused, with the reason, where the texts are not counted for %s', async (_name, properties, place) => {
+      await expect(callWith({ code: word, ...properties }, { size: 1 })).rejects.toEqual(
+        refused(expect.stringContaining(`they are not counted where that has ${place}`)),
+      );
+    });
+  });
+
   describe('buildEsmResourceRecord()', () => {
     const baseResource: EsmResourceDefinition = {
       name: 'status',

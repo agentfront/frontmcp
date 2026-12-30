@@ -1,4 +1,4 @@
-/** What the check of a call's arguments goes without: the `$ref`s of the input schema it can't follow. */
+/** What the check of a call's arguments goes without: the parts of the input schema that it can't read. */
 import { isJsonObject, listOf, valuesOf } from './openapi.names';
 
 type Json = Record<string, unknown>;
@@ -20,14 +20,43 @@ export const SUBSCHEMA_KEYWORDS = [
 export const SUBSCHEMA_LIST_KEYWORDS = ['allOf', 'anyOf', 'prefixItems'];
 export const SUBSCHEMA_MAP_KEYWORDS = ['properties', 'patternProperties', 'dependentSchemas', '$defs', 'definitions'];
 
+/** What `z.fromJSONSchema` refuses a schema for, beside `not`. */
+const UNREAD_KEYWORDS = [
+  'if',
+  'then',
+  'else',
+  'unevaluatedItems',
+  'unevaluatedProperties',
+  'dependentSchemas',
+  'dependentRequired',
+];
+
 const UNNAMED_KEYWORDS = [...SUBSCHEMA_KEYWORDS, ...SUBSCHEMA_LIST_KEYWORDS, 'oneOf'];
 const SAME_VALUE_KEYWORDS = ['allOf', 'anyOf', 'oneOf'];
 /** The `$schema` with which the definitions are in `definitions`. */
 const OTHER_VERSION = /^http:\/\/json-schema\.org\/draft-0[47]\/schema#$/;
 
+/** The keywords of one schema, without the schemas in it, for which `z.fromJSONSchema` refuses the whole. */
+function unreadKeywordsOf(schema: Json): string[] {
+  const { not, pattern } = schema;
+  const unread = UNREAD_KEYWORDS.filter((keyword) => schema[keyword] !== undefined);
+  const isNever = isJsonObject(not) && Object.keys(not).length === 0;
+  if (not !== undefined && !isNever) unread.push('not');
+  if (typeof pattern === 'string' && !isPattern(pattern)) unread.push('pattern');
+  return unread;
+}
+
+function isPattern(pattern: string): boolean {
+  try {
+    return Boolean(new RegExp(pattern));
+  } catch {
+    return false;
+  }
+}
+
 /**
- * An input schema without the `$ref`s that `z.fromJSONSchema` can't follow, and their places as JSON Pointers. One of
- * them would make it refuse the whole schema. What stands beside a `$ref`, such as a `type`, stays. A schema that is
+ * An input schema without the `$ref`s that `z.fromJSONSchema` can't follow and the keywords that it can't read, and
+ * their places as JSON Pointers. One of them would make it refuse the whole schema. What stands beside a `$ref`, such as a `type`, stays. A schema that is
  * nested too deep to read is given back as it is.
  *
  * @param isWhole - Whether a `$ref` to `#` means this schema, not the document that it is a part of
@@ -55,8 +84,8 @@ function readWithoutRefs(root: unknown, refs: References): { schema: unknown; un
       unchecked.push(`${at}/${keyword}`);
     };
     if (Object.hasOwn(part, '$ref') && !refs.canFollow(part)) leaveOut('$ref');
-    // A schema without its `$ref` takes more values, and these two would refuse a value for that
-    if (refs.areLeftOut(part['not'])) leaveOut('not');
+    unreadKeywordsOf(part).forEach(leaveOut);
+    // A schema without one of its parts takes more values, and this would refuse a value for that
     if (part['maxContains'] !== undefined && refs.areLeftOut(part['contains'])) leaveOut('maxContains');
 
     const inside = [...within, part];
@@ -101,7 +130,7 @@ export function referredBy(root: unknown, ref: unknown): unknown {
   return definitions[name];
 }
 
-/** The `$ref`s of a schema: where each one leads, and whether `z.fromJSONSchema` can follow it. */
+/** The `$ref`s of a schema: where each one leads, whether `z.fromJSONSchema` can follow it, and what is left out. */
 class References {
   /** The schemas that lead back to each other for the same value have the same number. */
   private readonly loops = new Map<unknown, number>();
@@ -123,18 +152,18 @@ class References {
     return isJsonObject(target) ? this.loopOf(target) !== this.loopOf(schema) : Boolean(target);
   }
 
-  /** Whether a `$ref` is left out of a part of the schema, or of one it leads to. */
+  /** Whether anything is left out of a part of the schema, or of one it leads to. */
   areLeftOut(part: unknown): boolean {
     return this.withLeftOut.has(part);
   }
 
-  /** Reads every part of the schema once, and then goes back from each `$ref` that is left out to what holds it. */
+  /** Reads every part of the schema once, and then goes back from each one with something left out to what holds it. */
   private readLeftOut(): Set<unknown> {
     const holders = new Map<unknown, unknown[]>([[this.root, []]]);
     const leftOut = new Set<unknown>();
     // Both grow while they are read
     for (const part of holders.keys()) {
-      if (isJsonObject(part) && Object.hasOwn(part, '$ref') && !this.canFollow(part)) leftOut.add(part);
+      if (isJsonObject(part) && this.hasUnread(part)) leftOut.add(part);
       for (const inner of this.partsOf(part)) {
         const known = holders.get(inner);
         if (known) known.push(part);
@@ -143,6 +172,10 @@ class References {
     }
     for (const part of leftOut) holders.get(part)?.forEach((holder) => leftOut.add(holder));
     return leftOut;
+  }
+
+  private hasUnread(part: Json): boolean {
+    return (Object.hasOwn(part, '$ref') && !this.canFollow(part)) || unreadKeywordsOf(part).length > 0;
   }
 
   private partsOf(part: unknown): unknown[] {

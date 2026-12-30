@@ -7,7 +7,7 @@
  */
 import type { JSONWebKeySet } from 'jose';
 
-import { isRedirectResponse, ReceivedBytes } from '@frontmcp/utils';
+import { isRedirectResponse, ReceivedBytes, trimTrailing } from '@frontmcp/utils';
 
 import { verifyClientAssertion, type ClientAssertionCheck } from './cimd-client-assertion';
 import {
@@ -57,6 +57,14 @@ const MAX_CACHED_KEY_SETS = 500;
 
 /** How soon a key set may be fetched again for an assertion naming a key it lacks (a rotation). */
 const KEY_SET_REFRESH_COOLDOWN_MS = 30_000;
+
+const MAX_LOGGED_CHARACTERS = 200;
+
+/** The start of an address for the log, and its length where that is not all. */
+function shownInLog(address: string): string {
+  if (address.length <= MAX_LOGGED_CHARACTERS) return address;
+  return `${address.slice(0, MAX_LOGGED_CHARACTERS)}... (${address.length} characters)`;
+}
 
 interface CachedKeySet {
   keys: JSONWebKeySet;
@@ -186,7 +194,7 @@ export class CimdService {
     const cache = await this.cache();
     const cached = await cache.get(clientId);
     if (cached) {
-      this.logger.debug(`Cache hit for CIMD client: ${clientId}`);
+      this.logger.debug(`Cache hit for CIMD client: ${shownInLog(clientId)}`);
       return {
         isCimdClient: true,
         metadata: cached.document,
@@ -198,7 +206,7 @@ export class CimdService {
     }
 
     // Fetch the document
-    this.logger.info(`Fetching CIMD document: ${clientId}`);
+    this.logger.info(`Fetching CIMD document: ${shownInLog(clientId)}`);
     const { document, headers } = await this.fetchMetadataDocument(clientId);
 
     // Validate the document, and keep the parsed one: it carries the schema's defaults
@@ -206,7 +214,9 @@ export class CimdService {
 
     // Warn about localhost-only redirect URIs
     if (this.securityConfig.warnOnLocalhostRedirects && hasOnlyLocalhostRedirectUris(metadata.redirect_uris)) {
-      this.logger.warn(`CIMD client "${clientId}" has only localhost redirect URIs - this may be a development client`);
+      this.logger.warn(
+        `CIMD client "${shownInLog(clientId)}" has only localhost redirect URIs - this may be a development client`,
+      );
     }
 
     // Cache the result
@@ -372,7 +382,7 @@ export class CimdService {
     if (!staleEntry) {
       throw new CimdFetchError(clientId, '304 Not Modified but no cached entry', { httpStatus: 304 });
     }
-    this.logger.debug(`CIMD document not modified: ${clientId}`);
+    this.logger.debug(`CIMD document not modified: ${shownInLog(clientId)}`);
     return { document: staleEntry.document, headers: fetched.headers };
   }
 
@@ -477,7 +487,9 @@ export class CimdService {
             );
           }
 
-          this.logger.warn(`CIMD redirect ${redirectCount}/${maxRedirects}: ${currentUrl} -> ${nextUrl}`);
+          this.logger.warn(
+            `CIMD redirect ${redirectCount}/${maxRedirects}: ${shownInLog(currentUrl)} -> ${shownInLog(nextUrl)}`,
+          );
           currentUrl = nextUrl;
           isFirstRequest = false;
           continue;
@@ -536,6 +548,7 @@ export class CimdService {
       });
     } finally {
       clearTimeout(timer);
+      controller.abort();
     }
   }
 
@@ -642,7 +655,7 @@ function normalizeRedirectUri(uri: string): string {
     // `[::1]:5678`. Non-loopback hosts keep their `host` (port included).
     const host = isLoopbackHostname(url.hostname) ? url.hostname.toLowerCase() : url.host.toLowerCase();
     let normalized = `${url.protocol.toLowerCase()}//${host}`;
-    normalized += url.pathname.replace(/\/+$/, '') || '/';
+    normalized += trimTrailing(url.pathname, '/') || '/';
     if (url.search) normalized += url.search;
     return normalized;
   } catch {

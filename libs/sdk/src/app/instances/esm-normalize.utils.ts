@@ -97,6 +97,25 @@ export function isDecoratedProviderClass(raw: unknown): boolean {
 // ═══════════════════════════════════════════════════════════════════
 
 /**
+ * What a plain-object entry declares, fields it inherits and the accessors and methods of its class included. Each is read
+ * when it is used: an accessor of the package may work only later.
+ */
+function declaredFields(raw: object): Record<string, unknown> {
+  const fields: Record<string, unknown> = {};
+  // Up to `Object.prototype`, which a package loaded in a realm of its own has another one of
+  for (let level = raw; level && !Object.hasOwn(level, 'isPrototypeOf'); level = Object.getPrototypeOf(level)) {
+    for (const key of Object.getOwnPropertyNames(level)) {
+      if (key === 'constructor' || Object.hasOwn(fields, key)) continue;
+      Object.defineProperty(fields, key, { enumerable: true, get: () => (raw as Record<string, unknown>)[key] });
+    }
+  }
+  return fields;
+}
+
+const isSchemaValue = (value: unknown): boolean =>
+  (typeof value === 'object' && value !== null) || typeof value === 'function';
+
+/**
  * Normalize a raw tool export from an ESM module into an EsmToolDefinition.
  *
  * Only handles plain objects: { name, description?, inputSchema?, execute }.
@@ -116,10 +135,10 @@ export function normalizeToolFromEsmExport(raw: unknown): EsmToolDefinition | un
     return {
       name: obj['name'] as string,
       description: typeof description === 'string' ? description : undefined,
-      inputSchema:
-        inputSchema && typeof inputSchema === 'object' ? (inputSchema as Record<string, unknown>) : undefined,
+      inputSchema: isSchemaValue(inputSchema) ? (inputSchema as Record<string, unknown>) : undefined,
       outputSchema: outputSchema && typeof outputSchema === 'object' ? outputSchema : undefined,
       execute: obj['execute'] as EsmToolDefinition['execute'],
+      declared: declaredFields(obj),
     };
   }
 
@@ -148,6 +167,7 @@ export function normalizeResourceFromEsmExport(raw: unknown): EsmResourceDefinit
       uri,
       mimeType: typeof mimeType === 'string' ? mimeType : undefined,
       read: obj['read'] as EsmResourceDefinition['read'],
+      declared: declaredFields(obj),
     };
   }
 
@@ -173,6 +193,7 @@ export function normalizePromptFromEsmExport(raw: unknown): EsmPromptDefinition 
       description: typeof description === 'string' ? description : undefined,
       arguments: Array.isArray(args) ? (args as EsmPromptDefinition['arguments']) : undefined,
       execute: obj['execute'] as EsmPromptDefinition['execute'],
+      declared: declaredFields(obj),
     };
   }
 

@@ -1,9 +1,20 @@
 import { ProviderScope, tokenName, type Token } from '@frontmcp/di';
 
-import type { ProviderType } from '../common';
+import type { ProviderMetadata, ProviderRecord, ProviderType } from '../common';
 import { ContainerProviderScopeError } from '../errors';
 import type { ContainerHandle } from './container-handle';
 import { normalizeProvider } from './provider.utils';
+
+/** Marks the metadata of a provider whose instance a container built. */
+const BORROWED = Symbol('borrowed');
+
+interface BorrowedMetadata extends ProviderMetadata {
+  readonly [BORROWED]?: true;
+}
+
+export function isBorrowed(provider: ProviderRecord): boolean {
+  return (provider.metadata as BorrowedMetadata | undefined)?.[BORROWED] === true;
+}
 
 /** Where a borrowed instance goes in a provider list, before the instances are put in the container's build order. */
 const BORROWED_SLOT = Symbol('borrowed-slot');
@@ -46,7 +57,13 @@ export function borrowProviders(
     if (item !== BORROWED_SLOT) return item;
     const token = slotTokens[nextSlot++];
     const name = borrowedNames.get(token) ?? tokenName(token);
-    return { name, provide: token, scope: ProviderScope.GLOBAL, useValue: built.get(token) };
+    return {
+      name,
+      provide: token,
+      scope: ProviderScope.GLOBAL,
+      useValue: built.get(token),
+      metadata: { [BORROWED]: true },
+    };
   });
 }
 

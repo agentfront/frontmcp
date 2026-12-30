@@ -142,6 +142,79 @@ describe('bridge requests to an MCP Apps host', () => {
     });
   });
 
+  it('sends a message as the user, in content blocks', async () => {
+    frame = await connect({ message: { text: {} } });
+
+    const sent = frame.bridge.sendMessage('I hold A1 and A3');
+    await frame.settle();
+
+    expect(frame.requests('ui/message').map((request) => request.params)).toEqual([
+      { role: 'user', content: [{ type: 'text', text: 'I hold A1 and A3' }] },
+    ]);
+    await frame.answer('ui/message', {});
+    await expect(sent).resolves.toEqual({});
+  });
+
+  it('fails when the host does not deliver the message', async () => {
+    frame = await connect({ message: { text: {} } });
+
+    const refused = expect(frame.bridge.sendMessage('I hold A1')).rejects.toThrow('The host did not send the message');
+    await frame.settle();
+    await frame.answer('ui/message', { isError: true });
+
+    await refused;
+  });
+
+  it('leaves a person the time to allow a tool call, a message and a link', async () => {
+    frame = await connect({ serverTools: {}, message: { text: {} }, openLinks: {}, updateModelContext: { text: {} } });
+    const setTimeoutSpy = jest.spyOn(frame.win, 'setTimeout');
+
+    void frame.bridge.callTool('hold_seats', {});
+    void frame.bridge.sendMessage('I hold A1');
+    void frame.bridge.openLink('https://example.com');
+    void frame.bridge.updateModelContext('A1');
+
+    expect(setTimeoutSpy.mock.calls.map(([, delay]) => delay)).toEqual([300_000, 300_000, 300_000, 10_000]);
+  });
+
+  it('sends a message as a prompt in ChatGPT', async () => {
+    const sendFollowUpMessage = jest.fn().mockResolvedValue(undefined);
+    frame = createBridgeFrame({
+      beforeBridge: (win) => Object.assign(win, { openai: { callTool: () => undefined, sendFollowUpMessage } }),
+    });
+    await frame.settle();
+
+    await frame.bridge.sendMessage('I hold A1 and A3');
+
+    expect(sendFollowUpMessage).toHaveBeenCalledWith({ prompt: 'I hold A1 and A3' });
+  });
+
+  it('opens http, https, mailto and relative links, and refuses any other scheme', async () => {
+    frame = await connect({ openLinks: {} });
+
+    const urls = ['http://example.com/', 'mailto:help@example.com', 'tel:+15550100', 'vscode://file/a.md', '/docs'];
+    for (const url of urls) void frame.bridge.openLink(url);
+    await expect(frame.bridge.openLink('javascript:alert(1)')).rejects.toThrow('openLink refuses javascript:');
+    await frame.settle();
+
+    expect(frame.requests('ui/open-link').map((request) => request.params?.['url'])).toEqual(urls);
+  });
+
+  it.each([
+    ['billing server', 'frontmcp:widget@billing%20server:search'],
+    [undefined, 'frontmcp:widget:search'],
+  ])('keeps the widget state of server %s under %s', async (__mcpServerName, key) => {
+    localStorage.clear();
+    frame = createBridgeFrame({
+      beforeBridge: (win) => Object.assign(win, { __mcpServerName, __mcpToolName: 'search' }),
+    });
+    await frame.settle();
+
+    frame.bridge.setWidgetState({ page: 2 });
+
+    expect(frame.win.localStorage.getItem(key)).toBe('{"page":2}');
+  });
+
   it('sends none of the earlier method names', async () => {
     frame = await connect({ openLinks: {}, updateModelContext: { text: {} }, logging: {} });
 

@@ -1,4 +1,9 @@
-import { generateInstallerScript } from '../installer-script';
+import { spawnSync } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+import { generateInstallerScript, type InstallerScriptContext } from '../installer-script';
 import { type FrontmcpExecConfig } from '../config';
 
 const { engines } = jest.requireActual<{ engines: { node: string } }>('../../../../../package.json');
@@ -123,6 +128,103 @@ describe('installer-script', () => {
       });
     });
   });
+  describe('running it', () => {
+    let dir: string;
+
+    beforeEach(() => {
+      dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'installer-run-')));
+      for (const folder of ['build/_skills/refunds', 'npm', 'home']) fs.mkdirSync(path.join(dir, folder), { recursive: true });
+    });
+
+    afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    /** Installs a build of `files` with an npm that writes down where it ran, or fails. */
+    function install(context: InstallerScriptContext, files: string[], npmExitCode = 0) {
+      for (const file of files) {
+        fs.writeFileSync(path.join(dir, 'build', file), file.endsWith('.json') ? JSON.stringify({ file }) : '');
+      }
+      fs.writeFileSync(path.join(dir, 'build', 'install.sh'), generateInstallerScript({ name: 'demo' }, context));
+      const npm = `#!/bin/sh\necho "$PWD: npm $*" >> "${dir}/npm.log"\nexit ${npmExitCode}\n`;
+      fs.writeFileSync(path.join(dir, 'npm', 'npm'), npm, { mode: 0o755 });
+      const env = {
+        ...process.env,
+        HOME: path.join(dir, 'home'),
+        PATH: `${path.join(dir, 'npm')}${path.delimiter}${process.env['PATH']}`,
+      };
+      const run = spawnSync('bash', [path.join(dir, 'build', 'install.sh'), '--yes'], { env, encoding: 'utf-8' });
+      const appDir = path.join(dir, 'home', '.frontmcp', 'apps', 'demo');
+      const npmLog = path.join(dir, 'npm.log');
+      return {
+        ...run,
+        appDir,
+        installed: fs.readdirSync(appDir).sort(),
+        npmRuns: fs.existsSync(npmLog) ? fs.readFileSync(npmLog, 'utf-8') : '',
+      };
+    }
+
+    const serverFiles = ['demo', 'demo.bundle.js', 'demo.manifest.json', 'package.json'];
+    const cliFiles = [...serverFiles, 'bin-meta.json', 'demo-cli.bundle.js', 'order.widget.tsx'];
+
+    it('copies all a CLI needs and installs its packages in the app folder', () => {
+      const { status, stdout, appDir, installed, npmRuns } = install({ target: 'cli', seaEnabled: false }, cliFiles);
+
+      expect(status).toBe(0);
+      expect(installed).toEqual([...cliFiles, '_skills'].sort());
+      expect(npmRuns).toBe(`${appDir}: npm install --omit=dev --no-audit --no-fund --loglevel=error\n`);
+      expect(stdout).toContain(`${appDir}/demo --help`);
+    });
+
+    it('copies the binary a server runner starts, and runs no npm for it', () => {
+      const files = [...serverFiles, 'demo-bin'];
+      const { status, appDir, installed, npmRuns } = install({ target: 'node', seaEnabled: true }, files);
+
+      expect(status).toBe(0);
+      expect(installed).toEqual([...files, '_skills'].sort());
+      expect(fs.statSync(path.join(appDir, 'demo-bin')).mode & 0o111).not.toBe(0);
+      expect(npmRuns).toBe('');
+    });
+
+    it('installs a copy of a build that has no package.json, without npm', () => {
+      const files = ['demo', 'demo.bundle.js', 'demo.manifest.json'];
+      const { status, installed, npmRuns } = install({ target: 'node', seaEnabled: false }, files);
+
+      expect(status).toBe(0);
+      expect(installed).toEqual([...files, '_skills'].sort());
+      expect(npmRuns).toBe('');
+    });
+
+    it('fails when npm does and the packages are not there', () => {
+      const { status, stdout, stderr } = install({ target: 'node', seaEnabled: false }, serverFiles, 1);
+
+      expect(status).toBe(1);
+      expect(stdout).not.toContain('Installed to');
+      expect(stderr).toContain('npm could not install the packages');
+    });
+
+    it('installs with a warning when npm fails and the packages are already found', () => {
+      const sdkDir = path.join(dir, 'home', 'node_modules', '@frontmcp', 'sdk');
+      fs.mkdirSync(sdkDir, { recursive: true });
+      fs.writeFileSync(path.join(sdkDir, 'index.js'), '');
+
+      const { status, stdout, stderr } = install({ target: 'node', seaEnabled: false }, serverFiles, 1);
+
+      expect(status).toBe(0);
+      expect(stdout).toContain('Installed to');
+      expect(stderr).toContain('Warning: npm could not install the packages');
+    });
+
+    it("installs the packages of the build's own list, where the project's package.json is next to it", () => {
+      const packageFile = 'demo.package.json';
+      const files = [...serverFiles, packageFile];
+      const { status, appDir, installed } = install({ target: 'node', seaEnabled: false, packageFile }, files);
+
+      expect(status).toBe(0);
+      expect(installed).toEqual([...serverFiles, '_skills'].sort());
+      const list = JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf-8'));
+      expect(list).toEqual({ file: packageFile });
+    });
+  });
+
   describe('values from the config', () => {
     it('writes the app name into every line as a plain word', () => {
       const script = generateInstallerScript({ name: 'demo app "v2"', storage: { type: 'sqlite' } });

@@ -74,4 +74,28 @@ test.describe('protocol 2026-07-28 — tasks with auth.tenant', () => {
     });
     expect(other.json().error?.message).toBe('Task not found');
   });
+
+  test('refuses a task request whose Mcp-Name header names another task, and needs none', async ({ server, auth }) => {
+    const nour = await auth.createToken({ sub: 'nour', scopes: ['anonymous'], claims: { org_id: 'acme' } });
+    const poll = (taskId: string, headers: Record<string, string> = {}) =>
+      mcpStatelessFetch(server.info.baseUrl, {
+        method: 'tasks/get',
+        id: 6,
+        params: { taskId },
+        clientCapabilities: TASKS_EXT,
+        headers: { authorization: `Bearer ${nour}`, ...headers },
+      });
+    const created = await mcpStatelessFetch(server.info.baseUrl, {
+      method: 'tools/call',
+      id: 7,
+      params: { name: 'slow-job', arguments: { label: 'nour' } },
+      clientCapabilities: TASKS_EXT,
+      headers: { authorization: `Bearer ${nour}` },
+    });
+    const taskId = created.json().result.task.taskId as string;
+
+    expect((await poll(taskId, { 'mcp-name': 'another-task' })).status).toBe(400);
+    expect((await poll(taskId, { 'mcp-name': taskId })).json().result.taskId).toBe(taskId);
+    expect((await poll(taskId)).json().result.taskId).toBe(taskId);
+  });
 });

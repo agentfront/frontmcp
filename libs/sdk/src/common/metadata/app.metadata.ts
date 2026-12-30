@@ -503,6 +503,8 @@ export interface RemoteAppMetadata {
     cacheTTL?: number;
     /** Import map overrides for ESM resolution */
     importMap?: Record<string, string>;
+    /** Whether plain-object entries keep every field they declare: see `applyDeclaredFields` of `App.esm()` */
+    applyDeclaredFields?: boolean;
   };
 
   /**
@@ -543,6 +545,7 @@ const packageConfigSchema = z.object({
   autoUpdate: esmAutoUpdateOptionsSchema.optional(),
   cacheTTL: z.number().nonnegative().optional(),
   importMap: z.record(z.string(), z.string()).optional(),
+  applyDeclaredFields: z.boolean().optional(),
 });
 
 const remoteTransportOptionsSchema = z.object({

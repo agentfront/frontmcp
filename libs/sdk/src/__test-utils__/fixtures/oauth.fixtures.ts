@@ -161,12 +161,14 @@ export function createAnonymousOAuthRequest(overrides: Partial<OAuthAuthorizePar
  * @param toolId - Optional specific tool
  * @param sessionId - Existing session ID
  * @param overrides - Additional parameters
+ * @param audience - The server the ticket is for (`incrementalTicketAudience(scope)`)
  */
 export function createIncrementalAuthRequest(
   appId: string,
   toolId?: string,
   sessionId?: string,
   overrides: Partial<OAuthAuthorizeParams> = {},
+  audience?: string,
 ): OAuthAuthorizeParams & { _pkce: PkcePair } {
   const baseRequest = createValidOAuthRequest(overrides);
 
@@ -179,7 +181,7 @@ export function createIncrementalAuthRequest(
     app: appId,
     tool: toolId,
     session_id: sessionId,
-    ticket: signIncrementalAuthTicket({ sub: 'user-1', appId, toolId }, MOCK_SIGNING_SECRET),
+    ticket: signIncrementalAuthTicket({ sub: 'user-1', appId, toolId, audience }, MOCK_SIGNING_SECRET),
   };
 }
 

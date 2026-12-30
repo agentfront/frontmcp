@@ -8,7 +8,7 @@ import { extractTemplateParams } from '@frontmcp/utils';
 import { type CliConfig, type OAuthConfig } from '../config';
 import { EXTRACT_PUBLIC_MESSAGE_SNIPPET } from './extract-public-message.snippet';
 import { type ExtractedSchema, type ExtractedTool, type ExtractedPrompt, type ExtractedResourceTemplate, type ExtractedCapabilities, type ExtractedJob, SYSTEM_TOOL_NAMES } from './schema-extractor';
-import { schemaToCommander, generateOptionCode, camelToKebab } from './schema-to-commander';
+import { schemaToCommander, generateOptionCode, camelToKebab, READ_BOOLEAN_SNIPPET } from './schema-to-commander';
 import { SKILLED_OPENAPI_TOOLS, TOP_LEVEL_SKILL_COMMANDS } from './skilled-commands';
 import { envDefaultStatements } from '../../../../config/deployment-env';
 import { getSelfNodeRange, minNodeMajorOf } from '../../../../core/version';
@@ -36,6 +36,8 @@ export interface CliEntryOptions {
   oauthConfig?: OAuthConfig;
   /** When true, generate static requires that esbuild can resolve (for SEA builds). */
   selfContained?: boolean;
+  /** The file of the build that `install` makes the `package.json` of the installed copy. */
+  packageFile?: string;
   /** `deployments[].env` of the cli target: defaults set before anything runs (#680). */
   env?: Record<string, string>;
   /** The app's Node.js range; the generated `doctor` checks its minimum major. Defaults to the CLI's own. */
@@ -114,7 +116,7 @@ export function generateCliEntry(options: CliEntryOptions): string {
     ] : []),
     generateServeCommand(serverBundleFilename, selfContained),
     generateDoctorCommand(appName, options.nativeDeps, minNodeMajor),
-    generateInstallCommand(appName, options.nativeDeps, selfContained, skilledToolNames && { toolNames: skilledToolNames, topLevel: skilledTopLevel }),
+    generateInstallCommand(appName, options.nativeDeps, selfContained, skilledToolNames && { toolNames: skilledToolNames, topLevel: skilledTopLevel }, options.packageFile),
     generateDaemonCommands(appName, appVersion, serverBundleFilename, selfContained),
     generateFooter(),
   ];
@@ -198,12 +200,12 @@ if (process.env.__FRONTMCP_DAEMON_MODE === '1') {
     process.env.PORT = _dp;
     _FMI.bootstrap(_cfg)
       .then(function() { console.log('Daemon listening on port ' + _port); })
-      .catch(function(e) { console.error('Daemon failed:', e); process.exit(1); });
+      .catch(function(e) { console.error('Daemon failed:', e); process.exitCode = 1; setTimeout(function() { process.exit(1); }, 2000).unref(); });
   } else {
     var _sp = process.env.FRONTMCP_DAEMON_SOCKET;
     _FMI.runUnixSocket(Object.assign({}, _cfg, { socketPath: _sp }))
       .then(function() { console.log('Daemon listening on ' + _sp); })
-      .catch(function(e) { console.error('Daemon failed:', e); process.exit(1); });
+      .catch(function(e) { console.error('Daemon failed:', e); process.exitCode = 1; setTimeout(function() { process.exit(1); }, 2000).unref(); });
   }
   return;
 }
@@ -224,11 +226,16 @@ if (process.argv.includes('--stdio')) {
   var _sCfg = (typeof _sRaw === 'function' && typeof Reflect !== 'undefined' && Reflect.getMetadata)
     ? (Reflect.getMetadata('__frontmcp:config', _sRaw) || _sRaw) : _sRaw;
   _sFMI.runStdio(_sCfg)
-    .catch(function(e) { console.error('Stdio server failed:', e); process.exit(1); });
+    .catch(function(e) {
+      console.error('Stdio server failed:', e);
+      // Node 24 can hang in process.exit() (nodejs/node#64274), so it is only the fallback here
+      process.exitCode = 1;
+      setTimeout(function() { process.exit(1); }, 2000).unref();
+    });
   return;
 }
 
-var { Command, Option } = require('commander');
+var { Command, InvalidArgumentError, Option } = require('commander');
 var path = require('path');
 var fs = require('fs');
 var os = require('os');
@@ -247,6 +254,12 @@ ${selfContained
     ? `// Self-contained: server bundle and SDK are inlined by esbuild
 var SERVER_BUNDLE = '../${serverBundleFilename}';`
     : `var SERVER_BUNDLE = path.join(SCRIPT_DIR, ${JSON.stringify(serverBundleFilename)});`}
+
+// The choice an option names: Commander hands it over as text, also where the choice is a number
+function readChoice(raw, choices) {
+  if (choices.includes(raw)) return raw;
+  return choices.find(function(choice) { return String(choice) === String(raw); });
+}
 
 var _client = null;
 // The path the daemon serves MCP at: the server's http.entryPath, else what the SDK defaults it to.
@@ -326,6 +339,8 @@ async function closeClient() {
 var _isLongRunning = false;
 
 ${EXTRACT_PUBLIC_MESSAGE_SNIPPET}
+
+${READ_BOOLEAN_SNIPPET}
 
 var program = new Command();
 // Make Commander's own usage errors (unknown subcommand, missing required option,
@@ -433,7 +448,7 @@ ${optionLines}
       var client = await getClient();
       var args = {};
       var rawOpts = this.opts();
-      ${generateArgMapping(tool)}
+      ${generateArgMapping(tool.inputSchema, 'args')}
       var result = await client.callTool(${JSON.stringify(tool.name)}, args);
       var mode = program.opts().output || ${JSON.stringify('text')};
       console.log(fmt.formatToolResult(result, mode));
@@ -466,15 +481,17 @@ ${optionLines}
   return `program._toolCommandNames = ${JSON.stringify(cmdNames)};\n\n${commands.join('\n\n')}`;
 }
 
-function generateArgMapping(tool: ExtractedTool): string {
-  const props = (tool.inputSchema as Record<string, unknown>).properties as Record<string, Record<string, unknown>> | undefined;
+/** Code that copies each option the person gave into the object `target`; an option left out is not sent. */
+function generateArgMapping(inputSchema: Record<string, unknown>, target: 'args' | 'input'): string {
+  const props = inputSchema.properties as Record<string, Record<string, unknown>> | undefined;
   if (!props) return '';
 
   const mappings = Object.keys(props).map((propName) => {
     const propSchema = props[propName];
     const kebab = camelToKebab(propName);
     // Commander converts kebab-case flags to camelCase in opts()
-    const camel = kebabToCamel(kebab);
+    const option = `rawOpts[${JSON.stringify(kebabToCamel(kebab))}]`;
+    const input = `${target}[${JSON.stringify(propName)}]`;
 
     // Resolve type for object detection
     let propType = propSchema?.type as string | string[] | undefined;
@@ -482,41 +499,24 @@ function generateArgMapping(tool: ExtractedTool): string {
       propType = propType.find((t: string) => t !== 'null') || propType[0];
     }
 
+    const enumValues = propSchema?.enum;
+    if (Array.isArray(enumValues) && enumValues.some((value) => typeof value !== 'string')) {
+      return `if (${option} !== undefined) ${input} = readChoice(${option}, ${JSON.stringify(enumValues)});`;
+    }
+
     if (propType === 'object') {
-      return `if (rawOpts[${JSON.stringify(camel)}] !== undefined) {
-        try { args[${JSON.stringify(propName)}] = JSON.parse(rawOpts[${JSON.stringify(camel)}]); }
+      return `if (${option} !== undefined) {
+        try { ${input} = JSON.parse(${option}); }
         catch (_jsonErr) { console.error(${JSON.stringify(`Invalid JSON for --${kebab}`)}); process.exitCode = 1; return; }
       }`;
     }
 
-    return `if (rawOpts[${JSON.stringify(camel)}] !== undefined) args[${JSON.stringify(propName)}] = rawOpts[${JSON.stringify(camel)}];`;
-  });
-
-  return mappings.join('\n      ');
-}
-
-function generateJobArgMapping(inputSchema: Record<string, unknown>): string {
-  const props = (inputSchema as Record<string, unknown>).properties as Record<string, Record<string, unknown>> | undefined;
-  if (!props) return '';
-
-  const mappings = Object.keys(props).map((propName) => {
-    const propSchema = props[propName];
-    const kebab = camelToKebab(propName);
-    const camel = kebabToCamel(kebab);
-
-    let propType = propSchema?.type as string | string[] | undefined;
-    if (Array.isArray(propType)) {
-      propType = propType.find((t: string) => t !== 'null') || propType[0];
+    const itemType = (propSchema?.items as Record<string, unknown> | undefined)?.type;
+    if (propType === 'array' && (itemType === 'number' || itemType === 'integer')) {
+      return `if (${option} !== undefined) ${input} = ${option}.map(Number);`;
     }
 
-    if (propType === 'object') {
-      return `if (rawOpts[${JSON.stringify(camel)}] !== undefined) {
-        try { input[${JSON.stringify(propName)}] = JSON.parse(rawOpts[${JSON.stringify(camel)}]); }
-        catch (_jsonErr) { console.error(${JSON.stringify(`Invalid JSON for --${kebab}`)}); process.exitCode = 1; return; }
-      }`;
-    }
-
-    return `if (rawOpts[${JSON.stringify(camel)}] !== undefined) input[${JSON.stringify(propName)}] = rawOpts[${JSON.stringify(camel)}];`;
+    return `if (${option} !== undefined) ${input} = ${option};`;
   });
 
   return mappings.join('\n      ');
@@ -973,7 +973,7 @@ function generateJobCommands(jobs: ExtractedJob[]): string {
     if (job.inputSchema) {
       const { options } = schemaToCommander(job.inputSchema);
       const optionLines = options.map((o) => `  ${generateOptionCode(o)}`).join('\n');
-      const argMapping = generateJobArgMapping(job.inputSchema);
+      const argMapping = generateArgMapping(job.inputSchema, 'input');
 
       return `jobRunCmd
   .command(${JSON.stringify(jobCmdName)})
@@ -1629,6 +1629,7 @@ function generateInstallCommand(
   nativeDeps: NonNullable<CliConfig['nativeDeps']>,
   selfContained?: boolean,
   skilled?: SkilledInstall,
+  packageFile = 'package.json',
 ): string {
   const depEntries: string[] = [];
   for (const pkg of nativeDepNames(nativeDeps.brew)) {
@@ -1928,7 +1929,7 @@ program
 
     // Copy bundle files and skill content
     var files = fs.readdirSync(SCRIPT_DIR).filter(function(f) {
-      return f.endsWith('.js') || f.endsWith('.json') || f.endsWith('.md')${selfContained ? " || f.endsWith('-bin')" : ''};
+      return f.endsWith('.js') || f.endsWith('.json') || f.endsWith('.md') || /\\.widget\\.[jt]sx$/.test(f)${selfContained ? " || f.endsWith('-bin')" : ''};
     });
     files.forEach(function(f) {
       fs.copyFileSync(pathMod.join(SCRIPT_DIR, f), pathMod.join(appDir, f));
@@ -1940,18 +1941,36 @@ program
         fs.cpSync(pathMod.join(SCRIPT_DIR, ent.name), pathMod.join(appDir, ent.name), { recursive: true });
       }
     });
+${packageFile === 'package.json' ? '' : `
+    // The project's own package.json lists more than the program needs
+    fs.copyFileSync(pathMod.join(SCRIPT_DIR, ${JSON.stringify(packageFile)}), pathMod.join(appDir, 'package.json'));
+`}
     console.log('  Copied ' + files.length + ' files to ' + appDir);
-
+${selfContained ? '' : `
+    // The bundles load the packages package.json lists
+    if (fs.existsSync(pathMod.join(appDir, 'package.json'))) {
+      console.log('  Installing packages...');
+      try { exec('npm install --omit=dev --no-audit --no-fund --loglevel=error', { cwd: appDir, stdio: 'inherit' }); }
+      catch (_) {
+        try { require.resolve('@frontmcp/sdk', { paths: [appDir] }); }
+        catch (_missing) {
+          console.error('Error: npm could not install the packages ' + APP_NAME + ' needs in ' + appDir + '. Run "npm install" there, then install again.');
+          process.exitCode = 1;
+          return;
+        }
+      }
+    }
+`}
     // Install native deps
     var deps = [
 ${depEntries.join(',\n')}
     ];
     for (var i = 0; i < deps.length; i++) {
       var dep = deps[i];
-      try { exec(dep.check, { stdio: 'ignore' }); }
+      try { exec(dep.check, { cwd: appDir, stdio: 'ignore' }); }
       catch (_) {
         console.log('  [' + (i + 1) + '/' + deps.length + '] Installing ' + dep.name + ' via ' + dep.type + '...');
-        try { exec(dep.install, { stdio: 'inherit' }); }
+        try { exec(dep.install, { cwd: appDir, stdio: 'inherit' }); }
         catch (e) { console.log('  Warning: Failed to install ' + dep.name); }
       }
     }
@@ -2152,12 +2171,12 @@ ${selfContained ? `    // SEA mode: spawn the binary itself in daemon mode — a
         'process.env.PORT = ' + JSON.stringify(String(opts.port)) + ';' +
         'FrontMcpInstance.bootstrap(config)' +
         '.then(function() { console.log("Daemon listening on port ' + opts.port + '"); })' +
-        '.catch(function(e) { console.error("Daemon failed:", e); process.exit(1); });';
+        '.catch(function(e) { console.error("Daemon failed:", e); process.exitCode = 1; setTimeout(function() { process.exit(1); }, 2000).unref(); });';
     } else {
       daemonScript +=
         'FrontMcpInstance.runUnixSocket(Object.assign({}, config, { socketPath: ' + JSON.stringify(socketPath) + ' }))' +
         '.then(function() { console.log("Daemon listening on " + ' + JSON.stringify(socketPath) + '); })' +
-        '.catch(function(e) { console.error("Daemon failed:", e); process.exit(1); });';
+        '.catch(function(e) { console.error("Daemon failed:", e); process.exitCode = 1; setTimeout(function() { process.exit(1); }, 2000).unref(); });';
     }
 
     var child = spawn('node', ['-e', daemonScript], {
@@ -2302,5 +2321,5 @@ program.parseAsync(cliArgs).then(async function() {
 export { extractTemplateParams };
 
 function kebabToCamel(str: string): string {
-  return str.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+  return str.replace(/-(.)/g, (_, c) => c.toUpperCase());
 }

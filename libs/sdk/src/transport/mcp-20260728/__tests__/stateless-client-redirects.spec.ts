@@ -50,7 +50,7 @@ describe('McpStatelessClient — redirects', () => {
       const failure = await client.callTool('lookup', {}).catch((error: unknown) => error);
 
       expect(failure).toBeInstanceOf(McpStatelessError);
-      expect((failure as Error).message).toContain('redirects to https://moved.test/mcp');
+      expect((failure as Error).message).toContain('redirects to https://moved.test, which is not followed');
       expect(sent.map((request) => request.url)).toEqual(['http://remote.test/old']);
     },
   );
@@ -73,5 +73,29 @@ describe('McpStatelessClient — redirects', () => {
 
     await expect(client.listen({ toolsListChanged: true }, () => undefined)).rejects.toBeInstanceOf(McpStatelessError);
     expect(cancelled).toBe(true);
+  });
+});
+
+describe('McpStatelessClient — an HTTP error', () => {
+  const url = 'http://remote.test/keys/k-12345678/mcp';
+  const failureOf = (body: object) =>
+    new McpStatelessClient({ url, fetchImpl: async () => Response.json(body, { status: 404 }) })
+      .callTool('lookup', {})
+      .catch((error: McpStatelessError) => error);
+
+  it.each([{ error: `No route ${url}` }, { error: { code: 404, message: 'No route /keys/k-12345678/mcp' } }])(
+    'is told with its status and without the path of the address where it is not JSON-RPC: %j',
+    async (body) => {
+      const failure = await failureOf(body);
+
+      expect(failure).toMatchObject({ code: -32603, message: expect.stringMatching(/^HTTP 404: .*No route/) });
+      expect(failure).not.toMatchObject({ message: expect.stringContaining('k-12345678') });
+    },
+  );
+
+  it('is the error of the server where it is JSON-RPC', async () => {
+    const error = { code: -32602, message: 'No such tool' };
+
+    expect(await failureOf({ jsonrpc: '2.0', id: 1, error })).toMatchObject(error);
   });
 });

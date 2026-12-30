@@ -124,6 +124,18 @@ class BillingServer {}
 
 Use a unique prefix per server to prevent session key collisions.
 
+Sessions are not all that servers of one store share. Each server needs a prefix, a database or a file of its own for:
+
+| State                                                 | What keeps it apart                                                                  |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Sessions                                              | `redis.keyPrefix`; on SQLite, which has no prefix, a file of its own                 |
+| Tasks                                                 | `tasks.keyPrefix` on Redis; on SQLite a file of its own                              |
+| Tool approvals (Approval plugin)                      | `namespace` of the plugin                                                            |
+| Credentials of `authProvidersVault`                   | `authProvidersVault.namespace`                                                       |
+| `this.credentials`, `this.secureStore`, given consent | a prefix, database or file of its own for `auth.tokenStorage` and `auth.secureStore` |
+
+`future: { storesPerServer: true }` does it for all of these at once: the keys name the server by its `info.name`, as 2.0 does by default. Turn it on for all instances of a server together. What was stored before is not found any more: clients open new sessions, users connect their credentials again, and approvals are asked again.
+
 ## TTL Configuration
 
 The `defaultTtlMs` option controls how long sessions live before expiring:

@@ -257,6 +257,12 @@ export interface AgentCompletionChunk {
  */
 export interface AgentLlmAdapter {
   /**
+   * Whether the provider takes only tool names of `^[a-zA-Z0-9_-]{1,64}$`, as OpenAI and Anthropic do. An agent then sends
+   * its tools under such names, and reads the model's calls under their own.
+   */
+  readonly needsProviderToolNames?: boolean;
+
+  /**
    * Generate a completion from the LLM.
    *
    * @param prompt - The prompt to send (system + messages)

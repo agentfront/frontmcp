@@ -19,6 +19,7 @@ import { MCP_20260728_META, SUBSCRIPTIONS_ACKNOWLEDGED_METHOD, type Subscription
 
 import { CHANNEL_NOTIFICATION_METHOD } from '../../channel/channel.utils';
 import type { ListChangedKind } from '../../common/interfaces/flow.interface';
+import type { SessionCaller } from '../../notification/notification.service';
 import { type Scope } from '../../scope';
 import { announcesListChangeNow } from '../../surface/list-change-batch';
 import { DEFAULT_STREAM_HEARTBEAT_MS } from '../stream-keep-alive';
@@ -40,6 +41,8 @@ export interface SubscriptionStreamOptions {
    * flow returns when the request's client capabilities include `experimental['claude/channel']`.
    */
   channels?: readonly string[];
+  /** Who opened the stream: a channel message whose audience does not name this caller is not sent on it. */
+  caller?: SessionCaller;
   /** Fires when the client disconnects so the registry listeners are released. */
   signal?: AbortSignal;
   /**
@@ -51,6 +54,8 @@ export interface SubscriptionStreamOptions {
   keepAliveMs?: number;
   /** When the caller's credentials expire, in epoch milliseconds: the stream sends nothing after it and ends then. */
   endsAt?: number;
+  /** Called once, when the stream has ended. */
+  onEnd?: () => void;
 }
 
 /**
@@ -112,7 +117,7 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
   acknowledged: SubscriptionFilter;
   stream: AsyncIterable<Uint8Array>;
 } {
-  const { scope, subscriptionId, requested, channels, signal, mayReceiveUpdate, endsAt } = options;
+  const { scope, subscriptionId, requested, channels, caller, signal, mayReceiveUpdate, endsAt } = options;
   const keepAliveMs = options.keepAliveMs ?? DEFAULT_STREAM_HEARTBEAT_MS;
   const acknowledged = resolveAcknowledgedFilter(scope, requested);
 
@@ -132,6 +137,7 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
   };
 
   const unsubscribes: Array<() => void> = [];
+  if (options.onEnd) unsubscribes.push(options.onEnd);
 
   if (acknowledged.toolsListChanged) {
     unsubscribes.push(scope.tools.subscribe({}, () => pushListChanged('tools')));
@@ -143,15 +149,16 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
   const watchedUris = new Set(acknowledged.resourceSubscriptions ?? []);
   const counted: string[] = [];
   const unwatchCounted = () => {
-    for (const uri of counted.splice(0)) scope.resources.unwatchUri(uri);
+    for (const uri of counted.splice(0)) scope.resources.unwatchUri(uri, 'prefix');
   };
   try {
     for (const uri of watchedUris) {
       counted.push(uri);
-      scope.resources.watchUri(uri);
+      scope.resources.watchUri(uri, 'prefix');
     }
   } catch (error) {
     unwatchCounted();
+    options.onEnd?.();
     throw error;
   }
   unsubscribes.push(unwatchCounted);
@@ -182,8 +189,10 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
 
   if (channels && channels.length > 0 && scope.channelNotifications) {
     unsubscribes.push(
-      scope.channelNotifications.listen(channels, (content, meta) =>
-        push(CHANNEL_NOTIFICATION_METHOD, { content, meta }),
+      scope.channelNotifications.listen(
+        channels,
+        (content, meta) => push(CHANNEL_NOTIFICATION_METHOD, { content, meta }),
+        caller,
       ),
     );
   }

@@ -28,6 +28,8 @@ export const CREDENTIAL_RESUME_KIND = 'credential-resume';
  */
 export interface CredentialResumePayload {
   kind: typeof CREDENTIAL_RESUME_KIND;
+  /** The `info.name` of the server that made the link: no other server opens it. */
+  server?: string;
   /** Subject the credential will be stored under (the request's authenticated sub). */
   sub: string;
   /** The subject with its issuer and/or tenant, when the credential is stored under that instead. */
@@ -61,11 +63,12 @@ export const DEFAULT_RESUME_TTL_MS = 600_000;
  * @returns a compact base64url token string suitable for a URL query param.
  */
 export function signCredentialResumeToken(
-  input: { sub: UserStoreOwner; key: string; context?: string; account?: string; ttlMs?: number },
+  input: { sub: UserStoreOwner; key: string; server?: string; context?: string; account?: string; ttlMs?: number },
   secret: string,
 ): string {
   const payload: CredentialResumePayload = {
     kind: CREDENTIAL_RESUME_KIND,
+    ...(input.server !== undefined && { server: input.server }),
     sub: subjectOfOwner(input.sub),
     ...(isQualifiedUser(input.sub) && { qualified: input.sub.qualified }),
     key: input.key,

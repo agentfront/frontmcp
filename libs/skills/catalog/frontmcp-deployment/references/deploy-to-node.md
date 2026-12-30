@@ -41,7 +41,7 @@ This skill walks you through deploying a FrontMCP server as a standalone Node.js
 frontmcp build --target node
 ```
 
-This compiles your TypeScript source, bundles dependencies, and writes the output to `dist/node/`: a CommonJS single-file bundle at `dist/node/<name>.bundle.js` (`<name>` is the `name` in `frontmcp.config`, or the unscoped `package.json` name without a config file), a `dist/node/<name>` runner script, and any static assets. The examples below use `my-server` as `<name>`.
+This compiles your TypeScript source and writes the output to `dist/node/`: a CommonJS bundle at `dist/node/<name>.bundle.js` (`<name>` is the `name` in `frontmcp.config`, or the unscoped `package.json` name without a config file), a `dist/node/<name>` runner script, an `install-<name>.sh`, and a `package.json`. The bundle holds your code and most of its dependencies. It loads `@frontmcp/*`, `reflect-metadata` and native addons from `node_modules`, so run it in the project, or where the packages of that `package.json` are installed. The same `package.json` marks the bundle as CommonJS, so a project with `"type": "module"` builds too (since 1.15.14): copy it along with the bundle. The examples below use `my-server` as `<name>`.
 
 ## Step 2: Dockerfile (Multi-Stage)
 
@@ -60,12 +60,14 @@ RUN npx frontmcp build --target node
 FROM node:24-alpine AS production
 WORKDIR /app
 ENV NODE_ENV=production
+# The server binds 127.0.0.1 by default, which a published container port cannot reach.
+ENV FRONTMCP_BIND_ADDRESS=all
 COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/package.json ./
+COPY --from=builder /app/package.json /app/yarn.lock ./
 RUN yarn install --frozen-lockfile --production && yarn cache clean
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=10s \
-  CMD wget -qO- http://localhost:3000/healthz || exit 1
+  CMD wget -qO- http://127.0.0.1:3000/healthz || exit 1
 CMD ["node", "dist/node/my-server.bundle.js"]
 ```
 
@@ -88,6 +90,9 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=3000
+      # The server binds 127.0.0.1 by default, which a published container port cannot reach.
+      - FRONTMCP_BIND_ADDRESS=all
+      - MCP_SESSION_SECRET=${MCP_SESSION_SECRET:?set it to the output of openssl rand -hex 32}
       - REDIS_URL=redis://redis:6379
       - LOG_LEVEL=info
     depends_on:
@@ -95,7 +100,7 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ['CMD', 'wget', '-qO-', 'http://localhost:3000/healthz']
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3000/healthz']
       interval: 30s
       timeout: 5s
       retries: 3
@@ -119,6 +124,8 @@ volumes:
 Deploy with:
 
 ```bash
+# Compose reads .env
+echo "MCP_SESSION_SECRET=$(openssl rand -hex 32)" >> .env
 docker compose up -d
 ```
 
@@ -134,6 +141,8 @@ NODE_ENV=production
 # from another host — a container, a VM, direct access. Behind a reverse proxy on
 # the same machine, leave it unset.
 FRONTMCP_BIND_ADDRESS=all
+# Encrypts the session ids of clients before MCP 2026-07-28, which a production server needs to start (openssl rand -hex 32)
+MCP_SESSION_SECRET=replace-with-your-secret
 
 # Redis (required for session storage in production)
 REDIS_URL=redis://localhost:6379
@@ -142,13 +151,15 @@ REDIS_URL=redis://localhost:6379
 LOG_LEVEL=info
 ```
 
-| Variable                | Description                                                                                                                                                                                 | Default                  |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| `PORT`                  | HTTP port for the server, unless `http.port` is set. Read before `ConfigPlugin` loads `.env`: a `PORT` there applies only with `ConfigPlugin.init({ applyPort: true })` (in 2.0 by default) | `3000`                   |
-| `NODE_ENV`              | Runtime environment                                                                                                                                                                         | `development`            |
-| `REDIS_URL`             | Redis connection string for storage                                                                                                                                                         | (none)                   |
-| `FRONTMCP_BIND_ADDRESS` | Network interface to bind: `all`, `loopback`, or a literal address                                                                                                                          | `loopback` (`127.0.0.1`) |
-| `LOG_LEVEL`             | Logging verbosity                                                                                                                                                                           | `info`                   |
+| Variable                 | Description                                                                                                                                                                                 | Default                                         |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `PORT`                   | HTTP port for the server, unless `http.port` is set. Read before `ConfigPlugin` loads `.env`: a `PORT` there applies only with `ConfigPlugin.init({ applyPort: true })` (in 2.0 by default) | `3000`                                          |
+| `NODE_ENV`               | Runtime environment                                                                                                                                                                         | `development`                                   |
+| `REDIS_URL`              | Redis connection string for storage                                                                                                                                                         | (none)                                          |
+| `FRONTMCP_BIND_ADDRESS`  | Network interface to bind: `all`, `loopback`, or a literal address                                                                                                                          | `loopback` (`127.0.0.1`)                        |
+| `FRONTMCP_ALLOWED_HOSTS` | The `Host` names the server answers, with commas between them; it refuses every other with `403 Invalid Host header`                                                                        | the loopback names on a loopback bind, else any |
+| `MCP_SESSION_SECRET`     | Encrypts session ids; with `NODE_ENV=production` the server refuses to start without it, unless `transport.protocol` or `transport.defaultProtocolVersion` leaves sessions out              | (none)                                          |
+| `LOG_LEVEL`              | Logging verbosity                                                                                                                                                                           | `info`                                          |
 
 ## Step 5: Health Checks
 
@@ -171,6 +182,9 @@ When running without Docker, use PM2 as a process manager:
 ```bash
 # Install PM2 globally
 npm install -g pm2
+
+# The bundle does not read .env itself (the dist/node/my-server runner reads the one next to it)
+set -a; . ./.env; set +a
 
 # Start the server with cluster mode (one instance per CPU core)
 pm2 start dist/node/my-server.bundle.js --name frontmcp-server -i max
@@ -204,6 +218,17 @@ server {
 }
 ```
 
+`Host $host` passes on the public name, and a server on `127.0.0.1` answers only the loopback names: every request gets
+`403 {"error":"Forbidden","message":"Invalid Host header"}` until the name is listed.
+
+```bash
+FRONTMCP_ALLOWED_HOSTS=mcp.example.com,127.0.0.1:3000
+```
+
+The list replaces the loopback names. `127.0.0.1:3000` keeps a health check on the same machine working, which asks for
+`http://127.0.0.1:3000/healthz`; without it, that check gets the `403`. It replaces the check of the `Origin` header too:
+set `http.security.dnsRebindingProtection.allowedOrigins` to keep that one (see `configure-http` in `frontmcp-config`).
+
 ## Resource Limits
 
 Set appropriate limits in Docker Compose for production:
@@ -223,13 +248,13 @@ services:
 
 ## Common Patterns
 
-| Pattern                   | Correct                              | Incorrect                               | Why                                                                 |
-| ------------------------- | ------------------------------------ | --------------------------------------- | ------------------------------------------------------------------- |
-| Build command             | `frontmcp build --target node`       | `tsc && node dist/main.js`              | The FrontMCP build bundles deps and produces an optimized output    |
-| Docker base image         | `node:24-alpine` (multi-stage)       | `node:24` (single stage with dev deps)  | Multi-stage keeps the production image small and secure             |
-| Process manager           | PM2 with `-i max` cluster mode       | Running the bundle directly via `nohup` | PM2 handles restarts, logging, and multi-core clustering            |
-| Redis hostname in Compose | Service name `redis`                 | `localhost` or `127.0.0.1`              | Containers communicate via Docker's internal DNS, not localhost     |
-| Environment config        | `.env` file or orchestrator env vars | Hardcoded values in source code         | Keeps secrets out of the codebase and allows per-environment config |
+| Pattern                   | Correct                              | Incorrect                               | Why                                                                                   |
+| ------------------------- | ------------------------------------ | --------------------------------------- | ------------------------------------------------------------------------------------- |
+| Build command             | `frontmcp build --target node`       | `tsc && node dist/main.js`              | The FrontMCP build writes `dist/node/<name>.bundle.js` with the deployment's defaults |
+| Docker base image         | `node:24-alpine` (multi-stage)       | `node:24` (single stage with dev deps)  | Multi-stage keeps the production image small and secure                               |
+| Process manager           | PM2 with `-i max` cluster mode       | Running the bundle directly via `nohup` | PM2 handles restarts, logging, and multi-core clustering                              |
+| Redis hostname in Compose | Service name `redis`                 | `localhost` or `127.0.0.1`              | Containers communicate via Docker's internal DNS, not localhost                       |
+| Environment config        | `.env` file or orchestrator env vars | Hardcoded values in source code         | Keeps secrets out of the codebase and allows per-environment config                   |
 
 ## Verification Checklist
 
@@ -254,13 +279,16 @@ services:
 
 ## Troubleshooting
 
-| Problem                      | Cause                                        | Solution                                                                                    |
-| ---------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Port already in use          | Another process is bound to the same port    | Change the `PORT` environment variable or stop the conflicting process with `lsof -i :3000` |
-| Redis connection refused     | Redis is not running or `REDIS_URL` is wrong | Verify Redis is running; in Docker Compose use the service name (`redis`) as the hostname   |
-| Health check failing         | Server has not finished starting             | Increase `start_period` in the Docker health check to give the server more startup time     |
-| Out of memory (OOM kill)     | Container memory limit is too low            | Increase the memory limit in Docker or set `NODE_OPTIONS="--max-old-space-size=1024"`       |
-| PM2 not restarting on reboot | Startup hook was not saved                   | Run `pm2 save && pm2 startup` to persist the process list across reboots                    |
+| Problem                              | Cause                                             | Solution                                                                                    |
+| ------------------------------------ | ------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Port already in use                  | Another process is bound to the same port         | Change the `PORT` environment variable or stop the conflicting process with `lsof -i :3000` |
+| Redis connection refused             | Redis is not running or `REDIS_URL` is wrong      | Verify Redis is running; in Docker Compose use the service name (`redis`) as the hostname   |
+| `403 Invalid Host header`            | The `Host` is not one the server answers          | Add it to `FRONTMCP_ALLOWED_HOSTS`, with the health check's own host                        |
+| Container answers nothing            | The server binds `127.0.0.1` inside the container | Set `FRONTMCP_BIND_ADDRESS=all`                                                             |
+| `SESSION_SECRET_REQUIRED` at startup | `MCP_SESSION_SECRET` is not set in production     | Set it to the output of `openssl rand -hex 32`                                              |
+| Health check failing                 | Server has not finished starting                  | Increase `start_period` in the Docker health check to give the server more startup time     |
+| Out of memory (OOM kill)             | Container memory limit is too low                 | Increase the memory limit in Docker or set `NODE_OPTIONS="--max-old-space-size=1024"`       |
+| PM2 not restarting on reboot         | Startup hook was not saved                        | Run `pm2 save && pm2 startup` to persist the process list across reboots                    |
 
 ## Examples
 

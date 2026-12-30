@@ -2,6 +2,7 @@ import { isAnonymousSubject, tenantOf } from '@frontmcp/auth';
 import {
   ConcurrencyLimitError,
   GuardStorageUnavailableError,
+  resolvePartitionKey,
   type ConcurrencyConfig,
   type GuardManager,
   type PartitionKey,
@@ -70,7 +71,7 @@ function partitionUserId(subject: string, issuer: string | undefined): string {
  * Only a session the server verified is a partition: the client picks the `mcp-session-id`
  * it sends, and a request without one gets a per-request placeholder (`anon:…`), so keying on
  * either would give each request a fresh budget. Other requests fall back to the signed-in
- * user, or to one shared `anonymous` partition. An anonymous subject is never a user id. A user of another issuer
+ * user of its tenant, or to one shared `anonymous` partition. An anonymous subject is never a user id. A user of another issuer
  * than the server's own is `issuer-principal:<issuer>:<sub>`, since its subject is unique only within that issuer.
  * The caller's tenant (`auth.tenant`) is given when its token names one.
  */
@@ -80,8 +81,9 @@ export function buildPartitionContext(source: PartitionSource | undefined): Part
   const userId = isAnonymousSubject(clientId)
     ? undefined
     : partitionUserId(String(clientId), keptIssuerOf(source.authInfo));
-  const callerKey = userId ? `user:${userId}` : 'anonymous';
   const tenant = tenantOf(source.authInfo);
+  // (Without an address this is the bucket of the user in its tenant)
+  const callerKey = userId ? resolvePartitionKey('ip', { sessionId: 'anonymous', userId, tenant }) : 'anonymous';
   return {
     sessionId: verifiedSessionOf(source) ?? callerKey,
     clientIp: source.metadata?.clientIp,

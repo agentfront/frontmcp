@@ -12,7 +12,13 @@
  * routing, Host validation — which are not flow stages, and it supplies the
  * platform's peer address, which the flows' `checkIpFilter` stage decides on.
  */
-import { getAsyncContextMode, ReceivedBytes, runRequestExclusive, startSharedWork } from '@frontmcp/utils';
+import {
+  getAsyncContextMode,
+  ReceivedBytes,
+  runRequestExclusive,
+  runWithPlatformContext,
+  SharedRun,
+} from '@frontmcp/utils';
 
 import { type HttpMethod, type ServerRequest } from '../common/interfaces/server.interface';
 import { type HttpOutput } from '../common/schemas/http-output.schema';
@@ -84,8 +90,23 @@ function isCloudflareWorkersRuntime(request: Request): boolean {
  */
 const carriedPeerAddresses = new WeakMap<Request, string | undefined>();
 
+/**
+ * Whether `wrangler dev` runs this Worker. Nothing in a request tells it from a deployed one; the bundle does, into
+ * which wrangler writes the NODE_ENV of its shell, else `development` to run it locally and `production` to deploy it.
+ * `[vars]` hold for both, so this reads the literal a bundler replaces and not `getNodeEnv()`, which prefers `[vars]`.
+ */
+function isLocalWorker(): boolean {
+  return process.env['NODE_ENV'] === 'development';
+}
+
 /** The platform's peer address, the web-fetch analog of `req.socket.remoteAddress` (GHSA-p3qf-fcwm-35x4). */
 function resolvePeerAddress(request: Request, ctx: FetchHandlerCtx | undefined): string | undefined {
+  if (!carriedPeerAddresses.has(request) && isCloudflareWorkersRuntime(request) && isLocalWorker()) return '127.0.0.1';
+  return peerAddressAsSent(request, ctx);
+}
+
+/** {@link resolvePeerAddress}, but on a local Worker the address its request names: a tunnel in front of it sends one. */
+function peerAddressAsSent(request: Request, ctx: FetchHandlerCtx | undefined): string | undefined {
   if (carriedPeerAddresses.has(request)) return carriedPeerAddresses.get(request);
   if (typeof ctx?.requestIP === 'function') return ctx.requestIP(request)?.address;
   if (typeof ctx?.remoteAddr?.hostname === 'string') return ctx.remoteAddr.hostname;
@@ -109,14 +130,16 @@ export type WebFetchHandler = (request: Request, ctx?: FetchHandlerCtx, env?: un
 /**
  * Routes an MCP request to a stateful session host (a Cloudflare Durable Object)
  * instead of handling it statelessly. Receives the per-request `env` (for the DO
- * binding). Returns a `Response` when it routed the request, or `undefined` to
- * fall through to stateless handling (e.g. the binding isn't present).
+ * binding). Returns a `Response` when it routed the request, a transport for
+ * the `http:request` flow to reach once it admitted the caller (see
+ * `openHostedSession`), or `undefined` to fall through to stateless handling
+ * (e.g. the binding isn't present).
  */
 export type WebFetchSessionRouter = (
   request: Request,
   env: unknown,
   ctx?: FetchHandlerCtx,
-) => Promise<Response | undefined>;
+) => Promise<Response | WebStandardMcpPair | undefined>;
 
 /**
  * CORS for the web-fetch adapter — the transport-level analog of the Express
@@ -305,7 +328,7 @@ function buildWebFetchHandler(
     url: URL,
     ctx: FetchHandlerCtx | undefined,
   ): CompiledHostValidation | undefined => {
-    if (loopbackDefaultApplies && isLoopbackAddress(resolvePeerAddress(request, ctx))) {
+    if (loopbackDefaultApplies && isLoopbackAddress(peerAddressAsSent(request, ctx))) {
       return loopbackHostValidation(url);
     }
     return configuredHostValidation;
@@ -320,7 +343,8 @@ function buildWebFetchHandler(
     else if (cors!.origin === '*' || cors!.origin === reqOrigin) allowOrigin = cors!.origin as string;
     else if (typeof cors!.origin === 'string') allowOrigin = cors!.origin;
     else if (Array.isArray(cors!.origin)) allowOrigin = cors!.origin.includes(reqOrigin) ? reqOrigin : undefined;
-    if (!allowOrigin) return {};
+    const dependsOnOrigin = cors!.origin === true || Array.isArray(cors!.origin);
+    if (!allowOrigin) return dependsOnOrigin ? { Vary: 'Origin' } : {};
     const h: Record<string, string> = {
       'Access-Control-Allow-Origin': allowOrigin,
       'Access-Control-Allow-Methods': (cors!.methods ?? ['GET', 'POST', 'OPTIONS', 'DELETE']).join(', '),
@@ -334,7 +358,7 @@ function buildWebFetchHandler(
     };
     if (cors!.credentials) h['Access-Control-Allow-Credentials'] = 'true';
     if (cors!.maxAge !== undefined) h['Access-Control-Max-Age'] = String(cors!.maxAge);
-    if (allowOrigin !== '*') h['Vary'] = 'Origin';
+    if (dependsOnOrigin || allowOrigin !== '*') h['Vary'] = 'Origin';
     return h;
   };
 
@@ -342,7 +366,10 @@ function buildWebFetchHandler(
   const withCors = (response: Response, request: Request): Response => {
     if (!corsEnabled || response.headers.has('access-control-allow-origin')) return response;
     const headers = new Headers(response.headers);
-    for (const [k, v] of Object.entries(corsHeadersFor(request))) headers.set(k, v);
+    for (const [k, v] of Object.entries(corsHeadersFor(request))) {
+      if (k === 'Vary') headers.append(k, v);
+      else headers.set(k, v);
+    }
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   };
 
@@ -491,12 +518,11 @@ function buildWebFetchHandler(
       path: url.pathname,
       accept: request.headers.get('accept'),
     });
-    if (options.sessionRouter && !opensLandingPage) {
-      const routed = await options.sessionRouter(request, env, ctx);
-      if (routed) return withCors(routed, request);
-    }
+    const routed =
+      options.sessionRouter && !opensLandingPage ? await options.sessionRouter(request, env, ctx) : undefined;
+    if (routed instanceof Response) return withCors(routed, request);
 
-    const rendered = await runHttpRequestFlowWeb(scope, request, { ctx, env });
+    const rendered = await runHttpRequestFlowWeb(scope, request, { ctx, env, persistent: routed });
     // `next`/`handled`/no-output means no MCP handler claimed the request.
     return withCors(rendered ?? Response.json({ error: 'Not Found' }, { status: 404 }), request);
   };
@@ -505,7 +531,7 @@ function buildWebFetchHandler(
     const answer = async () => withSecurityHeaders(await handleRequest(request, ctx, env));
     // What runs before the request's flow (the readiness probes, the session router) leaves the sender's request too.
     // Without native async context, that would touch the request holding the turn, which this one still waits for.
-    return getAsyncContextMode() === 'native' ? leaveRequest(answer) : answer();
+    return runWithPlatformContext(ctx, () => (getAsyncContextMode() === 'native' ? leaveRequest(answer) : answer()));
   };
 }
 
@@ -832,13 +858,17 @@ const STARTUP_RETRY_MAX_MS = 60_000;
  * A failed build is not retried by every request: the failure is kept, and requests are refused
  * with it, until a retry delay has passed (1 s after the first failure, doubling up to 60 s). The
  * first request after that tries again. A successful build is kept for the isolate's lifetime.
+ *
+ * On a Worker the build goes on when the request that started it ends, as {@link SharedRun} does: a request that
+ * waits for a build the platform ended starts it again.
  */
 export interface DeferredServerBuild<T, A = void> {
   /**
    * The built server. Starts a build when none has succeeded and none is due to wait; otherwise
-   * joins the build in flight, or rejects with the last failure while its retry delay lasts.
+   * joins the build in flight, or rejects with the last failure while its retry delay lasts. A Worker's request gives
+   * its `ctx`; one of a Durable Object, whose work goes on without it, does not.
    */
-  get(arg: A): Promise<T>;
+  get(arg: A, ctx?: FetchHandlerCtx): Promise<T>;
   /** Seconds until a refused request may try again (at least 1), or 0 when nothing has failed. */
   retryAfterSeconds(): number;
 }
@@ -853,34 +883,33 @@ export function createDeferredServerBuild<T, A = void>(
   options: { onFailure?: (error: unknown) => void; now?: () => number } = {},
 ): DeferredServerBuild<T, A> {
   const now = options.now ?? Date.now;
+  const builds = new SharedRun<T>();
   let built: { value: T } | undefined;
-  let inFlight: Promise<T> | undefined;
   let failure: { error: unknown; retryAt: number; count: number } | undefined;
 
+  const buildOnce = async (arg: A): Promise<T> => {
+    const failures = failure?.count ?? 0;
+    let value: T;
+    try {
+      value = await build(arg);
+    } catch (error) {
+      if (built) return built.value;
+      const delay = Math.min(STARTUP_RETRY_MAX_MS, STARTUP_RETRY_MIN_MS * 2 ** failures);
+      failure = { error, retryAt: now() + delay, count: failures + 1 };
+      options.onFailure?.(error);
+      throw error;
+    }
+    failure = undefined;
+    // Should two builds ever run beside each other, one serves, and what the other holds may be the first one's too
+    built ??= { value };
+    return built.value;
+  };
+
   return {
-    get(arg: A): Promise<T> {
+    get(arg: A, ctx?: FetchHandlerCtx): Promise<T> {
       if (built) return Promise.resolve(built.value);
-      if (inFlight) return inFlight;
-      if (failure && now() < failure.retryAt) return Promise.reject(failure.error);
-      const failures = failure?.count ?? 0;
-      inFlight = startSharedWork(() =>
-        build(arg).then(
-          (value) => {
-            built = { value };
-            failure = undefined;
-            inFlight = undefined;
-            return value;
-          },
-          (error: unknown) => {
-            const delay = Math.min(STARTUP_RETRY_MAX_MS, STARTUP_RETRY_MIN_MS * 2 ** failures);
-            failure = { error, retryAt: now() + delay, count: failures + 1 };
-            inFlight = undefined;
-            options.onFailure?.(error);
-            throw error;
-          },
-        ),
-      );
-      return inFlight;
+      if (!builds.isRunning && failure && now() < failure.retryAt) return Promise.reject(failure.error);
+      return builds.join(() => (built ? Promise.resolve(built.value) : buildOnce(arg)), ctx);
     },
     retryAfterSeconds(): number {
       if (!failure) return 0;

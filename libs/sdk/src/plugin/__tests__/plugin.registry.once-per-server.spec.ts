@@ -7,9 +7,10 @@
  */
 import 'reflect-metadata';
 
-import { App, DynamicPlugin, LogLevel, Plugin, Tool, ToolContext } from '../../common';
+import { App, DynamicPlugin, LogLevel, Plugin, Provider, Tool, ToolContext } from '../../common';
 import { DuplicatePluginEntryError, DuplicatePluginError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+import { buildManifest } from '../../manifest/build-manifest';
 
 const REASON = 'One catalog can hold several sources.';
 
@@ -142,5 +143,60 @@ describe('PluginRegistry — a plugin installed once per server (oncePerServer)'
 
     await expect(started).rejects.toThrow(DuplicatePluginEntryError);
     await expect(started).rejects.not.toThrow(DuplicatePluginError);
+  });
+
+  it.each<[string, () => unknown]>([
+    ['itself', () => CatalogPlugin.init({ source: 'a' })],
+    [
+      'by another plugin',
+      () => {
+        @Plugin({ name: 'host', plugins: [CatalogPlugin.init({ source: 'a' })] })
+        class HostPlugin {}
+        return HostPlugin;
+      },
+    ],
+  ])('is installed again when a lazy app that lists it %s loads on a later call', async (_how, withCatalog) => {
+    let failuresLeft = 0;
+
+    @Provider({ name: 'billing-connection' })
+    class BillingConnection {
+      async init() {
+        if (failuresLeft-- > 0) throw new Error('connection refused');
+      }
+    }
+
+    @Plugin({ name: 'billing-client', providers: [BillingConnection] })
+    class BillingClientPlugin {}
+
+    @Tool({ name: 'charge', inputSchema: {} })
+    class ChargeTool extends ToolContext {
+      async execute() {
+        return 'charged';
+      }
+    }
+
+    const billing = {
+      id: 'billing',
+      name: 'Billing',
+      lazy: async () => {
+        const plugins = [withCatalog(), BillingClientPlugin] as never;
+        @App({ id: 'billing', name: 'Billing', plugins, tools: [ChargeTool] })
+        class BillingApp {}
+        return BillingApp;
+      },
+    };
+    const info = { name: 'once-per-server', version: '1.0.0' };
+    const manifest = await buildManifest({ info, logging: { level: LogLevel.Off }, apps: [billing] } as never);
+    const server = await startServer({ apps: [billing], manifest });
+    failuresLeft = 2;
+    const charge = async () =>
+      JSON.stringify(await server.callTool('charge', {}).catch((error: Error) => error.message));
+
+    const answers = [await charge(), await charge(), await charge()];
+    await server.dispose();
+
+    expect(answers[0]).toContain('could not be loaded');
+    expect(answers[1]).toContain('could not be loaded');
+    expect(answers[2]).toContain('charged');
   });
 });

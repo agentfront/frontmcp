@@ -14,6 +14,7 @@ import {
   AgentLlmError,
   AgentLoopExceededError,
   AgentTimeoutError,
+  AgentToolExecutionError,
   InvalidInputError,
   PublicMcpError,
 } from '../../errors';
@@ -250,6 +251,41 @@ describe('AgentExecutionLoop', () => {
       expect(result.success).toBe(true);
       expect(result.iterations).toBe(3);
       expect(toolExecutor).toHaveBeenCalledTimes(2);
+    });
+
+    describe('in production', () => {
+      const { NODE_ENV } = process.env;
+      beforeEach(() => {
+        process.env['NODE_ENV'] = 'production';
+      });
+      afterEach(() => {
+        process.env['NODE_ENV'] = NODE_ENV;
+      });
+
+      const messageReadFor = async (thrown: Error) => {
+        const loop = new AgentExecutionLoop({
+          adapter: createMockAdapter([
+            { content: null, finishReason: 'tool_calls', toolCalls: [{ id: 'c1', name: 'lookup', arguments: {} }] },
+            { content: 'Sorry', finishReason: 'stop' },
+          ]),
+          systemInstructions: 'x',
+          tools: [],
+        });
+        const { messages } = await loop.run('Hi', jest.fn().mockRejectedValue(thrown));
+        return messages.find(({ role }) => role === 'tool')?.content;
+      };
+
+      it('gives the model an error id for the text of an internal error, as a direct call does', async () => {
+        const read = await messageReadFor(new Error('connect ECONNREFUSED db.internal:5432'));
+
+        expect(read).toMatch(/Internal FrontMCP error\. Please contact support with error ID: /);
+        expect(read).not.toContain('db.internal');
+      });
+
+      it("gives the model a public error's message and the agent's own errors", async () => {
+        expect(await messageReadFor(new PublicMcpError('No order o-9'))).toContain('No order o-9');
+        expect(await messageReadFor(new AgentToolExecutionError('The page has no table'))).toContain('has no table');
+      });
     });
 
     it('should handle tool execution errors gracefully', async () => {

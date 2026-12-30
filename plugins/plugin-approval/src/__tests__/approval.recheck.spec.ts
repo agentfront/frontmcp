@@ -139,6 +139,8 @@ describe('ApprovalPlugin recheck mode', () => {
       requestedScope: 'session',
       allowedScopes: ['session', 'time_limited'],
       userId: 'alice',
+      arguments: { service: 'api' },
+      argumentsDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
       timestamp: expect.any(Number),
     });
     expect(receiver.requests[0].body).not.toContain('session-alice');

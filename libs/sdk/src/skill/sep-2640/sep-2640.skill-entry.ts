@@ -6,13 +6,25 @@
  * exact bytes `resources/read` returns for that caller.
  */
 
-import { base64Decode, isAbsolute, joinPath, lstat, pathResolve, readdir, sha256Hex, stat } from '@frontmcp/utils';
+import {
+  base64Decode,
+  isAbsolute,
+  isHiddenTarget,
+  joinPath,
+  lstat,
+  pathResolve,
+  readdir,
+  sha256Hex,
+  stat,
+} from '@frontmcp/utils';
 
 import type { FrontMcpLogger, ScopeEntry, SkillEntry } from '../../common';
 import type { SkillContent } from '../../common/interfaces';
 import { InvalidSkillError, ResourceNotFoundError } from '../../errors';
 import { filterSkillsByAuthorities } from '../skill-authorities.helper';
+import { loadRegisteredSkill } from '../skill-entry.resolver';
 import { isSkillServable } from '../skill-filter.helper';
+import { isHiddenFile } from '../skill-hidden-files';
 import { frontmatterSizeProblem, parseSkillMdFrontmatter } from '../skill-md-parser';
 import type { SkillInstance } from '../skill.instance';
 import { SKILL_MD_MIME_TYPE } from './sep-2640.constants';
@@ -94,7 +106,7 @@ function bytesOf(result: SkillFileReadResult): Uint8Array {
   return result.kind === 'text' ? textBytes(result.content) : base64Decode(result.blob);
 }
 
-/** Paths of the files below `dir`, relative to it and `/`-separated; none when it does not exist. */
+/** Paths of the files below `dir` that are not hidden, relative to it and `/`-separated; none when it does not exist. */
 async function filesBelow(dir: string, watched: Map<string, string>): Promise<string[]> {
   watched.set(dir, await stampOf(dir));
   let names: string[];
@@ -106,6 +118,7 @@ async function filesBelow(dir: string, watched: Map<string, string>): Promise<st
   }
   const files: string[] = [];
   for (const name of names.sort()) {
+    if (name.startsWith('.')) continue;
     const path = joinPath(dir, name);
     const info = await lstat(path);
     // A linked file is served when it stays inside the skill; a linked directory is not followed.
@@ -160,6 +173,42 @@ function resourceDirectoryOf(instance: SkillInstance, kind: (typeof RESOURCE_DIR
   }
   const publishedDir = instance.getPublishedDir();
   return publishedDir ? joinPath(publishedDir, kind) : undefined;
+}
+
+/** Warn when folders a skill serves hold hidden files, which it does not publish: how many, and in which folder. */
+export async function warnHiddenFiles(instance: SkillInstance, logger: FrontMcpLogger): Promise<void> {
+  const publishedDir = instance.getPublishedDir();
+  const dirs = publishedDir ? [publishedDir] : RESOURCE_DIRECTORIES.map((kind) => resourceDirectoryOf(instance, kind));
+  for (const dir of dirs) {
+    const hidden = dir ? await countHiddenFiles(dir) : 0;
+    if (hidden === 0) continue;
+    logger.warn(
+      `Not published from the skill folder ${dir}: ${hidden} files or folders whose names begin with a dot, or links to ` +
+        'them. Rename what clients of the skill need.',
+    );
+  }
+}
+
+/** Written by macOS and by package managers, not by the author of a skill. */
+const NOT_COUNTED = new Set(['.DS_Store', 'node_modules']);
+
+/** How many files and folders below `dir` are hidden, a hidden folder counted once. */
+async function countHiddenFiles(dir: string, root = dir): Promise<number> {
+  const names = await readdir(dir).catch((): string[] => []);
+  let hidden = 0;
+  for (const name of names) {
+    const path = joinPath(dir, name);
+    const isOfVolume = name.startsWith('.') && !isHiddenTarget(dir, path);
+    if (NOT_COUNTED.has(name) || isOfVolume) continue;
+    if (await isHiddenFile(root, path)) {
+      hidden++;
+      continue;
+    }
+    // A file removed in the meantime is no reason to fail the start
+    const info = await lstat(path).catch(() => undefined);
+    if (info?.isDirectory()) hidden += await countHiddenFiles(path, root);
+  }
+  return hidden;
 }
 
 /**
@@ -312,7 +361,7 @@ export async function registeredSkillEntry(
   skill: SkillEntry,
   authInfo: unknown,
 ): Promise<SkillsExtensionEntry | undefined> {
-  const loaded = await scope.skills?.loadSkill(skill.metadata.id ?? skill.name);
+  const loaded = scope.skills && (await loadRegisteredSkill(scope.skills, skill));
   return loaded ? buildRegisteredSkillEntry(scope, skill, loaded.skill, authInfo) : undefined;
 }
 
@@ -404,7 +453,7 @@ export async function readSkillDirectory(
   path: string,
   authInfo: unknown,
 ): Promise<SkillDirectoryChild[] | undefined> {
-  const loaded = await scope.skills?.loadSkill(skill.metadata.id ?? skill.name);
+  const loaded = scope.skills && (await loadRegisteredSkill(scope.skills, skill));
   if (!loaded) return undefined;
   const prefix = path ? `${path}/` : '';
   const children = new Map<string, SkillDirectoryChild>();

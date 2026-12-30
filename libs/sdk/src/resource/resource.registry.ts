@@ -28,6 +28,7 @@ import ResourceTemplatesListFlow from './flows/resource-templates-list.flow';
 import ResourcesListFlow from './flows/resources-list.flow';
 import SubscribeResourceFlow from './flows/subscribe-resource.flow';
 import UnsubscribeResourceFlow from './flows/unsubscribe-resource.flow';
+import { isRemoteResource, keepsUri } from './resource-precedence';
 import { ResourceEmitter, type ResourceChangeEvent } from './resource.events';
 import { ResourceInstance } from './resource.instance';
 import { DEFAULT_RESOURCE_EXPORT_OPTS, type IndexedResource, type ResourceExportOptions } from './resource.types';
@@ -116,8 +117,8 @@ export default class ResourceRegistry extends RegistryAbstract<
   // version + emitter
   private version = 0;
   private emitter = new ResourceEmitter((error) => this.reportListenerError('resource change', error));
-  /** Subscribers by URI: a session's `resources/subscribe`, or a `subscriptions/listen` stream's URI prefix. */
-  private readonly watchers = new Map<string, number>();
+  /** Subscribers by URI: those of a session's `resources/subscribe`, and those of a `subscriptions/listen` URI prefix. */
+  private readonly watchers = { uri: new Map<string, number>(), prefix: new Map<string, number>() };
   private readonly watchListeners = new Set<(uri: string, watched: boolean) => void>();
 
   /**
@@ -421,7 +422,7 @@ export default class ResourceRegistry extends RegistryAbstract<
    */
   matchTemplateByUri(uri: string): { instance: ResourceEntry; params: Record<string, string> } | undefined {
     // Try each template resource; one another app registered first is never served
-    for (const row of this.listAllIndexed()) {
+    for (const row of this.listInServingOrder()) {
       if (!row.isTemplate || (row.uriTemplate && this.findByUriTemplate(row.uriTemplate) !== row.instance)) continue;
 
       const match = row.instance.matchUri(uri);
@@ -435,21 +436,45 @@ export default class ResourceRegistry extends RegistryAbstract<
   /**
    * Find a resource by URI - tries exact match first, then template matching.
    * A URI that spells a resource's own URI another way (percent-encoded, upper-case scheme) finds that resource.
+   * A remote server's resource serves the URI only when no resource or template of this server does.
    */
   findResourceForUri(uri: string): { instance: ResourceEntry; params: Record<string, string> } | undefined {
     // Try exact URI match first
-    const exact = this.findByUri(uri) ?? this.findByDecodedUri(uri);
-    if (exact) {
-      return { instance: exact, params: {} };
-    }
+    const named = [this.findByUri(uri), this.findByDecodedUri(uri)].filter((entry) => entry !== undefined);
+    const exact = named.find((entry) => !isRemoteResource(entry)) ?? named[0];
+    if (exact && !isRemoteResource(exact)) return { instance: exact, params: {} };
 
     // Try template matching
-    return this.matchTemplateByUri(uri);
+    const matched = this.matchTemplateByUri(uri);
+    if (!exact) return matched;
+    return matched && keepsUri(matched.instance, uri) ? matched : { instance: exact, params: {} };
+  }
+
+  /** Whether a read of the resource's own URI gets this resource. A remote one that does not is named once in the log. */
+  servesItsUri(resource: ResourceEntry): boolean {
+    const { uri } = resource;
+    if (!uri) return true;
+    if (this.findByUri(uri) !== resource) return false;
+    const served = isRemoteResource(resource) ? this.findResourceForUri(uri)?.instance : resource;
+    if (served === resource) return true;
+    const rows = this.listAllIndexed();
+    const servedRow = rows.find(({ instance }) => instance === served);
+    const shadowedRow = rows.find(({ instance }) => instance === resource);
+    if (servedRow && shadowedRow) this.warnDuplicateUri(uri, servedRow, shadowedRow);
+    return false;
   }
 
   /** Internal snapshot of effective indexed rows (locals + adopted). */
   listAllIndexed(): IndexedResource[] {
     return [...this.localRows, ...[...this.adopted.values()].flat()];
+  }
+
+  /** The effective rows as they serve a URI that several of them match: those of remote servers come last. */
+  private listInServingOrder(): IndexedResource[] {
+    const rows = this.listAllIndexed();
+    const remoteRows = rows.filter(({ instance }) => isRemoteResource(instance));
+    if (remoteRows.length === 0) return rows;
+    return [...rows.filter(({ instance }) => !isRemoteResource(instance)), ...remoteRows];
   }
 
   /** List all instances (locals + adopted). */
@@ -494,8 +519,10 @@ export default class ResourceRegistry extends RegistryAbstract<
 
       const on = `${r.ownerKey}:${r.baseName}`;
       if (!this.byOwnerAndName.has(on)) this.byOwnerAndName.set(on, r);
+    }
 
-      // Index by URI or URI template; the first entry registered for one is the one served
+    // Index by URI or URI template; the first entry in the serving order is the one served
+    for (const r of this.listInServingOrder()) {
       const uriIndex = r.isTemplate ? this.byUriTemplate : this.byUri;
       const uriKey = r.isTemplate ? r.uriTemplate : r.uri;
       if (!uriKey) continue;
@@ -623,30 +650,37 @@ export default class ResourceRegistry extends RegistryAbstract<
     return this.emitter.on((e) => cb({ ...e, snapshot: this.listAllInstances().filter(filter) }));
   }
 
-  /** Count a subscriber of `uri` until {@link unwatchUri}: a session's `resources/subscribe`, or a listen stream's prefix. */
-  watchUri(uri: string): void {
-    const count = this.watchers.get(uri) ?? 0;
-    this.watchers.set(uri, count + 1);
+  /** Count a subscriber until {@link unwatchUri}: of one URI (`resources/subscribe`), or of a listen stream's prefix. */
+  watchUri(uri: string, kind: 'uri' | 'prefix' = 'uri'): void {
+    const watchers = this.watchers[kind];
+    const count = watchers.get(uri) ?? 0;
+    watchers.set(uri, count + 1);
     if (count === 0) this.emitWatchChange(uri, true);
   }
 
-  unwatchUri(uri: string): void {
-    const count = this.watchers.get(uri);
+  unwatchUri(uri: string, kind: 'uri' | 'prefix' = 'uri'): void {
+    const watchers = this.watchers[kind];
+    const count = watchers.get(uri);
     if (count === undefined) return;
     if (count > 1) {
-      this.watchers.set(uri, count - 1);
+      watchers.set(uri, count - 1);
       return;
     }
-    this.watchers.delete(uri);
+    watchers.delete(uri);
     this.emitWatchChange(uri, false);
   }
 
-  /** The URIs (or listen-stream prefixes) that have a subscriber now. */
+  /** The URIs, and the listen-stream prefixes, that have a subscriber now. */
   watchedUris(): string[] {
-    return [...this.watchers.keys()];
+    return [...new Set([...this.watchers.uri.keys(), ...this.watchers.prefix.keys()])];
   }
 
-  /** Call `listener` with the URI when it gets its first subscriber (`watched` true) or loses its last one. */
+  /** Whether a change of `uri` has a subscriber now. */
+  isWatched(uri: string): boolean {
+    return this.watchers.uri.has(uri) || [...this.watchers.prefix.keys()].some((prefix) => uri.startsWith(prefix));
+  }
+
+  /** Call `listener` with a URI or a prefix that gets its first subscriber (`watched` true) or loses its last one. */
   onWatchChange(listener: (uri: string, watched: boolean) => void): () => void {
     this.watchListeners.add(listener);
     return () => this.watchListeners.delete(listener);

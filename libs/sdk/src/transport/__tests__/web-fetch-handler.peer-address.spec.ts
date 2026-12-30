@@ -103,6 +103,17 @@ describe('web-fetch peer address (GHSA-p3qf-fcwm-35x4)', () => {
       expect({ first, other }).toEqual({ first: ['ok', 'ok', 'RATE_LIMIT_EXCEEDED'], other: 'ok' });
     });
 
+    it('attributes the request to the local machine while wrangler dev runs the Worker', async () => {
+      const nodeEnv = process.env['NODE_ENV'];
+      process.env['NODE_ENV'] = 'development';
+      try {
+        expect(await clientIpSeenBy(server.handler, { 'cf-connecting-ip': '203.0.113.9' })).toBe('127.0.0.1');
+        expect(await clientIpSeenBy(server.handler)).toBe('127.0.0.1');
+      } finally {
+        process.env['NODE_ENV'] = nodeEnv;
+      }
+    });
+
     it('rejects a CF-Connecting-IP that is not an IP address', async () => {
       expect(await clientIpSeenBy(server.handler, { 'cf-connecting-ip': 'ip:unresolved' })).toBeNull();
     });

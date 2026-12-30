@@ -83,6 +83,15 @@ test.describe('Elicitation E2E', () => {
       expect(result.text()).toContain('does not match the requested schema');
       expect(result.text()).not.toContain('confirmed and executed');
     });
+
+    test('should take an accepted form without fields when the client sends no content', async ({ mcp }) => {
+      mcp.onElicitation(async () => ({ action: 'accept' }));
+
+      const result = await mcp.tools.call('accept-terms', {});
+
+      expect(result).toBeSuccessful();
+      expect(result.json()).toEqual({ accepted: true });
+    });
   });
 
   test.describe('get-user-input tool', () => {
@@ -360,6 +369,24 @@ test.describe('Elicitation E2E', () => {
         // Step 3: Verify the original tool completed successfully
         expect(finalResult).toBeSuccessful();
         expect(finalResult.text()).toContain('Hello from fallback test!');
+      } finally {
+        await noElicitClient.disconnect();
+      }
+    });
+
+    test('should say what the tool says when it fails after the answer', async ({ server }) => {
+      const noElicitClient = await server.createClientBuilder().withCapabilities({}).withPublicMode().buildAndConnect();
+
+      try {
+        const asked = await noElicitClient.tools.call('accept-terms', { closed: true });
+        const pending = asked.raw._meta?.['elicitationPending'] as { elicitId: string };
+        const result = await noElicitClient.tools.call('sendElicitationResult', {
+          elicitId: pending.elicitId,
+          action: 'accept',
+        });
+
+        expect(result).toBeError();
+        expect(result.text()).toMatch(/^Error re-invoking \S*accept-terms: The sign-up is closed$/);
       } finally {
         await noElicitClient.disconnect();
       }

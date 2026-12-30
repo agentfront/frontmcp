@@ -44,10 +44,10 @@ USER node
 
 # Health check for container orchestration
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
-  CMD node -e "require('http').get('http://localhost:3000/health', (res) => process.exit(res.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"
+  CMD node -e "require('http').get('http://127.0.0.1:3000/health', (res) => process.exit(res.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"
 
 EXPOSE 3000
-CMD ["node", "dist/main.js"]
+CMD ["node", "dist/node/my-server.bundle.js"]
 ```
 
 ```text
@@ -73,6 +73,7 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=3000
+      - MCP_SESSION_SECRET=${MCP_SESSION_SECRET:?set it to the output of openssl rand -hex 32}
       - REDIS_HOST=redis
     depends_on:
       - redis

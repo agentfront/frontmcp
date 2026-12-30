@@ -1,6 +1,7 @@
 import { type Token } from '@frontmcp/di';
 import { type SqliteAdapterOptions } from '@frontmcp/utils';
 
+import { layoutScopeOf } from '../auth/user-store-issuer';
 import { ChannelEventBus } from '../channel/sources/app-event.source';
 import {
   completionEventsOf,
@@ -53,17 +54,15 @@ import UpdateJobTool from './tools/update-job.tool';
 export interface JobsConfig {
   enabled: boolean;
   /**
-   * Allow `register_job` / `register_workflow` — which take a raw script string
-   * and register it as an executable job — to be called at runtime.
-   *
-   * Off by default (GHSA-58v2-gpcc-jmqv): combined with an unguarded
-   * `execute_job` this was register-and-run-arbitrary-JS for any caller who
-   * could reach the tool list. Turn it on only when an agent is genuinely meant
-   * to author jobs, and pair it with `permissions` on the surrounding surface.
+   * Allow `register_workflow` to register a workflow of declared jobs at runtime, and `update_workflow`, `update_job`
+   * to change an entry registered at runtime. `register_job` refuses every script: FrontMCP runs only jobs declared in
+   * code. Off by default (GHSA-58v2-gpcc-jmqv).
    *
    * @default false
    */
   allowDynamicRegistration?: boolean;
+  /** How many workflows one caller keeps registered at runtime; anonymous callers share one count. @default 1000 */
+  maxRuntimeWorkflowsPerCaller?: number;
   /**
    * Where runs and dynamic definitions are kept; unset, the top-level `redis` or `sqlite` (see {@link resolveJobsStore}).
    * `false` keeps them in memory although the server has either.
@@ -128,6 +127,23 @@ export function resolveJobsStore(
   }
   if (topLevel.sqlite) return { ...store, sqlite: topLevel.sqlite };
   return store;
+}
+
+const JOBS_STORE_KEYS = ['redis', 'sqlite', 'keyPrefix'];
+
+/** Warn of the keys of `jobs.store` that say where runs go and are not read, so runs go to another store than meant. */
+export function warnOfUnknownStoreKeys(store: JobsStoreConfig | false | undefined, logger: FrontMcpLogger): void {
+  if (!store) return;
+  const { type } = store as { type?: unknown };
+  // 2.0 takes a `type` that names the block beside it
+  const isFitting = (type === 'redis' && store.redis) || (type === 'sqlite' && store.sqlite);
+  const unknown = Object.keys(store).filter((key) => !JOBS_STORE_KEYS.includes(key) && !(key === 'type' && isFitting));
+  if (unknown.length === 0) return;
+  logger.warn(
+    `jobs.store has no key ${unknown.map((key) => `"${key}"`).join(', ')}, which is ignored. Its keys are ` +
+      `${JOBS_STORE_KEYS.join(', ')}. Without redis or sqlite, runs go to the server's top-level redis or sqlite, or ` +
+      'stay in memory. 2.0 does not start with an unknown key.',
+  );
 }
 
 /** The option whose Redis or SQLite the jobs would open, as {@link resolveJobsStore} picks it: a browser opens neither. */
@@ -198,6 +214,7 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
   // 1. Create stores
   const { redis, sqlite, keyPrefix = 'mcp:jobs:' } = jobsConfig.store || {};
 
+  warnOfUnknownStoreKeys(jobsConfig.store, logger);
   const { store: stateStore, type: stateStoreType } = await createJobStateStore({ redis, sqlite, keyPrefix }, logger);
   logger.info(`Job state store: ${stateStoreType}`);
 
@@ -324,8 +341,15 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
   if (jobsConfig.allowDynamicRegistration === true) {
     managementTools.push(RegisterJobTool, UpdateJobTool, RegisterWorkflowTool, UpdateWorkflowTool);
     logger.warn(
-      'Dynamic job registration is ENABLED: register_job/register_workflow accept a raw script and register it as an executable job, and update_job/update_workflow change one.',
+      'Dynamic workflow registration is ENABLED: register_workflow registers a workflow of declared jobs, and ' +
+        'update_job/update_workflow change an entry registered at runtime.',
     );
+    if (!scope.metadata.future?.privateRuntimeEntries) {
+      logger.warn(
+        'A workflow registered at runtime is listed to every caller, who may also run it. Set ' +
+          "future: { privateRuntimeEntries: true } in @FrontMcp to keep it its registrant's; 2.0 does so by default.",
+      );
+    }
   }
 
   logger.info(
@@ -416,6 +440,7 @@ async function startSchedulesWhenServing(
     authoritiesContextBuilder: () => scope.authoritiesContextBuilder,
     logger: scope.logger,
     serverName: config.info?.name ?? 'frontmcp',
+    appId: layoutScopeOf(scope),
     redis: config.redis,
   });
   scope.onDispose(() => schedules.stop());

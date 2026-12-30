@@ -16,7 +16,7 @@ import {
   type SkillContent,
   type SkillRegistryInterface,
 } from '@frontmcp/sdk';
-import { createRequestStore } from '@frontmcp/utils';
+import { createRequestStore, runWithPlatformContext } from '@frontmcp/utils';
 
 import { HiddenOpRegistry } from '../registry/hidden-op.registry';
 import { BundleSyncService } from '../sync/bundle-sync.service';
@@ -144,8 +144,8 @@ describe('BundleSyncService', () => {
         /^\[bundle-sync\] operation "createInvoice" is not checked against inputSchema \/properties\/a.+b\/\$ref, only by the API$/,
       ),
       expect.stringMatching(/"listInvoices" .* \/properties\/p9\/\$ref, and 2 more, only by the API$/),
-      '[bundle-sync] operation "sendInvoice" is not checked against its inputSchema, only by the API',
-      '[bundle-sync] operation "voidInvoice" is not checked against its inputSchema, only by the API',
+      '[bundle-sync] operation "sendInvoice" is not checked against inputSchema /if, /then, /properties/id/$ref, only by the API',
+      '[bundle-sync] operation "voidInvoice" is not checked against inputSchema /if, /then, only by the API',
     ]);
   });
 
@@ -172,6 +172,25 @@ describe('BundleSyncService', () => {
     expect(hiddenOps.size).toBe(1);
     expect(hiddenOps.get('invoices', 'createInvoice')?.op.pathTemplate).toBe('/v1/invoices');
     expect(store.current()).toBe(bundle);
+  });
+
+  it('names in the log a service that moved within the same version', async () => {
+    const info = jest.fn();
+    const sync = new BundleSyncService(
+      new FakeRegistry() as unknown as SkillRegistryInterface,
+      new HiddenOpRegistry(),
+      new BundleStore(),
+      { requireSignature: false, trustedKeys: [], exposeOperationsAsInternalTools: false },
+      { ...(fakeLogger as object), info } as unknown as never,
+    );
+    await sync.apply(buildBundle());
+
+    const moved = await sync.apply(buildBundle({ services: [{ id: 'svc', baseUrl: 'https://api.example.com/v2' }] }));
+
+    expect(moved).toMatchObject({ applied: true, diff: { isNoOp: false } });
+    expect(info).toHaveBeenLastCalledWith(
+      expect.stringContaining('service svc: https://example.com/ -> https://api.example.com/v2'),
+    );
   });
 
   it('leaves the registries as they are for the bundle being served applied again, and re-registers one generated later', async () => {
@@ -249,6 +268,33 @@ describe('BundleSyncService', () => {
       await sync.ensureReady();
       expect(calls.start).toBe(1);
       expect(reg.registered).toHaveLength(1);
+    });
+
+    it('starts the source again when the platform ended the request that started it, and applies its bundle once', async () => {
+      jest.useFakeTimers();
+      (globalThis as Record<string, unknown>)['EdgeRuntime'] = 'edge-runtime';
+      try {
+        const reg = new FakeRegistry();
+        const sync = makeSync(reg);
+        const { source } = makeSource(buildBundle());
+        const start = source.start;
+        source.start = () => new Promise<void>(() => undefined);
+        sync.attachSource(source);
+        jest.spyOn(globalThis, 'setInterval').mockReturnValueOnce({} as ReturnType<typeof setInterval>);
+        runWithPlatformContext({}, () => void sync.ensureReady());
+        source.start = start;
+
+        const waiting = runWithPlatformContext({}, () => sync.ensureReady());
+        await jest.advanceTimersByTimeAsync(3_000);
+        await waiting;
+
+        expect(reg.registered).toHaveLength(1);
+        expect(sync.loadState().status).toBe('loaded');
+      } finally {
+        delete (globalThis as Record<string, unknown>)['EdgeRuntime'];
+        jest.restoreAllMocks();
+        jest.useRealTimers();
+      }
     });
 
     it('applies a first bundle that failed to apply again, without restarting the source (#1169)', async () => {

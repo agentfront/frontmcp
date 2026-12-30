@@ -59,7 +59,7 @@ export function wireAgentCompletionSource(
 
     // Push the event through the channel's onEvent handler
     // If sessionId is present, deliver only to that session (prevents data leak)
-    channel.handleEvent(event, event.sessionId).catch((err) => {
+    channel.handleRaisedEvent(event, event.sessionId).catch((err) => {
       logger.error(`Failed to handle agent completion event in channel "${channel.name}"`, { error: err });
     });
   });

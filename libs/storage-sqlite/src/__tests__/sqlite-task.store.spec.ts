@@ -248,13 +248,29 @@ describe('SqliteTaskStore', () => {
         livenessProbe: alive,
       });
       const rec = makeRecord({
-        status: 'input_required',
+        status: 'working',
         executor: { host: 'cli', pid: 1234 },
       });
       await s.create(rec);
       const got = await s.get(rec.taskId, rec.sessionId);
-      expect(got?.status).toBe('input_required');
+      expect(got?.status).toBe('working');
       expect(alive).toHaveBeenCalledWith(1234);
+      await s.destroy();
+      cleanup(p);
+    });
+
+    it('leaves a task that waits for input alone, whose worker ended', async () => {
+      const dead = jest.fn().mockReturnValue(false);
+      const p = tmpDbPath();
+      const s = new SqliteTaskStore({ path: p, ttlCleanupIntervalMs: 0, livenessProbe: dead });
+      const paused = makeRecord({ status: 'input_required', executor: { host: 'cli', pid: 9999 } });
+      await s.createWithinLimit(paused, 1);
+
+      // The task also counts as one of its owner's, so there is no room for another
+      expect(await s.createWithinLimit(makeRecord({ taskId: 'another', sessionId: paused.sessionId }), 1)).toBe(false);
+      expect((await s.list(paused.sessionId)).tasks.map(({ status }) => status)).toEqual(['input_required']);
+      expect((await s.get(paused.taskId, paused.sessionId))?.status).toBe('input_required');
+      expect(dead).not.toHaveBeenCalled();
       await s.destroy();
       cleanup(p);
     });
@@ -865,5 +881,81 @@ describe('SqliteTaskStore orphan detection and the worker host', () => {
     expect((await store.get('a1', 's-1'))?.status).toBe('working');
     expect((await store.list('s-1')).tasks.map((task) => task.status)).toEqual(['working']);
     expect(await store.createWithinLimit(makeRecord({ taskId: 'a2' }), 1)).toBe(false);
+  });
+});
+
+describe('SqliteTaskStore.update(), conditional on the stored status (#1750)', () => {
+  let store: SqliteTaskStore;
+  let other: SqliteTaskStore;
+  let dbPath: string;
+  const pause = { status: 'input_required' as const };
+
+  beforeEach(async () => {
+    dbPath = tmpDbPath();
+    store = new SqliteTaskStore({ path: dbPath, ttlCleanupIntervalMs: 0 });
+    other = new SqliteTaskStore({ path: dbPath, ttlCleanupIntervalMs: 0 });
+    await store.create(makeRecord());
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await other.destroy();
+    await store.destroy();
+    cleanup(dbPath);
+  });
+
+  /** Another process cancels the task once, after this store read the row and before it writes. */
+  function cancelFromAnotherProcessBeforeTheWrite(): void {
+    const target = store as unknown as { rowToRecord: (row: unknown) => TaskRecord };
+    const rowToRecord = target.rowToRecord.bind(store);
+    let cancelled = false;
+    jest.spyOn(target, 'rowToRecord').mockImplementation((row) => {
+      const record = rowToRecord(row);
+      if (!cancelled) {
+        cancelled = true;
+        void other.update('t-1', 's-1', { status: 'cancelled' });
+      }
+      return record;
+    });
+  }
+
+  it('keeps a task cancelled when another process cancels it between the check and the write', async () => {
+    cancelFromAnotherProcessBeforeTheWrite();
+
+    await expect(store.update('t-1', 's-1', pause, { ifStatus: ['working'] })).resolves.toBeNull();
+    await expect(other.get('t-1', 's-1')).resolves.toMatchObject({ status: 'cancelled' });
+  });
+
+  it.each(['get', 'list'] as const)(
+    'leaves what another process wrote since %s read a task whose worker died',
+    async (read) => {
+      const dead = new SqliteTaskStore({ path: dbPath, ttlCleanupIntervalMs: 0, livenessProbe: () => false });
+      await other.update('t-1', 's-1', { executor: { host: 'cli', pid: 4242 } });
+      // The worker stored its question, and ended, after the row was read
+      const target = dead as unknown as { isOrphaned: (record: TaskRecord) => boolean };
+      const isOrphaned = target.isOrphaned.bind(dead);
+      jest.spyOn(target, 'isOrphaned').mockImplementation((record) => {
+        void other.update('t-1', 's-1', pause);
+        return isOrphaned(record);
+      });
+      const published = jest.spyOn(dead, 'publishTerminal');
+
+      const found = read === 'get' ? await dead.get('t-1', 's-1') : (await dead.list('s-1')).tasks[0];
+
+      expect(found?.status).toBe('input_required');
+      expect(published).not.toHaveBeenCalled();
+      await expect(other.get('t-1', 's-1')).resolves.toMatchObject({ status: 'input_required' });
+      await dead.destroy();
+    },
+  );
+
+  it('never changes a terminal task, and changes one only from the statuses ifStatus names', async () => {
+    await expect(
+      store.update('t-1', 's-1', { status: 'working' }, { ifStatus: ['input_required'] }),
+    ).resolves.toBeNull();
+    await store.update('t-1', 's-1', { status: 'failed' });
+
+    await expect(store.update('t-1', 's-1', { status: 'completed' })).resolves.toBeNull();
+    await expect(store.get('t-1', 's-1')).resolves.toMatchObject({ status: 'failed' });
   });
 });

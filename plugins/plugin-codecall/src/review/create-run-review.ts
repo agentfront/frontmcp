@@ -1,7 +1,7 @@
 import type { PreReviewInput, ReviewContext, ReviewerTool } from '@enclave-vm/core/worker';
 
 import type { resultOwnerOf } from '@frontmcp/plugin-result-handles';
-import type { ToolEntry } from '@frontmcp/sdk';
+import { callerOf, type ToolEntry } from '@frontmcp/sdk';
 
 import { DEFAULT_APPROVAL_MAX_AGE_SECONDS } from '../codecall.types';
 import type CodeCallConfig from '../providers/code-call.config';
@@ -13,7 +13,7 @@ import {
   readCodeCallPolicyConfig,
   toCodeCallPolicyTool,
 } from '../security';
-import { isCallAllowed, toolsWithheldByAuthorities } from '../security/codecall-discovery-authorities';
+import { isCallAllowed, isSwitchedOffNow, toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
 import type { CodeCallApprovalLedger } from './approval-ledger';
 import { EffectsOfRun, type EffectsSoFar } from './effects-of-run';
 import { ReviewApprovals, type ApprovalServiceView } from './review-approvals';
@@ -54,11 +54,16 @@ export interface RunReviewCaller {
 /** The tool context a review runs for: the call it serves, and who made it. */
 export type ReviewCallerContext = Parameters<typeof resultOwnerOf>[0];
 
-/** What the review hooks receive as `context`: the verified session, the signed-in subject and the surface. */
+/**
+ * What the review hooks receive as `context`: the verified session, the signed-in subject with its issuer and tenant,
+ * and the surface. A subject is unique only within its issuer, and in its tenant.
+ */
 export function reviewContextOf(caller: ReviewCallerContext, surface: string | undefined): ReviewContext {
-  const session = caller.tryGetContext()?.verifiedSessionId ?? null;
+  const request = caller.tryGetContext();
+  const session = request?.verifiedSessionId ?? null;
   const subject = caller.auth.isAnonymous ? null : (caller.auth.user.sub ?? null);
-  return { session, subject, surface: surface ?? null };
+  const name = subject === null ? undefined : callerOf(request?.authInfo);
+  return { session, subject, issuer: name?.issuer || null, tenant: name?.tenant ?? null, surface: surface ?? null };
 }
 
 function approvalContextOf(authInfo: unknown): { type: string; identifier: string } | undefined {
@@ -181,7 +186,7 @@ export async function createRunReview(
   effects = new EffectsOfRun(effectsSoFarOf(caller)),
 ): Promise<RunReview> {
   const { options } = service;
-  const withheld = await toolsWithheldByAuthorities(caller.scope, caller.authInfo);
+  const withheld = await toolsWithheldFromCaller(caller.scope, caller.authInfo);
   const entryOf = (name: string): ToolEntry | undefined => {
     return (caller.allowedTools?.has(name) ?? true) ? reachedToolOf(caller, name) : undefined;
   };
@@ -197,6 +202,7 @@ export async function createRunReview(
     // The name reaches no tool, so there is nothing to approve
     if (!entry) return { call, allowed: false };
     if (entry.metadata.annotations?.destructiveHint !== true) return undefined;
+    if (await isSwitchedOffNow(caller.scope, entry)) return { call, allowed: false };
     return { call, allowed: await isCallAllowed(caller.scope, caller.authInfo, entry, call.args) };
   };
   const hasApprovalChannel = caller.approvalService !== undefined || caller.canElicit;
@@ -204,12 +210,14 @@ export async function createRunReview(
     options.rules === false || caller.reviewersOnly
       ? undefined
       : new ReviewRules({ rules: options.rules, toolOf, hasApprovalChannel });
+  const asksForDestructive = rules !== undefined && options.rules !== false && options.rules.destructive;
   // The `destructive` rule judges a call with its arguments
   const judgesAtCall = options.rules !== false && options.rules.destructive && !options.rules.availability;
   const approvals = approvalsOf(caller, scriptHash, service);
   return new RunReview({
     rules,
     hasApprovalChannel,
+    asksForDestructive,
     effects,
     canPause: caller.canPause,
     onApprovedCall: (callIndex) => caller.journal?.markApproved(callIndex),

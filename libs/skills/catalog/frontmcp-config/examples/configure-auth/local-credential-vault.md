@@ -58,7 +58,7 @@ class AcmeApp {}
     login: {
       title: 'Connect Acme',
       fields: { apiKey: { type: 'password', label: 'Acme API Key', required: true } },
-      subject: { fromField: 'apiKey', strategy: 'per-account' },
+      subject: { fromField: 'apiKey', strategy: 'per-account', ignoreCase: false },
     },
     authenticate: async (input) => {
       // Mid-session connect re-invokes authenticate() with a `resume` context.

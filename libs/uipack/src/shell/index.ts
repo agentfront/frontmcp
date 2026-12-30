@@ -50,6 +50,7 @@ export {
 export { html, trustedHtml, isTrustedHtml, type TrustedHtml } from './trusted-html';
 
 // Markup Sanitizer (`ui.contentSecurity`)
+export { sanitizeStyleAttribute } from './sanitize-css';
 export { sanitizeHtml, describeContentSecurityProblems, DEFAULT_MAX_MARKUP_LENGTH } from './sanitize-html';
 
 // Custom Shell Types

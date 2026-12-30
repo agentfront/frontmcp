@@ -1,4 +1,5 @@
 import type { DeploymentTarget } from '../../config/frontmcp-config.types';
+import type { ExtractedManifest } from './exec/cli-runtime/schema-extractor';
 
 /**
  * Build-time facts an adapter may need that aren't part of the deployment
@@ -37,6 +38,11 @@ export type AdapterBuildContext = {
    * them to the SDK with `registerOptionalModule()` (#768).
    */
   optionalPeers?: string[];
+  /**
+   * The server's manifest, for a server with lazy apps on a platform whose entry script is not the bundle, or that has
+   * no files. The setup file hands it to the SDK, which lists the lazy apps from it.
+   */
+  serverManifest?: ExtractedManifest;
 };
 
 /** Outcome of reconciling an existing platform config file with the build. */

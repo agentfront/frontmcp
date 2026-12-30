@@ -20,8 +20,10 @@ export interface TakenRoute {
 
 export interface RegisterWidgetRoutesArgs {
   /** The `'direct-url'` widgets: each tool and the path its page is served on. */
-  widgets: ReadonlyArray<{ toolName: string; path: string }>;
+  widgets: ReadonlyArray<{ toolName: string; pageName: string; path: string }>;
   registry: ToolUIRegistry;
+  /** Whether the page's tool is there and switched on, asked for each request (see `isWidgetRouteOn`). */
+  isPageOn: (pageName: string) => Promise<boolean>;
   server: HttpRouteRegistrar;
   /** Runs `http:ip-filter` before every widget route, as for `http.routes`. */
   checkClientIp: CheckClientIpFn;
@@ -32,6 +34,8 @@ export interface RegisterWidgetRoutesArgs {
   takenRoutes: readonly TakenRoute[];
   /** The flow that answers a GET of `path` (OAuth, discovery, skills), if any. */
   flowFor: (request: ServerRequest) => Promise<string | undefined>;
+  /** Whether the scope serves sign-in pages (local or remote auth). */
+  signsIn: boolean;
   logger: FrontMcpLogger;
 }
 
@@ -86,18 +90,34 @@ async function describeConflict(
   return undefined;
 }
 
+const ANY_FRAME = 'frame-ancestors *';
+const OWN_ORIGIN =
+  'sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads; ';
+
+export const WIDGET_PAGES_ON_SERVER_ORIGIN_WARNING =
+  "The pages of `ui.servingMode: 'direct-url'` widgets run on the origin of this server, which signs people in: a script " +
+  'in such a page can send requests to the server as the person who opened it. Set future: { sandboxedWidgetPages: true } ' +
+  'to give each page an origin of its own, as 2.0 does. A widget that reads cookies or storage, or calls the server with ' +
+  'fetch(), then has to use the bridge.';
+
 /**
  * The handler of a widget route: the tool's page compiled at startup, which holds no call's data,
- * framable by any host (`frame-ancestors *`, which browsers apply in place of `X-Frame-Options`).
+ * framable by any host (`frame-ancestors *`, which browsers apply in place of `X-Frame-Options`). With
+ * `future.sandboxedWidgetPages` it has an origin of its own: without `allow-same-origin`, not the server's.
+ * While its tool is off, the path is answered as one the server has no route for.
  */
-function widgetRouteHandler(registry: ToolUIRegistry, toolName: string): ServerRequestHandler {
-  return (_request, response) => {
+function widgetRouteHandler(
+  { registry, isPageOn }: RegisterWidgetRoutesArgs,
+  { toolName, pageName }: { toolName: string; pageName: string },
+): ServerRequestHandler {
+  return async (_request, response, next) => {
+    if (!(await isPageOn(pageName))) return next();
     response.status(200);
     response.setHeader('Content-Type', 'text/html; charset=utf-8');
     response.setHeader('Cache-Control', 'no-cache');
-    response.setHeader('Content-Security-Policy', 'frame-ancestors *');
+    response.setHeader('Content-Security-Policy', `${registry.sandboxedPages ? OWN_ORIGIN : ''}${ANY_FRAME}`);
     response.removeHeader('X-Frame-Options');
-    response.send(widgetPageOf(registry, toolName));
+    response.send(widgetPageOf(registry, pageName, toolName));
   };
 }
 
@@ -117,13 +137,13 @@ export async function registerWidgetRoutes(args: RegisterWidgetRoutesArgs): Prom
     else claimedBy.set(comparable(path), toolName);
   }
   if (problems.length > 0) throw new InvalidToolUiConfigError(problems);
+  if (args.widgets.length > 0 && args.signsIn && !args.registry.sandboxedPages) {
+    args.logger.warn(WIDGET_PAGES_ON_SERVER_ORIGIN_WARNING);
+  }
 
-  for (const { toolName, path } of args.widgets) {
-    args.server.registerRoute(
-      'GET',
-      path,
-      wrapWithIpFilter(widgetRouteHandler(args.registry, toolName), args.checkClientIp),
-    );
+  for (const widget of args.widgets) {
+    const { toolName, path } = widget;
+    args.server.registerRoute('GET', path, wrapWithIpFilter(widgetRouteHandler(args, widget), args.checkClientIp));
     args.logger.verbose(`Serving the widget of tool "${toolName}" on GET ${path}`);
   }
 }

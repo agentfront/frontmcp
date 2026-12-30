@@ -18,11 +18,12 @@ import {
   type FlowCtxOf,
   type FrontMcpConfigInput,
 } from '../../common';
+import { isInAudience } from '../../common/utils/audience.utils';
 import { EventForbiddenError, EventNotRegisteredError, InvalidEventPublishError, PublicMcpError } from '../../errors';
 import { EventPublishHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
 import { isAuthorizeRefusal, subscriberAuthInfo } from '../event-reauthorization';
-import { EVENT_DELIVERY_MAX_BYTES, isInAudience } from '../flows/event-publish.flow';
+import { EVENT_DELIVERY_MAX_BYTES } from '../flows/event-publish.flow';
 import { type EventSubscriptionRecord } from '../subscription/event-subscription.store';
 import { type EventSubscriptions } from '../subscription/event-subscriptions';
 
@@ -341,6 +342,25 @@ describe('events:publish', () => {
       for (const done of release) done();
       await expect(publishing).resolves.toMatchObject({ matched: 2 });
       enqueue.mockRestore();
+    });
+
+    it('looks for retries once its own deliveries are made', async () => {
+      await subscribed();
+      const outbox = scope.events?.outbox;
+      if (!outbox) throw new Error('the scope has no outbox');
+      const order: string[] = [];
+      const enqueue = jest.spyOn(outbox, 'enqueue').mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        order.push('its delivery');
+        return 'dlv_test';
+      });
+      const look = jest.spyOn(outbox, 'sweepIfDue').mockImplementation(async () => void order.push('a look'));
+
+      await publisher().publish(orderCreated, { orderId: 'o-9', status: 'paid' });
+
+      expect(order).toEqual(['its delivery', 'a look']);
+      enqueue.mockRestore();
+      look.mockRestore();
     });
 
     it('takes the event by name and by its class', async () => {

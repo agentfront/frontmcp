@@ -6,6 +6,9 @@ export type TransportType = 'sse' | 'streamable-http' | 'http' | 'stateless-http
 /** Session id the stateless HTTP transport gives every request; it identifies no client. */
 export const STATELESS_SESSION_ID = '__stateless__';
 
+/** `transport.sessions.maxSessions` by default. */
+export const DEFAULT_MAX_SESSIONS = 10_000;
+
 export interface TransportKey {
   type: TransportType;
   token: string;
@@ -74,6 +77,9 @@ export interface Transporter {
   handleRequest(req: AuthenticatedServerRequest, res: ServerResponse): Promise<void>;
 
   destroy(reason?: string): Promise<void>;
+
+  /** The `transport` for the auth info of a call that arrives beside MCP: it only says which connection the call is of. */
+  connectionTransport?(): object | undefined;
 
   ping(timeoutMs?: number): Promise<boolean>;
 

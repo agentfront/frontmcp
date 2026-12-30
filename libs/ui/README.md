@@ -169,6 +169,10 @@ export function Report({ content }: { content: string }) {
 
 `ContentView` detects the kind of content in a string, such as CSV, a Mermaid diagram, a chart's JSON or an image URL, and renders it with the matching renderer, wrapped in `Suspense`. `renderContent(content, options?)` does the same without the `Suspense` boundary, and `detectContentType(content)` only names the kind. When more than one renderer matches, the higher priority wins, in this order: pdf, chart, flow, map, mermaid, math, image, video, audio, csv, jsx, mdx, html. `registerRenderer()` adds your own `{ type, priority?, canHandle(content), render(content, options?) }`.
 
+The JSX renderer compiles the source of a React component and runs it. By default `ContentView` chooses it for a text that looks like such a source, and the browser console says so once. When you show text that you did not write, such as a tool's output, call `registerAllRenderers({ jsx: false })`: `ContentView` then shows the source as text. Render a component you wrote with the renderer itself, `reactJsxRenderer.render(source)`.
+
+The HTML and Markdown renderers leave out `<style>`, `<link>`, forms and frames, and the attributes that call a tool or act on an element elsewhere in the page. What a form holds stays.
+
 ## Docs
 
 - [Widget components](https://frontmcp.dev/reference/ui/components): building a widget file, the props, hooks, components, theme and renderers

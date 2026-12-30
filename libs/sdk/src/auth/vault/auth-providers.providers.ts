@@ -35,12 +35,14 @@ import {
   hkdfSha256,
   randomBytes,
   randomUUID,
+  secretFromEnv,
   type StorageAdapter,
 } from '@frontmcp/utils';
 
 import { defaultHttpPort, FrontMcpLogger, getPinnedPublicUrl, type ProviderType } from '../../common';
 import type { FrontMcpContext } from '../../context/frontmcp-context';
 import { FRONTMCP_CONTEXT } from '../../context/frontmcp-context.provider';
+import { oauthBasePath } from '../../flows/flow.http-path';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { credentialUserOf } from '../credential-principal.utils';
 import { sessionScopeIdentity } from '../session-scope-identity';
@@ -76,6 +78,7 @@ export interface AuthProvidersConnectSite {
   /** The origin a link names when the request that makes it has no URL (stdio, `createDirect()`) */
   fallbackOrigin: string;
   signingSecret: string;
+  serverName: string;
   /** The issuer the scope's own users are kept under, on a server whose apps sign in apart. */
   userStoreIssuer?: string;
 }
@@ -340,7 +343,7 @@ function connectSiteOf(
 ): AuthProvidersConnectSite | undefined {
   if (!options.providers?.some((provider) => provider.connect)) return undefined;
   const scope = providers.getActiveScope();
-  const secret = getEnv('VAULT_SECRET') || getEnv('JWT_SECRET');
+  const secret = secretFromEnv('VAULT_SECRET') ?? secretFromEnv('JWT_SECRET');
   if (!secret) {
     logger.warn(
       'authProvidersVault connect links are signed with a random key of this process, since neither VAULT_SECRET nor ' +
@@ -350,7 +353,8 @@ function connectSiteOf(
   const keyMaterial = secret ? new TextEncoder().encode(secret) : randomBytes(32);
   const port = scope.metadata.http?.port ?? defaultHttpPort();
   return {
-    scopePath: scope.fullPath,
+    serverName: scope.metadata.info.name,
+    scopePath: oauthBasePath(scope),
     fallbackOrigin: getPinnedPublicUrl() ?? `http://localhost:${port}`,
     // A key of its own, so a connect link is never a token anything else signed with the same secret accepts
     signingSecret: bytesToHex(hkdfSha256(keyMaterial, new Uint8Array(0), CONNECT_LINK_KEY_INFO, 32)),
@@ -363,8 +367,8 @@ function connectSiteOf(
  */
 function sharedStoreSecrets(options: AuthProvidersVaultOptions, store: string, logger: FrontMcpLogger): VaultSecrets {
   if (options.keys?.length) return { keys: options.keys };
-  const vaultSecret = getEnv('VAULT_SECRET');
-  const pepper = vaultSecret || getEnv('JWT_SECRET');
+  const vaultSecret = secretFromEnv('VAULT_SECRET');
+  const pepper = vaultSecret ?? secretFromEnv('JWT_SECRET');
   const previousPeppers = (getEnv('VAULT_SECRET_PREVIOUS') ?? '')
     .split(',')
     .map((secret) => secret.trim())

@@ -324,6 +324,14 @@ Therefore:
 If a change handles a request without going through a flow, or inlines a
 cross-cutting concern, it's wrong — rework it through a hookable flow.
 
+## Hooks on a Provider
+
+A provider's hooks are those of the class it names: the one in `useClass`, else the one in `provide`. By default two kinds never run, and a startup warning names them: those of a `ProviderScope.CONTEXT` provider with `useFactory` or `useValue`, and those of an `@Agent`'s own `providers`. A provider whose value, factory or static `with()` gives nothing, or an instance of a class without those hooks, is left without them too, with a warning.
+
+Set `future: { strictProviderHooks: true }` in `@FrontMcp` when a hook is a check (from 1.15.14, the 2.0 behaviour). Those hooks then run, and a provider that gives no instance with its hooks stops the server at startup, or fails the call when its scope is `CONTEXT`. Name the class in `provide`, not a symbol, when a factory builds it.
+
+A hook on an `@App`, `@FrontMcp`, `@Skill`, `@Adapter`, `@Channel`, `@Workflow`, `@Event`, `@HttpRoute`, `@LogTransport` or `@AuthProvider` class never runs: the server names it once in a warning. Declare it on a provider or a plugin.
+
 ## Server Lifecycle Hooks
 
 Besides flow hooks, the scope (`ScopeEntry`) takes two lifecycle callbacks, and readiness checks:

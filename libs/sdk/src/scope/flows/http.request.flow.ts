@@ -40,7 +40,7 @@ import {
   type ScopeEntry,
   type ServerRequest,
 } from '../../common';
-import { toLegacyProtocolFlags } from '../../common/types/options/transport/schema';
+import { isSessionlessProtocol, toLegacyProtocolFlags } from '../../common/types/options/transport/schema';
 import { countsUnauthenticatedByIp } from '../../common/utils/unauthenticated-throttle.utils';
 import {
   InvalidTransportSessionError,
@@ -48,12 +48,14 @@ import {
   SessionOwnerUnreachableError,
   SessionVerificationFailedError,
 } from '../../errors';
+import { canOpenSessions } from '../../front-mcp/session-secret.check';
 import { applyMachineIdHeader } from '../../ha/ha-headers';
 import { isLandingPageRequest, landingPageOptionsOf } from '../../landing-page/landing-page.request';
 import { detectSkillsOnlyMode, SKILLS_ONLY_REQUEST } from '../../skill/skill-mode.utils';
 import { isProtocol20260728Request } from '../../transport/mcp-20260728';
 import { type PersistentSessionOwnerStore } from '../../transport/persistent-session-owner';
 import { type Scope } from '../scope.instance';
+import { errorTextForLog, idForLog, stackForLog, textForLog } from './log-text';
 import { headersForLog } from './request-log.redaction';
 
 /** Whether a `Content-Type` header names `application/json`, with or without parameters such as `charset`. */
@@ -213,10 +215,10 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
       path: request.path,
       userAgent: userAgent?.slice(0, 50),
       sessionId: sessionId?.slice(0, 20),
-      contentType,
-      accept,
+      contentType: textForLog(contentType),
+      accept: textForLog(accept),
       hasBody: !!request.body,
-      bodyMethod: body?.['method'],
+      bodyMethod: textForLog(body?.['method']),
     });
 
     // Log sanitized headers for debugging connection issues: credentials redacted, session ids truncated
@@ -387,10 +389,10 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     this.logger.verbose(`[${this.requestId}] checkAuthorization: verifying session`);
 
     try {
-      // MCP 2026-07-28 has no sessions: its anonymous and static-key callers get none minted (#629).
+      // An anonymous or static-key caller of a request without a session gets none minted (#629).
       const result = await this.scope.runFlow('session:verify', {
         request,
-        sessionless: this.servesProtocol20260728(),
+        sessionless: this.servesProtocol20260728() || (!canOpenSessions() && this.keepsNoSessions()),
       });
       if (!result) {
         this.logger.error(`[${this.requestId}] failed to verify session`);
@@ -510,6 +512,13 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     });
   }
 
+  /** Whether no client of this request's server gets a session: a fetch handler's without a session's host, or on `'stateless-api'`. */
+  private keepsNoSessions(): boolean {
+    const request = this.rawInput.request as unknown as Record<PropertyKey, unknown>;
+    if (request[ServerRequestTokens.webRequest]) return !request[ServerRequestTokens.webTransport];
+    return isSessionlessProtocol(this.scope.metadata.transport?.protocol);
+  }
+
   @Stage('resolveSkillsOnlyMode')
   async resolveSkillsOnlyMode() {
     if (detectSkillsOnlyMode(this.rawInput.request.query)) this.tryGetContext()?.set(SKILLS_ONLY_REQUEST, true);
@@ -540,7 +549,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
         enableLegacySSE: legacyFlags.enableLegacySSE,
         enableStreamableHttp: legacyFlags.enableStreamableHttp,
         path: request.path,
-        accept: request.headers?.['accept'],
+        accept: textForLog(request.headers?.['accept']),
       });
       const decision = decideIntent(request, { ...legacyFlags, tolerateMissingAccept: true });
 
@@ -1131,13 +1140,14 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
             else if (!(error instanceof InvalidTransportSessionError)) cleanupUncertain = true;
           }
         }
-        try {
-          await transportService.endSessionOnOtherInstances(sessionId);
-        } catch (error) {
-          if (!(error instanceof SessionEndUnconfirmedError)) throw error;
-          unconfirmed ??= error;
+        for (const end of ['endSessionOnOtherInstances', 'deleteStoredSession'] as const) {
+          try {
+            await transportService[end](sessionId);
+          } catch (error) {
+            if (!(error instanceof SessionEndUnconfirmedError)) throw error;
+            unconfirmed ??= error;
+          }
         }
-        await transportService.deleteStoredSession(sessionId);
       }
 
       if (unconfirmed) {
@@ -1201,9 +1211,9 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     const duration = Date.now() - this.requestStartTime;
 
     // Extract error details - handle various error shapes
-    const errorMessage = error instanceof Error ? error.message : String(error);
+    const errorMessage = errorTextForLog(error instanceof Error ? error.message : String(error));
     const errorName = error instanceof Error ? error.name : 'UnknownError';
-    const errorStack = error instanceof Error ? error.stack : undefined;
+    const errorStack = error instanceof Error ? stackForLog(error.stack) : undefined;
     const body = request.body as Record<string, unknown> | undefined;
 
     // For errors with empty messages, try to extract more info
@@ -1225,15 +1235,15 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
           name: errorName,
           message: errorMessage || '(no message)',
           code: errorCode,
-          cause: errorCause instanceof Error ? errorCause.message : errorCause,
+          cause: errorCause instanceof Error ? errorTextForLog(errorCause.message) : errorCause,
           stack: errorStack,
         },
         request: {
           userAgent: (request.headers?.['user-agent'] as string)?.slice(0, 50),
           sessionId: (request.headers?.['mcp-session-id'] as string)?.slice(0, 20),
-          contentType: request.headers?.['content-type'],
-          bodyMethod: body?.['method'],
-          bodyId: body?.['id'],
+          contentType: textForLog(request.headers?.['content-type']),
+          bodyMethod: textForLog(body?.['method']),
+          bodyId: idForLog(body?.['id']),
         },
         state: {
           intent: this.state.get('intent'),

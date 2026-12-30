@@ -10,6 +10,7 @@ jest.mock('../version-resolver');
 // Mock esm-manifest
 jest.mock('../esm-manifest', () => ({
   normalizeEsmExport: jest.fn((mod: unknown) => mod),
+  optionsNotLoaded: () => [],
 }));
 
 // Mock node:url
@@ -194,7 +195,7 @@ describe('EsmModuleLoader', () => {
       expect(result.resolvedVersion).toBe('1.2.0');
       expect(mockCache.put).toHaveBeenCalledWith(
         '@acme/tools',
-        '1.2.0',
+        expect.stringMatching(/^1\.2\.0\+[0-9a-f]{16}$/),
         bundleContent,
         expect.stringContaining('@acme/tools@1.2.0'),
         '"abc"',
@@ -206,6 +207,15 @@ describe('EsmModuleLoader', () => {
       mockFetch.mockRejectedValue(Object.assign(new Error('aborted'), { name: 'AbortError' }));
 
       await expect(loader.load(specifier)).rejects.toThrow('Timeout');
+    });
+
+    it('reads no bundle that is larger than 64 MiB', async () => {
+      mockCache.get.mockResolvedValue(undefined);
+      const headers = { 'content-length': String(64 * 1024 * 1024 + 1) };
+      mockFetch.mockResolvedValue(new Response('module.exports = {}', { headers }));
+
+      await expect(loader.load(specifier)).rejects.toThrow('Failed to fetch ESM bundle');
+      expect(mockCache.put).not.toHaveBeenCalled();
     });
 
     it('throws on non-ok fetch response', async () => {
@@ -401,7 +411,7 @@ describe('EsmModuleLoader', () => {
       const fetchMock = (globalThis as unknown as { fetch: jest.Mock }).fetch;
       expect(fetchMock.mock.calls[0][0]).toBe('https://esm.sh/@acme/tools@1.2.0?bundle&external=zod');
       const [, cacheVersion, content] = mockCache.put.mock.calls[0];
-      expect(cacheVersion).toMatch(/^1\.2\.0\+import-map\.[0-9a-f]{12}$/);
+      expect(cacheVersion).toMatch(/^1\.2\.0\+[0-9a-f]{16}$/);
       expect(mockCache.get).toHaveBeenCalledWith('@acme/tools', cacheVersion);
       expect(content).toBe('import{z}from"https://cdn.example.com/zod.mjs";export default {}');
       expect(result.resolvedVersion).toBe('1.2.0');

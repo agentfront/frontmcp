@@ -117,14 +117,15 @@ Channels are a Claude Code research preview and may change. `references/channel-
 
 ## Common Patterns
 
-| Pattern        | Correct                                    | Incorrect                                       | Why                                                                                                                                     |
-| -------------- | ------------------------------------------ | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Meta keys      | `meta: { env: 'prod' }`                    | `meta: { 'my-env': 'prod' }`                    | Claude Code drops a key with another character. From 1.12 a notification's `my-env` is sent as `my_env`                                 |
-| Source naming  | `name: 'deploy-alerts'`                    | `name: 'Deploy Alerts!'`                        | Channel names should be kebab-case identifiers                                                                                          |
-| Two-way gating | Check sender identity before emitting      | Trust room/group membership                     | Prevent prompt injection from untrusted group members                                                                                   |
-| Error channels | Use `app-event` source with event bus      | Poll for errors in a loop                       | Event bus is push-based and efficient                                                                                                   |
-| File watching  | `paths` on a `file-watcher` source         | `fs.watch()` in `onConnect()`                   | From 1.12 the framework watches the declared paths of a channel with no `onConnect()`. One with it still watches by itself              |
-| Manual push    | `await scope.channelNotifications?.send()` | `sendToSubscribedSessions()` for a regular push | `send()` runs the hookable `channels:send-notification` flow (defaultMeta, channel meta, hooks); the `sendTo*` methods deliver directly |
+| Pattern        | Correct                                                                    | Incorrect                                       | Why                                                                                                                                                                                                        |
+| -------------- | -------------------------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Meta keys      | `meta: { env: 'prod' }`                                                    | `meta: { 'my-env': 'prod' }`                    | Claude Code drops a key with another character. From 1.12 a notification's `my-env` is sent as `my_env`                                                                                                    |
+| Source naming  | `name: 'deploy-alerts'`                                                    | `name: 'Deploy Alerts!'`                        | Channel names should be kebab-case identifiers                                                                                                                                                             |
+| Two-way gating | Check sender identity before emitting                                      | Trust room/group membership                     | Prevent prompt injection from untrusted group members                                                                                                                                                      |
+| Error channels | Use `app-event` source with event bus                                      | Poll for errors in a loop                       | Event bus is push-based and efficient                                                                                                                                                                      |
+| File watching  | `paths` on a `file-watcher` source                                         | `fs.watch()` in `onConnect()`                   | From 1.12 the framework watches the declared paths of a channel with no `onConnect()`. One with it still watches by itself                                                                                 |
+| Manual push    | `await scope.channelNotifications?.send()`                                 | `sendToSubscribedSessions()` for a regular push | `send()` runs the hookable `channels:send-notification` flow (defaultMeta, channel meta, hooks); the `sendTo*` methods deliver directly                                                                    |
+| Tenants        | `audience: { tenantId }` on the channel or the notification (from 1.15.14) | A message about one tenant with no `audience`   | It goes to every subscribed session, whatever its tenant. `audience` names subjects, tenants or roles, or is `'everyone'`; an anonymous session gets only messages for `'everyone'` or without an audience |
 
 ## Verification Checklist
 
@@ -150,6 +151,7 @@ Channels are a Claude Code research preview and may change. `references/channel-
 - [ ] `channel-reply` tool appears in tool list
 - [ ] `onReply()` is implemented and forwards to external system (if it throws, `channel-reply` answers an error result)
 - [ ] Sender authentication is enforced before emitting events
+- [ ] On a server with `auth.tenant`, each channel or notification has an `audience`; a startup warning names the channels without one, and 2.0 doesn't send their messages
 
 ### Sources
 

@@ -37,6 +37,20 @@ export async function serverManifestOf(cwd: string, entry: string): Promise<Extr
   return schema?.manifest;
 }
 
+/** The statement of a setup file that hands the manifest to the SDK, which reads it under the same symbol. */
+export function serverManifestStatement(manifest: ExtractedManifest | undefined): string {
+  if (!manifest) return '';
+  const json = JSON.stringify(JSON.stringify(manifest));
+  return `globalThis[Symbol.for('frontmcp:server-manifest')] = JSON.parse(${json});\n`;
+}
+
+/** Whether a server has a lazy app that is listed from the manifest its build writes. */
+export function listsLazyAppsFromBuild(decoratorConfig: Record<string, unknown> | undefined): boolean {
+  const { apps, manifest } = decoratorConfig ?? {};
+  if (manifest !== undefined || !Array.isArray(apps)) return false;
+  return apps.some((app: unknown) => typeof (app as { lazy?: unknown } | null)?.lazy === 'function');
+}
+
 /** Write `frontmcp.manifest.json` into `dir`, and return its path. */
 export async function writeServerManifest(dir: string, manifest: ExtractedManifest): Promise<string> {
   await ensureDir(dir);

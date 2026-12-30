@@ -7,6 +7,7 @@ import { type WorkflowMetadata } from '../common/metadata/workflow.metadata';
 import { WorkflowKind, type WorkflowRecord } from '../common/records/workflow.record';
 import { extendedWorkflowMetadata, FrontMcpWorkflowTokens } from '../common/tokens/workflow.tokens';
 import { InvalidEntityError, InvalidInputError } from '../errors';
+import { warnOfClassHooks } from '../hooks/entry-class-hooks';
 
 export function collectWorkflowMetadata(cls: WorkflowType): WorkflowMetadata {
   const extended = getMetadata(extendedWorkflowMetadata, cls);
@@ -41,6 +42,7 @@ export function normalizeWorkflow(item: unknown): WorkflowRecord {
 
   // Class-style workflow
   if (isClass(item)) {
+    warnOfClassHooks('Workflow', item);
     const metadata = collectWorkflowMetadata(item);
     return { kind: WorkflowKind.CLASS_TOKEN, provide: item, metadata };
   }

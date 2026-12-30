@@ -59,6 +59,8 @@ Configure the HTTP server — port, CORS policy, unix sockets, entry path prefix
     urlencodedLimit: undefined, // default: falls back to bodyLimit
     headersTimeout: 60_000, // default: 60 s to receive a request's headers; 0 waits for ever
     requestTimeout: 300_000, // default: 300 s to receive a whole request; responses that stream are not cut
+    maxConnections: undefined, // default: no limit; connections open at once, streams included
+    maxPendingBodies: undefined, // default: no limit; requests whose body is still arriving
     routes: [
       // First-class custom HTTP routes (see "Custom HTTP Routes" below)
       {
@@ -209,6 +211,10 @@ there and needs no configuration. A rebound browser cannot reach a unix socket a
 client's `Host` is a placeholder it will reject every request — leave it unset.
 
 Behind `FRONTMCP_TRUST_PROXY`, the server's address (the OAuth issuer, discovery URLs, the token audience) is read from `X-Forwarded-Proto` and `X-Forwarded-Host`. `X-Forwarded-Proto` counts only when it is `http` or `https`, and `X-Forwarded-Host` only when it holds no `/`, `?`, `#`, `@`, `\` or space. Any other value is ignored, and the request's own scheme and `Host` are used (since 1.15.9).
+
+Behind your own HTTP server (`createRequestListener()`, `createHandler()`, `FrontMcpModule` of
+`@frontmcp/nestjs`) names are checked only with `allowedHosts` or `embedded: true`, which answers the
+loopback names and the host of `FRONTMCP_PUBLIC_URL` while that server listens on a loopback address.
 
 To turn it off entirely: `dnsRebindingProtection: { enabled: false }`. It wins over any `allowedHosts` /
 `allowedOrigins` (and `FRONTMCP_ALLOWED_HOSTS`): no header is checked while it is set, so remove it to
@@ -394,10 +400,17 @@ http: {
 }
 ```
 
-| Option           | Type     | Default  | Notes                                                           |
-| ---------------- | -------- | -------- | --------------------------------------------------------------- |
-| `headersTimeout` | `number` | `60000`  | Milliseconds to receive the request's headers; `0` turns it off |
-| `requestTimeout` | `number` | `300000` | Milliseconds to receive headers and body; `0` turns it off      |
+| Option             | Type     | Default  | Notes                                                               |
+| ------------------ | -------- | -------- | ------------------------------------------------------------------- |
+| `headersTimeout`   | `number` | `60000`  | Milliseconds to receive the request's headers; `0` turns it off     |
+| `requestTimeout`   | `number` | `300000` | Milliseconds to receive headers and body; `0` turns it off          |
+| `maxConnections`   | `number` | no limit | Connections open at once; one more is closed. A stream holds one    |
+| `maxPendingBodies` | `number` | no limit | Bodies still arriving at once; one more answers the oldest with 503 |
+
+A body is read before the caller is signed in, so set `maxPendingBodies` on a
+public server: `maxPendingBodies` times `bodyLimit` is the most memory these
+bodies hold. A production server that other machines can reach logs a warning
+at startup while neither limit is set.
 
 Up to 1.13 both were `0`: the listener waited for ever. Like the body limits,
 they apply to the built-in `ExpressHostAdapter` only.

@@ -159,6 +159,11 @@ With `tools.enabled: true`, the plugin registers four tools, named with `tools.p
 Their `scope` is `session` (the default), `user` or `global`. They don't offer `tool` scope: it belongs to the tool
 that runs the call, so `recall` would never find what `remember_this` stored there. Up to 1.11.2 they accepted it.
 
+`global` memory is shared: what one caller stores, every other caller's `recall` reads. `tools.global.write` decides who
+may store and forget it through the tools: `'none'`, `'authenticated'` (signed-in callers) or `'any'` (every caller,
+anonymous ones included). Unset, every caller may, and the server warns at startup; from 2.0 the default is `'none'`.
+Reading it through the tools and `this.remember` in your own code are not affected.
+
 The package also exports their classes, `RememberThisTool`, `RecallTool`, `ForgetTool` and `ListMemoriesTool`, to list
 in an app's `tools` yourself. Use one way or the other, not both.
 

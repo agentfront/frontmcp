@@ -6,6 +6,7 @@
 import {
   attachRedisErrorListener,
   createRedisConnection,
+  hidingCommandsInErrors,
   isRedisConnection,
   redisConnectionOf,
   type FrontMcpRedisClient,
@@ -34,7 +35,7 @@ export function createHaRedisClient(
     // The copy starts with no listeners. node-redis throws an 'error' event nobody listens to, which
     // would end the process on a Redis outage; give it the listener every client FrontMCP opens has.
     attachRedisErrorListener(copy, { label, logger });
-    return copy;
+    return hidingCommandsInErrors(copy);
   }
   return createRedisConnection({ ...connection, label, logger }).client;
 }

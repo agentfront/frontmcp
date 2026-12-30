@@ -5,6 +5,7 @@ import { z } from '@frontmcp/lazy-zod';
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { Agent, AgentContext, App, LogLevel, Tool, ToolContext } from '../../common';
 import { type DirectAuthContext, type DirectMcpServer } from '../../direct';
+import { PublicMcpError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 
 /**
@@ -29,6 +30,15 @@ class CloseTicketTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'archive_ticket', inputSchema: { reason: z.enum(['internal', 'public']) } })
+class ArchiveTicketTool extends ToolContext {
+  async execute({ reason }: { reason: 'internal' | 'public' }) {
+    await this.elicit('Archive the ticket?', z.object({ confirm: z.boolean() }));
+    if (reason === 'public') throw new PublicMcpError('The archive is closed', 'ARCHIVE_CLOSED', 409);
+    throw new Error('connect ECONNREFUSED archive-db:5432');
+  }
+}
+
 @Agent({
   name: 'triage',
   inputSchema: { ticketId: z.string() },
@@ -47,7 +57,7 @@ class TriageAgent extends AgentContext {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', tools: [CloseTicketTool], agents: [TriageAgent] })
+@App({ id: 'desk', name: 'Desk', tools: [CloseTicketTool, ArchiveTicketTool], agents: [TriageAgent] })
 class DeskApp {}
 
 const config = {
@@ -106,6 +116,50 @@ describe('the elicitation fallback, answered by its owner through createDirect()
     const answered = await askAndAnswer(server, 'invoke_triage', { ticketId: 'T-1' });
 
     expect(answered).toMatchObject({ structuredContent: { escalated: true } });
+  });
+
+  describe('when the tool fails', () => {
+    const environment = process.env['NODE_ENV'];
+
+    afterEach(() => {
+      process.env['NODE_ENV'] = environment;
+    });
+
+    it.each([
+      { reason: 'public', mode: 'production', text: /^Error re-invoking desk:archive_ticket: The archive is closed/ },
+      {
+        reason: 'internal',
+        mode: 'test',
+        text: /^Error re-invoking desk:archive_ticket: .*ECONNREFUSED archive-db:5432/,
+      },
+      {
+        reason: 'internal',
+        mode: 'production',
+        text: /^Error re-invoking desk:archive_ticket: Internal FrontMCP error\. Please contact support with error ID: \S+$/,
+      },
+    ])('says what an inline call says of its $reason error in $mode', async ({ reason, mode, text }) => {
+      const store = server.scope.elicitationStore;
+      const publish = jest.spyOn(store!, 'publishFallbackResult');
+      process.env['NODE_ENV'] = mode;
+
+      const answered = (await askAndAnswer(server, 'archive_ticket', { reason })) as ToolResultShape;
+
+      expect(answered.isError).toBe(true);
+      expect(answered.content?.[0]?.text).toMatch(text);
+      const published = publish.mock.calls[0][2];
+      expect(`Error re-invoking desk:archive_ticket: ${published.error}`).toBe(answered.content?.[0]?.text);
+    });
+  });
+
+  it('deletes the stored answer also when the waiting call cannot be told', async () => {
+    const store = server.scope.elicitationStore!;
+    jest.spyOn(store, 'publishFallbackResult').mockRejectedValue(new Error('no publish'));
+    const stored = jest.spyOn(store, 'setResolvedResult');
+
+    await askAndAnswer(server, 'close_ticket', { id: 'T-1' });
+
+    const [elicitId, , sessionId] = stored.mock.calls[0];
+    expect(await store.getResolvedResult(elicitId, sessionId)).toBeNull();
   });
 });
 

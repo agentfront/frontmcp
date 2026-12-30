@@ -18,6 +18,11 @@ import * as path from 'node:path';
 import { expect, test } from '@frontmcp/testing';
 
 const TEST_DB = path.join(os.tmpdir(), `frontmcp-cli-tasks-${process.pid}-${Date.now()}.sqlite`);
+const LIMITS_DB = path.join(os.tmpdir(), `frontmcp-cli-task-limits-${process.pid}-${Date.now()}.sqlite`);
+
+function removeDatabase(file: string): void {
+  for (const p of [file, `${file}-wal`, `${file}-shm`]) fs.rmSync(p, { force: true });
+}
 
 type RpcResponse<T = unknown> = {
   jsonrpc: '2.0';
@@ -116,14 +121,7 @@ test.describe('CLI Task Runner E2E', () => {
   });
 
   test.afterAll(() => {
-    // Clean up the isolated SQLite file (and WAL/SHM siblings).
-    for (const p of [TEST_DB, `${TEST_DB}-wal`, `${TEST_DB}-shm`]) {
-      try {
-        fs.unlinkSync(p);
-      } catch {
-        /* already gone */
-      }
-    }
+    removeDatabase(TEST_DB);
   });
 
   test('spawns a detached worker that runs the tool and writes to SQLite', async ({ mcp }) => {
@@ -185,5 +183,41 @@ test.describe('CLI Task Runner E2E', () => {
     const listC = await listTasks(mcp);
     const idsC = (listC.result?.tasks ?? []).map((t) => t.taskId);
     expect(idsC).toContain(idC);
+  });
+
+  test('names at startup the tools whose tasks the limits do not count', async ({ mcp, server }) => {
+    await mcp.tools.list();
+
+    expect(server.getLogs().join('\n')).toMatch(/limits do not count tasks .*cancellable-wait.*strictTaskLimits/);
+  });
+});
+
+test.describe('CLI Task Runner E2E with strictTaskLimits', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-cli-tasks/src/main.ts',
+    project: 'demo-e2e-cli-tasks',
+    publicMode: true,
+    env: { FRONTMCP_TASKS_DB: LIMITS_DB, STRICT_TASK_LIMITS: '1' },
+  });
+
+  test.afterAll(() => removeDatabase(LIMITS_DB));
+
+  test('a task over the limit of its tool fails, and the slot is free once the worker ended', async ({ mcp }) => {
+    const wait = (maxMs: number) => createTask(mcp, 'cancellable-wait', { maxMs });
+    const first = await wait(30_000);
+    const refused = await wait(100);
+
+    expect((await pollUntil(mcp, refused.taskId, (status) => status !== 'working')).status).toBe('failed');
+    const { result } = await getResult(mcp, refused.taskId);
+    expect(result?.isError).toBe(true);
+    expect(result?._meta?.['code']).toBe('CONCURRENCY_LIMIT');
+
+    await cancelTask(mcp, first.taskId);
+    const deadline = Date.now() + 20_000;
+    let status = 'failed';
+    while (status === 'failed' && Date.now() < deadline) {
+      status = (await pollUntil(mcp, (await wait(100)).taskId, (current) => current !== 'working')).status;
+    }
+    expect(status).toBe('completed');
   });
 });

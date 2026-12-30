@@ -13,6 +13,7 @@
         { "projects": ["sdk"], "target": "build" },
         { "projects": ["observability"], "target": "build" },
         { "projects": ["edge"], "target": "build" },
+        { "projects": ["adapters"], "target": "build" },
         { "projects": ["plugin-skilled-openapi"], "target": "build" },
         { "projects": ["plugin-codecall"], "target": "build" },
         { "projects": ["testing"], "target": "build" }
@@ -31,6 +32,7 @@
         { "projects": ["sdk"], "target": "build" },
         { "projects": ["observability"], "target": "build" },
         { "projects": ["edge"], "target": "build" },
+        { "projects": ["adapters"], "target": "build" },
         { "projects": ["plugin-skilled-openapi"], "target": "build" },
         { "projects": ["plugin-codecall"], "target": "build" },
         { "projects": ["testing"], "target": "build" }

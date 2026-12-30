@@ -24,6 +24,7 @@ type Output = z.infer<typeof outputSchema>;
   inputSchema,
   outputSchema,
   execution: { taskSupport: 'optional' },
+  concurrency: { maxConcurrent: 1 },
 })
 export default class CancellableWaitTool extends ToolContext {
   async execute(input: Input): Promise<Output> {

@@ -18,6 +18,7 @@ Checklist for deploying FrontMCP as a long-running local MCP server managed by t
 - [ ] `frontmcp logs <name> --follow` streams daemon output
 - [ ] A daemon that must not outlive the process that started it sets `lifecycle: { exitWhenOrphaned: true }`: it then shuts down gracefully when its parent exits. Off by default for `runUnixSocket()` and the HTTP server, since a detached daemon outlives its launcher
 - [ ] Background task workers (`tasks.runner: 'cli'`) carry the owner mark `TASK_WORKER_MARKER` (`@frontmcp/sdk`): `reapOrphans(TASK_WORKER_MARKER)` (`@frontmcp/utils`) stops the ones whose server is gone, never the calling process or its ancestors (POSIX `ps`, which slim and Alpine images may lack or not support; does nothing on Windows)
+- [ ] A server that sets limits and runs tasks with `tasks.runner: 'cli'` sets `future: { strictTaskLimits: true }` (from 1.15.14), and starts without the warning that the limits do not count these tasks
 
 ## Socket / Transport
 
@@ -45,7 +46,7 @@ Checklist for deploying FrontMCP as a long-running local MCP server managed by t
 
 ## Graceful Shutdown
 
-On a Unix socket (`runUnixSocket()`, or `bootstrap()` under `FRONTMCP_DAEMON_SOCKET`) `SIGTERM`/`SIGINT` run the same graceful shutdown as the TCP server: stop accepting connections, give requests in flight 5s, shut down and dispose every scope, remove the socket file, exit `0` (`1` if a step fails or it takes over 10s). `handle.close()` runs the same steps without exiting. Up to 1.9.2 a signal removed the socket and exited at once, so a call in flight got an empty reply.
+On a Unix socket (`runUnixSocket()`, or `bootstrap()` under `FRONTMCP_DAEMON_SOCKET`) `SIGTERM`/`SIGINT` run the same graceful shutdown as the TCP server: stop accepting connections, give requests in flight up to 5s, shut down and dispose every scope, remove the socket file, exit `0` (`1` if a step fails or it takes over 10s). `handle.close()` runs the same steps without exiting. Up to 1.9.2 a signal removed the socket and exited at once, so a call in flight got an empty reply.
 
 - [ ] SIGTERM handler completes in-flight requests
 - [ ] Database connections are closed

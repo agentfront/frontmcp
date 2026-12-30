@@ -248,7 +248,7 @@ describe('OAuth Callback Flow — consent gate', () => {
       expect(output).toBeUndefined();
 
       // The record is keyed by the SAME derived userSub the mint used.
-      const record = await (scope as any).auth.consentStore.get(state.userSub, 'local-client');
+      const record = await (scope as any).auth.consentStore.get(state.userSub, 'local-client', 'loopback');
       expect(record).toBeTruthy();
       expect(record.selectedToolIds).toEqual(['notes:create']);
       expect(record.seenToolIds).toEqual(['notes:create', 'notes:list']);
@@ -341,7 +341,7 @@ describe('OAuth Callback Flow — consent gate', () => {
         consent_submitted: '1',
         tools: ['notes:create'],
       });
-      const record = await (scope as any).auth.consentStore.get(state.userSub, 'local-client');
+      const record = await (scope as any).auth.consentStore.get(state.userSub, 'local-client', 'loopback');
       expect(record).toBeNull();
 
       // A subsequent first-visit login STILL shows the consent screen.

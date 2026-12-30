@@ -39,19 +39,19 @@ class GreeterApp {}
   apps: [GreeterApp],
   http: { socketPath: '/tmp/greeter.sock' },
 })
-class GreeterCLI {}
+export default class GreeterCLI {}
 ```
 
 ```bash
-# Build the SEA binary (requires Node.js 24+)
+# Build the SEA binary (requires Node.js 24+); `greeter-cli` is the name in package.json
 frontmcp build --target cli
 
 # Test the binary
-./dist/greeter-cli --help
+./dist/cli/greeter-cli greet --name Ada
 
-# Or build a JS bundle only (no SEA)
+# Or build a JS bundle only (no SEA): it needs node_modules
 frontmcp build --target cli --js
-node dist/greeter-cli.cjs.js
+node dist/cli/greeter-cli-cli.bundle.js greet --name Ada
 ```
 
 ## What This Demonstrates

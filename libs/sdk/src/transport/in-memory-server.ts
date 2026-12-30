@@ -14,7 +14,7 @@ import {
   type AuthInfo,
   type Transport,
 } from '@frontmcp/protocol';
-import { randomUUID, runRequestExclusive, sha256Hex } from '@frontmcp/utils';
+import { awaitOutsideRequest, randomUUID, runRequestExclusive, sha256Hex } from '@frontmcp/utils';
 
 import { withHostIssuer } from '../auth/session-scope-identity';
 import { inProcessCallerKey } from '../common/utils/issuer-subject.utils';
@@ -163,22 +163,25 @@ export async function createInMemoryServer(
       let answer: { action: 'accept' | 'cancel' | 'decline'; content?: unknown };
       try {
         // The client's capabilities were checked by `this.elicit()` (the SDK server never saw its initialize)
-        answer = await mcpServer.request(
-          {
-            method: 'elicitation/create',
-            params: { ...requestParams, _meta: { [ELICITATION_META_KEY]: { elicitId, expiresAt } } } as never,
-          },
-          ElicitResultSchema,
-          { relatedRequestId, timeout: ttl },
+        // Only the wait steps aside in a browser build: the flows read the context in the request's turn
+        answer = await awaitOutsideRequest(
+          mcpServer.request(
+            {
+              method: 'elicitation/create',
+              params: { ...requestParams, _meta: { [ELICITATION_META_KEY]: { elicitId, expiresAt } } } as never,
+            },
+            ElicitResultSchema,
+            { relatedRequestId, timeout: ttl },
+          ),
         );
       } catch (error) {
-        await scope.elicitationStore?.deletePending(sessionId);
+        await scope.elicitationStore?.deletePending(sessionId, elicitId);
         if (error instanceof McpError && error.code === ErrorCode.RequestTimeout) {
           throw new ElicitationTimeoutError(elicitId, ttl);
         }
         throw error;
       }
-      const output = await scope.runFlow('elicitation:result', { sessionId, result: answer });
+      const output = await scope.runFlow('elicitation:result', { sessionId, elicitId, result: answer });
       return (output?.result ?? { status: answer.action }) as ElicitResult<S extends ZodType<infer O> ? O : unknown>;
     },
   });

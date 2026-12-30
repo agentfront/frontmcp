@@ -27,6 +27,11 @@ export interface Authorization {
    * of a token this server signed. The subject names a principal only together with it.
    */
   principalIssuer?: string;
+  /**
+   * The issuer of the scope's own sign-in, on a server whose apps sign users in in more than one way
+   * (`ScopeEntry.signInIssuer`): what is kept per caller names the scope's own users with it.
+   */
+  signInIssuer?: string;
   /** The caller's tenant, read from the verified token as the auth options' `tenant` says; undefined without one. */
   tenant?: string;
 }
@@ -43,5 +48,6 @@ export const authorizationSchema = z.object({
   user: userClaimSchema,
   principal: z.custom<AuthPrincipal>(isAuthPrincipal).optional(),
   principalIssuer: z.string().optional(),
+  signInIssuer: z.string().optional(),
   tenant: z.string().optional(),
 } satisfies RawZodShape<Authorization>);

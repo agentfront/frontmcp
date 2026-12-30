@@ -63,6 +63,41 @@ describe('SqliteElicitationStore', () => {
       expect(result).toBeNull();
     });
 
+    it('keeps a question asked again under the same id when the one before it was answered', async () => {
+      const first: PendingElicitRecord = {
+        elicitId: 'count',
+        sessionId: 'session-1',
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 300000,
+        message: 'How many?',
+        mode: 'form',
+        requestId: 1,
+      };
+      const second: PendingElicitRecord = { ...first, requestId: 2 };
+      await store.setPending(first);
+      await store.setPending(second);
+
+      await store.publishResult('count', 'session-1', { status: 'decline' }, 1);
+      expect(await store.getPending('session-1')).toEqual(second);
+      expect(await store.getPending('session-1', 'count')).toEqual(second);
+
+      await store.publishResult('count', 'session-1', { status: 'decline' }, 2);
+      expect(await store.getPending('session-1')).toBeNull();
+      expect(await store.getPending('session-1', 'count')).toBeNull();
+    });
+
+    it('keeps each open elicitation of a session under its own id', async () => {
+      const second = { ...record, elicitId: 'elicit-2' };
+      await store.setPending(record);
+      await store.setPending(second);
+
+      await store.publishResult('elicit-1', 'session-1', { status: 'accept' });
+
+      expect(await store.getPending('session-1', 'elicit-1')).toBeNull();
+      expect(await store.getPending('session-1')).toEqual(second);
+      expect(await store.getPending('session-1', 'elicit-2')).toEqual(second);
+    });
+
     it('should not store records with expired TTL', async () => {
       const expiredRecord = {
         ...record,

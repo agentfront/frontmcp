@@ -328,6 +328,20 @@ describe('ExtAppsMessageHandler', () => {
         expect(mockLogger.verbose).toHaveBeenCalledWith('Test debug message', { extra: 'data' });
       });
 
+      it('shows the start of a long message and of large data', async () => {
+        const handler = new ExtAppsMessageHandler({
+          context: createMockContext(),
+          hostCapabilities: { logging: true },
+        });
+        const data = Array.from({ length: 1_000 }, () => 1);
+        await handler.handleRequest(createRequest('ui/log', { level: 'info', message: 'm'.repeat(1_001), data }));
+
+        const json = JSON.stringify(data);
+        expect(mockLogger.info).toHaveBeenCalledWith(`${'m'.repeat(1_000)}... (1001 characters)`, {
+          data: `${json.slice(0, 1_000)}... (${json.length} characters)`,
+        });
+      });
+
       it('answers with an empty result, so the JSON-RPC response carries `result` (#681)', async () => {
         const handler = new ExtAppsMessageHandler({
           context: createMockContext(),

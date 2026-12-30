@@ -1,5 +1,7 @@
+import { qualifiedSubject } from '@frontmcp/auth';
 import { type AuthInfo } from '@frontmcp/protocol';
 
+import { issuerNamingOf } from '../auth/other-issuers';
 import { type EventEntry, type EventSubscriber, type ScopeEntry } from '../common';
 import { EventOwnerUnknownError, isPublicError } from '../errors';
 import { ownerRequestOf, type EventOwnerRequest } from './event-owner';
@@ -48,7 +50,25 @@ function asksForCredentials(error: unknown): boolean {
 /** The auth of a stored subscriber, for a context its event's methods run on: its claims, subject and scopes, no token. */
 export function subscriberAuthInfo(subscriber: EventSubscriber): Partial<AuthInfo> {
   const user = { ...subscriber.claims, sub: subscriber.sub, ...(subscriber.iss && { iss: subscriber.iss }) };
-  return { clientId: subscriber.sub, scopes: subscriber.scopes, extra: { user } } as Partial<AuthInfo>;
+  const { principalIssuer } = subscriber;
+  const extra = { user, ...(principalIssuer !== undefined && { principalIssuer }) };
+  return { clientId: subscriber.sub, scopes: subscriber.scopes, extra } as Partial<AuthInfo>;
+}
+
+/** The owner of a subscription as an `audience` names them: with `future.qualifiedSubjects` and `auth.issuerTenants`. */
+export function namedSubscriber(
+  scope: Pick<ScopeEntry, 'metadata' | 'auth'>,
+  { subscriber, owner }: Pick<EventSubscriptionRecord, 'subscriber' | 'owner'>,
+): EventSubscriber {
+  const issuer = subscriber.principalIssuer ?? owner?.principalIssuer;
+  if (issuer === undefined) return subscriber;
+  const { qualifiesSubjects, mayIssuerNameTenant } = issuerNamingOf(scope);
+  const { sub, tenantId } = subscriber;
+  return {
+    ...subscriber,
+    sub: qualifiesSubjects ? qualifiedSubject(sub, { issuer }) : sub,
+    tenantId: tenantId !== undefined && mayIssuerNameTenant(issuer, tenantId) ? tenantId : undefined,
+  };
 }
 
 /** Evaluate the event's `authorities` for a stored subscriber, with the subscription's arguments as input. */
@@ -60,7 +80,9 @@ async function checkAuthorities(args: ReauthorizeSubscriberArgs): Promise<EventR
   try {
     const authInfo = args.authInfo ?? subscriberAuthInfo(args.subscriber);
     const evaluationContext = contextBuilder.build(authInfo as never, args.arguments);
-    const ownerContext = { ...evaluationContext, user: { ...evaluationContext.user, ...args.subscriber } };
+    const { sub, principalIssuer } = args.subscriber;
+    const caller = contextBuilder.callerNamed(sub, principalIssuer);
+    const ownerContext = { ...evaluationContext, user: { ...evaluationContext.user, ...args.subscriber, ...caller } };
     const result = await engine.evaluate(authorities, ownerContext);
     return result.granted ? { outcome: 'granted' } : { outcome: 'refused', reason: result.deniedBy ?? 'policy denied' };
   } catch (error) {

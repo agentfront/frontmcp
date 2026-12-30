@@ -6,10 +6,10 @@
 import {
   decryptValue,
   encryptValue,
-  getEnv,
   getMachineId,
   getRuntimeContext,
   isProduction,
+  secretFromEnv,
   sha256,
 } from '@frontmcp/utils';
 
@@ -31,7 +31,7 @@ let cachedKey: Uint8Array | null = null;
 export function getKey(): Uint8Array {
   if (cachedKey) return cachedKey;
 
-  const secret = getEnv('MCP_SESSION_SECRET');
+  const secret = secretFromEnv('MCP_SESSION_SECRET');
 
   if (!secret) {
     // Fail fast in production - machine ID is not secure for production use
@@ -61,7 +61,7 @@ export function getKey(): Uint8Array {
  * that production refuses.
  */
 export function isSessionSecretConfigured(): boolean {
-  return !!getEnv('MCP_SESSION_SECRET');
+  return secretFromEnv('MCP_SESSION_SECRET') !== undefined;
 }
 
 /**

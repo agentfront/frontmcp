@@ -6,7 +6,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { copyFile, ensureDir, realpath, stat } from '@frontmcp/utils';
+import { copyFile, ensureDir, fileExists, readFile, readJSON, realpath, stat, writeFileAtomic } from '@frontmcp/utils';
 
 import { CONFIG_FILENAMES } from '../../config/frontmcp-config.loader';
 import { type ParsedArgs } from '../../core/args';
@@ -127,6 +127,13 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
     assertNotDotFile(manifestData.bundle);
     assertNoOtherNpmFiles(installDir);
     noticeNpmConfig(installDir);
+    if (!(await resolveContainedFile(manifestDir, manifestData.bundle))) {
+      console.warn(
+        `${c('yellow', '[install]')} the package has no file "${manifestData.bundle}", the bundle its manifest names, so ` +
+          '"frontmcp start" cannot run the app unless its own runner needs no bundle. Build the package again with ' +
+          '"frontmcp build --target node". The next major version refuses such a package.',
+      );
+    }
 
     const addons = await selectNativeAddons(manifestData.dependencies.nativeAddons, opts);
     const runtime = await resolveConfirmedRuntimePackages(
@@ -157,17 +164,13 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
       await runTool(packageManagerCommand('npm', ['init', '-y', '--silent']), { cwd: installDir });
     }
     // An earlier install may have saved an addon declined now; npm would install it again from package.json.
-    removeSavedDependencies(installDir, addons.skipped.map(addonName));
-    // A file: spec points into tmpDir, which is deleted below: --install-links installs a copy, not a symlink.
-    const installArgs = ['install', '--save', '--install-links', '--silent', '--', ...packages.required];
-    await runTool(packageManagerCommand('npm', installArgs), { cwd: installDir });
+    await installWithoutSavedDependencies(installDir, addons.skipped.map(addonName), async (signal) => {
+      // A file: spec points into tmpDir, which is deleted below: --install-links installs a copy, not a symlink.
+      const installArgs = ['install', '--save', '--install-links', '--silent', '--', ...packages.required];
+      await runTool(packageManagerCommand('npm', installArgs), { cwd: installDir, signal });
+    });
     await installOptionalPackages(packages.optional, installDir);
-    if (addons.skipped.length > 0) {
-      console.log(
-        `${c('yellow', '[install]')} skipped native addons ${addons.skipped.join(', ')}; to add them: ` +
-          `cd "${installDir}" && npm install -- ${addons.skipped.map((spec) => `"${spec}"`).join(' ')}`,
-      );
-    }
+    await reportDeclinedAddons(installDir, addons.skipped);
 
     // Copy bundle + manifest + runner
     await copyIfExists(manifestDir, installDir, manifestData.bundle);
@@ -399,11 +402,88 @@ export function finalInstallPackages(runtime: RuntimePackageSpecs, addons: Nativ
   };
 }
 
-/** Removes `names` from the dependencies saved in `installDir/package.json`, so `npm install` removes them too. */
-function removeSavedDependencies(installDir: string, names: string[]): void {
-  const file = path.join(installDir, 'package.json');
-  if (names.length === 0 || !fs.existsSync(file)) return;
-  const pkg = JSON.parse(fs.readFileSync(file, 'utf-8')) as Record<string, unknown>;
+interface LockfilePackage {
+  dependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
+}
+
+/** The package a lockfile key such as `node_modules/a/node_modules/@scope/b` names: `@scope/b`. */
+function lockfileKeyName(key: string): string {
+  return key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length);
+}
+
+/**
+ * Whether the package at a lockfile key is on disk. npm keeps the entry of a package it skipped, such as an optional
+ * dependency restricted to another OS, so an entry alone does not mean it was installed.
+ */
+async function isOnDisk(installDir: string, lockfileKey: string): Promise<boolean> {
+  return fileExists(path.join(installDir, ...lockfileKey.split('/'), 'package.json'));
+}
+
+/**
+ * The declined addons npm installed anyway, each with the packages that depend on it: an addon another package depends
+ * on is installed with it. An addon counts as installed only when its `package.json` is on disk, at the top of
+ * `node_modules` or at a path the lockfile gives; the lockfile npm writes (`package-lock.json`, else
+ * `node_modules/.package-lock.json`) names the dependents. Without one, an addon in `node_modules` is reported with no
+ * dependents.
+ */
+export async function findInstalledDeclinedAddons(installDir: string, names: string[]): Promise<Map<string, string[]>> {
+  const found = new Map<string, string[]>();
+  if (names.length === 0) return found;
+  const lock =
+    (await readJSON<{ packages?: Record<string, LockfilePackage> }>(path.join(installDir, 'package-lock.json'))) ??
+    (await readJSON<{ packages?: Record<string, LockfilePackage> }>(
+      path.join(installDir, 'node_modules', '.package-lock.json'),
+    ));
+  const entries = Object.entries(lock?.packages ?? {}).filter(([key]) => key.includes('node_modules/'));
+  for (const name of names) {
+    let installed = await fileExists(path.join(installDir, 'node_modules', name, 'package.json'));
+    for (const [key] of entries) {
+      if (installed) break;
+      if (lockfileKeyName(key) === name) installed = await isOnDisk(installDir, key);
+    }
+    if (!installed) continue;
+    const dependents = entries
+      .filter(([, entry]) =>
+        [entry.dependencies, entry.optionalDependencies, entry.peerDependencies].some(
+          (deps) => deps !== undefined && Object.prototype.hasOwnProperty.call(deps, name),
+        ),
+      )
+      .map(([key]) => lockfileKeyName(key));
+    found.set(name, [...new Set(dependents)].sort());
+  }
+  return found;
+}
+
+/**
+ * Says which declined addons were skipped, with the command that adds them, and which ones npm installed anyway as a
+ * dependency of another package. Those stay installed: removing them would break the package that needs them.
+ */
+async function reportDeclinedAddons(installDir: string, declined: string[]): Promise<void> {
+  const installed = await findInstalledDeclinedAddons(installDir, [...new Set(declined.map(addonName))]);
+  const skipped = declined.filter((spec) => !installed.has(addonName(spec)));
+  if (skipped.length > 0) {
+    console.log(
+      `${c('yellow', '[install]')} skipped native addons ${skipped.join(', ')}; to add them: ` +
+        `cd "${installDir}" && npm install -- ${skipped.map((spec) => `"${spec}"`).join(' ')}`,
+    );
+  }
+  for (const [name, dependents] of installed) {
+    const by = dependents.length > 0 ? dependents.join(', ') : 'another package';
+    console.log(
+      `${c('yellow', '[install]')} native addon ${name} was not confirmed, and was installed as a dependency of ` +
+        `${by}; it stays installed, since ${by} needs it.`,
+    );
+  }
+}
+
+/** The signals that end the install: the saved `package.json` is put back before the process ends. */
+const RESTORE_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+
+/** `content`, a `package.json`, without `names` in its dependencies; `undefined` when it lists none of them. */
+function withoutDependencies(content: string, names: string[]): string | undefined {
+  const pkg = JSON.parse(content) as Record<string, unknown>;
   let changed = false;
   for (const field of ['dependencies', 'optionalDependencies'] as const) {
     const deps = pkg[field];
@@ -415,7 +495,64 @@ function removeSavedDependencies(installDir: string, names: string[]): void {
       }
     }
   }
-  if (changed) fs.writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`, 'utf-8');
+  return changed ? `${JSON.stringify(pkg, null, 2)}\n` : undefined;
+}
+
+/**
+ * Runs `install` with `names` removed from the dependencies saved in `installDir/package.json`, so `npm install`
+ * removes them too. When `install` fails, or the process gets SIGINT, SIGTERM or SIGHUP while it runs, the file is put
+ * back as it was; after a signal, the process then ends with that signal.
+ *
+ * A signal is forwarded to `install` through the `AbortSignal` it gets, and the file is put back only once `install`
+ * has settled: npm, still running, would otherwise write its own `package.json` over the restored one. The edit made
+ * before `install` starts is likewise finished first.
+ */
+export async function installWithoutSavedDependencies(
+  installDir: string,
+  names: string[],
+  install: (signal?: AbortSignal) => Promise<void>,
+): Promise<void> {
+  const file = path.join(installDir, 'package.json');
+  const saved = names.length > 0 && (await fileExists(file)) ? await readFile(file) : undefined;
+  const edited = saved === undefined ? undefined : withoutDependencies(saved, names);
+  if (saved === undefined || edited === undefined) return install();
+
+  const stop = new AbortController();
+  let received: NodeJS.Signals | undefined;
+  // Listening keeps the signal from ending the process before the file is put back.
+  const onSignal = (signal: NodeJS.Signals): void => {
+    received ??= signal;
+    stop.abort(signal);
+  };
+  const stopListening = (): void => {
+    for (const signal of RESTORE_SIGNALS) process.off(signal, onSignal);
+  };
+  for (const signal of RESTORE_SIGNALS) process.on(signal, onSignal);
+
+  let failure: { error: unknown } | undefined;
+  try {
+    await writeFileAtomic(file, edited);
+    if (received !== undefined) throw new Error(`Install stopped by ${received}.`);
+    await install(stop.signal);
+  } catch (error) {
+    failure = { error };
+  }
+
+  try {
+    if (failure === undefined && received === undefined) return;
+    try {
+      await writeFileAtomic(file, saved);
+    } catch (err) {
+      if (received === undefined) throw err;
+      const reason = err instanceof Error ? err.message : String(err);
+      console.error(`${c('red', '[install]')} could not put back ${file}: ${reason}`);
+    }
+  } finally {
+    stopListening();
+  }
+  // Without a listener, the signal sent again ends the process as it would have.
+  if (received !== undefined) process.kill(process.pid, received);
+  if (failure !== undefined) throw failure.error;
 }
 
 /** The manifest's native addons to install: those FrontMCP loads itself, and the others once confirmed. */

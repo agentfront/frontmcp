@@ -53,6 +53,17 @@ describe('the event publisher of a server', () => {
     await scopeOf(server).dispose();
   });
 
+  it('names the first problem of data that does not match, in one line', async () => {
+    const publish = scopeOf(server).events?.publisher?.publish('order.shipped', { orderId: { nested: 'value-sent' } });
+
+    const error: Error = await publish!.then(
+      () => new Error('was published'),
+      (reason: Error) => reason,
+    );
+    expect(error.message).toContain('its data does not match payloadSchema: orderId: ');
+    expect(error.message).not.toMatch(/value-sent|\n|"path"/);
+  });
+
   it('is scope.events.publisher, and the provider behind EVENT_PUBLISHER', () => {
     const scope = scopeOf(server);
 

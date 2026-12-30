@@ -1,6 +1,6 @@
 /**
- * The CSS part of `ui.contentSecurity`: `@import` rules are removed from style elements, and
- * `position: fixed` and `position: sticky` declarations from style attributes. Other CSS is kept.
+ * The CSS part of `ui.contentSecurity`: `@import` rules are removed from style elements, and every
+ * `position` but `static`, `relative` and `absolute` from style attributes. Other CSS is kept.
  *
  * @packageDocumentation
  */
@@ -8,7 +8,6 @@
 // `\` and 1-6 hex digits with one optional whitespace, or `\` and any other character but a newline
 const CSS_ESCAPE = /\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?|([^\n\r\f0-9a-fA-F]))/g;
 const CSS_ESCAPE_AT = new RegExp(CSS_ESCAPE.source, 'y');
-const CSS_COMMENT = /\/\*[\s\S]*?(?:\*\/|$)/g;
 
 /** CSS text with its escapes read as the characters they stand for. */
 function unescapeCss(text: string): string {
@@ -114,13 +113,19 @@ function statementEnd(css: string, start: number): number {
   return css.length;
 }
 
+/** A `position` with a comment before its colon, or with a value that isn't plainly one of the three. */
+const OTHER_POSITION =
+  /(?<![\w-])position\s*(?:\/\*|:(?!\s*(?:static|relative|absolute)\s*(?:!\s*important\s*)?(?:;|$)))/;
+
 /**
- * A style attribute without `position: fixed` or `position: sticky` declarations (nor `position`
- * set from a custom property), which would let the markup lay itself over the whole widget.
+ * A style attribute whose only `position` values are `static`, `relative` and `absolute`: `fixed`,
+ * `sticky` and a value the browser computes (`var()`, `attr()`) could lay the markup over the whole
+ * widget. Such a `position` counts wherever it stands in a declaration, since the browser can end a
+ * declaration earlier than {@link splitDeclarations} does, as after `url(a(b)`.
  */
 export function sanitizeStyleAttribute(style: string): string {
   const declarations = splitDeclarations(style);
-  const kept = declarations.filter((declaration) => !isFixedPosition(declaration));
+  const kept = declarations.filter((declaration) => !OTHER_POSITION.test(unescapeCss(declaration).toLowerCase()));
   return kept.length === declarations.length ? style : kept.join(';');
 }
 
@@ -149,13 +154,4 @@ function splitDeclarations(style: string): string[] {
   }
   declarations.push(style.slice(start));
   return declarations;
-}
-
-function isFixedPosition(declaration: string): boolean {
-  const text = declaration.replace(CSS_COMMENT, '');
-  const colon = text.indexOf(':');
-  if (colon === -1) return false;
-  const property = unescapeCss(text.slice(0, colon)).trim().toLowerCase();
-  const value = unescapeCss(text.slice(colon + 1)).toLowerCase();
-  return property === 'position' && /fixed|sticky|var\(/.test(value);
 }

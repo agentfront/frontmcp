@@ -66,7 +66,7 @@ const transparent = (provider: string, path: string) => ({
   expectedAudience: `http://${HOST}${path}`,
 });
 
-async function serverOf(desk: unknown, payroll: unknown, auth?: unknown) {
+async function serverOf(desk: unknown, payroll: unknown, auth?: unknown, provider = crm) {
   @App({ id: 'desk', name: 'Desk', ...(desk ? { auth: desk } : {}), tools: [ConnectTool, KeyOfTool] } as never)
   class DeskApp {}
   @App({
@@ -83,7 +83,7 @@ async function serverOf(desk: unknown, payroll: unknown, auth?: unknown) {
     splitByApp: true,
     ...(auth ? { auth } : {}),
     logging: { level: LogLevel.Off },
-    authProvidersVault: { providers: [crm], storage: { adapter: storage } },
+    authProvidersVault: { providers: [provider], storage: { adapter: storage } },
   } as unknown as FrontMcpConfigInput);
   const server = {
     instance,
@@ -127,6 +127,35 @@ describe('user credentials of apps with their own auth on one shared vault store
 
   it('are shared by apps whose own auth names the same issuer', async () => {
     const server = await serverOf(transparent(DESK_ISSUER, '/desk'), transparent(DESK_ISSUER, '/payroll'));
+    await call(server, 'desk', DESK_ISSUER, 'connect', { key: 'one-person' });
+
+    expect(await call(server, 'payroll', DESK_ISSUER, 'key_of')).toEqual({ key: 'one-person' });
+  });
+});
+
+describe('session credentials of callers without a session, on one shared vault store', () => {
+  const sessionCrm: CredentialProviderConfig = { ...crm, scope: 'session' };
+
+  it('are not read by the same subject at an app that signs users in at another provider', async () => {
+    const server = await serverOf(
+      transparent(DESK_ISSUER, '/desk'),
+      transparent(PAYROLL_ISSUER, '/payroll'),
+      undefined,
+      sessionCrm,
+    );
+    await call(server, 'desk', DESK_ISSUER, 'connect', { key: 'desk-key' });
+
+    expect(await call(server, 'payroll', PAYROLL_ISSUER, 'key_of')).toEqual({ key: null });
+    expect(await call(server, 'desk', DESK_ISSUER, 'key_of')).toEqual({ key: 'desk-key' });
+  });
+
+  it('are shared by apps with one sign-in, as before', async () => {
+    const server = await serverOf(
+      transparent(DESK_ISSUER, '/desk'),
+      transparent(DESK_ISSUER, '/payroll'),
+      undefined,
+      sessionCrm,
+    );
     await call(server, 'desk', DESK_ISSUER, 'connect', { key: 'one-person' });
 
     expect(await call(server, 'payroll', DESK_ISSUER, 'key_of')).toEqual({ key: 'one-person' });

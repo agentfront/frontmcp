@@ -1,4 +1,8 @@
-import { jobsServerStore, resolveJobsStore } from '../job-scope.helper';
+import 'reflect-metadata';
+
+import { serveWithWarnings } from '../../__test-utils__/helpers/logged-warnings.helpers';
+import { App, Job, JobContext } from '../../common';
+import { jobsServerStore, resolveJobsStore, warnOfUnknownStoreKeys } from '../job-scope.helper';
 
 const sqlite = { path: '/var/lib/app/state.sqlite' };
 const redis = { provider: 'redis' as const, host: 'cache.internal', port: 6379 };
@@ -67,5 +71,50 @@ describe('jobsServerStore', () => {
     expect(jobsServerStore(false, { redis, sqlite })).toBeUndefined();
     expect(jobsServerStore(undefined, { redis: vercelKv })).toBeUndefined();
     expect(jobsServerStore(undefined, {})).toBeUndefined();
+  });
+});
+
+@Job({ name: 'open', inputSchema: {}, outputSchema: {} })
+class OpenJob extends JobContext {
+  async execute() {
+    return {};
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', jobs: [OpenJob] })
+class DeskApp {}
+
+describe('warnOfUnknownStoreKeys', () => {
+  it('is read from the config of the server, once', async () => {
+    const jobs = { enabled: true, store: { host: 'cache.internal' } };
+    const { server, warnings } = await serveWithWarnings({ apps: [DeskApp], jobs });
+    await server.dispose();
+
+    expect(warnings.filter((line) => line.includes('jobs.store has no key "host"'))).toHaveLength(1);
+  });
+
+  function warningsFor(store: unknown): string[] {
+    const warnings: string[] = [];
+    warnOfUnknownStoreKeys(store as never, { warn: (message: string) => warnings.push(message) } as never);
+    return warnings;
+  }
+
+  it('names each key of jobs.store that is not read, and the ones that are', () => {
+    const [warning, ...others] = warningsFor({ host: 'cache.internal', prefix: 'desk:' });
+
+    expect(others).toEqual([]);
+    expect(warning).toContain('jobs.store has no key "host", "prefix"');
+    expect(warning).toContain('Its keys are redis, sqlite, keyPrefix.');
+  });
+
+  it.each([undefined, false, {}, { redis, keyPrefix: 'j:' }, { type: 'redis', redis }, { type: 'sqlite', sqlite }])(
+    'says nothing of %p',
+    (store) => {
+      expect(warningsFor(store)).toEqual([]);
+    },
+  );
+
+  it.each([{ type: 'redis' }, { type: 'memory' }, { type: 'sqlite', redis }])('names the type of %p', (store) => {
+    expect(warningsFor(store)[0]).toContain('no key "type"');
   });
 });

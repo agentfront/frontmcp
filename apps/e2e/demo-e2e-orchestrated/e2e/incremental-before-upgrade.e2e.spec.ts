@@ -18,7 +18,15 @@ const JWT_SECRET = 'orchestrated-before-upgrade-e2e-secret-0123456789';
 
 /** The pending authorization an incremental authorize for the GitHub app keeps for `user-1`. */
 async function incrementalPendingAuthId(baseUrl: string): Promise<string> {
-  const ticket = signIncrementalAuthTicket({ sub: 'user-1', appId: 'github', subjectOrigin: 'server' }, JWT_SECRET);
+  const ticket = signIncrementalAuthTicket(
+    {
+      sub: 'user-1',
+      appId: 'github',
+      subjectOrigin: 'server',
+      audience: JSON.stringify([new URL(baseUrl).origin, '', 'Demo Multi-Provider Orchestrated Auth']),
+    },
+    JWT_SECRET,
+  );
   const authorize = new URL(`${baseUrl}/oauth/authorize`);
   authorize.search = new URLSearchParams({
     response_type: 'code',

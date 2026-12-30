@@ -6,6 +6,7 @@
 
 import type { CallToolResult, ImageContent, Tool as McpTool, TextContent } from '@frontmcp/protocol';
 
+import { isAppOnlyTool } from '../tool/ui/app-only-tools';
 import type { ClientInfo, LLMPlatform } from './client.types';
 
 /**
@@ -217,13 +218,15 @@ function fitsOpenAIStrictMode(schema: unknown): boolean {
 }
 
 /**
- * Format MCP tools for the specified LLM platform.
+ * Format MCP tools for the specified LLM platform. A tool for an MCP Apps page only (`_meta.ui.visibility: ['app']`)
+ * is left out of every format for a model, and kept in `raw`.
  *
- * @param tools - MCP tools from listTools()
+ * @param mcpTools - MCP tools from listTools()
  * @param platform - Target LLM platform
  * @returns Tools formatted for the platform
  */
-export function formatToolsForPlatform(tools: McpTool[], platform: LLMPlatform): FormattedTools {
+export function formatToolsForPlatform(mcpTools: McpTool[], platform: LLMPlatform): FormattedTools {
+  const tools = platform === 'raw' ? mcpTools : mcpTools.filter((tool) => !isAppOnlyTool(tool));
   switch (platform) {
     case 'openai':
       return tools.map(

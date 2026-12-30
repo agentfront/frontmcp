@@ -111,3 +111,63 @@ describe('CliTaskRunner.run', () => {
     }
   });
 });
+
+describe('CliTaskRunner.run on a server with limits', () => {
+  const context = { cleanedRequestParams: {}, ctx: {} };
+  const working = { ...runningTask(undefined), status: 'working' as const };
+  const store = { get: jest.fn(async () => working), update: jest.fn(async () => null) };
+
+  const slot = () => {
+    const release = jest.fn(async () => undefined);
+    return { release, takeLimits: jest.fn(async () => ({ ticket: 'slot', release })) };
+  };
+
+  async function until(happened: () => boolean): Promise<void> {
+    for (let waited = 0; waited < 20_000 && !happened(); waited += 20) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+
+  it('answers while the run waits for its slot', async () => {
+    const takeLimits = jest.fn(() => new Promise<undefined>(() => undefined));
+    const runner = new CliTaskRunner({ store: store as never, takeLimits });
+
+    await expect(runner.run(working, context)).resolves.toBeUndefined();
+
+    expect(takeLimits).toHaveBeenCalledWith(working, context);
+  });
+
+  it.each([
+    ['ended', { exe: process.execPath, args: ['-e', ''] }],
+    ['could not start', { exe: join(tmpdir(), 'no-such-worker') }],
+  ])(
+    'gives the slot back once the worker %s',
+    async (_, command) => {
+      const { release, takeLimits } = slot();
+      const runner = new CliTaskRunner({ store: store as never, command, takeLimits });
+
+      await runner.run(working, context);
+      await until(() => release.mock.calls.length > 0);
+
+      expect(release).toHaveBeenCalledTimes(1);
+    },
+    30_000,
+  );
+
+  it('gives the slot back and starts no worker for a task that was cancelled while it waited', async () => {
+    const { release, takeLimits } = slot();
+    const logger = { info: jest.fn(), error: jest.fn() };
+    const runner = new CliTaskRunner({
+      store: { ...store, get: jest.fn(async () => runningTask(undefined)) } as never,
+      command: { exe: process.execPath, args: ['-e', ''] },
+      logger: logger as never,
+      takeLimits,
+    });
+
+    await runner.run(working, context);
+    await until(() => release.mock.calls.length > 0);
+
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(logger.info).not.toHaveBeenCalled();
+  }, 30_000);
+});

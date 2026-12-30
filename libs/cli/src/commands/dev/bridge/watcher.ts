@@ -23,7 +23,7 @@ export interface DevWatcherOptions {
   debounceMs?: number;
   /** Glob fragments to skip. Default: node_modules, .git, dist, .frontmcp. */
   ignore?: string[];
-  /** Extensions that trigger reload. Default: .ts, .tsx, .js, .mjs, .cjs. */
+  /** Extensions that trigger reload. Default: .ts, .tsx, .mts, .cts, .js, .mjs, .cjs. */
   triggerExtensions?: string[];
   log: BridgeLogger;
   onChange: (relativePath: string) => void;
@@ -35,7 +35,7 @@ export interface DevWatcher {
 }
 
 const DEFAULT_IGNORE = ['node_modules', '.git', 'dist', '.frontmcp'];
-const DEFAULT_EXTS = ['.ts', '.tsx', '.js', '.mjs', '.cjs'];
+const DEFAULT_EXTS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs'];
 
 export function createDevWatcher(options: DevWatcherOptions): DevWatcher {
   const debounce = options.debounceMs ?? 150;

@@ -52,13 +52,32 @@ function customEvaluatorNames(rule: unknown, seen = new Set<unknown>()): string[
 }
 
 /** Whether a rule checks relationships, in itself or in its `allOf`, `anyOf` and `not`. */
-function checksRelationships(rule: unknown, seen = new Set<unknown>()): boolean {
+function checksRelationships(rule: unknown): boolean {
+  return someRule(rule, ({ relationships }) => relationships !== undefined);
+}
+
+/** Whether a rule object takes the pattern of a `matches` condition from the call's arguments, at any depth. */
+function takesPatternFromInput(rule: unknown): boolean {
+  return someRule(rule, ({ attributes }) =>
+    (attributes?.conditions ?? []).some(
+      ({ op, value }) => op === 'matches' && typeof value === 'object' && value !== null && 'fromInput' in value,
+    ),
+  );
+}
+
+/** Whether a rule object, or a rule nested in it at any depth, is one `holds` accepts. */
+function someRule(
+  rule: unknown,
+  holds: (rule: AuthoritiesPolicyMetadata) => boolean,
+  seen = new Set<unknown>(),
+): boolean {
   if (typeof rule !== 'object' || rule === null || Array.isArray(rule) || seen.has(rule)) return false;
   seen.add(rule);
-  const { relationships, allOf, anyOf, not } = rule as AuthoritiesPolicyMetadata;
-  if (relationships !== undefined) return true;
+  const policy = rule as AuthoritiesPolicyMetadata;
+  if (holds(policy)) return true;
+  const { allOf, anyOf, not } = policy;
   const nested = [...(Array.isArray(allOf) ? allOf : []), ...(Array.isArray(anyOf) ? anyOf : []), not];
-  return nested.some((inner) => checksRelationships(inner, seen));
+  return nested.some((inner) => someRule(inner, holds, seen));
 }
 
 /** AND in order: a plain denial stops; an unresolved one is reported only if nothing after it denies. */
@@ -136,6 +155,18 @@ export class AuthoritiesEngine {
   /** Whether an entry's rule object checks relationships, at any depth (a profile it names is not looked into). */
   ruleChecksRelationships(authorities: unknown): boolean {
     return checksRelationships(authorities);
+  }
+
+  /** The registered profiles that take the pattern of a `matches` condition from the call's arguments. */
+  profilesTakingPatternFromInput(): string[] {
+    return Object.entries(this.profiles.getAll())
+      .filter(([, policy]) => takesPatternFromInput(policy))
+      .map(([name]) => name);
+  }
+
+  /** Whether an entry's rule object takes the pattern of a `matches` condition from the call's arguments. */
+  ruleTakesPatternFromInput(authorities: unknown): boolean {
+    return takesPatternFromInput(authorities);
   }
 
   /** A problem for each custom evaluator a rule names, at any depth, that is not registered. */

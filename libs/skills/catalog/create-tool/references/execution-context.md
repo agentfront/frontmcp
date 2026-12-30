@@ -89,6 +89,17 @@ Use `this.get` (throws) when the tool genuinely requires the dependency. Use `th
 
 It does **not** send the caller's MCP access token or the request's custom headers (`x-frontmcp-*` and those `http.forwardHeaders` keeps) anywhere unless the target origin is allow-listed in `@FrontMcp({ fetch: { forwardCallerTokenTo, forwardCustomHeadersTo } })` (both default to `[]`). The MCP spec forbids passing the client's token to upstream APIs; call third-party services with `credentials: { provider }` instead: it sends the headers that auth provider's credential resolves to (what `this.authProviders.headers(provider)` returns) and never the caller's token. An anonymous caller (empty token) sends no `Authorization` header even to an allow-listed origin. The old `autoInjectAuthHeaders` context option, which sent the token everywhere, is gone. The allow-list only controls what the SDK sends. Listing an origin does not make passing the caller's token through compliant. Only list endpoints that belong to this same MCP server and validate the token as issued for it. For every upstream API, use `credentials: { provider }` or a token issued for that API, for example through token exchange. A request that carries provider credentials or forwarded caller headers is sent with `redirect: 'manual'`, so a 3xx comes back to the tool instead of following to another origin; with an explicit `redirect: 'error'`, the redirect rejects the `fetch` instead.
 
+`this.fetch()` connects to any address unless `@FrontMcp({ fetch: { egress } })` is set. When a URL can come from a model or a caller, set it (1.15.14 or later):
+
+```typescript
+@FrontMcp({
+  // ...
+  fetch: { egress: { allow: ['orders.internal', '10.0.4.0/24'], deny: ['10.0.4.250'] } },
+})
+```
+
+With `egress`, `{}` included, loopback, private, link-local and cloud metadata addresses are refused with `EGRESS_DENIED`. A name is judged by every address it resolves to, the connection goes to the addresses that were checked, and each redirect is checked too. `allowPrivate: true` opens loopback and private addresses (never link-local or metadata), `allow` and `deny` list hosts, `*.` domains, addresses and CIDR ranges (`deny` wins), and `strict: true` refuses a request that cannot be pinned to the checked addresses, as behind a proxy. FrontMCP 2.0 applies `egress: {}` by default.
+
 ```typescript
 async execute(input: { url: string }) {
   const response = await this.fetch(input.url);

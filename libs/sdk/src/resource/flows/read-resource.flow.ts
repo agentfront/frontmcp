@@ -34,14 +34,18 @@ import {
   ResourceReadError,
 } from '../../errors';
 import { invalidOutputFromParseFailure } from '../../errors/mcp.error';
+import { shortenZodMessage } from '../../errors/validation-issues';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
 import { hooksBoundTo } from '../../hooks/hooks.utils';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
+import { textForLog } from '../../scope/flows/log-text';
 import { assertEntryEnabled, switchesOf } from '../../surface';
+import { sessionIdOfRun } from '../../task/task-owner';
 import { isUIResourceUri } from '../../tool/ui/ui-shared';
-import { isWidgetToolEnabled } from '../../tool/ui/widget-enabled';
+import { findServedWidget, isRemotePage } from '../../tool/ui/widget-access';
 import { appOwnerIdOf } from '../../utils/lineage.utils';
+import { assertResourceAppGranted, enforceResourcePublicAccess } from '../resource-access-gates';
 
 const inputSchema = z.object({
   request: ReadResourceRequestSchema,
@@ -86,6 +90,8 @@ const plan = {
     'useResourceHooks',
     'checkEnabled',
     'checkAppLoaded',
+    'checkPublicAccess',
+    'checkAppGrant',
     'checkEntryAuthorities',
     'createResourceContext',
   ],
@@ -242,8 +248,7 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
 
     const { uri } = this.state.required.input;
     // The caller's URI, kept on one line wherever it is logged
-    const loggedUri = escapeControlCharacters(uri);
-    this.logger.verbose(`findResource: looking for resource with URI "${loggedUri}"`);
+    const loggedUri = textForLog(escapeControlCharacters(uri));
 
     if (isUIResourceUri(uri) && (await this.resolveToolWidget(uri))) {
       this.logger.verbose(`findResource: UI resource "${loggedUri}" resolved from cache`);
@@ -275,7 +280,7 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
   /** Settle the resource this read gets, as `findResource` does: its `availableWhen` checked, the hook owner set. */
   private settleResource(resource: ResourceEntry, params: Record<string, string> = {}): void {
     const { uri } = this;
-    const loggedUri = escapeControlCharacters(uri);
+    const loggedUri = textForLog(escapeControlCharacters(uri));
     // `availableWhen` gates reads by URI, not only the listings: a surface the resource isn't offered
     // on answers like an unknown URI, and a process-wide axis answers EntryUnavailableError.
     const { availableWhen } = resource.metadata;
@@ -308,11 +313,10 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
   /** Whether `uri` names a tool's widget, kept for 'finalize'; any other `ui://` URI is looked up as a resource. */
   private async resolveToolWidget(uri: string): Promise<boolean> {
     const toolUI = this.scope.toolUI;
-    if (!toolUI?.holdsWidgetUri(uri)) return false;
-    // The widget of a tool that is off for this caller is answered like one that does not exist
-    if (!(await isWidgetToolEnabled(this.scope, toolUI, uri, this.tryGetContext(), this.logger))) {
-      throw new ResourceNotFoundError(uri);
-    }
+    if (!toolUI?.holdsWidgetUri(uri) || isRemotePage(this.scope, uri)) return false;
+    // The widget of a tool this caller may not see, or that is gone, is answered like one that does not exist
+    const widget = await findServedWidget(this.scope, uri, this.input.ctx, this.tryGetContext());
+    if (!widget) throw new ResourceNotFoundError(uri);
 
     const { sessionId, authInfo } = this.state;
     const platformType =
@@ -322,7 +326,7 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
 
     const { handleUIResourceRead } = await import('../../tool/ui/ui-resource.handler.js');
     const serverUrl = this.tryGetContext()?.metadata.serverUrl ?? getPinnedPublicUrl();
-    const uiResult = handleUIResourceRead(uri, toolUI, platformType, serverUrl);
+    const uiResult = handleUIResourceRead(uri, toolUI, platformType, serverUrl, widget.pageName);
     if (uiResult.error || !uiResult.result) {
       this.logger.warn(`findResource: UI resource error - ${escapeControlCharacters(uiResult.error ?? 'no result')}`);
       throw new ResourceNotFoundError(uri);
@@ -364,6 +368,23 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
   async checkAppLoaded() {
     const { resource } = this.state;
     if (resource) assertAppLoaded(resource);
+  }
+
+  /** An anonymous caller reads only the resources `publicAccess.resources` lists, within its rate limit. */
+  @Stage('checkPublicAccess')
+  async checkPublicAccess() {
+    await enforceResourcePublicAccess(this.scope, {
+      uri: this.state.required.input.uri,
+      resource: this.state.resource,
+      ctx: this.input.ctx,
+      context: this.tryGetContext(),
+    });
+  }
+
+  /** The app of the resource needs the grant of the caller's token, where `incrementalAuth.coverAllEntries` says so. */
+  @Stage('checkAppGrant')
+  async checkAppGrant() {
+    assertResourceAppGranted(this.scope, this.state.resource, this.input.ctx);
   }
 
   /**
@@ -438,7 +459,7 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
       // The resource's own provider hierarchy wins over the scope-level instances in the flow deps.
       const sessionKey =
         this.state.sessionId ??
-        ctx.authInfo?.sessionId ??
+        sessionIdOfRun(ctx.authInfo?.sessionId) ??
         `req-${Date.now()}-${Buffer.from(randomBytes(16)).toString('hex')}`;
       const resourceViews = await resource.providers.buildViews(sessionKey, new Map(this.deps), this.scope.providers);
       const contextProviders = new FlowContextProviders(resource.providers, resourceViews.context);
@@ -451,6 +472,7 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
       this.logger.verbose('createResourceContext:done');
     } catch (error) {
       if (error instanceof FlowControl || isClientFacingError(error)) throw error;
+      shortenZodMessage(error);
       this.logger.error('createResourceContext: failed to create context', error);
       throw new ResourceReadError(input.uri, error instanceof Error ? error : undefined);
     }
@@ -490,6 +512,7 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
       // `this.respond(value)` set the output and ends the read, which validateOutput and finalize treat as returned
       if (error instanceof FlowControl && error.type === 'respond') return;
       if (error instanceof FlowControl || isClientFacingError(error)) throw error;
+      shortenZodMessage(error);
       throw new ResourceReadError(input.uri, error instanceof Error ? error : undefined);
     }
   }

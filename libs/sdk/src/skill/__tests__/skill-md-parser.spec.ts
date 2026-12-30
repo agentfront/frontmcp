@@ -45,6 +45,24 @@ Do the thing.`;
       expect(result.body).toBe('Do the thing.');
     });
 
+    it('should keep a date as the text it is written as, and read the other YAML types', () => {
+      const lines = ['updated: 2026-01-31', 'at: 2026-01-31T10:00:00Z', 'count: 3', 'draft: true', 'tags: &t [a]'];
+      const { frontmatter } = parseSkillMdFrontmatter(
+        `---\n${lines.join('\n')}\nbase: &b { x: 1 }\nmerged: { <<: *b, y: 2 }\nsame: *t\n---\nBody`,
+      );
+
+      expect(frontmatter).toEqual({
+        updated: '2026-01-31',
+        at: '2026-01-31T10:00:00Z',
+        count: 3,
+        draft: true,
+        tags: ['a'],
+        base: { x: 1 },
+        merged: { x: 1, y: 2 },
+        same: ['a'],
+      });
+    });
+
     it('should parse content without frontmatter (plain markdown)', () => {
       const content = `# Just a Markdown File
 

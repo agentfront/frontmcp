@@ -6,6 +6,7 @@ import { GetPromptRequestSchema, GetPromptResultSchema, type AuthInfo } from '@f
 
 import { assertAppLoaded, loadAppOfPlaceholder } from '../../app/lazy/lazy-placeholders';
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
+import { assertAppGranted } from '../../auth/authorized-apps.utils';
 import { enforcePublicAccess, publicAccessFor } from '../../auth/public-access.utils';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
 import {
@@ -31,12 +32,16 @@ import {
   PromptNotFoundError,
 } from '../../errors';
 import { invalidOutputFromParseFailure } from '../../errors/mcp.error';
+import { shortenZodMessage } from '../../errors/validation-issues';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
 import { hooksBoundTo } from '../../hooks/hooks.utils';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
+import { textForLog } from '../../scope/flows/log-text';
 import { assertEntryEnabled, switchesOf } from '../../surface';
+import { sessionIdOfRun } from '../../task/task-owner';
 import { appOwnerIdOf } from '../../utils/lineage.utils';
+import { lookupPrompt } from '../prompt-lookup.utils';
 
 const inputSchema = z.object({
   request: GetPromptRequestSchema,
@@ -78,6 +83,7 @@ const plan = {
     'checkEnabled',
     'checkAppLoaded',
     'checkPublicAccess',
+    'checkAppGrant',
     'checkEntryAuthorities',
     'createPromptContext',
   ],
@@ -106,15 +112,6 @@ const { Stage } = FlowHooksOf<'prompts:get-prompt'>(name);
 /** Prompts `resolveHookOwnerId` found, reused by the same run's `findPrompt`. */
 const resolvedPrompts = new ResolvedEntries<PromptEntry>();
 
-/**
- * The prompt a `prompts/get` names: by its name, or by its app-qualified name (`desk:summarize`),
- * which prompts/list hands out when names collide. `findPrompt` and the run's hook resolution use it,
- * so both resolve the same prompt.
- */
-function findPromptForGet(prompts: ScopeEntry['prompts'], name: string): PromptEntry | undefined {
-  return prompts.findByName(name) ?? prompts.getPrompts(true).find((entry) => entry.fullName === name);
-}
-
 @Flow({
   name,
   plan,
@@ -128,13 +125,13 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
   static override async resolveHookOwnerId(rawInput: unknown, scope: ScopeEntry): Promise<string | undefined> {
     const promptName = (rawInput as { request?: { params?: { name?: unknown } } } | undefined)?.request?.params?.name;
     if (typeof promptName !== 'string') return undefined;
-    let prompt = findPromptForGet(scope.prompts, promptName);
+    let prompt = lookupPrompt(scope.prompts, promptName);
     if (!prompt) {
       await loadRemoteAppCapabilities(scope);
-      prompt = findPromptForGet(scope.prompts, promptName);
+      prompt = lookupPrompt(scope.prompts, promptName);
     }
     if (prompt && (await loadAppOfPlaceholder(scope, prompt, 'prompts')))
-      prompt = findPromptForGet(scope.prompts, promptName);
+      prompt = lookupPrompt(scope.prompts, promptName);
     if (!prompt) return undefined;
     resolvedPrompts.remember(rawInput, promptName, prompt);
     return appOwnerIdOf(scope.prompts.lineageOf(prompt) ?? [], prompt.owner);
@@ -144,7 +141,7 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
   static override resolveHookEntryClass(rawInput: unknown, scope: ScopeEntry): Token | undefined {
     const promptName = (rawInput as { request?: { params?: { name?: unknown } } } | undefined)?.request?.params?.name;
     if (typeof promptName !== 'string') return undefined;
-    return (resolvedPrompts.peek(rawInput, promptName) ?? findPromptForGet(scope.prompts, promptName))?.record.provide;
+    return (resolvedPrompts.peek(rawInput, promptName) ?? lookupPrompt(scope.prompts, promptName))?.record.provide;
   }
 
   logger = this.scopeLogger.child('GetPromptFlow');
@@ -238,12 +235,11 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
     this.logger.verbose('findPrompt:start');
 
     const { name } = this.state.required.input;
-    this.logger.verbose(`findPrompt: looking for prompt with name "${name}"`);
 
-    const prompt = resolvedPrompts.take(this.rawInput, name) ?? findPromptForGet(this.scope.prompts, name);
+    const prompt = resolvedPrompts.take(this.rawInput, name) ?? lookupPrompt(this.scope.prompts, name);
 
     if (!prompt) {
-      this.logger.warn(`findPrompt: prompt "${name}" not found`);
+      this.logger.warn(`findPrompt: prompt "${textForLog(name)}" not found`);
       throw new PromptNotFoundError(name);
     }
 
@@ -319,6 +315,15 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
     );
   }
 
+  /** The prompt's app needs the grant of the caller's token, where `incrementalAuth.coverAllEntries` says so. */
+  @Stage('checkAppGrant')
+  async checkAppGrant() {
+    const { prompt, authInfo } = this.state;
+    if (!prompt || (this.input.ctx as { agentPrivateCall?: boolean } | undefined)?.agentPrivateCall) return;
+    const appId = appOwnerIdOf(this.scope.prompts.lineageOf(prompt) ?? [], prompt.owner);
+    assertAppGranted(this.scope, { appId, name: prompt.fullName || prompt.name }, authInfo);
+  }
+
   /**
    * Check entry-level authorities (RBAC/ABAC/ReBAC) declared in prompt metadata.
    * Hookable: developers can use Will/Did/Around on 'checkEntryAuthorities'.
@@ -387,7 +392,7 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
       this.state.set('parsedArgs', parsedArgs);
 
       // The prompt's own provider hierarchy wins over the scope-level instances in the flow deps.
-      const sessionKey = authInfo?.sessionId ?? 'anonymous';
+      const sessionKey = sessionIdOfRun(authInfo?.sessionId) ?? 'anonymous';
       const promptViews = await prompt.providers.buildViews(sessionKey, new Map(this.deps), this.scope.providers);
       const contextProviders = new FlowContextProviders(prompt.providers, promptViews.context);
       const context = prompt.create(parsedArgs, { ...ctx, contextProviders });
@@ -399,6 +404,7 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
       this.logger.verbose('createPromptContext:done');
     } catch (error) {
       if (error instanceof FlowControl || isClientFacingError(error)) throw error;
+      shortenZodMessage(error);
       this.logger.error('createPromptContext: failed to create context', error);
       throw new PromptExecutionError(input.name, error instanceof Error ? error : undefined);
     }
@@ -427,6 +433,7 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
       // `this.respond(value)` set the output and ends the prompt, which validateOutput and finalize treat as returned
       if (error instanceof FlowControl && error.type === 'respond') return;
       if (error instanceof FlowControl || isClientFacingError(error)) throw error;
+      shortenZodMessage(error);
       throw new PromptExecutionError(input.name, error instanceof Error ? error : undefined);
     }
   }

@@ -4,6 +4,7 @@ import {
   createChangeFeed,
   createStorage,
   runSharedWork,
+  SharedWork,
   startSharedWork,
   type ChangeFeed,
   type NamespacedStorage,
@@ -547,7 +548,7 @@ class ProducedKey<T> extends StoredResourceKey<T> implements ProducedResourceKey
   private producedGeneration = 0;
   /** The store's epoch the stored output was produced in: after a close, the reopened storage may not hold it. */
   private producedEpoch = -1;
-  private run?: Promise<ResourceSnapshot<T>>;
+  private run?: SharedWork<ResourceSnapshot<T>>;
   private runGeneration = 0;
   private runEpoch = -1;
   private timer?: ReturnType<typeof setTimeout>;
@@ -590,8 +591,11 @@ class ProducedKey<T> extends StoredResourceKey<T> implements ProducedResourceKey
         if (!this.run) this.generation++;
         continue;
       }
-      if (this.runGeneration === this.generation && this.runEpoch === this.backend.epoch()) return this.run;
-      await this.run.catch(() => undefined);
+      const run = this.run;
+      const isCurrent = this.runGeneration === this.generation && this.runEpoch === this.backend.epoch();
+      const outcome = await (isCurrent ? run.outcome() : run.outcome().catch(() => undefined));
+      if (isCurrent && outcome) return outcome.value;
+      if (this.run === run) this.run = undefined;
     }
   }
 
@@ -654,7 +658,7 @@ class ProducedKey<T> extends StoredResourceKey<T> implements ProducedResourceKey
     const generation = (this.runGeneration = this.generation);
     const epoch = (this.runEpoch = this.backend.epoch());
     const startedAt = performance.now();
-    const run = this.produceAndStore(generation, epoch);
+    const run = new SharedWork(() => this.produceAndStore(generation, epoch));
     this.run = run;
     const settle = (produced: boolean) => {
       this.lastEndedAt = performance.now();
@@ -664,7 +668,7 @@ class ProducedKey<T> extends StoredResourceKey<T> implements ProducedResourceKey
       if (this.subscribers > 0 && (produced || this.generation !== generation)) this.schedule();
     };
     // Every failed run is told to onError once, here: one a read started fails that read too.
-    run.then(
+    run.promise.then(
       () => settle(true),
       (error: unknown) => {
         settle(false);
@@ -672,7 +676,7 @@ class ProducedKey<T> extends StoredResourceKey<T> implements ProducedResourceKey
         if (!(error instanceof ResourceStoreClosedError)) this.backend.reportError(error);
       },
     );
-    return run;
+    return run.promise;
   }
 
   private async produceAndStore(generation: number, epoch: number): Promise<ResourceSnapshot<T>> {

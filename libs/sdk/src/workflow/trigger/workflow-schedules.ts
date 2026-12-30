@@ -6,7 +6,7 @@ import { type WorkflowEntry } from '../../common/entries/workflow.entry';
 import { type FrontMcpLogger } from '../../common/interfaces/logger.interface';
 import { loadCronSchedule, type CronSchedule } from '../../duty/cron-schedule';
 import { describeThrown } from '../../duty/describe-thrown';
-import { DutyRunner } from '../../duty/duty.runner';
+import { DutyRunner, ranKeyOf } from '../../duty/duty.runner';
 import {
   isLongLivedProcess,
   leaseKey,
@@ -36,6 +36,8 @@ export interface WorkflowSchedulesOptions {
   logger: FrontMcpLogger;
   /** The server's name: the leases of its schedules are per server name. */
   serverName: string;
+  /** The app whose own endpoint the schedules belong to: another app may have a workflow of the same name. */
+  appId?: string;
   /** The server's top-level `redis`: with one, a schedule has one lease for every machine. */
   redis: unknown;
 }
@@ -177,10 +179,12 @@ export class WorkflowSchedules implements OnReady {
 
   /** A cron runner for the workflow's schedule, on a lease in `storage`. */
   private async runnerOf(workflow: WorkflowEntry, storage: RootStorage): Promise<DutyRunner> {
-    const { serverName, logger } = this.options;
+    const { serverName, appId, logger } = this.options;
     const { input } = resolveWorkflowSchedule(workflow);
     const cron = await loadWorkflowSchedule(workflow);
-    const key = leaseKey(workflow.name, this.leaseScope(), serverName);
+    const serverKey = leaseKey(workflow.name, this.leaseScope(), serverName);
+    const key = appId === undefined ? serverKey : `${serverKey}:app:${encodeURIComponent(appId)}`;
+    if (key !== serverKey) await this.continueFrom(serverKey, key, storage);
     return new DutyRunner({
       name: workflow.name,
       label: `The schedule of workflow "${workflow.name}"`,
@@ -192,6 +196,16 @@ export class WorkflowSchedules implements OnReady {
       logger,
       run: (_context, scheduledAt) => this.startRun(workflow, input, scheduledRunId(key, scheduledAt)),
     });
+  }
+
+  /** An app's schedule goes on from when it was last taken under the server's key, where it was before 1.15.14. */
+  private async continueFrom(serverKey: string, key: string, storage: RootStorage): Promise<void> {
+    try {
+      const lastTaken = await storage.get(ranKeyOf(serverKey));
+      if (lastTaken !== null) await storage.set(ranKeyOf(key), lastTaken, { ifNotExists: true });
+    } catch (error) {
+      this.options.logger.verbose(`When the schedule "${key}" ran last is not known: ${describeThrown(error)}`);
+    }
   }
 
   /** Start the scheduled run with this id as the schedule's role, unless it exists; failures are logged. */

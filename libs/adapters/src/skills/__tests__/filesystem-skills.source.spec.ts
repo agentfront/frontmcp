@@ -359,6 +359,53 @@ describe('FilesystemSkillsSource', () => {
     }
   });
 
+  it('leaves out a resource directory that links to a folder whose name begins with a dot', async () => {
+    const root = await mkTempDir();
+    const warn = jest.fn();
+    try {
+      const dir = await writeSkill(root, 'linked', { name: 'linked', description: 'D' }, '# Body');
+      await mkdir(pathJoin(dir, 'scripts'), { recursive: true });
+      await mkdir(pathJoin(dir, '.drafts'), { recursive: true });
+      await symlink('.drafts', pathJoin(dir, 'references'));
+
+      const events: FilesystemSkillsEvent[] = [];
+      const source = new FilesystemSkillsSource({ skillsDir: root, watch: false }, { ...noopLogger, warn });
+      source.onChange((e) => events.push(e));
+      await source.start();
+      await source.stop();
+
+      const [upsert] = events.filter(isUpsert);
+      expect(Object.keys(upsert.skill.resources ?? {})).toEqual(['scripts']);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/references: it resolves .* to a hidden folder/));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('reads a skill that is a mounted Kubernetes volume, whose files link into its `..data` folder', async () => {
+    const root = await mkTempDir();
+    try {
+      const mount = pathJoin(root, 'mounted');
+      const version = await writeSkill(mount, '..2026_12_30', { name: 'mounted', description: 'D' }, '# Body');
+      await mkdir(pathJoin(version, 'references'));
+      await symlink('..2026_12_30', pathJoin(mount, '..data'));
+      await symlink('..data/SKILL.md', pathJoin(mount, 'SKILL.md'));
+      await symlink('..data/references', pathJoin(mount, 'references'));
+
+      const events: FilesystemSkillsEvent[] = [];
+      const source = new FilesystemSkillsSource({ skillsDir: root, watch: false }, noopLogger);
+      source.onChange((e) => events.push(e));
+      await source.start();
+      await source.stop();
+
+      const [upsert] = events.filter(isUpsert);
+      expect(upsert.skill.name).toBe('mounted');
+      expect(Object.keys(upsert.skill.resources ?? {})).toEqual(['references']);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('skips broken symlinks without throwing', async () => {
     const root = await mkTempDir();
     try {

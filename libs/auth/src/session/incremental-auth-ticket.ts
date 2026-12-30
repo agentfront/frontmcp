@@ -44,6 +44,8 @@ export interface IncrementalAuthTicketPayload {
   toolId?: string;
   /** Apps the caller already holds a grant for, carried forward. */
   priorAppIds?: string[];
+  /** When the grant the ticket expands started (epoch ms), as the caller's token says. */
+  grantStartedAt?: number;
   /** The subject's email, name and custom sign-in claims, sealed because the ticket travels in URLs and logs. */
   profile?: string;
   /** The server and endpoint the ticket was minted for; the authorize flow refuses it anywhere else. */
@@ -80,6 +82,8 @@ export function signIncrementalAuthTicket(
     appId: string;
     toolId?: string;
     priorAppIds?: string[];
+    /** When the grant started, so one expanded without a sign-in ends when it did. */
+    grantStartedAt?: number;
     email?: string;
     name?: string;
     /** The custom claims of the subject's sign-in, so the token the grant expansion mints keeps them. */
@@ -101,6 +105,7 @@ export function signIncrementalAuthTicket(
     appId: input.appId,
     ...(input.toolId !== undefined ? { toolId: input.toolId } : {}),
     ...(input.priorAppIds !== undefined ? { priorAppIds: input.priorAppIds } : {}),
+    ...(input.grantStartedAt !== undefined ? { grantStartedAt: input.grantStartedAt } : {}),
     ...(hasProfile
       ? {
           profile: sealPendingLogin(profileKey(secret), profileBinding(jti), {
@@ -158,6 +163,7 @@ export function verifyIncrementalAuthTicket(
   if (payload.toolId !== undefined && typeof payload.toolId !== 'string') return null;
   if (payload.profile !== undefined && typeof payload.profile !== 'string') return null;
   if (payload.aud !== undefined && typeof payload.aud !== 'string') return null;
+  if (payload.grantStartedAt !== undefined && !Number.isFinite(payload.grantStartedAt)) return null;
   if (payload.subjectIssuer !== undefined && (typeof payload.subjectIssuer !== 'string' || !payload.subjectIssuer)) {
     return null;
   }

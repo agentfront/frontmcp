@@ -118,6 +118,30 @@ describe('MemoryEventStore', () => {
     });
   });
 
+  it('gives each event an id of its own, also after an eviction, so a replay goes on from the right one', async () => {
+    const store = new MemoryEventStore({ maxEvents: 2 });
+    const ids: EventId[] = [];
+    for (const id of [1, 2, 3, 4]) {
+      ids.push(await store.storeEvent('stream' as StreamId, { jsonrpc: '2.0', method: 'test', id }));
+    }
+
+    const replayed: JSONRPCMessage[] = [];
+    await store.replayEventsAfter(ids[2], { send: async (_id, message) => void replayed.push(message) });
+
+    expect(new Set(ids).size).toBe(4);
+    expect(replayed).toEqual([{ jsonrpc: '2.0', method: 'test', id: 4 }]);
+  });
+
+  it('forgets a stream once its last event was evicted', async () => {
+    const store = new MemoryEventStore({ maxEvents: 2 });
+    for (const [index, stream] of ['first', 'second', 'third', 'fourth'].entries()) {
+      await store.storeEvent(stream as StreamId, { jsonrpc: '2.0', method: 'test', id: index });
+    }
+
+    const { streams } = store as unknown as { streams: Map<StreamId, unknown> };
+    expect([...streams.keys()]).toEqual(['third', 'fourth']);
+  });
+
   describe('clear', () => {
     it('should clear all stored events', async () => {
       const store = new MemoryEventStore();

@@ -22,7 +22,9 @@ import {
   type TakenNames,
 } from './openapi.injected-inputs';
 import { placesOfTransform, type OnLeftOut } from './openapi.injected-places';
+import { withSubschemas, zodSchemaOf } from './openapi.json-schema';
 import { isJsonObject, shortened } from './openapi.names';
+import { serializeBody } from './openapi.request-body';
 import { assertRequestHasCredential, resolveToolSecurity } from './openapi.security';
 import type {
   ExtendedToolMetadata,
@@ -31,15 +33,8 @@ import type {
   OpenApiAdapterOptions,
   PostToolTransformContext,
 } from './openapi.types';
-import {
-  openOneOf,
-  referredBy,
-  SUBSCHEMA_KEYWORDS,
-  SUBSCHEMA_LIST_KEYWORDS,
-  SUBSCHEMA_MAP_KEYWORDS,
-  withoutUnresolvedRefs,
-} from './openapi.unresolved-refs';
-import { applyAdditionalHeaders, parseResponse, requestOf } from './openapi.utils';
+import { openOneOf, referredBy, withoutUnresolvedRefs } from './openapi.unresolved-refs';
+import { applyAdditionalHeaders, namesServer, noServerText, parseResponse, requestOf } from './openapi.utils';
 
 /** The inputs a warning names, each once in a process: also when the tools are built again. */
 const warnedInputs = new Set<string>();
@@ -212,6 +207,8 @@ export function createOpenApiTool(
     toolMetadata['ui'] = toolTransform.ui;
   }
 
+  let isCookieEncodingNamed = false;
+
   return tool(toolMetadata as unknown as Parameters<typeof tool>[0])(async (input, toolCtx) => {
     // Get the FrontMcpContext for full context access (sessionId, traceId, authInfo, etc.)
     const ctx = toolCtx.context;
@@ -251,9 +248,19 @@ export function createOpenApiTool(
     });
 
     // 3. Build request from mapper (now uses injectedInput)
-    const { allowPathSlashes } = options;
-    const request = requestOf(openapiTool, injectedInput, security, options.baseUrl, { allowPathSlashes }, onLeftOut);
-    const { url, headers, body: requestBody } = request;
+    if (!options.baseUrl && !namesServer(openapiTool)) {
+      const operation = `${metadata.method.toUpperCase()} ${metadata.path}`;
+      throw new Error(`[OpenAPI Adapter: ${options.name}] ${noServerText(operation)}`);
+    }
+    const { allowPathSlashes, rawCookieCredentials } = options;
+    const requestOptions = { allowPathSlashes, rawCookieCredentials };
+    const request = requestOf(openapiTool, injectedInput, security, options.baseUrl, requestOptions, onLeftOut);
+    if (rawCookieCredentials === undefined && !isCookieEncodingNamed) {
+      const encoded = Object.entries(security.cookies ?? {}).find(([, value]) => encodeURIComponent(value) !== value);
+      isCookieEncodingNamed = encoded !== undefined;
+      if (encoded) warnOfEncodedCookie(openapiTool.name, encoded[0], logger);
+    }
+    const { url, headers, body: requestBody, wholeBody } = request;
 
     // 4. Apply additional headers
     applyAdditionalHeaders(headers, options.additionalHeaders);
@@ -291,16 +298,11 @@ export function createOpenApiTool(
       }
     }
 
-    // 7. Set content-type if we have a body
-    if (finalBody && !headers.has('content-type')) {
-      headers.set('content-type', 'application/json');
-    }
-
-    // 8. Serialize body and check size limit
+    // 7. Serialize body, set its content-type and check size limit
     let serializedBody: string | undefined;
     if (finalBody) {
       try {
-        serializedBody = JSON.stringify(finalBody);
+        serializedBody = serializeBody(finalBody, headers, wholeBody);
       } catch (err) {
         const errorMessage = err instanceof Error ? err.message : String(err);
         throw new Error(
@@ -318,7 +320,7 @@ export function createOpenApiTool(
       }
     }
 
-    // 9. Execute request with timeout
+    // 8. Execute request with timeout
     const requestTimeout = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), requestTimeout);
@@ -357,14 +359,18 @@ export function createOpenApiTool(
             },
           ],
           isError: true,
-          _meta: { status: response.status, errorCode: 'OPENAPI_REDIRECT_NOT_FOLLOWED' },
+          _meta: {
+            status: response.status,
+            code: 'OPENAPI_REDIRECT_NOT_FOLLOWED',
+            errorCode: 'OPENAPI_REDIRECT_NOT_FOLLOWED',
+          },
         };
       }
 
-      // 10. Parse response (returns structured OpenApiResponse)
+      // 9. Parse response (returns structured OpenApiResponse)
       const apiResponse = await parseResponse(response, { maxResponseSize: options.maxResponseSize });
 
-      // 11. Apply post-tool output transform if configured
+      // 10. Apply post-tool output transform if configured
       let transformedData = apiResponse.data;
       if (postToolTransform) {
         const transformCtx: PostToolTransformContext = {
@@ -395,7 +401,7 @@ export function createOpenApiTool(
         }
       }
 
-      // 12. Convert non-ok responses to MCP error format
+      // 11. Convert non-ok responses to MCP error format
       if (!apiResponse.ok) {
         // Return MCP error format with status in _meta
         return {
@@ -412,12 +418,13 @@ export function createOpenApiTool(
           isError: true,
           _meta: {
             status: apiResponse.status,
+            code: 'OPENAPI_UPSTREAM_ERROR',
             errorCode: 'OPENAPI_ERROR',
           },
         };
       }
 
-      // 13. Return successful response with status
+      // 12. Return successful response with status
       return {
         status: apiResponse.status,
         ok: true,
@@ -442,6 +449,7 @@ export function createOpenApiTool(
       throw err;
     } finally {
       clearTimeout(timeoutId);
+      controller.abort();
     }
   });
 }
@@ -507,6 +515,14 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function warnOfEncodedCookie(toolName: string, cookieName: string, logger: FrontMcpLogger): void {
+  logger.warn(
+    `[${toolName}] The credential of the cookie '${escapeControlCharacters(cookieName)}' is sent percent-encoded. If the ` +
+      'API compares it as it arrives, set `rawCookieCredentials: true` to send it as it is given; `false` keeps this ' +
+      'without the warning.',
+  );
+}
+
 /**
  * The input object with the transformed values in place of the ones the caller sent
  */
@@ -519,7 +535,7 @@ async function injectTransformedValues(
 ): Promise<Record<string, unknown>> {
   // Validate input is a plain object to prevent prototype pollution
   if (!isPlainObject(input)) {
-    throw new Error(`Invalid input type: expected object, got ${input === null ? 'null' : typeof input}`);
+    throw new InvalidInputError(`Invalid input type: expected object, got ${input === null ? 'null' : typeof input}`);
   }
 
   if (transforms.length === 0) return input;
@@ -560,30 +576,6 @@ function toArgumentJsonSchema(inputSchema: unknown, mapper: McpOpenAPITool['mapp
   return argumentSchema as JsonSchema;
 }
 
-/** A copy of a schema with what `read` makes of each schema in it, except of the branches of its `oneOf`. */
-function withSubschemas(
-  schema: Record<string, unknown>,
-  read: (subschema: unknown) => unknown,
-): Record<string, unknown> {
-  const copy = { ...schema };
-  for (const keyword of SUBSCHEMA_KEYWORDS) {
-    if (keyword in copy) copy[keyword] = read(copy[keyword]);
-  }
-  for (const keyword of SUBSCHEMA_LIST_KEYWORDS) {
-    const subschemas = copy[keyword];
-    if (Array.isArray(subschemas)) copy[keyword] = subschemas.map(read);
-  }
-  for (const keyword of SUBSCHEMA_MAP_KEYWORDS) {
-    const subschemasByName = copy[keyword];
-    if (typeof subschemasByName === 'object' && subschemasByName !== null) {
-      copy[keyword] = Object.fromEntries(
-        Object.entries(subschemasByName).map(([name, subschema]) => [name, read(subschema)]),
-      );
-    }
-  }
-  return copy;
-}
-
 /** What is said of a value where the step limit leaves open whether it keeps to its schema. */
 export const STEP_LIMIT_REACHED = 'a text reaches the step limit of the patterns';
 
@@ -591,8 +583,9 @@ export const STEP_LIMIT_REACHED = 'a text reaches the step limit of the patterns
 interface PickedSchemas {
   compile: (jsonSchema: unknown) => z.ZodTypeAny;
   /**
-   * For a value where the text is the name of a property, or stands in a `oneOf`: its patterns decide more there. Without
-   * it, such a value is checked with a schema that takes more, in which no pattern decides.
+   * For a value where the text is the name of a property, or stands in a `oneOf`: its patterns decide more there. Where
+   * the texts of such a schema can't be counted, every value is refused. Without it, such a value is checked with a schema
+   * that takes more, in which no pattern decides.
    */
   undecided?: z.ZodTypeAny;
 }
@@ -617,9 +610,9 @@ export function schemaPicker(
     limit ??= { unmatchedIn: matchLimitCheck(jsonSchema, 'zod') };
     if (!limit.unmatchedIn?.(value)) return schema;
     rest ??= compileRest(withoutLimitedPatterns(jsonSchema));
-    if (rest.unmatchedIn?.uncounted) return z.unknown();
-    if (!rest.unmatchedIn?.(value)) return rest.schema;
-    if (undecided) return undecided;
+    const unmatched = rest.unmatchedIn?.(value);
+    if (!unmatched) return rest.schema;
+    if (undecided) return rest.unmatchedIn?.uncounted ? z.never(unmatched.message) : undecided;
     open ??= compileRest(withoutLimitedPatterns(jsonSchema, true));
     return open.unmatchedIn?.(value) ? z.unknown() : open.schema;
   };
@@ -742,12 +735,7 @@ function getZodSchemaFromJsonSchema(
   try {
     // Zod 4 native JSON Schema → Zod conversion (semi-experimental in Zod
     // 4.3.x but stable for the JSON Schema subset OpenAPI specs produce).
-    const zodSchema = z.fromJSONSchema(
-      jsonSchema as Parameters<typeof z.fromJSONSchema>[0],
-      {
-        defaultTarget: 'draft-2020-12',
-      } as Parameters<typeof z.fromJSONSchema>[1],
-    );
+    const zodSchema = zodSchemaOf(jsonSchema);
     if (typeof zodSchema?.parse !== 'function') {
       throw new Error('Conversion did not produce a valid Zod schema.');
     }

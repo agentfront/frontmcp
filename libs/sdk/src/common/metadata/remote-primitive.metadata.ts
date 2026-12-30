@@ -20,6 +20,13 @@ export interface EsmOptions<M = Record<string, unknown>> {
   loader?: PackageLoader;
   /** Milliseconds a downloaded bundle is reused (default: 86400000 = 24 hours); `0` downloads it on every load */
   cacheTTL?: number;
+  /**
+   * Whether the tools, resources and prompts that the package exports as plain objects keep every field they declare, as
+   * a decorated class does: `authorities`, `enabled`, `availableWhen`, `approval` and the others. A tool whose
+   * `inputSchema` cannot be read then stops the load. By default (`false`) they are served without those fields, and
+   * such a tool gets its arguments unchecked; a warning names both.
+   */
+  applyDeclaredFields?: boolean;
   /** Override or extend the loaded primitive's metadata (e.g., name, description) */
   metadata?: Partial<M>;
 }

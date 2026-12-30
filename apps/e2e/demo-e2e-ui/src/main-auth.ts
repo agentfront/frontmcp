@@ -27,5 +27,6 @@ const auth =
   logging: { level: LogLevel.Warn },
   http: { port },
   auth,
+  future: { sandboxedWidgetPages: process.env['SANDBOXED_WIDGET_PAGES'] === 'true' },
 })
 export default class Server {}

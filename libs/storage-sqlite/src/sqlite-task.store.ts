@@ -80,11 +80,21 @@ export interface TaskListPage {
   nextCursor?: string;
 }
 
+export interface TaskUpdateCondition {
+  /** Write only while the stored status is one of these. */
+  ifStatus?: readonly TaskStatus[];
+}
+
 export interface TaskStoreInterface {
   create(record: TaskRecord): Promise<void>;
   createWithinLimit(record: TaskRecord, maxActive: number): Promise<boolean>;
   get(taskId: string, sessionId: string): Promise<TaskRecord | null>;
-  update(taskId: string, sessionId: string, patch: Partial<TaskRecord>): Promise<TaskRecord | null>;
+  update(
+    taskId: string,
+    sessionId: string,
+    patch: Partial<TaskRecord>,
+    condition?: TaskUpdateCondition,
+  ): Promise<TaskRecord | null>;
   delete(taskId: string, sessionId: string): Promise<void>;
   list(sessionId: string, opts?: { cursor?: string; pageSize?: number }): Promise<TaskListPage>;
   subscribeTerminal(taskId: string, sessionId: string, cb: TaskTerminalCallback): Promise<TaskUnsubscribe>;
@@ -135,6 +145,8 @@ export interface SqliteTaskStoreOptions extends SqliteStorageOptions {
 }
 
 const DEFAULT_PAGE_SIZE = 50;
+const MAX_UPDATE_ATTEMPTS = 8;
+const TERMINAL_STATUSES: ReadonlySet<TaskStatus> = new Set(['completed', 'failed', 'cancelled']);
 
 interface TaskRow {
   task_id: string;
@@ -150,7 +162,7 @@ interface TaskRow {
 interface Prepared {
   insert: SqliteStatement;
   insertWithinLimit: SqliteStatement;
-  unfinishedWithWorker: SqliteStatement;
+  runningWithWorker: SqliteStatement;
   get: SqliteStatement;
   update: SqliteStatement;
   del: SqliteStatement;
@@ -235,13 +247,14 @@ export class SqliteTaskStore implements TaskStoreInterface {
           'SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM mcp_tasks WHERE session_id = ? ' +
           "AND status IN ('working', 'input_required') AND expires_at > ?) < ?",
       ),
-      unfinishedWithWorker: this.db.prepare(
-        "SELECT * FROM mcp_tasks WHERE session_id = ? AND status IN ('working', 'input_required') " +
+      runningWithWorker: this.db.prepare(
+        "SELECT * FROM mcp_tasks WHERE session_id = ? AND status = 'working' " +
           'AND expires_at > ? AND executor_pid IS NOT NULL',
       ),
       get: this.db.prepare('SELECT * FROM mcp_tasks WHERE task_id = ? AND session_id = ?'),
       update: this.db.prepare(
-        'UPDATE mcp_tasks SET status = ?, expires_at = ?, updated_at = ?, executor_pid = ?, record_json = ? WHERE task_id = ? AND session_id = ?',
+        'UPDATE mcp_tasks SET status = ?, expires_at = ?, updated_at = ?, executor_pid = ?, record_json = ? ' +
+          'WHERE task_id = ? AND session_id = ? AND record_json = ?',
       ),
       del: this.db.prepare('DELETE FROM mcp_tasks WHERE task_id = ? AND session_id = ?'),
       listBySession: this.db.prepare(
@@ -286,23 +299,43 @@ export class SqliteTaskStore implements TaskStoreInterface {
       return null;
     }
     const record = this.rowToRecord(row);
-    // Orphan detection: an unfinished task whose CLI worker died is marked failed.
-    if (this.isOrphaned(record)) {
-      const failed = await this.failOrphan(record);
-      if (failed) return failed;
-    }
-    return record;
+    // Orphan detection: a running task whose CLI worker died is marked failed.
+    return this.isOrphaned(record) ? this.failOrphan(row) : record;
   }
 
-  async update(taskId: string, sessionId: string, patch: Partial<TaskRecord>): Promise<TaskRecord | null> {
-    // Direct raw read to skip orphan detection (we're about to write).
-    const row = this.prepared().get.get(taskId, sessionId) as TaskRow | undefined;
-    if (!row) return null;
-    if (row.expires_at <= Date.now()) {
-      this.prepared().del.run(taskId, sessionId);
-      return null;
+  /**
+   * Writes only over the row it read, so a concurrent change from another process (a `tasks/cancel`) is never
+   * overwritten: a terminal task never changes, and `ifStatus` names the statuses it may change from.
+   */
+  async update(
+    taskId: string,
+    sessionId: string,
+    patch: Partial<TaskRecord>,
+    condition: TaskUpdateCondition = {},
+  ): Promise<TaskRecord | null> {
+    for (let attempt = 0; attempt < MAX_UPDATE_ATTEMPTS; attempt++) {
+      // Direct raw read to skip orphan detection (we're about to write).
+      const row = this.prepared().get.get(taskId, sessionId) as TaskRow | undefined;
+      if (!row) return null;
+      if (row.expires_at <= Date.now()) {
+        this.prepared().del.run(taskId, sessionId);
+        return null;
+      }
+      const updated = this.writeOver(row, patch, condition);
+      if (updated !== undefined) return updated;
     }
+    throw new Error(`SqliteTaskStore: task ${taskId} kept changing while it was being updated`);
+  }
+
+  /** The record written over `row`, `null` when it may not change, or `undefined` when another write replaced `row`. */
+  private writeOver(
+    row: TaskRow,
+    patch: Partial<TaskRecord>,
+    { ifStatus }: TaskUpdateCondition,
+  ): TaskRecord | null | undefined {
+    const { task_id: taskId, session_id: sessionId } = row;
     const existing = this.rowToRecord(row);
+    if (TERMINAL_STATUSES.has(existing.status) || (ifStatus && !ifStatus.includes(existing.status))) return null;
     const merged: TaskRecord = {
       ...existing,
       ...patch,
@@ -315,7 +348,7 @@ export class SqliteTaskStore implements TaskStoreInterface {
       this.prepared().del.run(taskId, sessionId);
       return null;
     }
-    this.prepared().update.run(
+    const { changes } = this.prepared().update.run(
       merged.status,
       merged.expiresAt,
       new Date(merged.lastUpdatedAt).getTime(),
@@ -323,8 +356,9 @@ export class SqliteTaskStore implements TaskStoreInterface {
       this.serializeRecord(merged),
       taskId,
       sessionId,
+      row.record_json,
     );
-    return merged;
+    return changes === 1 ? merged : undefined;
   }
 
   async delete(taskId: string, sessionId: string): Promise<void> {
@@ -342,8 +376,7 @@ export class SqliteTaskStore implements TaskStoreInterface {
     const tasks: TaskRecord[] = [];
     for (const row of rows) {
       const record = this.rowToRecord(row);
-      const failed = this.isOrphaned(record) ? await this.failOrphan(record) : null;
-      tasks.push(failed ?? record);
+      tasks.push(this.isOrphaned(record) ? await this.failOrphan(row) : record);
     }
     const total = (this.prepared().countBySession.get(sessionId, Date.now()) as { n: number }).n;
     const page: TaskListPage = { tasks };
@@ -425,19 +458,22 @@ export class SqliteTaskStore implements TaskStoreInterface {
 
   /** Mark the owner's tasks whose CLI worker died as failed. Returns whether any were. */
   private async failOrphanedTasks(sessionId: string): Promise<boolean> {
-    const rows = this.prepared().unfinishedWithWorker.all(sessionId, Date.now()) as TaskRow[];
+    const rows = this.prepared().runningWithWorker.all(sessionId, Date.now()) as TaskRow[];
     let failedAny = false;
     for (const row of rows) {
       const record = this.rowToRecord(row);
-      if (this.isOrphaned(record) && (await this.failOrphan(record))) failedAny = true;
+      if (this.isOrphaned(record) && (await this.failOrphan(row)).status === 'failed') failedAny = true;
     }
     return failedAny;
   }
 
-  /** A worker on another host is never probed: its PID means nothing here. A record naming no host is probed. */
+  /**
+   * Whether the task runs and its worker died. One that waits for the client's input has no worker any more. A worker on
+   * another host is never probed: its PID means nothing here. A record naming no host is probed.
+   */
   private isOrphaned(record: TaskRecord): boolean {
     return (
-      (record.status === 'working' || record.status === 'input_required') &&
+      record.status === 'working' &&
       record.executor?.host === 'cli' &&
       typeof record.executor.pid === 'number' &&
       (record.executor.hostname === undefined || record.executor.hostname === getHostname()) &&
@@ -445,14 +481,19 @@ export class SqliteTaskStore implements TaskStoreInterface {
     );
   }
 
-  /** Publishes the terminal event so `tasks/result` waiters blocked on `subscribeTerminal` wake up now. */
-  private async failOrphan(record: TaskRecord): Promise<TaskRecord | null> {
-    const failed = await this.update(record.taskId, record.sessionId, {
-      status: 'failed',
-      statusMessage: 'Task runner exited before completing the task',
-    });
-    if (failed) await this.publishTerminal(failed);
-    return failed;
+  /**
+   * The task marked failed, or as another write left it since `row` was read. Publishes the terminal event so
+   * `tasks/result` waiters blocked on `subscribeTerminal` wake up now.
+   */
+  private async failOrphan(row: TaskRow): Promise<TaskRecord> {
+    const patch = { status: 'failed', statusMessage: 'Task runner exited before completing the task' } as const;
+    const failed = this.writeOver(row, patch, {});
+    if (failed) {
+      await this.publishTerminal(failed);
+      return failed;
+    }
+    const current = this.prepared().get.get(row.task_id, row.session_id) as TaskRow | undefined;
+    return this.rowToRecord(current ?? row);
   }
 
   private rowValues(record: TaskRecord): [string, string, TaskStatus, number, number, number, number | null, string] {

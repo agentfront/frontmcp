@@ -11,14 +11,15 @@ import {
   type EventCheckResult,
   type EventContext,
   type EventEntry,
+  type EventSubscriber,
   type EventSubscriptionRef,
   type FrontMcpLogger,
 } from '../../common';
+import { isInAudience } from '../../common/utils/audience.utils';
 import { type EventReader } from '../event-gates';
 import { newEventId } from '../event-publisher';
 import { type EventReauthorization } from '../event-reauthorization';
 import { subscriptionForCheck } from '../event-subscription-info';
-import { isInAudience } from '../flows/event-publish.flow';
 import { type BufferedEvent, type EventBuffer } from '../poll/event-buffer';
 
 /** A notification of one stream, as it is sent to the client. */
@@ -33,6 +34,8 @@ export interface EventStreamOptions {
   event: EventEntry;
   context: EventContext;
   reader: EventReader;
+  /** The reader as an `audience` names them. */
+  namedReader: EventSubscriber;
   subscription: EventSubscriptionRef;
   arguments: Record<string, unknown>;
   /** The cursor of the request; `null` or none starts from now. */
@@ -322,7 +325,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     const { context, reader, subscription } = this.options;
     const { occurrence } = buffered;
     if (buffered.subscriptionId !== undefined && buffered.subscriptionId !== subscription.id) return undefined;
-    if (!isInAudience(buffered.audience, reader.subscriber)) return undefined;
+    if (!isInAudience(buffered.audience, this.options.namedReader)) return undefined;
     try {
       const matches = (await context.match?.(occurrence, this.options.arguments, reader.subscriber)) ?? true;
       if (!matches) return undefined;

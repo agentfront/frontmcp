@@ -1,7 +1,7 @@
 // Scenarios A2 E1 E2 E3 E6 F1 G1 G3: run_workflow and execute_action against the mock billing API over HTTPS, with the production settings.
 import { expect, test } from '@frontmcp/testing';
 
-import { SLOW_REPORT_DELAY_MS } from './helpers/mock-billing-api';
+import { ECHOING_INVOICE, SLOW_REPORT_DELAY_MS } from './helpers/mock-billing-api';
 import { ProductionEnvironment } from './helpers/production-environment';
 import {
   asAdmin,
@@ -85,6 +85,20 @@ test.describe('errors the agent can act on (E2)', () => {
 
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/unknown action "doesNotExist"/);
+  });
+
+  test('an answer of the API that repeats the credential, without the credential', async ({ mcp }) => {
+    const single = await executeAction(mcp, 'getInvoice', { id: ECHOING_INVOICE });
+    const workflow = await runWorkflow(mcp, `return await callTool('getInvoice', { id: '${ECHOING_INVOICE}' });`);
+
+    const [{ authorization }] = environment.billingApi.requests;
+    const token = authorization?.replace('Bearer ', '');
+    expect(token).toBeTruthy();
+    for (const answer of [single.text(), JSON.stringify(workflow)]) {
+      expect(answer).toContain('refused for');
+      expect(answer).toContain('[REDACTED]');
+      expect(answer).not.toContain(token);
+    }
   });
 
   test('an input the action schema refuses, before any request is sent', async ({ mcp }) => {

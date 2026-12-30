@@ -58,8 +58,11 @@ export interface PluginScopeInfo {
 /** Plugin value instances some registry has installed; a later registry builds its own (#647). */
 const installedPluginValues = new WeakSet<object>();
 
-/** By scope, the names of the plugins it installs that can be installed once per server (`@Plugin({ oncePerServer })`). */
-const oncePerServerPlugins = new WeakMap<ScopeEntry, Set<string>>();
+/**
+ * By scope, the providers of its installs of plugins that can be installed once per server
+ * (`@Plugin({ oncePerServer })`), by the plugin's name. Those of a lazy app that failed to load are disposed.
+ */
+const oncePerServerPlugins = new WeakMap<ScopeEntry, Map<string, ProviderRegistry>>();
 
 /**
  * Builds a plugin listed as its class (`plugins: [SomePlugin]`, or `{ provide, useClass }`). A plugin
@@ -231,10 +234,9 @@ export default class PluginRegistry
   private claimOncePerServer({ name, oncePerServer }: PluginMetadata): void {
     if (oncePerServer === undefined) return;
     const scope = this.providers.getActiveScope();
-    const installed = oncePerServerPlugins.get(scope) ?? new Set<string>();
-    if (installed.has(name)) throw new DuplicatePluginError(name, oncePerServer);
-    installed.add(name);
-    oncePerServerPlugins.set(scope, installed);
+    const installed = oncePerServerPlugins.get(scope) ?? new Map<string, ProviderRegistry>();
+    if (installed.get(name)?.isDisposed === false) throw new DuplicatePluginError(name, oncePerServer);
+    oncePerServerPlugins.set(scope, installed.set(name, this.providers));
   }
 
   protected buildGraph() {

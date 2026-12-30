@@ -66,6 +66,7 @@ class StatusApp {}
 export default class Server {}
 `,
     );
+    await writeFile(path.join(projectDir, 'package.json'), JSON.stringify({ name: 'lazy-demo', private: true }));
     await writeFile(
       path.join(projectDir, 'frontmcp.config.js'),
       `module.exports = { name: 'lazy-demo', version: '1.0.0', entry: './src/main.ts', deployments: [{ target: 'node' }] };\n`,
@@ -104,6 +105,38 @@ export default class Server {}
       expect(await imports()).toBe(0);
       expect((await connected.tools.call('charge', {})).text()).toContain('charged');
       expect(await imports()).toBe(1);
+    } finally {
+      await client?.disconnect();
+      await server.stop();
+    }
+  }, 260_000);
+
+  it('starts in production from the function of a Vercel build, whose entry script is not the bundle', async () => {
+    const build = await runFrontmcpCliAsync(['build', '--target', 'vercel'], projectDir, BUILD_TIMEOUT_MS);
+    expect({ exitCode: build.exitCode, stderr: build.exitCode === 0 ? '' : build.stderr }).toEqual({
+      exitCode: 0,
+      stderr: '',
+    });
+    const bootstrap = path.join(projectDir, 'bootstrap', 'start.cjs');
+    await ensureDir(path.dirname(bootstrap));
+    await writeFile(
+      bootstrap,
+      `const handler = require('../.vercel/output/functions/index.func/handler.cjs');
+require('node:http').createServer(handler).listen(Number(process.env.PORT));
+`,
+    );
+
+    const server = await TestServer.start({
+      command: `node ${bootstrap}`,
+      cwd: projectDir,
+      env: { NODE_ENV: 'production', MCP_SESSION_SECRET: 'lazy-demo-e2e-session-secret-0123456789abcdef' },
+      startupTimeout: 60_000,
+    });
+    let client: McpTestClient | undefined;
+    try {
+      client = await McpTestClient.create({ baseUrl: server.info.baseUrl }).buildAndConnect();
+      expect((await client.tools.list()).map((tool) => tool.name)).toContain('charge');
+      expect((await client.tools.call('charge', {})).text()).toContain('charged');
     } finally {
       await client?.disconnect();
       await server.stop();

@@ -141,7 +141,7 @@ class GenerateReportJob extends JobContext {
 
 Configure automatic retries with exponential backoff using the `retry` field.
 
-**What is retried.** A failed attempt is retried while `maxAttempts` leaves attempts, unless it failed with a `PublicMcpError` (or a subclass), which another attempt would only repeat: input that doesn't match the `inputSchema` (`INVALID_INPUT`, with the issues and no stack, before `execute()` runs), a permission denial, a cancel, a shutdown, an admission refusal, or an error the job throws on purpose (`this.fail(new PublicMcpError(...))`). A result that fails `outputSchema` (`INVALID_OUTPUT`) is not retried either. A timeout (`JOB_TIMEOUT`) and any other error are. A workflow step follows the same rules. Up to 1.11.2 bad input failed with `TOOL_EXECUTION_ERROR` and the raw `ZodError` with its stack, and was retried, as was a `PublicMcpError`.
+**What is retried.** A failed attempt is retried while `maxAttempts` leaves attempts, unless it failed with a `PublicMcpError` (or a subclass), which another attempt would only repeat: input that doesn't match the `inputSchema` (`INVALID_INPUT`, with the issues and no stack, before `execute()` runs), a permission denial, a cancel, a shutdown, an admission refusal, or an error the job throws on purpose (`this.fail(new PublicMcpError(...))`). A result that fails `outputSchema` (`INVALID_OUTPUT`) is not retried either. A timeout (`JOB_TIMEOUT`) and any other error are. A workflow step follows the same rules. Up to 1.11.2 bad input failed with `TOOL_EXECUTION_ERROR` and the raw `ZodError` with its stack, and was retried, as was a `PublicMcpError`. From 1.15.14 two public errors are retried, because they say to call again later: a lazy app that did not load this time (`LAZY_APP_LOAD_FAILED`, unless it can't load until a restart) and no skill bundle loaded yet (`SKILL_BUNDLE_NOT_LOADED`). A job that completed is not run again when a hook around `finalize` fails after it.
 
 ### RetryPolicy Fields
 
@@ -661,19 +661,19 @@ Once jobs are registered, the SDK exposes these MCP tools (snake_case per ecosys
 | `execute_job`    | Execute a registered job by name (`{ name, input?, background? }`)       |
 | `get_job_status` | Get the run state for a `runId` returned by `execute_job`                |
 | `cancel_job`     | Cancel a run by `runId`; its `cleanup` runs (see above)                  |
-| `register_job`   | Register a dynamic job at runtime — **opt-in**, see below                |
+| `register_job`   | Refuses every script: a job is declared in code — **opt-in**, see below  |
 | `update_job`     | Update a dynamic job's script, schemas, description or tags — **opt-in** |
 | `remove_job`     | Remove a dynamic job by name (`hideFromDiscovery: true`)                 |
 
 Workflows expose a parallel set: `list_workflows`, `execute_workflow`, `get_workflow_status`, `register_workflow`, `update_workflow`, `remove_workflow`.
 
-`register_job` / `register_workflow` take a **raw script string** and register it as an executable job, and `update_job` / `update_workflow` replace a dynamic entry's fields with the ones given (an entry declared in code can't be updated; the entry's `update` rules decide who may, and a caller they deny reads it as unknown). A run already started keeps the definition it started with. Since 1.14 an entry registered at runtime belongs to the caller who registered it (their subject and token issuer, and their tenant under `auth.tenant`, or their session when they are anonymous): only that caller changes it with `update_job` / `update_workflow` or removes it with `remove_job` / `remove_workflow`, and anyone else reads it as unknown, unless the entry declares `update` / `delete` rules they pass. Since 1.7.2 they are not registered unless you opt in:
+`register_workflow` registers a workflow of declared jobs, `register_job` refuses its script with `SCRIPT_JOB_NOT_SUPPORTED` (FrontMCP runs only jobs declared in code; before 1.15.14 it answered success for a job that could never run), and `update_job` / `update_workflow` replace a dynamic entry's fields with the ones given (an entry declared in code can't be updated; the entry's `update` rules decide who may, and a caller they deny reads it as unknown). A run already started keeps the definition it started with. Since 1.14 an entry registered at runtime belongs to the caller who registered it (their subject and token issuer, and their tenant under `auth.tenant`, or their session when they are anonymous): only that caller changes it with `update_job` / `update_workflow` or removes it with `remove_job` / `remove_workflow`, and anyone else reads it as unknown, unless the entry declares `update` / `delete` rules they pass. Every caller is still listed it and runs it, which a startup warning says; `future: { privateRuntimeEntries: true }` (from 1.15.14, the 2.0 behaviour) keeps both to the caller who registered it, or to callers its `execute` rules admit. One caller keeps at most `jobs.maxRuntimeWorkflowsPerCaller` (1000) workflows registered; anonymous callers share one count. Since 1.7.2 they are not registered unless you opt in:
 
 ```typescript
 @FrontMcp({ jobs: { enabled: true, allowDynamicRegistration: true } })
 ```
 
-Leave it off unless an agent is genuinely meant to author jobs — with it on, any caller who reaches the tool list can author and run code on the server.
+Leave it off unless an agent is genuinely meant to author workflows: with it on, any caller who reaches the tool list can combine the server's jobs into new ones.
 
 `get_job_status` / `get_workflow_status` (and `job://runs/{runId}`) return runs started by the calling subject, and another caller's runs only when the job or workflow declares a `read` rule the caller passes; a run record carries the job's inputs and results, so any other `runId` reads as "not found".
 

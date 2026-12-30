@@ -96,7 +96,8 @@ export type { EventStreamNotification, EventStreamOptions } from './stream/event
 export { EVENT_RELAY_CHANNEL, EventStreams, MAX_OPEN_STREAMS } from './stream/event-streams';
 export type { EventStreamsOptions } from './stream/event-streams';
 export { SUSPEND_AFTER_FAILURES } from './flows/event-deliver.flow';
-export { EVENT_DELIVERY_MAX_BYTES, isInAudience } from './flows/event-publish.flow';
+export { isInAudience } from '../common/utils/audience.utils';
+export { EVENT_DELIVERY_MAX_BYTES } from './flows/event-publish.flow';
 export type { EventDeliveryPlan } from './flows/event-publish.flow';
 export { EVENT_PUBLISH_MAX_BODY_BYTES } from './flows/event-publish-http.flow';
 export { enablePublishEndpoint } from './publish-endpoint/event-publish-endpoint';

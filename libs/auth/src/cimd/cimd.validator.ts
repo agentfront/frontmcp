@@ -6,7 +6,7 @@
  */
 import type { LookupAddress } from 'node:dns';
 
-import { classifyIpAddress, getEnv, isEdgeRuntime, pinnedFetch, type PinnedFetch } from '@frontmcp/utils';
+import { classifyIpAddress, isEdgeRuntime, pinnedFetch, type PinnedFetch } from '@frontmcp/utils';
 
 import { CimdSecurityError, InvalidClientIdUrlError } from './cimd.errors';
 import type { CimdSecurityConfig } from './cimd.types';
@@ -284,24 +284,60 @@ export function fetchPinnedTo(addresses: readonly LookupAddress[] | undefined): 
   return fetch;
 }
 
+/** An undici dispatcher, which keeps its settings under symbols. */
+type Dispatcher = Record<string | symbol, unknown>;
+
+/** Whether a dispatcher judged before is one of the host application. */
+const judgedDispatchers = new WeakMap<Dispatcher, boolean>();
+
 /**
  * Whether `fetch` sends requests through a dispatcher other than the plain `Agent` Node creates for it: one installed
- * with `setGlobalDispatcher` (a proxy, or an `Agent` with options such as a SOCKS connector or a CA), or the one
- * `NODE_USE_ENV_PROXY` installs when a proxy is set in the environment.
+ * with `setGlobalDispatcher` (a proxy, or an `Agent` with options such as a SOCKS connector or a CA, or with an
+ * interceptor), or the one `NODE_USE_ENV_PROXY` installs when a proxy is set in the environment. undici 8 installs its
+ * dispatcher for Node's `fetch` behind a wrapper, and the dispatcher itself under a second symbol, which is the one
+ * judged. Classes are told apart by what they hold: a bundler may change their names.
  */
 export function fetchHasOwnDispatcher(): boolean {
-  const dispatcher = (globalThis as Record<symbol, Record<symbol, unknown> | undefined>)[
-    Symbol.for('undici.globalDispatcher.1')
-  ];
+  const globals = globalThis as Record<symbol, Dispatcher | undefined>;
+  const forFetch = globals[Symbol.for('undici.globalDispatcher.1')];
+  const isWrapped = forFetch !== undefined && 'wrapHandler' in forFetch.constructor;
+  const dispatcher = (isWrapped ? globals[Symbol.for('undici.globalDispatcher.2')] : undefined) ?? forFetch;
   if (dispatcher === undefined) return false;
-  const dispatcherName = dispatcher.constructor.name;
-  if (dispatcherName === 'EnvHttpProxyAgent') {
-    return ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy'].some((name) => Boolean(getEnv(name)));
+  const judged = judgedDispatchers.get(dispatcher) ?? isOfHostApplication(dispatcher);
+  judgedDispatchers.set(dispatcher, judged);
+  return judged;
+}
+
+/** Whether a dispatcher is not the plain `Agent`; one that reads a proxy from the environment holds an agent per route. */
+function isOfHostApplication(dispatcher: Dispatcher): boolean {
+  const direct = settingOf(dispatcher, 'no proxy agent') as Dispatcher | undefined;
+  if (!direct) return !isPlainAgent(dispatcher);
+  const hasProxy = ['http proxy agent', 'https proxy agent'].some((route) => settingOf(dispatcher, route) !== direct);
+  return hasProxy || !isPlainAgent(direct);
+}
+
+/** Whether an `Agent` is as its class creates it, without an option, a client factory or an interceptor of its own. */
+function isPlainAgent(agent: Dispatcher): boolean {
+  // The class of undici, whose constructor only sets its fields, and not one that extends it
+  const isOfUndici = settingOf(Object.getPrototypeOf(agent), 'dispatch') && settingOf(agent, 'factory');
+  if (!isOfUndici) return false;
+  let plain: Dispatcher;
+  try {
+    plain = new (agent.constructor as new () => Dispatcher)();
+  } catch {
+    return false;
   }
-  if (dispatcherName !== 'Agent') return true;
-  const optionsKey = Object.getOwnPropertySymbols(dispatcher).find((key) => key.description === 'options');
-  const options = optionsKey ? (dispatcher[optionsKey] as Record<string, unknown> | undefined) : undefined;
-  return !options || Object.values(options).some((value) => value !== undefined && value !== null);
+  const options = settingOf(agent, 'options') as Record<string, unknown> | undefined;
+  const defaults = (settingOf(plain, 'options') ?? {}) as Record<string, unknown>;
+  if (!options || agent['dispatch'] !== plain['dispatch']) return false;
+  if (settingOf(agent, 'factory') !== settingOf(plain, 'factory')) return false;
+  return Object.entries(options).every(([name, value]) => (value ?? undefined) === (defaults[name] ?? undefined));
+}
+
+/** What a dispatcher keeps under the symbol of this description. */
+function settingOf(dispatcher: Dispatcher, description: string): unknown {
+  const key = Object.getOwnPropertySymbols(dispatcher).find((symbol) => symbol.description === description);
+  return key && dispatcher[key];
 }
 
 /**
@@ -376,35 +412,26 @@ function checkIpAddress(ip: string): SsrfCheckResult {
 }
 
 /**
- * Check if a hostname matches a domain in the list.
- * Supports both exact matches and wildcard subdomains.
+ * Whether the host of a URL is a domain of the list or under one, with or without a leading `*.`, however either is
+ * written: with a trailing dot, in capitals or in Unicode.
  */
-function isDomainInList(hostname: string, domainList: string[]): boolean {
-  const lowerHostname = hostname.toLowerCase();
+function isDomainInList(hostname: string, domainList: readonly string[]): boolean {
+  const host = canonicalDomain(hostname);
+  return domainList.some((entry) => {
+    const domain = canonicalDomain(entry.replace(/^\*\./, ''));
+    return host === domain || host.endsWith(`.${domain}`);
+  });
+}
 
-  for (const domain of domainList) {
-    const lowerDomain = domain.toLowerCase();
-
-    // Exact match
-    if (lowerHostname === lowerDomain) {
-      return true;
-    }
-
-    // Subdomain match (e.g., "example.com" matches "sub.example.com")
-    if (lowerHostname.endsWith('.' + lowerDomain)) {
-      return true;
-    }
-
-    // Wildcard match (e.g., "*.example.com" matches "sub.example.com")
-    if (lowerDomain.startsWith('*.')) {
-      const baseDomain = lowerDomain.slice(2);
-      if (lowerHostname === baseDomain || lowerHostname.endsWith('.' + baseDomain)) {
-        return true;
-      }
-    }
+/** A domain as the URL parser writes it, without a trailing dot; any other text in lower case. */
+function canonicalDomain(domain: string): string {
+  const name = domain.toLowerCase().replace(/\.$/, '');
+  if (/[/:@?#\\\s]/.test(name)) return name;
+  try {
+    return new URL(`https://${name}`).hostname;
+  } catch {
+    return name;
   }
-
-  return false;
 }
 
 /**

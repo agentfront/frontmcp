@@ -100,6 +100,11 @@ errors for development.
 
 ### Keys kept in browser storage
 
+`createKeyPersistence()` keeps its key records in IndexedDB. Up to 1.x they are clear text there unless you set
+`requireEncryptedStorage: true` (or pass a 32-byte `encryptionKey`): then they are encrypted at rest, without an
+`encryptionKey` under a non-extractable key that the browser keeps, and the clear-text ones are encrypted once and
+deleted. Without either, one warning is logged. 2.0 always encrypts them.
+
 A `KeyPersistence` from `@frontmcp/utils` that you build on a storage of your own (`new KeyPersistence({ storage })` or
 `createKeyPersistenceWithStorage(storage)`) uses that storage as it is. A storage that writes values as clear text
 into browser storage the page's scripts can read declares `readonly writesPlaintext = true`; `KeyPersistence` then logs
@@ -113,7 +118,8 @@ try {
   const keys = new KeyPersistence({ storage: myStorage, requireEncryptedStorage: true });
 } catch (error) {
   if (error instanceof PlaintextKeyStorageError) {
-    // the storage writes clear text: give it an encryption key, or use createKeyPersistence()
+    // the storage writes clear text: give it an encryption key, or use
+    // createKeyPersistence({ requireEncryptedStorage: true })
   }
 }
 ```

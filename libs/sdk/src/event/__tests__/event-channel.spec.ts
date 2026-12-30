@@ -555,6 +555,37 @@ describe('events:publish to Claude Code sessions', () => {
       scope.notifications.leaveSession('ada-session', desk);
     });
 
+    it.each([
+      { next: 'one it refuses', nextCaller: bob, sent: 0 },
+      { next: 'one it admits', nextCaller: callerNamed('carol'), sent: 1 },
+    ])('asks authorize() again when the caller changes during it, to $next', async ({ nextCaller, sent }) => {
+      const toSession = connect(scope, 'ada-session', { declaresChannels: true, caller: ada });
+      const asked: string[] = [];
+      vaultAuthorize.mockImplementation(async (_args: unknown, { sub }: EventSubscriber) => {
+        asked.push(sub);
+        if (sub === 'ada') scope.notifications.setCaller('ada-session', nextCaller);
+        if (sub === 'bob') throw new EventForbiddenError(EVENTS_ERROR_CODES, 'vault.opened', 'not yours');
+      });
+
+      await publisherOf(scope).publish(vaultOpened, { vaultId: 'v-1' });
+
+      expect(asked).toHaveLength(2);
+      expect(toSession).toHaveBeenCalledTimes(sent);
+    });
+
+    it('sends nothing to a session whose caller changes during each check', async () => {
+      const toSession = connect(scope, 'ada-session', { declaresChannels: true, caller: ada });
+      vaultAuthorize.mockImplementation(async () => {
+        const calls = vaultAuthorize.mock.calls.length;
+        scope.notifications.setCaller('ada-session', callerNamed(`caller-${calls}`));
+      });
+
+      await publisherOf(scope).publish(vaultOpened, { vaultId: 'v-1' });
+
+      expect(vaultAuthorize).toHaveBeenCalledTimes(3);
+      expect(toSession).not.toHaveBeenCalled();
+    });
+
     it('leaves out a session whose access could not be checked, and still sends to the others', async () => {
       const toBob = connect(scope, 'bob-session', { declaresChannels: true, caller: bob });
       const toAda = connect(scope, 'ada-session', { declaresChannels: true, caller: ada });

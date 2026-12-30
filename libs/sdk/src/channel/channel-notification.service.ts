@@ -1,11 +1,14 @@
 // file: libs/sdk/src/channel/channel-notification.service.ts
 
-import { type FrontMcpLogger } from '../common';
+import { type EventSubscriber, type FrontMcpLogger } from '../common';
+import type { ChannelAudience } from '../common/metadata/channel.metadata';
 import {
   hasExpiredCaller,
   isChannelCapableSession,
   type NotificationService,
+  type SessionCaller,
 } from '../notification/notification.service';
+import { reachesCaller } from './channel-audience';
 import { CHANNEL_NOTIFICATION_METHOD, channelMetaOf, channelMetaValuesOf } from './channel.utils';
 
 /**
@@ -28,6 +31,8 @@ export type ChannelStreamListener = (content: string, meta: ChannelNotificationM
 export interface SentChannelNotification {
   content: string;
   meta: ChannelNotificationMeta;
+  /** Who it is for; unset, every subscribed session. */
+  audience?: ChannelAudience;
 }
 
 /** What the `channels:send-notification` flow takes. */
@@ -37,6 +42,15 @@ export interface ChannelSendInput {
   meta?: Record<string, unknown>;
   /** Deliver to this session only. */
   targetSessionId?: string;
+  /** Who it is for, in place of the channel's `audience`. */
+  audience?: ChannelAudience;
+}
+
+/** A stream with no session that listens to channels, and the caller it was opened by. */
+interface ChannelStream {
+  channels: ReadonlySet<string>;
+  deliver: ChannelStreamListener;
+  caller?: SessionCaller;
 }
 
 /**
@@ -46,6 +60,7 @@ export interface ChannelSendInput {
  * 1. Are channel capable: the stdio session, or one whose client declared `experimental: { 'claude/channel': {} }`
  * 2. Are subscribed to the specific channel via `subscribeChannel()`
  * 3. Were last seen with credentials that have not expired since (`hasExpiredCaller()`)
+ * 4. Have a caller the message's `audience` names, when it has one
  *
  * This prevents data leaking between sessions — each session only receives
  * notifications from channels it has explicitly subscribed to.
@@ -54,18 +69,20 @@ export class ChannelNotificationService {
   private readonly logger: FrontMcpLogger;
   private readonly serverMeta: Readonly<Record<string, string>>;
   /** MCP 2026-07-28 `subscriptions/listen` streams, which have no session, by the channels they listen to. */
-  private readonly streamListeners = new Set<{ channels: ReadonlySet<string>; deliver: ChannelStreamListener }>();
+  private readonly streamListeners = new Set<ChannelStream>();
 
   /**
    * @param defaultMeta - The server's `channels.defaultMeta`, added under every notification's own meta.
    * @param sendThroughFlow - Runs the `channels:send-notification` flow; the scope passes it so that
    *   `send()` is hookable like every other channel notification.
+   * @param readerOf - The signed-in caller a session or stream was last seen with, which an `audience` is about
    */
   constructor(
     private readonly notificationService: NotificationService,
     logger: FrontMcpLogger,
     defaultMeta?: Record<string, string>,
     private readonly sendThroughFlow?: (input: ChannelSendInput) => Promise<unknown>,
+    private readonly readerOf?: (caller: SessionCaller | undefined) => EventSubscriber | undefined,
   ) {
     this.logger = logger.child('ChannelNotificationService');
     this.serverMeta = { ...(defaultMeta ?? {}) };
@@ -83,8 +100,9 @@ export class ChannelNotificationService {
    *
    * @param content - The notification content
    * @param meta - Metadata (must include `source` for the channel name); a key Claude Code would drop is made safe
+   * @param audience - Who it is for: sessions whose caller it does not name get nothing; unset, every one
    */
-  sendToSubscribedSessions(content: string, meta: ChannelNotificationMeta): void {
+  sendToSubscribedSessions(content: string, meta: ChannelNotificationMeta, audience?: ChannelAudience): void {
     const channelName = meta.source;
     if (!channelName) {
       this.logger.warn('Cannot send channel notification without source in meta');
@@ -93,7 +111,9 @@ export class ChannelNotificationService {
 
     const safeMeta = this.safeMetaOf(meta);
     for (const listener of this.streamListeners) {
-      if (listener.channels.has(channelName)) listener.deliver(content, safeMeta);
+      if (listener.channels.has(channelName) && this.reaches(audience, listener.caller)) {
+        listener.deliver(content, safeMeta);
+      }
     }
 
     const subscribers = this.notificationService.getSubscribersForChannel(channelName);
@@ -106,7 +126,12 @@ export class ChannelNotificationService {
     const recipients = new Set(
       subscribers.filter((sessionId) => {
         const registered = this.notificationService.getRegisteredServer(sessionId);
-        return registered !== undefined && isChannelCapableSession(registered) && !hasExpiredCaller(registered);
+        return (
+          registered !== undefined &&
+          isChannelCapableSession(registered) &&
+          !hasExpiredCaller(registered) &&
+          this.reaches(audience, registered.caller)
+        );
       }),
     );
     if (recipients.size > 0) {
@@ -122,12 +147,13 @@ export class ChannelNotificationService {
 
   /**
    * Deliver the global notifications of `channelNames` to a listener with no session: an MCP
-   * 2026-07-28 `subscriptions/listen` stream. Session-targeted notifications never reach it.
+   * 2026-07-28 `subscriptions/listen` stream. Session-targeted notifications never reach it, nor do those whose
+   * audience does not name `caller`.
    *
    * @returns A function that stops the delivery
    */
-  listen(channelNames: readonly string[], deliver: ChannelStreamListener): () => void {
-    const listener = { channels: new Set(channelNames), deliver };
+  listen(channelNames: readonly string[], deliver: ChannelStreamListener, caller?: SessionCaller): () => void {
+    const listener = { channels: new Set(channelNames), deliver, caller };
     this.streamListeners.add(listener);
     return () => {
       this.streamListeners.delete(listener);
@@ -149,9 +175,15 @@ export class ChannelNotificationService {
    * @param sessionId - The target session
    * @param content - The notification content
    * @param meta - Metadata key-value pairs
+   * @param audience - Who it is for: a session whose caller it does not name gets nothing
    * @returns true if the notification was sent
    */
-  sendToSession(sessionId: string, content: string, meta: ChannelNotificationMeta): boolean {
+  sendToSession(
+    sessionId: string,
+    content: string,
+    meta: ChannelNotificationMeta,
+    audience?: ChannelAudience,
+  ): boolean {
     const registered = this.notificationService.getRegisteredServer(sessionId);
     if (!registered) {
       this.logger.warn(`Cannot send channel notification to unregistered session: ${sessionId.slice(0, 20)}...`);
@@ -165,6 +197,11 @@ export class ChannelNotificationService {
 
     if (hasExpiredCaller(registered)) {
       this.logger.verbose(`Session ${sessionId.slice(0, 20)}... was last seen with expired credentials, skipping`);
+      return false;
+    }
+
+    if (!this.reaches(audience, registered.caller)) {
+      this.logger.verbose(`Session ${sessionId.slice(0, 20)}... is not in the audience of the notification, skipping`);
       return false;
     }
 
@@ -192,6 +229,12 @@ export class ChannelNotificationService {
     return true;
   }
 
+  /** Whether a message for `audience` may be sent to a session or stream last seen with this caller. */
+  private reaches(audience: ChannelAudience | undefined, caller: SessionCaller | undefined): boolean {
+    if (audience === undefined || audience === 'everyone') return true;
+    return reachesCaller(audience, this.readerOf?.(caller));
+  }
+
   /** The notification's `meta` with the keys Claude Code takes (see `channelMetaOf`); `source` stays the channel name. */
   private safeMetaOf(meta: ChannelNotificationMeta): ChannelNotificationMeta {
     return { ...channelMetaOf(meta), source: meta.source };
@@ -207,16 +250,23 @@ export class ChannelNotificationService {
    * @param channelName - The channel name (becomes the `source` attribute)
    * @param content - The notification content
    * @param additionalMeta - Additional metadata to include; a value that is not a string is sent as one
+   * @param options - `audience`: who it is for, in place of the channel's
    */
-  async send(channelName: string, content: string, additionalMeta?: Record<string, unknown>): Promise<void> {
+  async send(
+    channelName: string,
+    content: string,
+    additionalMeta?: Record<string, unknown>,
+    options: { audience?: ChannelAudience } = {},
+  ): Promise<void> {
+    const { audience } = options;
     if (!this.sendThroughFlow) {
       // Not wired to a scope (constructed on its own): deliver right away.
       const ownMeta = channelMetaValuesOf(additionalMeta ?? {});
-      this.sendToSubscribedSessions(content, { ...this.serverMeta, ...ownMeta, source: channelName });
+      this.sendToSubscribedSessions(content, { ...this.serverMeta, ...ownMeta, source: channelName }, audience);
       return;
     }
     try {
-      await this.sendThroughFlow({ channelName, content, meta: additionalMeta });
+      await this.sendThroughFlow({ channelName, content, meta: additionalMeta, ...(audience && { audience }) });
     } catch (error) {
       this.logger.error(`Channel "${channelName}" notification failed`, { error });
     }

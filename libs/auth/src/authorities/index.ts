@@ -65,7 +65,7 @@ export {
   tenantOf,
   tokenTenantOf,
 } from './authorities.context';
-export type { ClaimsResolverFn, TenantResolver } from './authorities.context';
+export type { ClaimsResolverFn, TenantResolver, TokenTenantOptions } from './authorities.context';
 
 // Registries
 export { AuthoritiesEvaluatorRegistry, AuthoritiesProfileRegistry } from './authorities.registry';

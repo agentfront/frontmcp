@@ -16,6 +16,7 @@ import { App, Skill, SkillContext, Tool, ToolContext, type FrontMcpConfigInput }
 import { InvalidToolUiConfigError } from '../../../errors';
 import { handleUIResourceRead } from '../ui-resource.handler';
 import { ToolUIRegistry } from '../ui-shared';
+import { registerWidgetRoutes, type RegisterWidgetRoutesArgs } from '../widget-routes';
 
 const MCP_APPS_HOST = { capabilities: { extensions: { 'io.modelcontextprotocol/ui': {} } } };
 
@@ -109,6 +110,42 @@ describe("servingMode: 'direct-url'", () => {
 
     expect(response.headers.get('content-security-policy')).toBe('frame-ancestors *');
     expect(response.headers.get('x-frame-options')).toBeNull();
+  });
+
+  it('gives the page an origin of its own with future.sandboxedWidgetPages', async () => {
+    const sandboxed = await serve({ apps: [ForecastApp], future: { sandboxedWidgetPages: true } });
+
+    const policy = (await get(sandboxed, '/widgets/weather')).headers.get('content-security-policy');
+    expect(policy).toMatch(/^sandbox allow-scripts .*; frame-ancestors \*$/);
+    expect(policy).not.toContain('allow-same-origin');
+    expect((await readWidget(sandboxed, 'ui://widget/weather.html')).text).toContain("event.origin !== 'null'");
+    expect((await readWidget(server, 'ui://widget/weather.html')).text).toContain('event.origin !== widgetOrigin');
+  });
+
+  it.each([
+    [{ signsIn: true, sandboxedPages: false }, 1],
+    [{ signsIn: true, sandboxedPages: true }, 0],
+    [{ signsIn: false, sandboxedPages: false }, 0],
+  ])('warns of pages on the origin of sign-in pages: %j', async ({ signsIn, sandboxedPages }, warnings) => {
+    const logger = { warn: jest.fn(), verbose: jest.fn() };
+    await registerWidgetRoutes({
+      widgets: [
+        { toolName: 'weather', path: '/widgets/weather' },
+        { toolName: 'radar', path: '/widgets/radar' },
+      ],
+      registry: new ToolUIRegistry(undefined, { sandboxedPages }),
+      server: { registerRoute: jest.fn() },
+      checkClientIp: async () => undefined,
+      entryPath: '',
+      routeBase: '',
+      healthPaths: [],
+      takenRoutes: [],
+      flowFor: async () => undefined,
+      signsIn,
+      logger,
+    } as unknown as RegisterWidgetRoutesArgs);
+
+    expect(logger.warn).toHaveBeenCalledTimes(warnings);
   });
 
   it('serves the page on the directPath a tool sets', async () => {

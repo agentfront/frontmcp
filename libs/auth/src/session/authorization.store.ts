@@ -53,6 +53,8 @@ export interface AuthorizationCodeRecord {
   state?: string;
   /** Creation timestamp (epoch ms) */
   createdAt: number;
+  /** When the grant started (epoch ms), where it is one that was expanded without a sign-in. */
+  grantStartedAt?: number;
   /** Expiration timestamp (epoch ms) - codes are short-lived (60s default) */
   expiresAt: number;
   /** Whether this code has been used (single-use) */
@@ -174,6 +176,8 @@ export interface PendingAuthorizationRecord {
   incrementalSubjectIssuer?: string;
   /** Who named `incrementalSub`, as the ticket carried it; absent for a ticket from a token that names neither. */
   incrementalSubjectOrigin?: SubjectOrigin;
+  /** When the grant that the ticket expands started (epoch ms): expanded without a sign-in, it ends when it did. */
+  incrementalGrantStartedAt?: number;
   /** Target app ID for incremental authorization */
   targetAppId?: string;
   /** Target tool ID that triggered the incremental auth */
@@ -204,6 +208,8 @@ export interface PendingAuthorizationRecord {
    * extra submit.
    */
   authUiCsrf?: string;
+  /** The items the `auth.extras` handlers added, sealed with the server secret (see `sealPendingItems`). */
+  authUiItems?: string;
 
   /**
    * The sign-in verified before the consent screen, sealed with the server
@@ -260,6 +266,8 @@ export interface RefreshTokenRecord {
    * it share it, so presenting one that was already rotated revokes them all. Absent on records written before 1.14.
    */
   familyId?: string;
+  /** When the grant started (epoch ms), which each refresh keeps. Absent on records written before 1.15.14. */
+  grantStartedAt?: number;
   /** When a refresh replaced this token (epoch ms). */
   rotatedAt?: number;
   /**
@@ -338,6 +346,7 @@ export const authorizationCodeRecordSchema = z.object({
   // Custom claims from a local authenticate() verifier (Checkpoint 3a).
   customClaims: z.record(z.string(), z.unknown()).optional(),
   clientAuthMethod: z.string().optional(),
+  grantStartedAt: z.number().optional(),
 });
 
 /**
@@ -367,6 +376,8 @@ export interface CreateCodeRecordParams {
   authorizedAppIds?: string[];
   // Custom claims from a local authenticate() verifier (Checkpoint 3a).
   customClaims?: Record<string, unknown>;
+  /** When the grant started, for one expanded without a sign-in; else it starts with the code. */
+  grantStartedAt?: number;
   clientAuthMethod?: string;
 }
 
@@ -386,6 +397,7 @@ export interface CreatePendingRecordParams {
   incrementalSub?: string;
   incrementalSubjectIssuer?: string;
   incrementalSubjectOrigin?: SubjectOrigin;
+  incrementalGrantStartedAt?: number;
   targetAppId?: string;
   targetToolId?: string;
   existingSessionId?: string;
@@ -431,6 +443,10 @@ export interface CreateRefreshTokenRecordParams {
   clientAuthMethod?: string;
   /** The family the token joins: a new one by default. The token's value starts with it, so it names it for good. */
   familyId?: string;
+  /** When the grant started; by default it starts now. */
+  grantStartedAt?: number;
+  /** When the grant ends: the token does not last longer. */
+  endsAt?: number;
 }
 
 /** Default TTL for authorization codes (60 seconds). */
@@ -488,6 +504,7 @@ export function buildCodeRecord(params: CreateCodeRecordParams): AuthorizationCo
     state: params.state,
     resource: params.resource,
     createdAt: now,
+    ...(params.grantStartedAt !== undefined && { grantStartedAt: params.grantStartedAt }),
     expiresAt: now + AUTH_CODE_TTL_MS,
     used: false,
     selectedToolIds: params.selectedToolIds,
@@ -521,6 +538,9 @@ export function buildPendingRecord(params: CreatePendingRecordParams): PendingAu
     incrementalSub: params.incrementalSub,
     ...(params.incrementalSubjectIssuer !== undefined && { incrementalSubjectIssuer: params.incrementalSubjectIssuer }),
     ...(params.incrementalSubjectOrigin !== undefined && { incrementalSubjectOrigin: params.incrementalSubjectOrigin }),
+    ...(params.incrementalGrantStartedAt !== undefined && {
+      incrementalGrantStartedAt: params.incrementalGrantStartedAt,
+    }),
     targetAppId: params.targetAppId,
     targetToolId: params.targetToolId,
     existingSessionId: params.existingSessionId,
@@ -550,7 +570,8 @@ export function buildRefreshTokenRecord(params: CreateRefreshTokenRecordParams):
     scopes: params.scopes,
     resource: params.resource,
     createdAt: now,
-    expiresAt: now + REFRESH_TOKEN_TTL_MS,
+    grantStartedAt: params.grantStartedAt ?? now,
+    expiresAt: Math.min(now + REFRESH_TOKEN_TTL_MS, params.endsAt ?? Infinity),
     revoked: false,
     familyId,
     // Preserve grant metadata so a refreshed access token keeps its

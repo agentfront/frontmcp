@@ -195,6 +195,11 @@ export interface RedisCachePluginOptions extends BaseCachePluginOptions {
      * or `{ nodes, options }` with seed nodes and ioredis ClusterOptions. A cluster has database 0 only.
      */
     cluster?: RedisClusterOption;
+    /**
+     * Milliseconds a command waits for Redis, 1 or more. A lookup that gets no answer in that time counts as a miss.
+     * Without it a command waits until the connection is given up.
+     */
+    commandTimeout?: number;
   };
 }
 
@@ -237,6 +242,11 @@ export type MemoryCachePluginOptions = BaseCachePluginOptions & {
  */
 export interface GlobalStoreCachePluginOptions extends BaseCachePluginOptions {
   type: 'global-store';
+  /**
+   * Milliseconds a command waits when the server's store is a Redis host or cluster, 1 or more. A lookup that gets no
+   * answer in that time counts as a miss. A `client` the server was given keeps its own limit, and so does Vercel KV.
+   */
+  commandTimeout?: number;
 }
 
 export type RedisCacheOptions = RedisClientCachePluginOptions | RedisCachePluginOptions;

@@ -7,7 +7,7 @@ import type { HiddenOpEntry, OperationListings } from '../../registry/hidden-op.
 import { AuthorityGuard, type UnprotectedOpsPolicy } from '../../security/authority-guard';
 import { visibleListingsWhenCalled, type SkillFilterScope } from '../../security/skill-visibility';
 import { unknownActionError } from '../action-outcome';
-import { authorizeAction, executeSkillAction, type SkillActionDeps } from '../execute-skill-action';
+import { authorizeAction, callInputOf, executeSkillAction, type SkillActionDeps } from '../execute-skill-action';
 
 const mockExecuteOperation = jest.fn();
 jest.mock('../openapi-runtime', () => ({
@@ -369,6 +369,25 @@ describe('executeSkillAction: an action the confirm option names', () => {
     expect(res).toEqual({ ok: true, status: 204 });
     expect(confirmAction).toHaveBeenCalledWith({ entry, input: { id: 7 } });
     expect(mockExecuteOperation).toHaveBeenCalledTimes(1);
+  });
+
+  it('fills in the defaults of objects inside objects, and one level of those without an end', () => {
+    const object = (properties: object) => ({ type: 'object', properties, default: {} });
+    const depths = Array.from({ length: 6 }, (_, index) => `level${index}`);
+    const deep = depths.reduceRight<object>((inner, name) => object({ [name]: inner }), { type: 'number', default: 5 });
+    const endless = { $ref: '#/$defs/Node', default: {} };
+    const inputSchema = {
+      type: 'object',
+      properties: { deep },
+      $defs: { Node: { type: 'object', properties: { left: endless, right: endless } } },
+    };
+
+    expect(callInputOf(makeEntry({ inputSchema }), {}).values).toEqual({
+      deep: depths.reduceRight<unknown>((inner, name) => ({ [name]: inner }), 5),
+    });
+    expect(
+      callInputOf(makeEntry({ inputSchema: { ...inputSchema, properties: { node: endless } } }), {}).values,
+    ).toEqual({ node: { left: {}, right: {} } });
   });
 
   it('fills in the defaults of an object that is itself a default for the confirmation, the audit log and the request', async () => {

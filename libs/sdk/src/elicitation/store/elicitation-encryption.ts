@@ -17,9 +17,9 @@ import {
   base64urlEncode,
   decryptAesGcm,
   encryptAesGcm,
-  getEnv,
   hkdfSha256,
   randomBytes,
+  secretFromEnv,
   type EncBlob,
 } from '@frontmcp/utils';
 
@@ -76,7 +76,12 @@ const textDecoder = new TextDecoder();
  * @returns The secret string, or null if not configured
  */
 export function getElicitationSecret(): string | null {
-  return getEnv('MCP_ELICITATION_SECRET') || getEnv('MCP_SESSION_SECRET') || getEnv('MCP_SERVER_SECRET') || null;
+  return (
+    secretFromEnv('MCP_ELICITATION_SECRET') ??
+    secretFromEnv('MCP_SESSION_SECRET') ??
+    secretFromEnv('MCP_SERVER_SECRET') ??
+    null
+  );
 }
 
 /**

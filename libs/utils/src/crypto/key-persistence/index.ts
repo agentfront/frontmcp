@@ -63,6 +63,8 @@ export { createKeyPersistence, createKeyPersistenceWithStorage } from './factory
 export {
   LocalStorageKeyLostError,
   LocalStorageKeyRequiredError,
+  IndexedDBKeyMigrationError,
+  IndexedDBKeyRequiredError,
   LocalStorageKeyUnavailableError,
   UnreadableKeyRecordError,
 } from './local-storage-key';

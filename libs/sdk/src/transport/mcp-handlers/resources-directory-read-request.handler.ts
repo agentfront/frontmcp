@@ -1,4 +1,5 @@
 import { PublicMcpError } from '../../errors';
+import { textForLog } from '../../scope/flows/log-text';
 import { assertSkillCatalogLoaded } from '../../skill/skill-catalog-source';
 import { toSdkMcpError } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
@@ -29,7 +30,7 @@ export default function resourcesDirectoryReadRequestHandler({
     responseSchema: ResourcesDirectoryReadResultSchema,
     handler: async (request: ResourcesDirectoryReadRequest, ctx) => {
       const { uri, cursor } = request.params;
-      logger.verbose(`resources/directory/read: ${uri}`);
+      logger.verbose(`resources/directory/read: ${textForLog(uri)}`);
       try {
         await assertSkillCatalogLoaded(scope);
         const start = cursor === undefined ? 0 : decodeOffsetCursor(cursor);

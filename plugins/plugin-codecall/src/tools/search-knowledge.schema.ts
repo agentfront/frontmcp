@@ -18,9 +18,9 @@ INPUT:
 - topK?: number (default 5) - results per query
 - minRelevanceScore?: number (default 0.1) - minimum match threshold
 
-OUTPUT: Deduplicated knowledge skill list with description + tags. To read the body, follow up with describe(skillName) or the skill:// resource URI.
+OUTPUT: Deduplicated knowledge skill list with description + tags. To read the body, read the skill's skill:// resource.
 
-FLOW: searchKnowledge → describe (for body) → continue with searchSkills`;
+FLOW: searchKnowledge → read the skill:// resource → continue with searchSkills`;
 
 export const searchKnowledgeToolInputSchema = {
   queries: z.array(z.string().min(2).max(256)).min(1).max(10).describe('Atomic context queries.'),

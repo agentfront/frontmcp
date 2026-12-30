@@ -132,6 +132,18 @@ describe('a tool name that operations share, as the key of a per-tool option', (
     expect(lines).toEqual([lineFor(names[0], 'inputTransforms.perTool', first, `${second} is '${names[1]}'`)]);
   });
 
+  it('is not named with an operation that toolTransforms gives another name', async () => {
+    const paths = { '/a': get('getItems'), '/b': get('getItems'), '/c': get('getItems') };
+    const { inputs } = await start(paths);
+    const [, second, third] = Object.keys(inputs);
+    const { lines } = await start(paths, {
+      toolTransforms: { perTool: { [second]: { name: 'getOlderItems' } } },
+      ...forItems,
+    });
+
+    expect(lines).toEqual([lineFor('getItems', 'inputTransforms.perTool', 'GET /a', `GET /c is '${third}'`)]);
+  });
+
   it('is named with the first five other operations', async () => {
     const paths = Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((path) => [`/${path}`, get('getItems')]));
     const { lines } = await start(paths, forItems);

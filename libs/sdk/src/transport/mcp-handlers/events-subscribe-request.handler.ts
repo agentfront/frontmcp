@@ -1,5 +1,6 @@
 import { SubscribeEventRequestSchema, type SubscribeEventRequest, type SubscribeEventResult } from '@frontmcp/protocol';
 
+import { textForLog } from '../../scope/flows/log-text';
 import { toSdkMcpError } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
@@ -13,7 +14,7 @@ export default function eventsSubscribeRequestHandler({
   return {
     requestSchema: SubscribeEventRequestSchema,
     handler: async (request: SubscribeEventRequest, ctx) => {
-      logger.verbose(`events/subscribe requested for "${request.params.name}"`);
+      logger.verbose(`events/subscribe requested for "${textForLog(request.params.name)}"`);
       try {
         return await scope.runFlowForOutput('events:subscribe', { request, ctx: withMcpSurface(scope, ctx) });
       } catch (error) {

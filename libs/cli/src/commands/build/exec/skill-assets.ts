@@ -14,6 +14,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ExtractedSkillAsset } from './cli-runtime/schema-extractor';
+import { withoutHiddenFiles } from './cli-runtime/skill-files';
 
 /**
  * Name of a skill's instructions under `_skills/`. Inline and URL-sourced skills have no
@@ -80,7 +81,7 @@ export function copySkillAssets(
       for (const [key, dirPath] of Object.entries(asset.resourceDirs)) {
         if (dirPath && fs.existsSync(dirPath) && fs.statSync(dirPath).isDirectory()) {
           const stagedDir = stagedResourceDirName(asset.skillName, key);
-          fs.cpSync(dirPath, path.join(skillsDir, stagedDir), { recursive: true });
+          fs.cpSync(dirPath, path.join(skillsDir, stagedDir), { recursive: true, filter: withoutHiddenFiles(dirPath) });
           entry[key as keyof typeof entry] = `_skills/${stagedDir}`;
           copiedCount++;
         }

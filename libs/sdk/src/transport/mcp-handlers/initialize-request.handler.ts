@@ -14,6 +14,7 @@ import {
   supportsElicitation,
   type ClientCapabilities,
 } from '../../notification';
+import { textForLog } from '../../scope/flows/log-text';
 import { type SdkAuthInfo } from '../../server/server.types';
 import { INITIALIZE_PROTOCOL_VERSIONS } from '../mcp-20260728/protocol-20260728.constants';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
@@ -62,9 +63,9 @@ export default function initializeRequestHandler({
     requestSchema: InitializeRequestSchema,
     handler: async (request, ctx): Promise<InitializeResult> => {
       logger.info('initialize: received request', {
-        clientName: request.params.clientInfo?.name,
-        clientVersion: request.params.clientInfo?.version,
-        protocolVersion: request.params.protocolVersion,
+        clientName: textForLog(request.params.clientInfo?.name),
+        clientVersion: textForLog(request.params.clientInfo?.version),
+        protocolVersion: textForLog(request.params.protocolVersion),
         hasCapabilities: !!request.params.capabilities,
         sessionId: ctx.authInfo?.sessionId?.slice(0, 20),
       });

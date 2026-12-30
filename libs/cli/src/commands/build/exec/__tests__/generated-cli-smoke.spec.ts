@@ -3,7 +3,12 @@
  * Validates that generateCliEntry() produces valid, well-structured JavaScript.
  */
 
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
 import { generateCliEntry, type CliEntryOptions } from '../cli-runtime/generate-cli-entry';
+import { generateOutputFormatterSource } from '../cli-runtime/output-formatter';
 import { type ExtractedSchema } from '../cli-runtime/schema-extractor';
 
 function makeSchema(overrides?: Partial<ExtractedSchema>): ExtractedSchema {
@@ -41,14 +46,27 @@ function makeOptions(overrides?: Partial<CliEntryOptions>): CliEntryOptions {
   };
 }
 
+function loadModule(source: string): unknown {
+  const module = { exports: {} };
+  new Function('module', source)(module);
+  return module.exports;
+}
+
 interface GeneratedCliRun {
   stdout: string;
   stderr: string;
   exitCode: number;
 }
 
-/** Run the generated CLI in this process, with stubs for its server and runtime modules, until it exits. */
-async function runGeneratedCli(source: string, args: string[]): Promise<GeneratedCliRun> {
+/**
+ * Run the generated CLI in this process, with stubs for its server and runtime modules, until it exits. `modules` are
+ * the ones it gets instead, by the name it requires them by.
+ */
+async function runGeneratedCli(
+  source: string,
+  args: string[],
+  modules: Record<string, unknown> = {},
+): Promise<GeneratedCliRun> {
   const stdout: string[] = [];
   const stderr: string[] = [];
   const argv = process.argv;
@@ -60,12 +78,15 @@ async function runGeneratedCli(source: string, args: string[]): Promise<Generate
     stderr.push(String(chunk));
     return true;
   });
+  jest.spyOn(console, 'log').mockImplementation((line) => void stdout.push(`${line}\n`));
+  jest.spyOn(console, 'error').mockImplementation((line) => void stderr.push(`${line}\n`));
   try {
     const exitCode = await new Promise<number>((resolve) => {
       jest.spyOn(process, 'exit').mockImplementation(((code?: number) => resolve(code ?? 0)) as never);
       process.argv = ['node', 'test-app', ...args];
       const runtimeModule = { createElicitationHandler: () => undefined };
-      const requireModule = (id: string) => (id.startsWith('./') ? runtimeModule : jest.requireActual(id));
+      const requireModule = (id: string) =>
+        modules[id] ?? (id.startsWith('./') ? runtimeModule : jest.requireActual(id));
       new Function('require', '__dirname', stripShebang(source))(requireModule, __dirname);
     });
     return { stdout: stdout.join(''), stderr: stderr.join(''), exitCode };
@@ -288,7 +309,7 @@ describe('generated CLI smoke tests', () => {
 
       expect(source).toContain('"--user-name <value>"');
       expect(source).toContain('"--max-results <number>"');
-      expect(source).toContain('"--include-archived"');
+      expect(source).toContain('"--include-archived [boolean]"');
     });
 
     it('should include .requiredOption() for required parameters', () => {
@@ -511,9 +532,176 @@ describe('generated CLI smoke tests', () => {
       expect(source).toContain('"--tags <items...>"');
     });
 
-    it('should include parseInt coercion for integer fields', () => {
-      const source = generateCliEntry(makeOptions({ schema: fullSchema }));
-      expect(source).toContain('parseInt(v, 10)');
+  });
+
+  describe('a tool command', () => {
+    const properties = {
+      late: { type: 'boolean' },
+      detailed: { type: 'boolean', default: true },
+      limit: { type: 'integer', default: 20 },
+      minPrice: { type: 'number' },
+      ids: { type: 'array', items: { type: 'integer' }, default: [7] },
+      tags: { type: 'array', items: { type: 'string' } },
+      step: { type: 'string', enum: ['packed', 'shipped'], default: 'packed' },
+      priority: { type: 'number', enum: [1, 2] },
+      filter: { type: 'object', default: { city: 'Rome' } },
+      noCache: { type: 'boolean' },
+      notify: { type: 'boolean' },
+    };
+    const inputSchema = { type: 'object', properties, required: ['notify'] };
+    const always = {
+      detailed: true,
+      limit: 20,
+      ids: [7],
+      step: 'packed',
+      filter: { city: 'Rome' },
+      notify: false,
+    };
+    const source = generateCliEntry(
+      makeOptions({
+        schema: makeSchema({
+          tools: [{ name: 'find_orders', description: 'Find orders', inputSchema }],
+        }),
+      }),
+    );
+
+    async function runTool(args: string[], result: unknown = { content: [{ type: 'text', text: 'found' }] }) {
+      const callTool = jest.fn(async () => result);
+      const run = await runGeneratedCli(source, args, {
+        [path.join(__dirname, 'test-app.bundle.js')]: {},
+        '@frontmcp/sdk': { connect: async () => ({ callTool, close: async () => undefined }) },
+        './output-formatter': loadModule(generateOutputFormatterSource()),
+      });
+      return { ...run, callTool };
+    }
+
+    it('sends the defaults, and false only for a required yes/no input left out', async () => {
+      const { callTool, exitCode } = await runTool(['find-orders']);
+
+      expect(callTool).toHaveBeenCalledWith('find_orders', always);
+      expect(exitCode).toBe(0);
+    });
+
+    it.each([
+      [['--late'], { late: true }],
+      [['--late', 'true'], { late: true }],
+      [['--late', 'false'], { late: false }],
+      [['--late=false'], { late: false }],
+      [['--no-late'], { late: false }],
+      [['--no-detailed'], { detailed: false }],
+      [['--no-cache'], { noCache: true }],
+      [['--limit', '5'], { limit: 5 }],
+      [['--limit', '10abc'], { limit: 10 }],
+      [['--notify'], { notify: true }],
+      [['--min-price', '-1.5'], { minPrice: -1.5 }],
+      [['--ids', '1', '2', '3'], { ids: [1, 2, 3] }],
+      [['--tags', 'a', 'b'], { tags: ['a', 'b'] }],
+      [['--step', 'shipped'], { step: 'shipped' }],
+      [['--priority', '2'], { priority: 2 }],
+      [['--filter', '{"city":"Oslo"}'], { filter: { city: 'Oslo' } }],
+    ])('%j sends %j', async (args, expected) => {
+      const { callTool } = await runTool(['find-orders', ...args]);
+
+      expect(callTool).toHaveBeenCalledWith('find_orders', { ...always, ...expected });
+    });
+
+    it('takes only true or false for a yes/no option', async () => {
+      const { callTool, exitCode, stderr } = await runTool(['find-orders', '--late', 'maybe']);
+
+      expect(stderr).toContain('Expected true or false.');
+      expect(exitCode).toBe(2);
+      expect(callTool).not.toHaveBeenCalled();
+    });
+
+    it('lists how to say no in its help', async () => {
+      const { stdout } = await runTool(['find-orders', '--help']);
+
+      expect(stdout).toContain('--no-late');
+      expect(stdout).toContain('Same as --late false');
+    });
+
+    const failure = { isError: true, content: [{ type: 'text', text: 'No such order' }], _meta: { code: 'TOOL_ERROR' } };
+
+    it('prints the error of a tool on stdout and exits with 1', async () => {
+      const { stdout, stderr, exitCode } = await runTool(['find-orders'], failure);
+
+      expect(stdout).toBe('Error: No such order\n');
+      expect(stderr).toBe('');
+      expect(exitCode).toBe(1);
+    });
+
+    it('keeps the JSON document on stdout with --output json, also for an error', async () => {
+      const { stdout, exitCode } = await runTool(['--output', 'json', 'find-orders'], failure);
+
+      expect(JSON.parse(stdout)).toEqual(failure);
+      expect(exitCode).toBe(1);
+    });
+  });
+
+  describe('install', () => {
+    let prefix: string;
+
+    beforeEach(() => {
+      prefix = fs.mkdtempSync(path.join(os.tmpdir(), 'generated-cli-install-'));
+      fs.mkdirSync(path.join(prefix, 'build'));
+      fs.writeFileSync(path.join(prefix, 'build', 'test-app-cli.bundle.js'), '');
+      fs.writeFileSync(path.join(prefix, 'build', 'package.json'), '{}');
+      fs.writeFileSync(path.join(prefix, 'build', 'order.widget.tsx'), '');
+    });
+
+    afterEach(() => fs.rmSync(prefix, { recursive: true, force: true }));
+
+    function install(options: Partial<CliEntryOptions>, execSync: jest.Mock) {
+      const source = generateCliEntry(makeOptions(options)).replaceAll(
+        'var SCRIPT_DIR = __dirname;',
+        `var SCRIPT_DIR = ${JSON.stringify(path.join(prefix, 'build'))};`,
+      );
+      const args = ['install', '--prefix', prefix, '--bin-dir', path.join(prefix, 'bin')];
+      return runGeneratedCli(source, args, { child_process: { execSync } });
+    }
+
+    it('copies the widgets and installs the packages next to the program', async () => {
+      const execSync = jest.fn();
+      const { exitCode } = await install({ nativeDeps: { npm: ['sharp'] } }, execSync);
+
+      const appDir = path.join(prefix, 'apps', 'test-app');
+      expect(exitCode).toBe(0);
+      expect(fs.readdirSync(appDir)).toEqual(
+        expect.arrayContaining(['order.widget.tsx', 'package.json', 'test-app-cli.bundle.js']),
+      );
+      expect(execSync.mock.calls.map(([command, options]) => [command.split(' --')[0], options.cwd])).toEqual([
+        ['npm install', appDir],
+        ['npm ls sharp', appDir],
+      ]);
+    });
+
+    it("installs the packages of the build's own list, where the project's package.json is next to it", async () => {
+      fs.writeFileSync(path.join(prefix, 'build', 'test-app.package.json'), '{"private":true}');
+      const { exitCode } = await install({ packageFile: 'test-app.package.json' }, jest.fn());
+
+      expect(exitCode).toBe(0);
+      const list = fs.readFileSync(path.join(prefix, 'apps', 'test-app', 'package.json'), 'utf-8');
+      expect(list).toBe('{"private":true}');
+    });
+
+    it('fails, and links nothing, when npm cannot install the packages', async () => {
+      const execSync = jest.fn(() => {
+        throw new Error('npm failed');
+      });
+      const { exitCode, stdout, stderr } = await install({}, execSync);
+
+      expect(exitCode).toBe(1);
+      expect(stderr).toContain('npm could not install the packages test-app needs');
+      expect(stdout).not.toContain('Installed.');
+      expect(fs.existsSync(path.join(prefix, 'bin'))).toBe(false);
+    });
+
+    it('runs no npm for a single executable, which holds its packages', async () => {
+      const execSync = jest.fn();
+      const { exitCode } = await install({ selfContained: true }, execSync);
+
+      expect(exitCode).toBe(0);
+      expect(execSync).not.toHaveBeenCalled();
     });
   });
 

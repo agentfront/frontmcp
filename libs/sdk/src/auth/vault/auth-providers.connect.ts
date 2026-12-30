@@ -33,6 +33,8 @@ const LINK_KIND = 'authproviders-connect';
 /** What a connect link is signed over: the provider, the signed-in user it was made for, and its single-use id. */
 export interface AuthProvidersConnectLink {
   kind: typeof LINK_KIND;
+  /** The `info.name` of the server that made the link: no other server opens it. */
+  server?: string;
   provider: string;
   user: CredentialPrincipal;
   /** Who the page says it connects the credential for: the user's email, else name, else subject. */
@@ -48,6 +50,7 @@ export interface AuthProvidersConnectOptions {
   /** Where each link's single use is recorded: the vault's store, so every instance on it sees the use. */
   storage: StorageAdapter;
   signingSecret: string;
+  serverName?: string;
   scopePath: string;
   fallbackOrigin: string;
   logger: FrontMcpLogger;
@@ -84,6 +87,7 @@ export class AuthProvidersConnect {
 
     const link: AuthProvidersConnectLink = {
       kind: LINK_KIND,
+      server: this.options.serverName,
       provider: providerName,
       user: principalOf(user.sub, ctx, this.options.userStoreIssuer),
       account: connectAccountOf(user),
@@ -104,6 +108,7 @@ export class AuthProvidersConnect {
       return undefined;
     }
     const link = verifyData<AuthProvidersConnectLink>(signed, { secret: this.options.signingSecret });
+    if (link?.server !== this.options.serverName) return undefined;
     if (link?.kind !== LINK_KIND || typeof link.provider !== 'string' || typeof link.jti !== 'string') return undefined;
     if (typeof link.user?.sub !== 'string' || typeof link.account !== 'string') return undefined;
     if (!Number.isFinite(link.exp) || Date.now() >= link.exp) return undefined;

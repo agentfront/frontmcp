@@ -18,6 +18,7 @@ import { z } from '@frontmcp/lazy-zod';
 import { App, LogLevel, Tool, ToolContext } from '../../../common';
 import { EXT_APPS_ERROR_CODES } from '../../../ext-apps';
 import { FrontMcpInstance } from '../../../front-mcp/front-mcp';
+import { requestConnectionOf } from '../../../notification/request-connection';
 
 @Tool({
   name: 'weather',
@@ -30,7 +31,17 @@ class WeatherTool extends ToolContext {
   }
 }
 
-@App({ id: 'forecast', name: 'Forecast', tools: [WeatherTool] })
+/** Whether what the call sends goes to the connection of its session. */
+@Tool({ name: 'connection', inputSchema: {} })
+class ConnectionTool extends ToolContext {
+  async execute() {
+    const connection = requestConnectionOf(this.authInfo);
+    const session = this.scope.notifications.getRegisteredServer(this.authInfo.sessionId ?? '');
+    return { isOfSession: connection !== undefined && connection === session?.server };
+  }
+}
+
+@App({ id: 'forecast', name: 'Forecast', tools: [WeatherTool, ConnectionTool] })
 class ForecastApp {}
 
 type JsonRpcAnswer = { jsonrpc: string; id: unknown; result?: Record<string, unknown>; error?: unknown };
@@ -108,6 +119,14 @@ describe('widget calls over a session', () => {
     const result = answer.result ?? {};
     expect(JSON.stringify(result)).toContain('"temperature":21');
     expect((result['_meta'] as Record<string, unknown> | undefined)?.['ui/html']).toBeUndefined();
+  });
+
+  it.each(['tools/call', 'ui/callServerTool'])('%s is on the connection of the session', async (method) => {
+    const answer = await answerOf(
+      await post({ method, params: { name: 'connection', arguments: {} } }, { 'mcp-session-id': sessionId }),
+    );
+
+    expect(JSON.stringify(answer.result)).toContain('"isOfSession":true');
   });
 
   it('a notifications/message from a widget is accepted with 202 and no body', async () => {

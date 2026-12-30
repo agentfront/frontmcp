@@ -36,7 +36,12 @@ import { type EsmRegistryAuth } from './esm-auth.types';
 import { EsmCacheManager } from './esm-cache';
 import { type FrontMcpPackageManifest } from './esm-manifest';
 import { EsmModuleLoader, type EsmLoadResult } from './esm-module-loader';
-import { buildEsmPromptRecord, buildEsmResourceRecord, buildEsmToolRecord } from './factories/esm-record-builders';
+import {
+  buildEsmPromptRecord,
+  buildEsmResourceRecord,
+  buildEsmToolRecord,
+  type PackageEntryOptions,
+} from './factories/esm-record-builders';
 import { type ParsedPackageSpecifier } from './package-specifier';
 
 /** The registry auth a `PackageLoader` resolves package versions with. */
@@ -80,7 +85,7 @@ export function createPackageModuleLoader(options: {
 }
 
 /** The record of a manifest's tool export, its name prefixed by `namespace` when given. */
-export function esmToolRecord(raw: unknown, namespace?: string): ToolRecord | undefined {
+export function esmToolRecord(raw: unknown, namespace?: string, options?: PackageEntryOptions): ToolRecord | undefined {
   if (isDecoratedToolClass(raw)) {
     const record = normalizeTool(raw);
     const name = namespace ? `${namespace}:${record.metadata.name}` : record.metadata.name;
@@ -89,29 +94,37 @@ export function esmToolRecord(raw: unknown, namespace?: string): ToolRecord | un
     return record;
   }
   const definition = normalizeToolFromEsmExport(raw);
-  return definition && buildEsmToolRecord(definition, namespace);
+  return definition && buildEsmToolRecord(definition, namespace, options);
 }
 
 /** The record of a manifest's resource export, its name prefixed by `namespace` when given. */
-export function esmResourceRecord(raw: unknown, namespace?: string): ResourceRecord | undefined {
+export function esmResourceRecord(
+  raw: unknown,
+  namespace?: string,
+  options?: PackageEntryOptions,
+): ResourceRecord | undefined {
   if (isDecoratedResourceClass(raw)) {
     const record = normalizeResource(raw);
     if (namespace) record.metadata.name = `${namespace}:${record.metadata.name}`;
     return record;
   }
   const definition = normalizeResourceFromEsmExport(raw);
-  return definition && buildEsmResourceRecord(definition, namespace);
+  return definition && buildEsmResourceRecord(definition, namespace, options);
 }
 
 /** The record of a manifest's prompt export, its name prefixed by `namespace` when given. */
-export function esmPromptRecord(raw: unknown, namespace?: string): PromptRecord | undefined {
+export function esmPromptRecord(
+  raw: unknown,
+  namespace?: string,
+  options?: PackageEntryOptions,
+): PromptRecord | undefined {
   if (isDecoratedPromptClass(raw)) {
     const record = normalizePrompt(raw);
     if (namespace) record.metadata.name = `${namespace}:${record.metadata.name}`;
     return record;
   }
   const definition = normalizePromptFromEsmExport(raw);
-  return definition && buildEsmPromptRecord(definition, namespace);
+  return definition && buildEsmPromptRecord(definition, namespace, options);
 }
 
 /**
@@ -126,6 +139,36 @@ export function esmSkillRecord(raw: unknown): SkillRecord {
 /** The records of a manifest's exports of one kind; exports that are not entries of that kind are skipped. */
 export function esmManifestRecords<R>(exported: unknown[] | undefined, recordOf: (raw: unknown) => R | undefined): R[] {
   return (exported ?? []).map((raw) => recordOf(raw)).filter((record): record is R => record !== undefined);
+}
+
+/**
+ * Runs `build` for the plain-object entries of a package. What they are served without, and how to change that, is one
+ * warning for the package.
+ */
+export function withLeftOutWarning<Result>(
+  { packageName, entryName, applyDeclaredFields, logger }: PackageEntrySource,
+  build: (options: PackageEntryOptions) => Result,
+): Result {
+  const leftOut = new Set<string>();
+  const onLeftOut = (each: string, name: string) => {
+    if (entryName === undefined || entryName === name) leftOut.add(each);
+  };
+  const result = build({ applyDeclaredFields, onLeftOut });
+  if (leftOut.size > 0) {
+    logger.warn(
+      `The package ${packageName} is served without ${[...leftOut].join('; ')}. Set applyDeclaredFields: true in the ` +
+        'options of its .esm() entry to apply all that its entries declare.',
+    );
+  }
+  return result;
+}
+
+interface PackageEntrySource {
+  packageName: string;
+  /** The one entry that is taken from the package */
+  entryName?: string;
+  applyDeclaredFields?: boolean;
+  logger: Pick<FrontMcpLogger, 'warn'>;
 }
 
 const packageLoadsByScope = new WeakMap<object, Map<string, Promise<EsmLoadResult>>>();
@@ -164,12 +207,16 @@ async function loadEsmEntries<R extends { metadata: { name: string } }>(
   scope: ScopeEntry,
   entryKind: ExternalEntryKind,
   source: EsmEntrySource,
-  recordsOf: (manifest: FrontMcpPackageManifest) => R[],
+  recordsOf: (manifest: FrontMcpPackageManifest, options: PackageEntryOptions) => R[],
 ): Promise<R[]> {
   const { manifest } = await loadPackageOnce(scope, source.specifier, source.options).catch((error: unknown) => {
     throw new ExternalEntryLoadError(entryKind, source.targetName, source.specifier.raw, error);
   });
-  const records = recordsOf(manifest);
+  const { applyDeclaredFields } = source.options ?? {};
+  const records = withLeftOutWarning(
+    { packageName: source.specifier.fullName, entryName: source.targetName, applyDeclaredFields, logger: scope.logger },
+    (options) => recordsOf(manifest, options),
+  );
   const { targetName } = source;
   if (targetName === undefined) return records;
   const candidates = records.map((record) => ({ name: record.metadata.name, toRecord: () => record }));
@@ -181,7 +228,9 @@ export function loadEsmToolEntries(
   scope: ScopeEntry,
   record: ToolEsmRecord | ToolEsmTargetRecord,
 ): Promise<ToolRecord[]> {
-  return loadEsmEntries(scope, 'tool', record, (manifest) => esmManifestRecords(manifest.tools, esmToolRecord));
+  return loadEsmEntries(scope, 'tool', record, (manifest, options) =>
+    esmManifestRecords(manifest.tools, (raw) => esmToolRecord(raw, undefined, options)),
+  );
 }
 
 /** The resource a `Resource.esm()` entry names. */
@@ -189,8 +238,8 @@ export function loadEsmResourceEntries(
   scope: ScopeEntry,
   record: ResourceEsmRecord | ResourceEsmTargetRecord,
 ): Promise<ResourceRecord[]> {
-  return loadEsmEntries(scope, 'resource', record, (manifest) =>
-    esmManifestRecords(manifest.resources, esmResourceRecord),
+  return loadEsmEntries(scope, 'resource', record, (manifest, options) =>
+    esmManifestRecords(manifest.resources, (raw) => esmResourceRecord(raw, undefined, options)),
   );
 }
 
@@ -199,5 +248,7 @@ export function loadEsmPromptEntries(
   scope: ScopeEntry,
   record: PromptEsmRecord | PromptEsmTargetRecord,
 ): Promise<PromptRecord[]> {
-  return loadEsmEntries(scope, 'prompt', record, (manifest) => esmManifestRecords(manifest.prompts, esmPromptRecord));
+  return loadEsmEntries(scope, 'prompt', record, (manifest, options) =>
+    esmManifestRecords(manifest.prompts, (raw) => esmPromptRecord(raw, undefined, options)),
+  );
 }

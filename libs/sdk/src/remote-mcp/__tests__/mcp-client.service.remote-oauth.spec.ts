@@ -18,6 +18,8 @@ interface TokenRequest {
 interface FakeOptions {
   expiresIn?: number;
   tokenStatus?: number;
+  /** The `error` of a refusal of the token endpoint. */
+  tokenError?: string;
   /** The authorization server the remote's protected resource metadata names. */
   namedServer?: string;
   /** The resource the remote's protected resource metadata names. */
@@ -44,13 +46,13 @@ function fakeRemoteWithAuthServer(options: FakeOptions = {}) {
     if (url.pathname === '/.well-known/oauth-authorization-server') {
       return json({ issuer: url.origin, token_endpoint: options.tokenEndpoint ?? `${url.origin}/token` });
     }
-    if (url.pathname === '/token' || url.href === 'http://tokens.test/issue') {
+    if (url.pathname === '/token' || url.host === 'tokens.test') {
       const headers = new Headers(init?.headers);
       tokenRequests.push({
         authorization: headers.get('authorization'),
         body: new URLSearchParams(String(init?.body)),
       });
-      if (options.tokenStatus) return json({ error: 'invalid_client' }, options.tokenStatus);
+      if (options.tokenStatus) return json({ error: options.tokenError ?? 'invalid_client' }, options.tokenStatus);
       const token = `token-${tokenRequests.length}`;
       accepted.add(token);
       return json({ access_token: token, token_type: 'Bearer', expires_in: options.expiresIn ?? 3600 });
@@ -146,6 +148,18 @@ describe("McpClientService — remoteAuth: { mode: 'oauth' }", () => {
     expect(new Set(mcpAuthorizations).size).toBe(mcpAuthorizations.length);
   });
 
+  it('does not repeat the path of the token endpoint that refuses it', async () => {
+    fakeRemoteWithAuthServer({ tokenStatus: 404, tokenError: 'no route /keys/k-12345678/token' });
+    const tokenUrl = 'http://tokens.test/keys/k-12345678/token';
+
+    const failure = await service.connect(connectRequest({ ...credentials, tokenUrl })).catch((error: Error) => error);
+
+    expect(failure).toMatchObject({
+      message: expect.stringContaining('the token endpoint answered HTTP 404: no route'),
+    });
+    expect(failure).not.toMatchObject({ message: expect.stringContaining('k-12345678') });
+  });
+
   it('asks the tokenUrl it is given', async () => {
     const { tokenRequests, fetchMock } = fakeRemoteWithAuthServer();
 
@@ -208,7 +222,7 @@ describe("McpClientService — remoteAuth: { mode: 'oauth' }", () => {
     const connecting = service.connect(connectRequest(credentials));
 
     await expect(connecting).rejects.toThrow(
-      /names the resource http:\/\/payroll\.test\/api, which is not http:\/\/remote\.test\/mcp/,
+      /names the resource http:\/\/payroll\.test\/api, which is not the configured address or http:\/\/remote\.test,/,
     );
     expect(tokenRequests).toHaveLength(0);
   });

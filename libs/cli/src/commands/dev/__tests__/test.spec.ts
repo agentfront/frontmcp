@@ -258,6 +258,15 @@ describe('buildTransformIgnorePatterns (issue #519)', () => {
     expect(buildTransformIgnorePatterns(['jose'])).toEqual(buildTransformIgnorePatterns());
   });
 
+  it('transforms a package npm nested under another one, and nothing else in that package', () => {
+    const patterns = buildTransformIgnorePatterns();
+    expect(isIgnored(patterns, '/proj/node_modules/@frontmcp/uipack/node_modules/@noble/hashes/index.js')).toBe(false);
+    expect(isIgnored(patterns, '/proj/node_modules/@frontmcp/auth/node_modules/jose/dist/webapi/index.js')).toBe(false);
+    expect(isIgnored(patterns, 'C:\\proj\\node_modules\\@frontmcp\\auth\\node_modules\\jose\\index.js')).toBe(false);
+    expect(isIgnored(patterns, '/proj/node_modules/@frontmcp/uipack/dist/index.js')).toBe(true);
+    expect(isIgnored(patterns, '/proj/node_modules/jose/node_modules/lodash/index.js')).toBe(true);
+  });
+
   it('is wired into the generated config, honoring test.esmPackages', () => {
     const cfg = generateJestConfig('/proj', makeOpts(), { esmPackages: ['nanoid'] }) as JestConfig;
     expect(isIgnored(cfg.transformIgnorePatterns, PNPM_JOSE)).toBe(false);

@@ -722,6 +722,10 @@ export type { default as EventStreamFlow } from './event/flows/event-stream.flow
 
 // Built-in flows no other export reaches. Exporting them puts their `ExtendFlows` entries in the published type graph,
 // so `FlowHooksOf()`, `FlowCtxOf` and `@Flow` accept every flow name FrontMCP runs.
+// The published types of this.orchestration, this.secureStore and this.credentials
+export type {} from './auth/authorization/orchestrated.context-extension';
+export type {} from './auth/secure-store/secure-store.context-extension';
+export type {} from './auth/credentials/credentials.context-extension';
 export type { default as AuthVerifyFlow } from './auth/flows/auth.verify.flow';
 export type { default as SessionVerifyFlow } from './auth/flows/session.verify.flow';
 export type { default as OauthAuthUiExtraFlow } from './auth/flows/oauth.auth-ui.flow';
@@ -964,6 +968,7 @@ export { PROTOCOL_2026_07_28 } from '@frontmcp/protocol';
 // Web-standard MCP transport helpers — stateless runner + persistent (Durable
 // Object) session builder, for the Cloudflare DO session host.
 export { runWebStandardMcp, buildPersistentWebStandardMcp } from './transport/web-standard-mcp';
+export { isHostedSessionId, openHostedSession } from './transport/hosted-session';
 export type { WebStandardMcpPair, RunWebStandardMcpOptions } from './transport/web-standard-mcp';
 export type { PersistentSessionOwnerStore } from './transport/persistent-session-owner';
 
@@ -1060,9 +1065,18 @@ export { tenantOf } from '@frontmcp/auth';
 export { principalScopeIdentity } from './auth/session-scope-identity';
 export { callerOf, type CallerName } from './common/utils/issuer-subject.utils';
 
+// What names a server in the keys of its stores under `future.storesPerServer`, for plugins that keep state there
+export { ownStorePart } from './common/utils/server-keys.utils';
+
 // The auth info of a caller a host names in process, for the official plugins that run flows for one. No API to build
 // on, but it has to stay in the types, which these plugins compile with
 export { withHostIssuer } from './auth/session-scope-identity';
+
+// The tool a name reaches, as tools/call finds it
+export { lookupTool } from './common/utils/tool-lookup.utils';
+
+// Whether a tool is for its MCP Apps page only, so nothing offers it to a model
+export { isAppOnlyTool } from './tool/ui/app-only-tools';
 
 // Whether two auth infos name two different callers, for plugins that keep state per caller
 export { isOtherCaller } from './context/request-owner';

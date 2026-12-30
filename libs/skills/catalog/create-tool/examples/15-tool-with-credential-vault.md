@@ -78,7 +78,7 @@ import { MainApp } from './apps/main';
     login: {
       title: 'Connect Slack',
       fields: { webhookUrl: { type: 'password', label: 'Slack incoming-webhook URL', required: true } },
-      subject: { fromField: 'webhookUrl', strategy: 'per-account' },
+      subject: { fromField: 'webhookUrl', strategy: 'per-account', ignoreCase: false },
     },
     authenticate: async ({ fields, resume }) => {
       const webhookUrl = fields['webhookUrl'];

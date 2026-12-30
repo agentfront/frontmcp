@@ -242,6 +242,10 @@ export const cloudflareSessionsSchema = z
       .regex(WORKER_IDENTIFIER)
       .optional()
       .describe('Name the entry exports the Durable Object class under. Defaults to FrontMcpSession.'),
+    admitFirst: z
+      .boolean()
+      .optional()
+      .describe('Open the object of a session only for a signed-in caller and an id the server issued.'),
   })
   .strict();
 

@@ -127,6 +127,20 @@ describe('QuestionStore', () => {
       expect((await store.list('principal:alice'))[0].answered).toBe(false);
     });
 
+    it('refuses an answer with a text that needs more steps than the limit for its pattern', async () => {
+      const requestedSchema = { type: 'object', properties: { code: { type: 'string', pattern: '[a-z]+@' } } };
+      const id = await askedId(store, { requestedSchema });
+      const answerWith = (code: string) => store.answer('principal:alice', id, { status: 'accept', content: { code } });
+
+      await expect(answerWith('a'.repeat(12_000))).rejects.toMatchObject({
+        validationErrors: [
+          { path: ['code'], message: expect.stringContaining('is not matched with the pattern [a-z]+@') },
+        ],
+      });
+      await answerWith(`${'a'.repeat(12_000)}@`);
+      expect((await store.list('principal:alice'))[0].answered).toBe(true);
+    });
+
     it('keeps the first of two answers and refuses the second', async () => {
       const id = await askedId(store);
 
@@ -264,6 +278,20 @@ describe('QuestionStore', () => {
         answer: { status: 'decline' },
         expiresAt: expect.any(Number),
       });
+    });
+
+    it.each([
+      { what: 'message', asked: { message: 'Deploy to staging?' } },
+      {
+        what: 'schema',
+        asked: { requestedSchema: { type: 'object', properties: { region: { type: 'string' } } } },
+      },
+    ])('leaves a newer question under the key with another $what open', async ({ asked }) => {
+      const id = await askedId(store, { waiter: 'newer', ...asked });
+
+      await store.restore(request(), { status: 'accept', content: { approve: true } });
+
+      expect(await store.list('principal:alice')).toEqual([expect.objectContaining({ id, answered: false })]);
     });
 
     it('leaves an answer that is already waiting', async () => {

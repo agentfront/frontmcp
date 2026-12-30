@@ -145,6 +145,24 @@ describe('a $ref of a tool that stays unresolved', () => {
     expect(await answerTo({ count: 1, customer: 5 })).toEqual({ count: 1, customer: 5 });
   });
 
+  it.each([true, false])('leads into the schema that a transform gives, changed in place: %s', async (isInPlace) => {
+    const { answerTo, unchecked } = await start(text, {
+      loadOptions: { dereference: false },
+      schemaTransforms: {
+        input: {
+          global: (schema) => {
+            const given = isInPlace ? schema : structuredClone(schema);
+            const customer = { type: 'array', items: { $ref: '#' } };
+            return Object.assign(given, { properties: { ...given.properties, customer } });
+          },
+        },
+      },
+    });
+
+    expect(unchecked).toEqual([]);
+    expect(await answerTo({ count: 1, customer: [{ count: 'a' }] })).toMatch(/^Invalid arguments .*count: /);
+  });
+
   it('refuses no value for a keyword that says what a value must not be', async () => {
     const without = await start({ not: elsewhere });
     expect(without.unchecked).toEqual([lineFor('/properties/customer/not')]);
@@ -302,10 +320,10 @@ describe('withoutUnresolvedRefs', () => {
       ['/properties/of/$ref'],
     ],
     [
-      'leaves out a not with one, and keeps another',
-      { not: { items: elsewhere }, items: { not: text } },
-      { items: { not: text } },
-      ['/not'],
+      'leaves out a not, and keeps the one that takes nothing',
+      { not: { items: elsewhere }, items: { not: text }, additionalItems: { not: {} } },
+      { items: {}, additionalItems: { not: {} } },
+      ['/not', '/items/not'],
     ],
     [
       'leaves out the maxContains of a contains with one, and keeps another',
@@ -372,5 +390,57 @@ describe('withoutUnresolvedRefs', () => {
     const $defs = { Size: size, Width: { $ref: '#/$defs/Length' }, Length: { $ref: '#/$defs/Size' } };
 
     expect(withoutUnresolvedRefs({ properties, $defs }).unchecked).toEqual([]);
+  });
+});
+
+describe('a keyword of an input schema that is not checked', () => {
+  const place = '/properties/customer';
+  it.each<[string, Schema, unknown, string[]]>([
+    ['not', { type: 'string', maxLength: 3, not: { const: 'x' } }, 'x', ['/not']],
+    ['if', { type: 'string', maxLength: 3, if: { const: 'x' }, then: { const: 'y' } }, 'x', ['/if', '/then']],
+    [
+      'unevaluatedProperties',
+      { type: 'object', maxProperties: 1, unevaluatedProperties: false },
+      { a: 1 },
+      ['/unevaluatedProperties'],
+    ],
+    [
+      'dependentRequired',
+      { type: 'object', maxProperties: 1, dependentRequired: { a: ['b'] } },
+      { a: 1 },
+      ['/dependentRequired'],
+    ],
+    [
+      'in a branch of a oneOf',
+      {
+        oneOf: [
+          { type: 'object', maxProperties: 1, not: { required: ['a'] } },
+          { type: 'object', maxProperties: 1 },
+        ],
+      },
+      { a: 1 },
+      ['/oneOf/0/not'],
+    ],
+  ])('is left out by itself: %s', async (_case, customer, value, places) => {
+    const { answerTo, unchecked } = await startWith(customer);
+
+    expect(unchecked).toEqual([lineFor(...places.map((keyword) => place + keyword))]);
+    expect(await answerTo({ mode: 'live', count: 1, customer: value })).toEqual({ count: 1, customer: value });
+    const tooMuch = typeof value === 'string' ? 'long text' : { a: 1, b: 2 };
+    expect(await answerTo({ mode: 'live', count: 1, customer: tooMuch })).toMatch(/^Invalid arguments .*customer: /);
+    expect(await answerTo({ mode: 'live', count: 'many', customer: value })).toMatch(/^Invalid arguments .*count: /);
+  });
+});
+
+describe('a pattern with a Unicode escape', () => {
+  it.each([
+    ['a letter of any language', '^\\p{L}+$', 'Zoë', 'Zoë 1'],
+    ['a code point', '^\\u{1F600}$', '\u{1F600}', 'u'],
+  ])('takes %s, and refuses another text', async (_case, pattern, name, other) => {
+    const { answerTo, unchecked } = await startWith({ oneOf: [{ type: 'string', pattern }, { type: 'integer' }] });
+
+    expect(unchecked).toEqual([]);
+    expect(await answerTo({ count: 1, customer: name })).toEqual({ count: 1, customer: name });
+    expect(await answerTo({ count: 1, customer: other })).toMatch(/^Invalid arguments /);
   });
 });

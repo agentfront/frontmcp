@@ -11,10 +11,11 @@ import { z } from '@frontmcp/lazy-zod';
 import { App, FlowControl, Job, JobContext, LogLevel, Plugin, Workflow, type FlowCtxOf } from '../../common';
 import { FrontMcpContextStorage } from '../../context';
 import { type DirectMcpServer } from '../../direct/direct.types';
-import { InvalidOutputError, JobNotAuthorizedError } from '../../errors';
+import { InvalidOutputError, JobNotAuthorizedError, LazyAppLoadError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { JobHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
+import { SkillBundleNotLoadedError } from '../../skill/errors/skill-bundle-not-loaded.error';
 import { JobExecutionManager } from '../execution/job-execution.manager';
 import ExecuteJobFlow from '../flows/execute-job.flow';
 import { retryDelayMs, runJobAttemptFlow, willRetryJobAttempt } from '../job-attempt';
@@ -100,6 +101,15 @@ class JobAuditPlugin {
   @JobHook.Will('finalize')
   finalizing(flowCtx: JobFlowCtx) {
     trace.push(at('will', 'finalize', flowCtx));
+  }
+
+  @JobHook.Around('finalize')
+  async afterwards(flowCtx: JobFlowCtx, next: () => Promise<void>) {
+    try {
+      await next();
+    } finally {
+      if (flowCtx.state.job?.name === 'followed_job') throw new Error('the follow-up failed');
+    }
   }
 }
 
@@ -219,6 +229,21 @@ class FailingCompletionStore extends MemoryJobStateStore {
   }
 }
 
+let followedRuns = 0;
+
+@Job({
+  name: 'followed_job',
+  inputSchema: {},
+  outputSchema: { sent: z.number() },
+  retry: { maxAttempts: 3, backoffMs: 1 },
+})
+class FollowedJob extends JobContext {
+  async execute() {
+    followedRuns++;
+    return { sent: followedRuns };
+  }
+}
+
 @Job({ name: 'overridden_job', inputSchema: {}, outputSchema: { count: z.number() } })
 class OverriddenJob extends JobContext {
   async execute() {
@@ -321,6 +346,7 @@ class WhoAmIFlow {}
     SendJob,
     AbortedJob,
     OverriddenJob,
+    FollowedJob,
     ReplacedJob,
     WhoAmIJob,
     HookedJob,
@@ -654,6 +680,14 @@ describe('jobs:execute-job flow (#700)', () => {
     expect(sendRuns).toBe(1);
   });
 
+  it('does not run a completed job again when a hook around finalize fails', async () => {
+    await expect(manager.executeJob(jobNamed('followed_job'), {})).rejects.toThrow('the follow-up failed');
+
+    expect(followedRuns).toBe(1);
+    const [run] = await manager.listRuns({ jobId: 'followed_job' });
+    expect(run).toEqual(expect.objectContaining({ state: 'completed', attempt: 1, result: { sent: 1 } }));
+  });
+
   it('records a thrown non-Error value as an Error', async () => {
     await expect(manager.executeJob(jobNamed('thrower_job'), {})).rejects.toThrow('not an error object');
 
@@ -688,6 +722,13 @@ describe('job attempt helpers', () => {
     expect(willRetryJobAttempt(new Error('flaky'), 3, 3)).toBe(false);
     expect(willRetryJobAttempt(new InvalidOutputError(), 1, 3)).toBe(false);
     expect(willRetryJobAttempt(new JobNotAuthorizedError('x'), 1, 3)).toBe(false);
+  });
+
+  it('retries an error that says to call again later', () => {
+    expect(willRetryJobAttempt(new LazyAppLoadError('billing', true), 1, 3)).toBe(true);
+    expect(willRetryJobAttempt(new LazyAppLoadError('billing', false), 1, 3)).toBe(false);
+    expect(willRetryJobAttempt(new SkillBundleNotLoadedError('not fetched yet'), 1, 3)).toBe(true);
+    expect(willRetryJobAttempt(new SkillBundleNotLoadedError('not fetched yet'), 3, 3)).toBe(false);
   });
 
   it('reads the error a hook failed the flow with', () => {

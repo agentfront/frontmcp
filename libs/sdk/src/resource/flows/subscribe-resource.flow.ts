@@ -10,11 +10,13 @@ import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions, type R
 import { availabilityForCall, callSurfaceOf, entryUnavailableError } from '../../common/availability';
 import { isResourceKeyFamily } from '../../common/metadata/materialized.metadata';
 import { InvalidInputError, InvalidMethodError, ResourceNotFoundError } from '../../errors';
+import { textForLog } from '../../scope/flows/log-text';
 import { assertEntryEnabled, switchesOf } from '../../surface';
 import { isUIResourceUri } from '../../tool/ui/ui-shared';
-import { isWidgetToolEnabled } from '../../tool/ui/widget-enabled';
+import { findServedWidget, isRemotePage } from '../../tool/ui/widget-access';
 import { mcpRequestConnection, mcpRequestSessionId } from '../../transport/mcp-handlers/mcp-surface';
 import { assertResourceKeyParams } from '../materialized/resource-store';
+import { assertResourceAppGranted, enforceResourcePublicAccess } from '../resource-access-gates';
 
 /** A UTF-16 surrogate without its pair: text no URI can encode. */
 const LONE_SURROGATE = /\p{Cs}/u;
@@ -39,7 +41,7 @@ const stateSchema = z.object({
 });
 
 const plan = {
-  pre: ['parseInput', 'validateResource', 'checkEntryAuthorities'],
+  pre: ['parseInput', 'validateResource', 'checkPublicAccess', 'checkAppGrant', 'checkEntryAuthorities'],
   execute: ['subscribe'],
   finalize: ['finalize'],
 } as const satisfies FlowPlan<string>;
@@ -106,9 +108,9 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
     const { uri } = this.state.required.input;
     const toolUI = this.scope.toolUI;
     // As resources/read answers: a tool's widget has no `availableWhen` of its own, and nothing else is in its namespace
-    if (isUIResourceUri(uri) && toolUI?.holdsWidgetUri(uri)) {
-      const enabled = await isWidgetToolEnabled(this.scope, toolUI, uri, this.tryGetContext(), this.logger);
-      if (toolUI.hasWidget(uri) && enabled) return;
+    if (isUIResourceUri(uri) && toolUI?.holdsWidgetUri(uri) && !isRemotePage(this.scope, uri)) {
+      const widget = await findServedWidget(this.scope, uri, this.input.ctx, this.tryGetContext());
+      if (toolUI.hasWidget(uri) && widget) return;
       throw new ResourceNotFoundError(uri);
     }
 
@@ -138,6 +140,23 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
     this.state.set({ resource: match.instance, params: match.params });
 
     this.logger.verbose('validateResource:done');
+  }
+
+  /** An anonymous caller subscribes to only the resources `publicAccess.resources` lists, within its rate limit. */
+  @Stage('checkPublicAccess')
+  async checkPublicAccess() {
+    await enforceResourcePublicAccess(this.scope, {
+      uri: this.state.required.input.uri,
+      resource: this.state.resource,
+      ctx: this.input.ctx,
+      context: this.tryGetContext(),
+    });
+  }
+
+  /** The app of the resource needs the grant of the caller's token, where `incrementalAuth.coverAllEntries` says so. */
+  @Stage('checkAppGrant')
+  async checkAppGrant() {
+    assertResourceAppGranted(this.scope, this.state.resource, this.input.ctx);
   }
 
   /** The resource's `authorities`, checked as `resources/read` checks them, so a refused reader is never told of a change. */
@@ -192,9 +211,9 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
     const isNew = this.scope.notifications.subscribeResource(sessionId, uri, platformEnv, connection);
 
     if (isNew) {
-      this.logger.info(`subscribe: session subscribed to resource ${uri}`);
+      this.logger.info(`subscribe: session subscribed to resource ${textForLog(uri)}`);
     } else {
-      this.logger.verbose(`subscribe: session already subscribed to resource ${uri}`);
+      this.logger.verbose(`subscribe: session already subscribed to resource ${textForLog(uri)}`);
     }
 
     this.logger.verbose('subscribe:done');

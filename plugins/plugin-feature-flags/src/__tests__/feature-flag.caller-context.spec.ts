@@ -6,7 +6,13 @@
  * is a different question from "is it on for THIS caller", and a targeted adapter can answer
  * them differently -- so an empty context could open a gate the caller's own context closes.
  */
-import { FrontMcpContextStorage, STATELESS_SESSION_ID, type FrontMcpContext } from '@frontmcp/sdk';
+import {
+  callerOf,
+  FrontMcpContextStorage,
+  isAnonymousSubject,
+  STATELESS_SESSION_ID,
+  type FrontMcpContext,
+} from '@frontmcp/sdk';
 
 import type { FeatureFlagAdapter } from '../adapters/feature-flag-adapter.interface';
 import { buildFeatureFlagContext } from '../feature-flag.context';
@@ -74,6 +80,27 @@ describe('FeatureFlagPlugin — caller context (GHSA-gf7p-j3hr-h5h4)', () => {
       sessionId: 'session-1',
       attributes: { plan: 'enterprise' },
     });
+  });
+
+  it('tells users of two issuers apart with the userIdResolver of the README', async () => {
+    const userIdFor = async (user: { sub: string; iss?: string }) => {
+      const store = { sessionId: 's', authInfo: { user } } as unknown as FrontMcpContext;
+      const { plugin, adapter } = createPlugin(store, {
+        adapter: 'static',
+        flags: {},
+        userIdResolver: ({ authInfo }) => {
+          const named = callerOf(authInfo);
+          if (!named || isAnonymousSubject(named.sub)) return undefined;
+          return named.issuer ? `${named.issuer}#${named.sub}` : named.sub;
+        },
+      });
+      await plugin.gateToolExecution(gateCtx);
+      return (adapter.evaluateFlags as jest.Mock).mock.calls[0][1].userId;
+    };
+
+    expect(await userIdFor({ sub: 'u-1', iss: 'https://a.example' })).toBe('https://a.example#u-1');
+    expect(await userIdFor({ sub: 'u-1', iss: 'https://b.example' })).toBe('https://b.example#u-1');
+    expect(await userIdFor({ sub: 'anon:1' })).toBeUndefined();
   });
 
   it('falls back to an empty context outside a request', async () => {

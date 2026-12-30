@@ -4,6 +4,10 @@ import { AuthInternalError } from '@frontmcp/auth/schemas';
 import { GuardError, GuardStorageUnavailableError } from '@frontmcp/guard';
 import { brandClass, bytesToHex, isBrandedInstance, isProduction, randomBytes } from '@frontmcp/utils';
 
+import { firstIssues, issuesText, MAX_REPORTED_VALIDATION_ISSUES, shortenZodMessage } from './validation-issues';
+
+export { MAX_REPORTED_VALIDATION_ISSUES, MAX_VALIDATION_DETAILS_CHARS } from './validation-issues';
+
 /**
  * MCP-specific error codes per JSON-RPC specification.
  * These codes are used in the JSON-RPC error response format.
@@ -567,63 +571,6 @@ export class InvalidResourceUriError extends PublicMcpError {
   }
 }
 
-/** The most validation issues an InvalidInputError keeps and reports, nested union issues included. */
-export const MAX_REPORTED_VALIDATION_ISSUES = 20;
-
-/** The most characters of validation details an InvalidInputError message carries. */
-export const MAX_VALIDATION_DETAILS_CHARS = 16 * 1024;
-
-/** The nested issue lists of a union issue, or undefined for any other issue. */
-function nestedIssueLists(issue: unknown): unknown[][] | undefined {
-  const nested = (issue as { errors?: unknown } | null)?.errors;
-  return Array.isArray(nested) && nested.every(Array.isArray) ? (nested as unknown[][]) : undefined;
-}
-
-/** The issues an InvalidInputError leaves out, and the nested issue lists it has kept or counted so far. */
-interface IssueBudget {
-  left: number;
-  omitted: number;
-  readonly lists: Set<unknown>;
-}
-
-/**
- * How many issues an issue stands for: itself and every issue nested in it. A list of nested issues that several issues
- * share counts once, with the first of them.
- */
-function countIssues(issue: unknown, lists: Set<unknown>): number {
-  let count = 0;
-  const pending: unknown[] = [issue];
-  while (pending.length > 0) {
-    count += 1;
-    const nested = nestedIssueLists(pending.pop());
-    if (!nested || lists.has(nested)) continue;
-    lists.add(nested);
-    for (const branch of nested) for (const nestedIssue of branch) pending.push(nestedIssue);
-  }
-  return count;
-}
-
-/** The first `budget.left` issues of a list, with the nested lists of union issues cut to the same budget. */
-function keepIssues(issues: readonly unknown[], budget: IssueBudget, isCounted = false): unknown[] {
-  const kept: unknown[] = [];
-  for (const issue of issues) {
-    if (budget.left <= 0) {
-      if (!isCounted) budget.omitted += countIssues(issue, budget.lists);
-      continue;
-    }
-    budget.left -= 1;
-    const nested = nestedIssueLists(issue);
-    if (nested) {
-      const isShared = budget.lists.has(nested);
-      budget.lists.add(nested);
-      kept.push({ ...(issue as object), errors: nested.map((branch) => keepIssues(branch, budget, isShared)) });
-    } else {
-      kept.push(issue);
-    }
-  }
-  return kept;
-}
-
 /**
  * Invalid input validation error.
  *
@@ -638,9 +585,9 @@ export class InvalidInputError extends PublicMcpError {
   constructor(message = 'Invalid input: validation failed', validationErrors?: any) {
     super(message, 'INVALID_INPUT', 400);
     if (Array.isArray(validationErrors)) {
-      const budget = { left: MAX_REPORTED_VALIDATION_ISSUES, omitted: 0, lists: new Set() };
-      this.validationErrors = keepIssues(validationErrors, budget);
-      this.omittedValidationErrors = budget.omitted;
+      const { kept, omitted } = firstIssues(validationErrors);
+      this.validationErrors = kept;
+      this.omittedValidationErrors = omitted;
     } else {
       this.validationErrors = validationErrors;
     }
@@ -648,12 +595,7 @@ export class InvalidInputError extends PublicMcpError {
 
   private detailsText(): string {
     if (!this.validationErrors) return '';
-    let details = JSON.stringify(this.validationErrors, null, 2) ?? '';
-    if (details.length > MAX_VALIDATION_DETAILS_CHARS) details = `${details.slice(0, MAX_VALIDATION_DETAILS_CHARS)}…`;
-    const omitted = this.omittedValidationErrors
-      ? `\n(${this.omittedValidationErrors} more issue${this.omittedValidationErrors === 1 ? '' : 's'} not shown)`
-      : '';
-    return `\nDetails: ${details}${omitted}`;
+    return `\nDetails: ${issuesText(this.validationErrors, this.omittedValidationErrors)}`;
   }
 
   override getInternalMessage(): string {
@@ -812,7 +754,7 @@ export class QuotaExceededError extends PublicMcpError {
 export class PublicAccessDeniedError extends PublicMcpError {
   readonly mcpErrorCode = MCP_ERROR_CODES.FORBIDDEN;
 
-  constructor(kind: 'tool' | 'prompt', name: string) {
+  constructor(kind: 'tool' | 'prompt' | 'resource', name: string) {
     super(`The ${kind} "${name}" is not available to anonymous callers`, 'PUBLIC_ACCESS_DENIED', 403);
   }
 
@@ -1122,6 +1064,7 @@ export function toMcpError(error: any): McpError {
   if (error instanceof McpError) {
     return error;
   }
+  shortenZodMessage(error);
 
   if (error !== null && typeof error === 'object') {
     const converted = convertedErrors().get(error) ?? convertToMcpError(error);

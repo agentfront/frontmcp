@@ -8,6 +8,7 @@ import ApprovalCheckPlugin from '../approval-check.hook';
 
 // Mock the SDK decorators
 jest.mock('@frontmcp/sdk', () => ({
+  isAnonymousSubject: jest.requireActual('@frontmcp/sdk').isAnonymousSubject,
   DynamicPlugin: class {
     get<T>(token: unknown): T {
       return (this as unknown as { _injections: Map<unknown, unknown> })._injections.get(token) as T;

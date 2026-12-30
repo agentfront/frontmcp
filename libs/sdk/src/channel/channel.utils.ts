@@ -9,6 +9,7 @@ import { isChannelClass, isChannelFunction } from '../common/decorators/channel.
 import type { ChannelType } from '../common/interfaces/channel.interface';
 import type { ChannelMetadata } from '../common/metadata/channel.metadata';
 import { ChannelKind, type ChannelRecord } from '../common/records/channel.record';
+import { warnOfClassHooks } from '../hooks/entry-class-hooks';
 
 /**
  * The MCP notification method for Claude Code channels.
@@ -87,6 +88,7 @@ export function normalizeChannel(def: ChannelType | ChannelRecord): ChannelRecor
 
   // Class-based channel
   if (typeof def === 'function' && isChannelClass(def)) {
+    warnOfClassHooks('Channel', def);
     const metadata = Reflect.getMetadata(FrontMcpChannelTokens.metadata, def) as ChannelMetadata;
     if (!metadata) {
       throw new Error(`Channel class "${def.name}" is missing @Channel() metadata`);

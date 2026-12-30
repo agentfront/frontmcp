@@ -17,6 +17,7 @@ import {
   federatedAuthConfigSchema,
   flatRemoteProviderFields,
   incrementalAuthConfigSchema,
+  issuerTenantsSchema,
   localDcrConfigSchema,
   localSigningConfigSchema,
   principalResolverSchema,
@@ -83,7 +84,11 @@ const sharedAuthFields = {
   tenant: tenantResolverSchema.optional(),
   // Refuse a verified token whose tenant resolves to nothing
   tenantRequired: z.boolean().optional(),
+  // The tenants an issuer other than the server's own may name
+  issuerTenants: issuerTenantsSchema.optional(),
   incrementalAuth: incrementalAuthConfigSchema.optional(),
+  // Whether connect links open only in a browser signed in as their user
+  connect: z.object({ requireSignedInBrowser: z.boolean().optional() }).optional(),
   /**
    * Require the OAuth client to be KNOWN (registered via DCR / pre-registered,
    * or a CIMD client-id URL) before an authorization request is accepted.
@@ -147,6 +152,7 @@ export const loginConfigSchema = z.object({
     .object({
       fromField: z.string().optional(),
       strategy: z.enum(['per-session', 'per-account']).optional(),
+      ignoreCase: z.boolean().optional(),
     })
     .optional(),
 });

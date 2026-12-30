@@ -7,6 +7,7 @@
  */
 import { StorageNotSupportedError, StorageOperationError } from '../../errors';
 import type { CloudflareKvNamespace } from '../../types';
+import { escapeGlob } from '../../utils/pattern';
 import { CloudflareKvStorageAdapter } from '../cloudflare-kv';
 
 interface PutCall {
@@ -129,6 +130,15 @@ describe('CloudflareKvStorageAdapter', () => {
       const adapter = new CloudflareKvStorageAdapter({ namespace: new FakeKv() });
       await expect(adapter.get('k')).rejects.toBeTruthy();
     });
+  });
+
+  it('lists the keys of an id that holds wildcard characters or a backslash', async () => {
+    const { adapter } = await mkAdapter();
+    for (const id of ['a*b', 'a?b', 'a\\b', 'axb']) await adapter.set(`user:${id}:name`, id);
+
+    for (const id of ['a*b', 'a?b', 'a\\b']) {
+      expect(await adapter.keys(`user:${escapeGlob(id)}:*`)).toEqual([`user:${id}:name`]);
+    }
   });
 
   describe('honest NotSupported for KV-incompatible ops', () => {

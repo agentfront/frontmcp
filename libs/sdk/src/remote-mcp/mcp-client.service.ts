@@ -15,7 +15,7 @@ import {
   type Tool,
   type Transport,
 } from '@frontmcp/protocol';
-import { startSharedWork } from '@frontmcp/utils';
+import { shownAddress, startSharedWork } from '@frontmcp/utils';
 
 import { loadProtocolClient, type ProtocolClientModule } from '#protocol-client';
 
@@ -23,9 +23,11 @@ import { type FrontMcpLogger } from '../common';
 import { listAllPages } from '../common/utils/list-all-pages.utils';
 import { InternalMcpError } from '../errors/mcp.error';
 import {
+  callFailureText,
   RemoteAuthError,
   RemoteCapabilityDiscoveryError,
   RemoteConnectionError,
+  remoteFailureText,
   RemoteNotConnectedError,
   RemotePromptGetError,
   RemotePromptNotFoundError,
@@ -65,11 +67,14 @@ import {
   withRemoteRequestHeaders,
   type RemoteRequestScopes,
 } from './remote-request-headers';
+import { finishedResult } from './remote-result';
 import {
   CircuitBreakerManager,
   CircuitOpenError,
   HealthCheckManager,
   isConnectionError,
+  isRemoteFailure,
+  isSessionRefusal,
   isTransientError,
   remoteHttpFailureOf,
   withRetry,
@@ -196,7 +201,7 @@ export class McpClientService {
   private async openConnection(request: McpConnectRequest): Promise<McpClientConnection> {
     const { appId, name, url, transportType } = request;
 
-    this.logger.info(`Connecting to remote MCP server: ${appId} at ${url}`);
+    this.logger.info(`Connecting to remote MCP server: ${appId} at ${shownAddress(url)}`);
 
     // Check if already connected
     const existing = this.connections.get(appId);
@@ -257,7 +262,7 @@ export class McpClientService {
         // If Streamable HTTP fails and fallback is enabled, try SSE
         if (this.shouldFallbackToSSE(request)) {
           this.logger.debug(
-            `Streamable HTTP connection failed for ${appId}: ${(connectError as Error).message}. ` +
+            `Streamable HTTP connection failed for ${appId}: ${this.failureText(appId, connectError)}. ` +
               `Falling back to SSE transport.`,
           );
           transport = this.createFallbackSSETransport(protocolClient, request, headers, requestScopes);
@@ -342,7 +347,7 @@ export class McpClientService {
     try {
       await connection.client.close();
     } catch (error) {
-      this.logger.warn(`Error closing connection to ${appId}: ${(error as Error).message}`);
+      this.logger.warn(`Error closing connection to ${appId}: ${this.failureText(appId, error)}`);
     }
 
     // Clean up
@@ -418,10 +423,10 @@ export class McpClientService {
       // Fetch all capabilities in parallel (including resource templates)
       const request = { timeout: this.timeoutOf(appId) };
       const [toolsResult, resourcesResult, resourceTemplatesResult, promptsResult] = await Promise.all([
-        this.listToolsInternal(connection, request),
-        this.listResourcesInternal(connection, request),
-        this.listResourceTemplatesInternal(connection, request),
-        this.listPromptsInternal(connection, request),
+        this.listToolsInternal(appId, connection, request),
+        this.listResourcesInternal(appId, connection, request),
+        this.listResourceTemplatesInternal(appId, connection, request),
+        this.listPromptsInternal(appId, connection, request),
       ]);
 
       const capabilities: McpRemoteCapabilities = {
@@ -549,11 +554,12 @@ export class McpClientService {
           throw new RemoteToolNotFoundError(appId, toolName);
         }
 
-        const result = await this.withinTimeout(appId, toolName, () =>
+        const answer = await this.withinTimeout(appId, toolName, () =>
           withRemoteRequestHeaders(connection.requestScopes, callerHeaders, () =>
             connection.client.callTool({ name: toolName, arguments: args }),
           ),
         );
+        const result = finishedResult(appId, toolName, answer);
 
         // Update heartbeat
         connection.lastHeartbeat = new Date();
@@ -571,11 +577,9 @@ export class McpClientService {
         // We normalize it to CallToolResult format
         return result as unknown as CallToolResult;
       } catch (error) {
-        // Record failure for circuit breaker
-        if (this.options.enableCircuitBreaker) {
-          this.circuitBreakerManager.getBreaker(appId).recordFailure(error as Error);
-        }
-        this.healthCheckManager.getChecker(appId)?.markUnhealthy(error as Error);
+        if (isRemoteFailure(error)) void this.countFailure(appId, error as Error, connection);
+        // The gateway's own check tells a session the remote ended from a call it refused
+        else if (isSessionRefusal(error)) void this.healthCheckManager.getChecker(appId)?.check();
 
         // Check if this is a connection error that needs auto-reconnect
         if (isConnectionError(error as Error) && this.options.enableAutoReconnect) {
@@ -588,7 +592,10 @@ export class McpClientService {
         if (error instanceof RemoteTimeoutError) {
           throw error;
         }
-        throw this.authFailureOf(appId, error) ?? new RemoteToolExecutionError(appId, toolName, error as Error);
+        throw (
+          this.authFailureOf(appId, error) ??
+          new RemoteToolExecutionError(appId, toolName, error as Error, this.urlOf(appId))
+        );
       }
     };
 
@@ -603,7 +610,9 @@ export class McpClientService {
           return isTransientError(error);
         },
         onRetry: (attempt, error, delayMs) => {
-          this.logger.warn(`Retry ${attempt} for tool ${toolName} on ${appId} after ${delayMs}ms: ${error.message}`);
+          this.logger.warn(
+            `Retry ${attempt} for tool ${toolName} on ${appId} after ${delayMs}ms: ${this.failureText(appId, error)}`,
+          );
         },
       });
     }
@@ -622,11 +631,12 @@ export class McpClientService {
 
     try {
       const callerHeaders = await this.callerHeaders(appId, authContext);
-      const result = await this.withinTimeout(appId, uri, () =>
+      const answer = await this.withinTimeout(appId, uri, () =>
         withRemoteRequestHeaders(connection.requestScopes, callerHeaders, () =>
           connection.client.readResource({ uri }),
         ),
       );
+      const result = finishedResult(appId, uri, answer);
 
       // Update heartbeat
       connection.lastHeartbeat = new Date();
@@ -642,7 +652,9 @@ export class McpClientService {
       if (errorMessage.includes('not found') || errorMessage.includes('404')) {
         throw new RemoteResourceNotFoundError(appId, uri);
       }
-      throw this.authFailureOf(appId, error) ?? new RemoteResourceReadError(appId, uri, error as Error);
+      throw (
+        this.authFailureOf(appId, error) ?? new RemoteResourceReadError(appId, uri, error as Error, this.urlOf(appId))
+      );
     }
   }
 
@@ -669,11 +681,12 @@ export class McpClientService {
       }
 
       const callerHeaders = await this.callerHeaders(appId, authContext);
-      const result = await this.withinTimeout(appId, promptName, () =>
+      const answer = await this.withinTimeout(appId, promptName, () =>
         withRemoteRequestHeaders(connection.requestScopes, callerHeaders, () =>
           connection.client.getPrompt({ name: promptName, arguments: args }),
         ),
       );
+      const result = finishedResult(appId, promptName, answer);
 
       // Update heartbeat
       connection.lastHeartbeat = new Date();
@@ -686,7 +699,10 @@ export class McpClientService {
       if (error instanceof RemotePromptNotFoundError || error instanceof RemoteTimeoutError) {
         throw error;
       }
-      throw this.authFailureOf(appId, error) ?? new RemotePromptGetError(appId, promptName, error as Error);
+      throw (
+        this.authFailureOf(appId, error) ??
+        new RemotePromptGetError(appId, promptName, error as Error, this.urlOf(appId))
+      );
     }
   }
 
@@ -1058,19 +1074,24 @@ export class McpClientService {
   // Each list follows `nextCursor` to the end: a FrontMCP remote pages its lists
   // (40 per page by default), and proxying only the first page silently dropped
   // everything after it.
-  private async listToolsInternal(connection: McpClientConnection, request: { timeout: number }): Promise<Tool[]> {
+  private async listToolsInternal(
+    appId: string,
+    connection: McpClientConnection,
+    request: { timeout: number },
+  ): Promise<Tool[]> {
     try {
       return await listAllPages('tools/list', async (cursor) => {
         const result = await connection.client.listTools(cursor ? { cursor } : undefined, request);
         return { items: result.tools, nextCursor: result.nextCursor };
       });
     } catch (error) {
-      this.logger.warn(`Failed to list tools: ${(error as Error).message}`);
+      this.logger.warn(`Failed to list tools: ${this.failureText(appId, error)}`);
       return [];
     }
   }
 
   private async listResourcesInternal(
+    appId: string,
     connection: McpClientConnection,
     request: { timeout: number },
   ): Promise<Resource[]> {
@@ -1080,12 +1101,13 @@ export class McpClientService {
         return { items: result.resources, nextCursor: result.nextCursor };
       });
     } catch (error) {
-      this.logger.warn(`Failed to list resources: ${(error as Error).message}`);
+      this.logger.warn(`Failed to list resources: ${this.failureText(appId, error)}`);
       return [];
     }
   }
 
   private async listResourceTemplatesInternal(
+    appId: string,
     connection: McpClientConnection,
     request: { timeout: number },
   ): Promise<ResourceTemplate[]> {
@@ -1095,21 +1117,34 @@ export class McpClientService {
         return { items: result.resourceTemplates, nextCursor: result.nextCursor };
       });
     } catch (error) {
-      this.logger.warn(`Failed to list resource templates: ${(error as Error).message}`);
+      this.logger.warn(`Failed to list resource templates: ${this.failureText(appId, error)}`);
       return [];
     }
   }
 
-  private async listPromptsInternal(connection: McpClientConnection, request: { timeout: number }): Promise<Prompt[]> {
+  private async listPromptsInternal(
+    appId: string,
+    connection: McpClientConnection,
+    request: { timeout: number },
+  ): Promise<Prompt[]> {
     try {
       return await listAllPages('prompts/list', async (cursor) => {
         const result = await connection.client.listPrompts(cursor ? { cursor } : undefined, request);
         return { items: result.prompts, nextCursor: result.nextCursor };
       });
     } catch (error) {
-      this.logger.warn(`Failed to list prompts: ${(error as Error).message}`);
+      this.logger.warn(`Failed to list prompts: ${this.failureText(appId, error)}`);
       return [];
     }
+  }
+
+  private failureText(appId: string, error: unknown): string {
+    return remoteFailureText(error as Error, this.urlOf(appId));
+  }
+
+  /** The address of a remote app, or an empty text when it has none. */
+  urlOf(appId: string): string {
+    return this.configs.get(appId)?.url ?? '';
   }
 
   private updateConnectionStatus(appId: string, status: McpConnectionStatus, error?: Error): void {
@@ -1225,19 +1260,21 @@ export class McpClientService {
       return;
     }
 
-    const attempts = this.reconnectAttempts.get(appId) || 0;
-    if (attempts >= this.options.maxAutoReconnectAttempts) {
-      this.logger.warn(`Max auto-reconnect attempts (${this.options.maxAutoReconnectAttempts}) reached for ${appId}`);
-      return;
+    const { autoReconnectDelayMs, maxAutoReconnectAttempts } = this.options;
+    if (maxAutoReconnectAttempts <= 0) return;
+
+    const attempts = this.reconnectAttempts.get(appId) ?? 0;
+    if (attempts === maxAutoReconnectAttempts) {
+      this.logger.warn(
+        `${appId} is still away after ${attempts} auto-reconnect attempts: it is tried again at the longest pause`,
+      );
     }
 
-    // Calculate delay with exponential backoff
-    const delay = this.options.autoReconnectDelayMs * Math.pow(2, attempts);
+    const delay = autoReconnectDelayMs * Math.pow(2, Math.min(attempts, maxAutoReconnectAttempts - 1));
     this.logger.info(`Scheduling auto-reconnect for ${appId} in ${delay}ms (attempt ${attempts + 1})`);
 
     const reconnect = async () => {
       this.reconnectTimers.delete(appId);
-      this.reconnectAttempts.set(appId, attempts + 1);
 
       try {
         await this.reconnect(appId);
@@ -1250,7 +1287,8 @@ export class McpClientService {
         }
       } catch (error) {
         this.logger.error(`Auto-reconnect failed for ${appId}: ${(error as Error).message}`);
-        // Schedule next attempt
+        // Kept here, as each reconnect disconnects first, which forgets the attempts
+        this.reconnectAttempts.set(appId, attempts + 1);
         this.scheduleAutoReconnect(appId);
       }
     };
@@ -1296,6 +1334,19 @@ export class McpClientService {
   }
 
   /**
+   * Counts a failed call for the circuit breaker and the health of its remote. A call without an answer counts only while
+   * the gateway's own check fails too: one long call is no failure of the remote.
+   */
+  private async countFailure(appId: string, error: Error, connection: McpClientConnection): Promise<void> {
+    const checker = this.healthCheckManager.getChecker(appId);
+    if (remoteHttpFailureOf(error)) checker?.markUnhealthy(error);
+    else if (checker && (await checker.check()).consecutiveFailures === 0) return;
+    if (this.options.enableCircuitBreaker && this.connections.get(appId) === connection) {
+      this.circuitBreakerManager.getBreaker(appId).recordFailure(error);
+    }
+  }
+
+  /**
    * Start health checking for an app
    */
   private startHealthCheck(appId: string): void {
@@ -1308,7 +1359,9 @@ export class McpClientService {
         throw new TransportNotConnectedError();
       }
       // Simple ping - list tools as a health check
-      await connection.client.listTools();
+      await connection.client.listTools().catch((error: unknown) => {
+        throw new Error(callFailureText(error as Error, this.urlOf(appId)), { cause: error });
+      });
     };
 
     this.healthCheckManager.addChecker(appId, checkFn, this.options.healthCheckOptions);

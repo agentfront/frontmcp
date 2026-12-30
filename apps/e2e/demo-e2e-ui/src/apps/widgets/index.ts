@@ -21,6 +21,7 @@ import ReactChartTool from './tools/react-chart.tool';
 import ReactFormTool from './tools/react-form.tool';
 import ReactWeatherTool from './tools/react-weather.tool';
 import SanitizedSummaryTool from './tools/sanitized-summary.tool';
+import SmallWeatherTool from './tools/small-weather.tool';
 import StaticBadgeTool from './tools/static-badge.tool';
 import StatusCardTool from './tools/status-card.tool';
 
@@ -38,6 +39,7 @@ import StatusCardTool from './tools/status-card.tool';
     StaticBadgeTool,
     HybridStatusTool,
     ReactWeatherTool,
+    SmallWeatherTool,
     LeakyReportTool,
     CustomUriTool,
     SanitizedSummaryTool,

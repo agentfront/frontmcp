@@ -29,6 +29,8 @@ export class MemoryEventStore implements EventStore {
   private index = new Map<EventId, { streamId: StreamId; idx: number }>();
   private readonly maxEvents: number;
   private readonly ttlMs: number;
+  /** How many events were stored, evicted ones too: each gets an id of its own. */
+  private stored = 0;
 
   constructor(options: MemoryEventStoreOptions = {}) {
     this.maxEvents = options.maxEvents ?? 10000;
@@ -39,7 +41,7 @@ export class MemoryEventStore implements EventStore {
     this.evictExpired();
 
     const list = this.streams.get(streamId) ?? [];
-    const id = `${streamId}:${list.length + 1}` as EventId;
+    const id = `${streamId}:${++this.stored}` as EventId;
     const rec: StoredEvent = { id, msg: message, timestamp: Date.now() };
 
     list.push(rec);
@@ -132,9 +134,10 @@ export class MemoryEventStore implements EventStore {
   }
 
   /**
-   * Rebuild the index for a specific stream after modification
+   * Rebuild the index for a specific stream after modification, and forget a stream with no event left
    */
   private rebuildIndex(streamId: StreamId, list: StoredEvent[]): void {
+    if (list.length === 0) this.streams.delete(streamId);
     // Clear old entries for this stream
     for (const [id, meta] of this.index) {
       if (meta.streamId === streamId) {

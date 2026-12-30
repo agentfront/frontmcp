@@ -23,6 +23,7 @@ import { SEP_2640_META_NAMESPACE } from '../../skill/sep-2640/sep-2640.constants
 import { filterServableSkills } from '../../skill/skill-filter.helper';
 import { enabledItems, SURFACE_META_KEY, surfaceHash, switchesOf } from '../../surface';
 import { isListedByAuthorities } from '../../surface/entry-authorized';
+import { publicResourceFilter } from '../resource-access-gates';
 
 const inputSchema = z.object({
   request: ListResourcesRequestSchema,
@@ -52,7 +53,14 @@ type ResponseResourceItem = Resource;
 
 const plan = {
   pre: ['parseInput', 'ensureRemoteCapabilities'],
-  execute: ['findResources', 'filterByEnabled', 'filterByAuthorities', 'filterSkillResources', 'resolveConflicts'],
+  execute: [
+    'findResources',
+    'filterByEnabled',
+    'filterByAuthorities',
+    'filterByPublicAccess',
+    'filterSkillResources',
+    'resolveConflicts',
+  ],
   post: ['parseResources'],
 } as const satisfies FlowPlan<string>;
 
@@ -105,7 +113,6 @@ export default class ResourcesListFlow extends FlowBase<typeof name> {
     }
 
     const cursor = params?.cursor;
-    if (cursor) this.logger.verbose(`parseInput: cursor=${cursor}`);
     this.state.set('cursor', cursor);
     this.logger.verbose('parseInput:done');
   }
@@ -175,8 +182,8 @@ export default class ResourcesListFlow extends FlowBase<typeof name> {
       this.logger.verbose(`findResources: scope resources=${scopeResources.length}`);
 
       for (const resource of scopeResources) {
-        // A resource whose URI another app registered first is never read, so it is not listed either
-        if (resource.uri && this.scope.resources.findByUri(resource.uri) !== resource) continue;
+        // A resource whose URI another one serves is never read, so it is not listed either
+        if (!this.scope.resources.servesItsUri(resource)) continue;
         // Deduplicate resources by owner + URI/name combination
         // This prevents the same resource from being registered twice while allowing
         // different owners to have resources with the same name (for conflict resolution)
@@ -256,6 +263,18 @@ export default class ResourcesListFlow extends FlowBase<typeof name> {
       filtered.filter((item): item is (typeof resources)[number] => item !== null),
     );
     this.logger.verbose('filterByAuthorities:done');
+  }
+
+  /** An anonymous caller sees only the resources `publicAccess.resources` lists, where it is set. */
+  @Stage('filterByPublicAccess')
+  async filterByPublicAccess() {
+    const isPublic = await publicResourceFilter(this.scope, (this.rawInput as { ctx?: unknown } | undefined)?.ctx);
+    if (!isPublic) return;
+    const { resources } = this.state.required;
+    this.state.set(
+      'resources',
+      resources.filter(({ resource }) => isPublic(resource)),
+    );
   }
 
   /** Leave out a skill's SKILL.md the `skills:filter` flow keeps from this caller, as reading it and `skill://index.json` do. */

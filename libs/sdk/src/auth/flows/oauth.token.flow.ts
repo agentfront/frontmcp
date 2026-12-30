@@ -61,7 +61,7 @@
 import type { ClientAssertionInput } from '@frontmcp/auth';
 import { decodeJwtPayloadSafe } from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import { randomUUID } from '@frontmcp/utils';
+import { parseAuthorizationCredentials, randomUUID } from '@frontmcp/utils';
 
 import {
   allowsPublicAccess,
@@ -83,6 +83,7 @@ import {
   type ServerRequest,
 } from '../../common';
 import { oauthBasePath } from '../../flows/flow.http-path';
+import { textForLog } from '../../scope/flows/log-text';
 import { isLoopbackAddress } from '../../server/security/resolve-allowed-hosts';
 import type { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 
@@ -104,12 +105,10 @@ const inputSchema = httpInputSchema;
  * `Buffer` or Web `atob`). Returns `undefined` when absent/malformed.
  */
 function parseBasicAuthorization(header: string | undefined): { clientId: string; clientSecret: string } | undefined {
-  if (typeof header !== 'string') return undefined;
-  const m = /^Basic\s+(.+)$/i.exec(header.trim());
-  if (!m) return undefined;
+  const b64 = parseAuthorizationCredentials(header, 'Basic');
+  if (b64 === undefined) return undefined;
   let decoded: string;
   try {
-    const b64 = m[1].trim();
     if (typeof Buffer !== 'undefined') decoded = Buffer.from(b64, 'base64').toString('utf8');
     else if (typeof atob === 'function') decoded = atob(b64);
     else return undefined;
@@ -554,7 +553,9 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     const canonicalResource = this.canonicalResource();
     if (body?.grant_type === 'anonymous' && body.resource) {
       if (!resourceUriMatches(body.resource, canonicalResource)) {
-        this.logger.warn(`OAuth token: resource mismatch. Provided: ${body.resource}, canonical: ${canonicalResource}`);
+        this.logger.warn(
+          `OAuth token: resource mismatch. Provided: ${textForLog(body.resource)}, canonical: ${canonicalResource}`,
+        );
         this.respond(
           httpRespond.json(
             {

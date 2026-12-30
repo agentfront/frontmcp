@@ -10,6 +10,7 @@ const missingSessionStatus = process.env['PUBLIC_MISSING_SESSION_STATUS'] === '4
 const foreignTokens = process.env['PUBLIC_FOREIGN_TOKENS'] as 'reject' | 'anonymous' | undefined;
 const publicAccessTools = process.env['PUBLIC_ACCESS_TOOLS']?.split(',').filter(Boolean);
 const publicAccessPrompts = process.env['PUBLIC_ACCESS_PROMPTS']?.split(',').filter(Boolean) ?? [];
+const publicAccessResources = process.env['PUBLIC_ACCESS_RESOURCES']?.split(',').filter(Boolean);
 const withArchive = process.env['PUBLIC_WITH_ARCHIVE'] === '1';
 
 @FrontMcp({
@@ -20,7 +21,9 @@ const withArchive = process.env['PUBLIC_WITH_ARCHIVE'] === '1';
   auth: {
     mode: 'public',
     ...(foreignTokens && { foreignTokens }),
-    ...(publicAccessTools && { publicAccess: { tools: publicAccessTools, prompts: publicAccessPrompts } }),
+    ...(publicAccessTools && {
+      publicAccess: { tools: publicAccessTools, prompts: publicAccessPrompts, resources: publicAccessResources },
+    }),
   },
   ...(missingSessionStatus && { transport: { sessions: { missingSessionStatus } } }),
 })

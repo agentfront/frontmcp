@@ -43,3 +43,6 @@ export const RememberAccessorToken: Reference<RememberAccessor> = Symbol(
 export const RememberSessionEndToken: Reference<RememberSessionEnd> = Symbol(
   'plugin:remember:session-end',
 ) as Reference<RememberSessionEnd>;
+
+/** DI token for what the plugin says once at startup. */
+export const RememberNoticesToken: Reference<void> = Symbol('plugin:remember:notices') as Reference<void>;

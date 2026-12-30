@@ -74,7 +74,7 @@ const secureStore: SecureStoreConfig = {
     login: {
       title: 'Sign in',
       fields: { apiKey: { type: 'password', label: 'API Key', required: true } },
-      subject: { fromField: 'apiKey', strategy: 'per-account' },
+      subject: { fromField: 'apiKey', strategy: 'per-account', ignoreCase: false },
     },
     authenticate: async (input) => {
       if (!input.fields['apiKey']) return { ok: false, message: 'API key required', retryField: 'apiKey' };

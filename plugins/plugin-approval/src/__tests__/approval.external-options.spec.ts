@@ -40,9 +40,17 @@ describe('ApprovalPlugin webhook and recheck options', () => {
       url: 'https://approvals.example.com/hook',
       signingKey: new TextEncoder().encode(SECRET),
       includeJwt: false,
+      includeArguments: true,
+      maxPendingRequests: { perUser: 50, withoutUser: 500 },
       callbackPath: '/approval/callback',
       challengeTtlSeconds: 300,
     });
+  });
+
+  it.each([0, 1.5, -1])('refuses maxPendingRequests of %p', (perUser) => {
+    expect(() => resolveExternalApproval(webhook({ maxPendingRequests: { perUser } }))).toThrow(
+      '`webhook.maxPendingRequests.perUser` must be a whole number',
+    );
   });
 
   it('reads a Standard Webhooks secret as base64', () => {
@@ -144,6 +152,7 @@ describe('ApprovalPlugin webhook and recheck options', () => {
       token: undefined,
       headers: undefined,
       signingKey: undefined,
+      includeArguments: true,
       intervalMs: 2000,
       maxAttempts: 5,
     });

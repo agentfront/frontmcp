@@ -106,7 +106,15 @@ test.describe('Step-by-step provider picker E2E', () => {
   async function incrementalPage(baseUrl: string, provenance: { subjectOrigin?: 'server' }): Promise<string> {
     const { generatePkcePair } = await import('@frontmcp/utils');
     const { codeChallenge } = await generatePkcePair();
-    const ticket = signIncrementalAuthTicket({ sub: 'user-1', appId: 'github', ...provenance }, JWT_SECRET);
+    const ticket = signIncrementalAuthTicket(
+      {
+        sub: 'user-1',
+        appId: 'github',
+        audience: JSON.stringify([new URL(baseUrl).origin, '', 'Demo Multi-Provider Orchestrated Auth']),
+        ...provenance,
+      },
+      JWT_SECRET,
+    );
     const authorizeUrl = new URL(`${baseUrl}/oauth/authorize`);
     authorizeUrl.search = new URLSearchParams({
       response_type: 'code',

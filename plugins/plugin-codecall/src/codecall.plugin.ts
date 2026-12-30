@@ -156,6 +156,17 @@ function warnWithoutCounts({ storage, limits }: CodeCallBudgetsOptions, logger: 
   );
 }
 
+/** Says so when a memory storage of budgets drops its oldest counts once it is full, so their limits start again. */
+function warnOfDroppedCounts({ storage }: CodeCallBudgetsOptions, logger: FrontMcpLogger): void {
+  const maxEntries = storage.memory?.maxEntries;
+  if (maxEntries === undefined) return;
+  logger.warn(
+    `codecall: budgets.storage.memory.maxEntries is ${maxEntries}: a full storage drops its oldest counts and notes of ` +
+      'used approvals, so a limit can start again within its window. Leave maxEntries out, or count in Redis or SQLite. ' +
+      '2.0 refuses this setting.',
+  );
+}
+
 /** The store of budget counts, opened when the server starts and closed when it stops. */
 function budgetStoreProvider(budgets: CodeCallBudgetsOptions): ProviderType {
   const { storage, namespace, limits } = budgets;
@@ -167,7 +178,8 @@ function budgetStoreProvider(budgets: CodeCallBudgetsOptions): ProviderType {
     useFactory: async (logger: FrontMcpLogger) => {
       const counts = (await createStorage(storage)).namespace(namespace);
       // Without its binding a Cloudflare KV storage can fall back to memory, which counts
-      if (!(counts.root instanceof MemoryStorageAdapter)) warnWithoutCounts(budgets, logger);
+      if (counts.root instanceof MemoryStorageAdapter) warnOfDroppedCounts(budgets, logger);
+      else warnWithoutCounts(budgets, logger);
       return new CodeCallBudgetStore(counts, limits);
     },
   });

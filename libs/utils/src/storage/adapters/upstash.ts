@@ -8,6 +8,7 @@
 import { runSharedWork } from '../../async-context';
 import { StorageConfigError, StorageConnectionError } from '../errors';
 import type { MessageHandler, SetOptions, Unsubscribe, UpstashAdapterOptions } from '../types';
+import { hidingCommandsInErrors, withoutCommand } from '../utils/client-errors';
 import { COMPARE_AND_DELETE_SCRIPT, COMPARE_AND_EXPIRE_SCRIPT, EXTEND_TTL_SCRIPT } from '../utils/compare-and-delete';
 import { assertValidPattern } from '../utils/pattern';
 import { validateTTL } from '../utils/ttl';
@@ -65,6 +66,9 @@ async function loadUpstashRedis(): Promise<UpstashRedisModule> {
  * Polling interval for pub/sub in milliseconds.
  */
 const PUBSUB_POLL_INTERVAL_MS = 100;
+
+/** How long a channel's queue stays after its last message, so that one nobody reads does not stay for good. */
+const PUBSUB_QUEUE_TTL_SECONDS = 24 * 60 * 60;
 
 /**
  * Upstash Redis storage adapter.
@@ -139,15 +143,16 @@ export class UpstashStorageAdapter extends BaseStorageAdapter {
         throw new StorageConfigError('upstash', 'URL and token are required');
       }
       // Read values back exactly as stored; @upstash/redis would otherwise JSON-parse them.
-      this.client = new Redis({ url, token, automaticDeserialization: false });
+      this.client = hidingCommandsInErrors(new Redis({ url, token, automaticDeserialization: false }));
 
       // Test connection
       await this.client.exists('__healthcheck__');
       this.connected = true;
     } catch (e) {
+      const cause = withoutCommand(e);
       throw new StorageConnectionError(
         'Failed to connect to Upstash Redis',
-        e instanceof Error ? e : undefined,
+        cause instanceof Error ? cause : undefined,
         'upstash',
       );
     }
@@ -346,9 +351,7 @@ export class UpstashStorageAdapter extends BaseStorageAdapter {
 
     // Use list-based approach to match the polling subscriber
     // Native PUBLISH won't work because subscribe() polls a queue, not native pub/sub
-    const prefixedChannel = this.prefixKey(`__pubsub__:${channel}`);
-    const listKey = `${prefixedChannel}:queue`;
-    await this.getConnectedClient().lpush(listKey, message);
+    await this.publishToQueue(channel, message);
     return 1; // Return 1 to indicate message was published
   }
 
@@ -429,7 +432,10 @@ export class UpstashStorageAdapter extends BaseStorageAdapter {
   async publishToQueue(channel: string, message: string): Promise<void> {
     const prefixedChannel = this.prefixKey(`__pubsub__:${channel}`);
     const listKey = `${prefixedChannel}:queue`;
-    await this.getConnectedClient().lpush(listKey, message);
+    const client = this.getConnectedClient();
+    await client.lpush(listKey, message);
+    // The message is in the queue; the next one sets the expiry again
+    await client.expire(listKey, PUBSUB_QUEUE_TTL_SECONDS).catch(() => undefined);
   }
 
   protected override getPubSubSuggestion(): string {

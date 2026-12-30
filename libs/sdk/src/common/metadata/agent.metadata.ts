@@ -331,9 +331,10 @@ export interface AgentExecutionConfig {
   /**
    * Also offer the agent's model the tools of the scope the agent is registered in (its server's
    * tools, or its parent agent's for a nested agent), other than agents (`swarm` decides which
-   * agents it can call). They run through that scope's `tools:call-tool` flow, with the hooks and
-   * gates that apply there. Only tools whose `availableWhen.surface` offers them to agents are
-   * offered, and the agent's own tools win a name clash.
+   * agents it can call) and tools for an MCP Apps page only (`_meta.ui.visibility: ['app']`). They
+   * run through that scope's `tools:call-tool` flow, with the hooks and gates that apply there. Only
+   * tools whose `availableWhen.surface` offers them to agents are offered, and the agent's own tools
+   * win a name clash.
    * @default false (the model is offered the agent's own tools only)
    */
   inheritParentTools?: boolean;
@@ -341,10 +342,20 @@ export interface AgentExecutionConfig {
   /**
    * Whether to execute tools through the call-tool flow (with plugins, hooks, authorization).
    * When true, tool calls go through the full MCP flow with all middleware.
-   * When false, tools are executed directly for performance-critical scenarios.
+   * When false, tools are executed directly for performance-critical scenarios. The tool still gets its
+   * arguments as its `inputSchema` gives them (defaults and transforms applied), and arguments the schema
+   * refuses do not run it.
    * @default true
    */
   useToolFlow?: boolean;
+
+  /**
+   * With `useToolFlow: false`, leave out the arguments a tool's `inputSchema` does not declare, as the
+   * call-tool flow does. Off, they reach the tool as the model wrote them, with one warning per tool.
+   * 2.0 always leaves them out.
+   * @default false
+   */
+  stripUndeclaredInput?: boolean;
 
   /**
    * Whether the agent's own tools also get the hooks of the plugins installed on the agent's app
@@ -633,6 +644,7 @@ const executionConfigSchema = z.object({
   // Opt-in: the model is offered the agent's own tools only unless the agent asks for its scope's
   inheritParentTools: z.boolean().optional().default(false),
   useToolFlow: z.boolean().optional().default(true),
+  stripUndeclaredInput: z.boolean().optional(),
   // Default false: inner agent tools use agent's own plugins only.
   // The agent itself (as its invoke_<agent> tool) goes through parent scope's plugins.
   inheritPlugins: z.boolean().optional().default(false),

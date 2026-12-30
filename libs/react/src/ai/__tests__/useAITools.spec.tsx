@@ -88,6 +88,87 @@ describe('useAITools', () => {
     );
   });
 
+  it('never renders a catalog with a callTool that runs on another client', async () => {
+    const callA = jest.fn().mockResolvedValue({ content: [] });
+    const callB = jest.fn().mockResolvedValue({ content: [] });
+    mockFormatResultForPlatform.mockReturnValue('ok');
+    mockFormatToolsForPlatform.mockImplementation((tools: { name: string }[]) => tools.map((tool) => tool.name));
+    const wrapper = makeWrapper({
+      name: 'a',
+      tools: [{ name: 'tool_a', inputSchema: { type: 'object' } }],
+      client: { callTool: callA } as never as DirectClient,
+    });
+    makeWrapper({
+      name: 'b',
+      tools: [{ name: 'tool_b', inputSchema: { type: 'object' } }],
+      client: { callTool: callB } as never as DirectClient,
+    });
+    const renders: ReturnType<typeof useAITools<'openai'>>[] = [];
+
+    const { rerender } = renderHook(
+      ({ server }) => {
+        const hook = useAITools('openai', { server });
+        renders.push(hook);
+        return hook;
+      },
+      { wrapper, initialProps: { server: 'a' } },
+    );
+    await waitFor(() => expect(renders.at(-1)?.tools).toEqual(['tool_a']));
+    rerender({ server: 'b' });
+    await waitFor(() => expect(renders.at(-1)?.tools).toEqual(['tool_b']));
+
+    for (const render of renders.filter((hook) => hook.tools)) {
+      const [listed] = render.tools as unknown as string[];
+      await act(async () => {
+        await render.callTool(listed as string, {});
+      });
+      expect((listed === 'tool_a' ? callA : callB).mock.calls.at(-1)).toEqual([listed, {}]);
+    }
+    expect(callA.mock.calls.every(([name]) => name === 'tool_a')).toBe(true);
+    expect(callB.mock.calls.every(([name]) => name === 'tool_b')).toBe(true);
+  });
+
+  it('keeps the error of the catalog in use when a call on another one fails later', async () => {
+    let failA: (error: Error) => void = () => undefined;
+    const callA = jest.fn(
+      () =>
+        new Promise((_resolve, reject) => {
+          failA = reject;
+        }),
+    );
+    const failureB = new Error('b failed');
+    const callB = jest.fn().mockRejectedValue(failureB);
+    mockFormatToolsForPlatform.mockReturnValue([]);
+    const wrapper = makeWrapper({
+      name: 'a',
+      tools: [{ name: 'tool_a', inputSchema: { type: 'object' } }],
+      client: { callTool: callA } as never as DirectClient,
+    });
+    makeWrapper({
+      name: 'b',
+      tools: [{ name: 'tool_b', inputSchema: { type: 'object' } }],
+      client: { callTool: callB } as never as DirectClient,
+    });
+    const { result, rerender } = renderHook(({ server }) => useAITools('openai', { server }), {
+      wrapper,
+      initialProps: { server: 'a' },
+    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    const runningOnA = result.current.callTool('tool_a', {}).catch((error: unknown) => error);
+    rerender({ server: 'b' });
+    await act(async () => {
+      await result.current.callTool('tool_b', {}).catch(() => undefined);
+    });
+    expect(result.current.error).toBe(failureB);
+    await act(async () => {
+      failA(new Error('a failed'));
+      await runningOnA;
+    });
+
+    expect(result.current.error).toBe(failureB);
+  });
+
   it('returns null tools when not connected', async () => {
     const { result } = renderHook(() => useAITools('openai'), {
       wrapper: makeWrapper({ status: 'idle', tools: [] }),

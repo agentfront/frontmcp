@@ -15,6 +15,8 @@
 // `includeTools` filter hid a tool from search and let `callTool` run it. Both now go through
 // `toCodeCallPolicyTool`, and `includeTools` receives one object from `toToolFilterInfo`.
 
+import { isAppOnlyTool, lookupTool } from '@frontmcp/sdk';
+
 import type {
   CodeCallFilterToolAnnotations,
   CodeCallFilterToolMetadata,
@@ -48,6 +50,7 @@ export interface CodeCallPolicyEntry {
     codecall?: CodeCallToolMetadata;
     annotations?: CodeCallFilterToolAnnotations;
     availableWhen?: { surface?: readonly string[] };
+    _meta?: Record<string, unknown>;
   };
 }
 
@@ -83,6 +86,8 @@ export interface CodeCallPolicyTool {
   description?: string;
   tags?: string[];
   hidden?: boolean;
+  /** Its `_meta.ui.visibility` leaves out `'model'`: a tool the MCP Apps page calls, not the model. */
+  pageOnly?: boolean;
   codecall?: CodeCallToolMetadata;
   /** The tool's MCP annotations, for `includeTools` and `directCalls.filter`. */
   annotations?: CodeCallFilterToolAnnotations;
@@ -152,6 +157,7 @@ export function toCodeCallPolicyTool(
     // `internal` tools refuse every external tools/call, CodeCall's included, so no surface may offer them.
     hidden:
       metadata?.hideFromDiscovery === true || metadata?.visibility === 'hidden' || metadata?.visibility === 'internal',
+    pageOnly: isAppOnlyTool(metadata ?? {}),
     codecall: metadata?.codecall,
     annotations: metadata?.annotations,
     metadata: metadata as CodeCallFilterToolMetadata | undefined,
@@ -248,6 +254,10 @@ export function checkCodeCallToolPolicy(
 
   const enabled = tool.codecall?.enabledInCodeCall;
 
+  if (tool.pageOnly === true && enabled !== true) {
+    return deny(`Tool "${name}" is for its app page only`);
+  }
+
   switch (config.mode) {
     case 'codecall_only':
     case 'metadata_driven':
@@ -284,62 +294,16 @@ export function denyUnknownTool(name: string): { allowed: false; reason: string 
   return deny(`Tool "${name}" is not available through CodeCall`);
 }
 
-interface ResolvableEntry {
-  name: string;
-  fullName: string;
-  metadata?: { aliases?: readonly string[] };
-}
-
-interface ToolResolutionScope {
-  tools: { getTools(includeHidden: boolean): ResolvableEntry[] };
-  providers: {
-    getRegistries(kind: string): Array<{
-      getApps(): Array<{ isRemote?: boolean; tools: { getTools(includeHidden: boolean): ResolvableEntry[] } }>;
-    }>;
-  };
-}
-
 /**
- * Resolve a tool name exactly as `call-tool.flow.ts` `findTool` does.
+ * Resolve a tool name exactly as `tools/call` does.
  *
- * MUST mirror that stage. The policy has to evaluate the same entry the flow will execute:
- * resolve more narrowly and legitimate remote-app tools get denied; resolve more loosely and
- * a tool reachable only through the flow's fallback escapes the policy entirely. Like the flow,
- * this matches a tool's declared aliases (`@Tool({ aliases })`) first, then its name or a
- * hyphen <-> underscore spelling of it (issue #408), each in the scope registry and then in
- * remote app registries, for tools whose subscription has not yet propagated.
+ * The policy has to evaluate the same entry the flow will execute: resolve more narrowly and legitimate remote-app
+ * tools get denied; resolve more loosely and a tool reachable only through the flow's fallback escapes the policy
+ * entirely. So both use the SDK's `lookupTool()`.
  */
-export function resolveCodeCallTool<T extends ResolvableEntry>(scope: unknown, name: string): T | undefined {
-  const otherSpelling = /[-_]/.test(name)
-    ? name.includes('_')
-      ? name.replace(/_/g, '-')
-      : name.replace(/-/g, '_')
-    : undefined;
-  const candidates = otherSpelling ? [name, otherSpelling] : [name];
-  const declaresAlias = (entry: ResolvableEntry) => entry.metadata?.aliases?.includes(name) === true;
-  const matches = (entry: ResolvableEntry) => candidates.includes(entry.fullName) || candidates.includes(entry.name);
-
-  return findResolvableTool<T>(scope, declaresAlias) ?? findResolvableTool<T>(scope, matches);
-}
-
-function findResolvableTool<T extends ResolvableEntry>(
-  scope: unknown,
-  matches: (entry: ResolvableEntry) => boolean,
-): T | undefined {
-  const typedScope = scope as ToolResolutionScope;
-  const local = typedScope.tools?.getTools(true)?.find(matches);
-  if (local) return local as T;
-
-  const registries = typedScope.providers?.getRegistries?.('AppRegistry') ?? [];
-  for (const registry of registries) {
-    for (const app of registry.getApps()) {
-      if (!app.isRemote) continue;
-      const remote = app.tools.getTools(true).find(matches);
-      if (remote) return remote as T;
-    }
-  }
-
-  return undefined;
+export function resolveCodeCallTool<T extends CodeCallPolicyEntry>(scope: unknown, name: string): T | undefined {
+  const lookupScope = scope as Parameters<typeof lookupTool>[0];
+  return lookupScope.tools ? (lookupTool(lookupScope, name) as unknown as T | undefined) : undefined;
 }
 
 /**

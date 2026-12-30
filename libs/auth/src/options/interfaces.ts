@@ -16,6 +16,7 @@ import type { AuthLogger } from '../common';
 import { type JSONWebKeySet, type JWK } from '../common/jwt.types';
 import type { RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
+import type { IssuerTenants } from '../utils/issuer-tenants';
 
 // ============================================
 // SHARED CONFIG INTERFACES
@@ -38,6 +39,14 @@ export interface PublicAccessConfig {
    * @default 'all'
    */
   prompts?: 'all' | string[];
+
+  /**
+   * Allow all resources or explicit whitelist: a resource by its URI, a template by its URI template, and either by
+   * name or app-qualified name. The widget of a tool is readable when `tools` lists the tool, and the files of a skill
+   * follow the rules of skills. A read counts against `rateLimit`. Left out, anonymous callers list, read and subscribe
+   * to every resource, and no read counts; in 2.0 `resources` then follows `tools`.
+   */
+  resources?: 'all' | string[];
 
   /**
    * Rate limit per IP per minute
@@ -543,6 +552,22 @@ export interface LocalDcrConfig {
 }
 
 /**
+ * The connect links of this server: the `this.credentials` connect page, and the connect pages of `authProvidersVault`
+ * providers that declare `connect`.
+ */
+export interface ConnectLinkConfig {
+  /**
+   * Open a connect link only in a browser that signed in to this server as the user the link was made for. The server
+   * names the users who signed in in a browser in an HttpOnly cookie at the end of the sign-in, for 30 days. In any
+   * other browser the page answers 403, and the link stays usable for its user. A user who signed in before the option
+   * was on signs in once more, and a caller who never signs in in a browser (a client-credentials token) can't open
+   * their links. Without it, whoever opens an unused link connects a credential for its user.
+   * @default false (true in 2.0)
+   */
+  requireSignedInBrowser?: boolean;
+}
+
+/**
  * Progressive/Incremental authorization configuration
  */
 export interface IncrementalAuthConfig {
@@ -557,6 +582,14 @@ export interface IncrementalAuthConfig {
    * @default 'anonymous'
    */
   skippedAppBehavior?: SkippedAppBehavior;
+
+  /**
+   * Whether the resources, prompts and completions of an app need its grant too, as its tools and bearer routes do.
+   * Without the grant, `resources/read`, `resources/subscribe` and `prompts/get` answer `AUTHORIZATION_REQUIRED`, and a
+   * completion has no values. This is the default in 2.0.
+   * @default false
+   */
+  coverAllEntries?: boolean;
 
   /**
    * Allow users to skip app authorization during initial auth flow. With
@@ -583,7 +616,8 @@ export interface IncrementalAuthConfig {
   /**
    * Opening an "authorize this app" link asks for a sign-in as the user it was made for; `true` is the default in 2.0.
    * The sign-in must give a user the same subject every time: with `authenticate()`, return `sub` or use
-   * `login.subject` with `strategy: 'per-account'`.
+   * `login.subject` with `strategy: 'per-account'`. In `remote` mode the link always signs the user in at the provider,
+   * and this option has no effect.
    * @default false
    */
   requireSignIn?: boolean;
@@ -630,6 +664,14 @@ export interface LoginSubjectConfig {
   fromField?: string;
   /** How the subject is derived. @default 'per-session' */
   strategy?: 'per-session' | 'per-account';
+  /**
+   * `per-account`: make the subject from the lower-case form of the value, so that `Dana` and `dana` are one account.
+   * Right for a value that `authenticate()` accepts in any letter case, such as an email address. Set `false` where
+   * it tells them apart, such as an API key: the default in 2.0. An account whose value has a capital letter then
+   * gets a new `sub` at its next sign-in. Unset, a warning says so at startup.
+   * @default true
+   */
+  ignoreCase?: boolean;
 }
 
 /**
@@ -934,11 +976,12 @@ export interface PublicAuthOptionsInterface {
    */
   signKey?: JWK | Uint8Array;
   /**
-   * What a request whose bearer is a JWT this server does not verify (signed by another issuer, expired, or
-   * for another resource) gets. `'reject'` answers 401, as earlier releases did, and logs a warning the first
-   * time. `'anonymous'` serves it as an anonymous caller, exactly as a request without a token, or with a bearer
-   * that is not a JWT, is served: it never gets more than an anonymous caller. A JWT this server verifies is
-   * honored either way. 2.0 makes `'anonymous'` the default.
+   * What a request whose bearer is a JWT of another issuer, which this server does not verify, gets. `'reject'`
+   * answers 401, as earlier releases did, and logs a warning the first time. `'anonymous'` serves it as an anonymous
+   * caller, exactly as a request without a token, or with a bearer that is not a JWT, is served: it never gets more
+   * than an anonymous caller. A JWT this server verifies is honored either way, and one that names this server as its
+   * issuer but fails a check (expired, for another resource) gets 401 either way, so its client gets a new one. 2.0
+   * makes `'anonymous'` the default.
    * @default 'reject'
    */
   foreignTokens?: 'reject' | 'anonymous';
@@ -1037,6 +1080,15 @@ export interface TransparentAuthOptionsInterface {
    * @default false
    */
   tenantRequired?: boolean;
+  /**
+   * The tenants an issuer other than the server's own may place its users in: a list per issuer, or a function that
+   * answers `true` for a tenant the issuer may name. The other issuers are `providerConfig.additionalIssuers`, any with
+   * `providerConfig.verifyIssuer: false`, and in local mode the providers that name its users. A token of such an issuer
+   * that names another tenant is refused (401), or served without a tenant with `tenantRequired: false`; the same list
+   * limits `authorities.claimsMapping.tenantId`.
+   * @default every issuer may name every tenant; 2.0 allows only what this option lists
+   */
+  issuerTenants?: IssuerTenants;
   allowAnonymous?: boolean;
   anonymousScopes?: string[];
   publicAccess?: PublicAccessConfig;
@@ -1111,7 +1163,18 @@ export interface LocalAuthOptionsInterface {
    * @default false
    */
   tenantRequired?: boolean;
+  /**
+   * The tenants an issuer other than the server's own may place its users in: a list per issuer, or a function that
+   * answers `true` for a tenant the issuer may name. The other issuers are `providerConfig.additionalIssuers`, any with
+   * `providerConfig.verifyIssuer: false`, and in local mode the providers that name its users. A token of such an issuer
+   * that names another tenant is refused (401), or served without a tenant with `tenantRequired: false`; the same list
+   * limits `authorities.claimsMapping.tenantId`.
+   * @default every issuer may name every tenant; 2.0 allows only what this option lists
+   */
+  issuerTenants?: IssuerTenants;
   incrementalAuth?: IncrementalAuthConfig;
+  /** The connect links of this server. See {@link ConnectLinkConfig}. */
+  connect?: ConnectLinkConfig;
   /**
    * Require the OAuth client to be registered (DCR / pre-registered) or a CIMD
    * client-id URL before an authorization request is accepted, so its
@@ -1272,7 +1335,11 @@ export interface RemoteAuthOptionsInterface {
   tenant?: TenantResolver;
   /** Refuse a verified token whose tenant resolves to nothing. See {@link LocalAuthOptionsInterface.tenantRequired}. */
   tenantRequired?: boolean;
+  /** The tenants an issuer other than the provider may name. See {@link LocalAuthOptionsInterface.issuerTenants}. */
+  issuerTenants?: IssuerTenants;
   incrementalAuth?: IncrementalAuthConfig;
+  /** The connect links of this server. See {@link ConnectLinkConfig}. */
+  connect?: ConnectLinkConfig;
   /**
    * Require the OAuth client to be registered (DCR / pre-registered) or a CIMD
    * client-id URL before an authorization request is accepted (OAuth 2.1

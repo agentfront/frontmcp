@@ -13,11 +13,12 @@
 import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
-import { createRequestStore } from '@frontmcp/utils';
+import { createRequestStore, MemoryStorageAdapter } from '@frontmcp/utils';
 
 import {
   Adapter,
   App,
+  AsyncProvider,
   DynamicAdapter,
   DynamicPlugin,
   LogLevel,
@@ -30,6 +31,8 @@ import {
 } from '../../common';
 import { createDeferredServerBuild } from '../../transport/web-fetch-handler';
 import { FrontMcpInstance } from '../front-mcp';
+
+jest.setTimeout(30_000);
 
 @Tool({ name: 'lookup', inputSchema: {} })
 class LookupTool extends ToolContext {
@@ -311,4 +314,131 @@ describe('createDeferredServerBuild', () => {
 
     expect(ranIn).toEqual([undefined, undefined, undefined]);
   });
+
+  describe('should a request that still builds ever be taken for gone', () => {
+    const globals = globalThis as Record<string, unknown>;
+
+    beforeEach(() => {
+      globals['EdgeRuntime'] = 'edge-runtime';
+      jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+      delete globals['EdgeRuntime'];
+      jest.useRealTimers();
+      jest.restoreAllMocks();
+    });
+
+    /** Two requests, the second of which starts a build beside the first one's, whose signs of life are taken away. */
+    async function twoBuilds() {
+      const builds: Array<{ end: (value: string) => void; fail: (error: Error) => void }> = [];
+      const onFailure = jest.fn();
+      const server = createDeferredServerBuild<string>(() => new Promise((end, fail) => builds.push({ end, fail })), {
+        onFailure,
+      });
+      const get = () => server.get(undefined, {});
+      takeSignsOfLife();
+      const first = get();
+      const second = get();
+      await jest.advanceTimersByTimeAsync(3_000);
+      expect(builds).toHaveLength(2);
+      return { server, builds, onFailure, get, first, second };
+    }
+
+    it('serves everyone with the server that is ready first', async () => {
+      const { builds, get, first, second } = await twoBuilds();
+
+      builds[1].end('kept');
+      await expect(second).resolves.toBe('kept');
+      builds[0].end('extra');
+
+      await expect(first).resolves.toBe('kept');
+      await expect(get()).resolves.toBe('kept');
+    });
+
+    it('serves with the server it has when the other build fails', async () => {
+      const { server, builds, onFailure, get, first, second } = await twoBuilds();
+
+      builds[0].end('kept');
+      await expect(first).resolves.toBe('kept');
+      builds[1].fail(new Error('down'));
+
+      await expect(second).resolves.toBe('kept');
+      await expect(get()).resolves.toBe('kept');
+      expect(onFailure).not.toHaveBeenCalled();
+      expect(server.retryAfterSeconds()).toBe(0);
+    });
+
+    it('serves with the build that still runs when the other one fails first', async () => {
+      const { builds, get, first, second } = await twoBuilds();
+
+      builds[0].fail(new Error('down'));
+      await expect(first).rejects.toThrow('down');
+      const third = get();
+      builds[1].end('kept');
+
+      await expect(Promise.all([second, third])).resolves.toEqual(['kept', 'kept']);
+      expect(builds).toHaveLength(2);
+    });
+
+    it('builds no more once one of them is ready', async () => {
+      const { server, builds, first } = await twoBuilds();
+      builds[0].end('kept');
+      await first;
+
+      await expect(server.get(undefined, {})).resolves.toBe('kept');
+
+      expect(builds).toHaveLength(2);
+    });
+
+    it('leaves a given token store and provider open for the server that is kept', async () => {
+      jest.useRealTimers();
+      const adapter = new MemoryStorageAdapter();
+      const disconnect = jest.spyOn(adapter, 'disconnect');
+      const onShutdown = jest.fn();
+      const closed = () => [disconnect, onShutdown].map((close) => close.mock.calls.length);
+      const release: Array<() => void> = [];
+      const given: FrontMcpConfigInput = {
+        ...config,
+        apps: [],
+        tools: [LookupTool],
+        auth: { mode: 'local', tokenStorage: { adapter } },
+        providers: [
+          { name: 'connection', provide: Symbol('connection'), useValue: { onShutdown } },
+          AsyncProvider({
+            name: 'catalog',
+            provide: Symbol('catalog'),
+            useFactory: () => new Promise<object>((resolve) => release.push(() => resolve({}))),
+          }),
+        ],
+      };
+      const handler = await FrontMcpInstance.createFetchHandler(given);
+      const send = async () => (await handler(initialize())).status;
+
+      takeSignsOfLife();
+      const first = send();
+      while (release.length < 1) await new Promise((resolve) => setTimeout(resolve, 20));
+      const second = send();
+      while (release.length < 2) await new Promise((resolve) => setTimeout(resolve, 20));
+      release[1]();
+      const keptStatus = await second;
+      release[0]();
+      const statuses = [await first, keptStatus, await send()];
+
+      expect(statuses).toEqual([statuses[2], statuses[2], statuses[2]]);
+      expect(closed()).toEqual([0, 0]);
+      // The same server alone closes both
+      release.length = 0;
+      const alone = FrontMcpInstance.createForGraph(given);
+      while (release.length < 1) await new Promise((resolve) => setTimeout(resolve, 20));
+      release[0]();
+      await (await alone).shutdown();
+      expect(closed()).toEqual([1, 1]);
+    }, 20_000);
+  });
 });
+
+/** The next timer that repeats, a request's sign that it still runs, is never set. */
+function takeSignsOfLife(): void {
+  jest.spyOn(globalThis, 'setInterval').mockReturnValueOnce({} as ReturnType<typeof setInterval>);
+}

@@ -21,6 +21,7 @@ import {
 } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, resolveIssuer, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { type Scope } from '../../scope/scope.instance';
+import { incrementalTicketAudience } from '../authorized-apps.utils';
 import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 import { principalScopeIdentity } from '../session-scope-identity';
 
@@ -535,7 +536,10 @@ describe('an incremental authorization started with a ticket', () => {
     provenance: { subjectIssuer?: string; subjectOrigin?: 'issuer' | 'server' },
   ) {
     const auth = localAuthOf(scope);
-    const ticket = signIncrementalAuthTicket({ sub: SUBJECT, appId: 'desk', ...provenance }, auth.signingSecret ?? '');
+    const ticket = signIncrementalAuthTicket(
+      { sub: SUBJECT, appId: 'desk', audience: incrementalTicketAudience(scope), ...provenance },
+      auth.signingSecret ?? '',
+    );
     const page = await httpGet(
       server.handler,
       authorizePath({
@@ -593,7 +597,7 @@ describe('an incremental authorization started with a ticket', () => {
   async function pendingFromBeforeTheUpgrade(scope: Scope, server: TestFetchServer): Promise<string> {
     const auth = localAuthOf(scope);
     const ticket = signIncrementalAuthTicket(
-      { sub: SUBJECT, appId: 'desk', subjectOrigin: 'server' },
+      { sub: SUBJECT, appId: 'desk', subjectOrigin: 'server', audience: incrementalTicketAudience(scope) },
       auth.signingSecret ?? '',
     );
     const page = await httpGet(

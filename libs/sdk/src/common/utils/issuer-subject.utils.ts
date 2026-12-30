@@ -69,6 +69,12 @@ export function keptIssuerOf(authInfo: object | undefined): string | undefined {
   return isNonEmpty(signInIssuer) ? signInIssuer : undefined;
 }
 
+/** Whether two issuers a subject is kept with are one: a final slash aside, and none matches only none. */
+export function isSameIssuer(left: string | undefined, right: string | undefined): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  return normalizeIssuer(left) === normalizeIssuer(right);
+}
+
 /** What a caller's subject was named with; it names a person only together with both. */
 export interface SubjectNaming {
   /** The issuer that named it, or '' when none did (see {@link resolveIssuer}). */

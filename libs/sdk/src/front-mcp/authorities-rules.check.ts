@@ -61,6 +61,26 @@ export function assertEntryAuthorities(
   );
 }
 
+/** Warn once, naming the rules whose `matches` pattern is an argument of the call: the caller chooses what it matches. */
+export function warnOfPatternsFromInput(
+  engine: AuthoritiesEngine | undefined,
+  entries: readonly EntryAuthorities[],
+  warn: (message: string) => void,
+): void {
+  if (!engine) return;
+  const users = [
+    ...engine.profilesTakingPatternFromInput().map((name) => `profile "${name}"`),
+    ...entries.filter(({ authorities }) => engine.ruleTakesPatternFromInput(authorities)).map(({ label }) => label),
+  ];
+  if (users.length === 0) return;
+  const suffix = users.length > 5 ? ` and ${users.length - 5} more` : '';
+  warn(
+    `The authorities of ${users.slice(0, 5).join(', ')}${suffix} take the pattern of a 'matches' condition from the ` +
+      `call's arguments ({ fromInput }), so the caller chooses what it matches. Write the pattern in the rule, or ` +
+      `compare the argument with 'eq', 'in' or 'startsWith'. FrontMCP 2.0 refuses such a rule at startup.`,
+  );
+}
+
 /**
  * Throw `AuthConfigurationError` when a profile or an entry's rule checks relationships and the context builder has
  * no relationship resolver: every such check denies as unresolved, under `not` too, so no caller could pass it.

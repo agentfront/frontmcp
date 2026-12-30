@@ -44,7 +44,11 @@ export type ConfirmationDecision = AllowedCall | RefusedCall;
 /** Whether an action call that needs the user's confirmation may send its request. */
 export type ConfirmAction = (call: Required<ConfirmationSubject>) => Promise<ConfirmationDecision>;
 
-const MAX_INPUT_TEXT_LENGTH = 1000;
+/** The most characters of an input that a question shows. It says how many more a longer one has. */
+const MAX_INPUT_TEXT_LENGTH = 8192;
+
+/** The characters that don't show as themselves, except the ordinary space. */
+const HIDDEN_CHARACTERS = /(?! )[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 
 /** A string in a script that may be an action id, such as the first argument of `callTool('voidInvoice', …)`. */
 const QUOTED_ACTION_ID = /(['"`])([\w.:-]+)\1/g;
@@ -154,12 +158,20 @@ function confirmationMessage(subjects: readonly ConfirmationSubject[]): string {
 }
 
 function actionText({ entry: { op }, input }: ConfirmationSubject): string {
-  const action = `${op.operationId}: ${op.summary ? `${op.summary} ` : ''}(${op.httpMethod} ${op.pathTemplate})`;
+  const summary = op.summary ? `${op.summary} ` : '';
+  const action = withHiddenCharactersEscaped(`${op.operationId}: ${summary}(${op.httpMethod} ${op.pathTemplate})`);
   if (!input || Object.keys(input).length === 0) return action;
-  const inputText = JSON.stringify(input);
-  const shownInput =
-    inputText.length > MAX_INPUT_TEXT_LENGTH ? `${inputText.slice(0, MAX_INPUT_TEXT_LENGTH)}…` : inputText;
-  return `${action} with ${shownInput}`;
+  const inputText = withHiddenCharactersEscaped(JSON.stringify(input));
+  const notShown = inputText.length - MAX_INPUT_TEXT_LENGTH;
+  if (notShown <= 0) return `${action} with ${inputText}`;
+  return `${action} with ${inputText.slice(0, MAX_INPUT_TEXT_LENGTH)}… (${notShown} more characters of the input are not shown)`;
+}
+
+function withHiddenCharactersEscaped(text: string): string {
+  return text.replace(HIDDEN_CHARACTERS, (character) => {
+    const code = character.codePointAt(0) ?? 0;
+    return code > 0xffff ? `\\u{${code.toString(16)}}` : `\\u${code.toString(16).padStart(4, '0')}`;
+  });
 }
 
 function notAskedByWorkflow(actionId: string): RefusedCall {

@@ -95,6 +95,8 @@ new_classes = ["FrontMcpSession"]
 
 If the binding isn't in `wrangler.toml`, the Worker serves requests without sessions.
 
+Set `sessions: { admitFirst: true }` to open an object only once the caller is signed in, and to accept only session ids the server issued. Without it, any request opens the object of the id it names, and the Worker logs a warning at startup. What an object stores is deleted once its session went unused for `transport.sessions.idleTimeoutMs` (30 minutes by default).
+
 ## Managed mode
 
 `managed` pulls a signed [Skilled OpenAPI](https://frontmcp.dev/reference/plugins/skilled-openapi) bundle (OpenAPI specs compiled into MCP skills and tools) from a bundle server, and serves it next to your apps, so the server's capabilities change without a redeploy. A Worker has no timers between requests, so the bundle is refreshed by a Cron Trigger, which calls the returned `scheduled()` handler:
@@ -233,7 +235,7 @@ new_sqlite_classes = ["FrontMcpPushReplay"]
 
 | Field        | Type                                                | Description                                                                                                                                 |
 | ------------ | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sessions`   | `{ binding? }`                                      | Keep each session in a Durable Object, bound under `binding` (default `FRONTMCP_SESSIONS`)                                                  |
+| `sessions`   | `{ binding?, admitFirst? }`                         | Keep each session in a Durable Object, bound under `binding` (default `FRONTMCP_SESSIONS`)                                                  |
 | `managed`    | `ManagedEdgeOptions`                                | Pull a Skilled OpenAPI bundle, as above                                                                                                     |
 | `skillIndex` | `{ binding?, ttlSeconds? }`, or a function of `env` | Keep the skills' search index in a KV namespace (default binding `FRONTMCP_SKILL_INDEX`), so a cold start reads it instead of rebuilding it |
 
@@ -252,11 +254,11 @@ It returns:
 
 What `frontmcp build --target cloudflare` puts in `index.js` when `frontmcp.config` sets `deployments[].sessions` or `deployments[].authStore`. It serves the `@FrontMcp` server the entry imported, as the build's own entry does, and returns `fetch`, `SessionDurableObject` and `AuthStoreDurableObject`.
 
-| Option      | Type           | Description                                                                                                                                                       |
-| ----------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sessions`  | `{ binding? }` | Keep each session in a Durable Object (default binding `FRONTMCP_SESSIONS`)                                                                                       |
-| `authStore` | `{ binding? }` | Keep `local` and `remote` auth's pending sign-ins, codes and refresh tokens in one Durable Object every isolate reaches (default binding `FRONTMCP_AUTH_STORE`) |
-| `bridgeEnv` | `(env) => void` | Copies the Worker's string bindings into `process.env` inside the Durable Objects                                                                                |
+| Option      | Type                        | Description                                                                                                                                                     |
+| ----------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sessions`  | `{ binding?, admitFirst? }` | Keep each session in a Durable Object (default binding `FRONTMCP_SESSIONS`)                                                                                     |
+| `authStore` | `{ binding? }`              | Keep `local` and `remote` auth's pending sign-ins, codes and refresh tokens in one Durable Object every isolate reaches (default binding `FRONTMCP_AUTH_STORE`) |
+| `bridgeEnv` | `(env) => void`             | Copies the Worker's string bindings into `process.env` inside the Durable Objects                                                                               |
 
 The auth store is used only when `@FrontMcp` doesn't set `auth.tokenStorage` itself. Set `JWT_SECRET` as a secret too, so every isolate signs and checks tokens with the same key.
 

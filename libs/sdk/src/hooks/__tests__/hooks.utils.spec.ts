@@ -8,7 +8,7 @@ import { HookKind, type HookRecord } from '../../common/records';
 import { ToolHook } from '../../index';
 import ProviderRegistry from '../../provider/provider.registry';
 import HookRegistry from '../hook.registry';
-import { bindContextHookTargets, normalizeHooksFromProviders, serverProviderHooks } from '../hooks.utils';
+import { bindContextHookTargets, declaredProviderHooks, normalizeHooksFromProviders } from '../hooks.utils';
 
 @Provider({ name: 'context-audit', scope: ProviderScope.CONTEXT })
 class ContextAudit {
@@ -73,13 +73,13 @@ describe('normalizeHooksFromProviders', () => {
   });
 });
 
-describe('serverProviderHooks', () => {
+describe('declaredProviderHooks', () => {
   it('returns nothing when the server declares no providers', async () => {
     const providers = new ProviderRegistry([GlobalAudit]);
     await providers.ready;
 
-    expect(serverProviderHooks(providers, undefined, { kind: 'scope', id: 's', ref: GlobalAudit })).toEqual([]);
-    expect(serverProviderHooks(providers, [], { kind: 'scope', id: 's', ref: GlobalAudit })).toEqual([]);
+    expect(declaredProviderHooks(providers, undefined, { kind: 'scope', id: 's', ref: GlobalAudit })).toEqual([]);
+    expect(declaredProviderHooks(providers, [], { kind: 'scope', id: 's', ref: GlobalAudit })).toEqual([]);
     providers.dispose();
   });
 
@@ -88,7 +88,7 @@ describe('serverProviderHooks', () => {
     await providers.ready;
     const owner = { kind: 'scope' as const, id: 's', ref: GlobalAudit };
 
-    const hooks = serverProviderHooks(providers, [GlobalAudit], owner);
+    const hooks = declaredProviderHooks(providers, [GlobalAudit], owner);
 
     expect(hooks.map((h) => h.metadata.owner)).toEqual([owner]);
     providers.dispose();
@@ -125,8 +125,8 @@ describe('bindContextHookTargets', () => {
 
 class ContextClass {}
 
-describe('ProviderRegistry.getContextScopedClasses', () => {
-  it('lists the CONTEXT-scoped providers whose class is known', async () => {
+describe('ProviderRegistry.getContextProviders', () => {
+  it('lists the CONTEXT-scoped providers', async () => {
     const registry = new ProviderRegistry([
       { name: 'class', provide: ContextClass, useClass: ContextClass, scope: ProviderScope.CONTEXT } as ProviderType,
       ContextAudit,
@@ -141,10 +141,9 @@ describe('ProviderRegistry.getContextScopedClasses', () => {
     ]);
     await registry.ready;
 
-    expect(registry.getContextScopedClasses().map(({ cls }) => cls)).toEqual(
-      expect.arrayContaining([ContextClass, ContextAudit]),
-    );
-    expect(registry.getContextScopedClasses()).toHaveLength(2);
+    const tokens = registry.getContextProviders().map(({ token }) => token);
+    expect(tokens).toEqual(expect.arrayContaining([ContextClass, ContextAudit]));
+    expect(tokens).toHaveLength(3);
     registry.dispose();
   });
 });

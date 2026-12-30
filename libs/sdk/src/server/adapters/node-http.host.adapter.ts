@@ -17,6 +17,7 @@ import { HostServerAdapter } from './base.host.adapter';
 import type { ExpressHostAdapter } from './express.host.adapter';
 import {
   answerRequestError,
+  corsOriginInTime,
   DEFAULT_EXPRESS_BODY_LIMIT,
   HttpListener,
   isJson,
@@ -58,6 +59,7 @@ import {
   type RequestHandler,
 } from './node-http/router';
 import { optionalPackage } from './optional-package';
+import { pendingBodiesOf, type PendingBodies } from './pending-bodies';
 import { keepBodyBytes, utf8JsonParserWith, type BodyReader } from './utf8-json.body';
 
 export type { ExpressFlavor } from './node-http/express-compat';
@@ -291,11 +293,14 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
   private serveAll = true;
   private express?: ExpressHostAdapter;
   private readonly native: boolean;
+  private readonly pendingBodies?: PendingBodies;
   private readonly notices: HostNotices;
   private readonly listener: HttpListener;
   private listening = false;
   /** Active host-validation middleware, or undefined while nothing is enforced. */
   private hostValidation?: HostValidation;
+  /** The rules of a request another server hands to `getRequestListener()`, until this host listens itself. */
+  private embeddedHostValidation?: HostValidation;
   /** Builds the derived allow-list, once this process commits to listening. */
   private deriveHostValidation?: DeriveHostValidation;
 
@@ -358,7 +363,7 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
       const cors = optionalPackage(() => require('cors') as typeof import('cors'));
       if (!cors) throw new HttpHostFeatureError('http.cors', 'install the cors package (npm i cors)');
       const configuredCors = cors({
-        origin: corsOptions.origin,
+        origin: corsOriginInTime(corsOptions.origin),
         credentials: corsOptions.credentials ?? false,
         maxAge: corsOptions.maxAge ?? 300,
       }) as unknown as RequestHandler;
@@ -369,15 +374,18 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
     const plan = planHostValidation(options);
     if (plan) {
       this.hostValidation = plan.initial;
+      this.embeddedHostValidation = plan.embedded;
       this.deriveHostValidation = plan.derive;
       this.app.use('/', (req, res, next) => {
-        const validate = this.hostValidation;
+        const validate = this.embeddedHostValidation ?? this.hostValidation;
         if (!validate) return next();
         return validate(req as never, res as never, next);
       });
     }
 
     const jsonLimit = options?.bodyLimit ?? DEFAULT_EXPRESS_BODY_LIMIT;
+    this.pendingBodies = pendingBodiesOf(options);
+    if (this.pendingBodies) this.app.use('/', this.pendingBodies.begin as unknown as RequestHandler);
     if (this.native) {
       this.app.use('/', nativeBodyGate);
       this.app.use('/', nativeFormParser(options?.urlencodedLimit ?? jsonLimit) as unknown as RequestHandler);
@@ -387,6 +395,7 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
     const jsonBody = readBodyOf(jsonLimit, this.native ? isJson : isUtf8Json);
     this.app.use('/', utf8JsonParserWith(jsonBody) as unknown as RequestHandler);
     this.app.use('/', markBodyUnparsed);
+    if (this.pendingBodies) this.app.use('/', this.pendingBodies.end as unknown as RequestHandler);
     // A body the parsers refuse is answered by `answerRequestError`, which `prepare()` adds after the routes.
 
     this.app.use('/', (_req, res, next) => {
@@ -497,7 +506,7 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
 
   private createExpressHost(registrations: readonly Registration[]): ExpressHostAdapter {
     const { ExpressHostAdapter } = require('#express-host') as typeof import('#express-host');
-    const host = new ExpressHostAdapter(this.options);
+    const host = new ExpressHostAdapter(this.options, this.pendingBodies);
     for (const registration of registrations) replay(host, registration);
     if (this.listening) host.adoptHostValidation(this.hostValidation);
     if (this.prepared) host.prepare();
@@ -570,6 +579,7 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
       portOrSocketPath,
       bindAddress,
       (boundPortOrSocketPath, boundAddress, loopbackNames) => {
+        this.embeddedHostValidation = undefined;
         if (this.deriveHostValidation) {
           this.hostValidation =
             this.deriveHostValidation(boundPortOrSocketPath, boundAddress, loopbackNames) ?? this.hostValidation;

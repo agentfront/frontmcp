@@ -17,9 +17,12 @@ import type { CallToolResult } from '@frontmcp/protocol';
 
 import { Tool, ToolContext } from '../common';
 import { getCallSurface } from '../context/call-surface';
-import { ElicitationNotOwnedError } from '../errors';
+import { ElicitationNotOwnedError, ErrorHandler } from '../errors';
+import { errorTextForLog, textForLog } from '../scope/flows/log-text';
+import { toolCallErrorResult } from '../transport/mcp-handlers/call-tool-error.utils';
 import type { ElicitResult, ElicitStatus } from './elicitation.types';
 import { resolveElicitationOwner } from './helpers/fallback.helper';
+import { keepAnswer } from './helpers/keep-answer';
 
 const inputSchema = {
   elicitId: z.string().describe('The elicitation ID from the pending request'),
@@ -54,7 +57,7 @@ export class SendElicitationResultTool extends ToolContext {
   async execute(input: SendElicitationResultInput): Promise<CallToolResult> {
     const { elicitId, action, content } = input;
 
-    this.logger.info('sendElicitationResult: processing', { elicitId, action });
+    this.logger.info('sendElicitationResult: processing', { elicitId: textForLog(elicitId), action });
 
     const store = this.scope.elicitationStore;
 
@@ -75,7 +78,7 @@ export class SendElicitationResultTool extends ToolContext {
     // Get pending fallback context
     const pending = await store.getPendingFallback(elicitId);
     if (!pending) {
-      this.logger.warn('sendElicitationResult: no pending elicitation found', { elicitId });
+      this.logger.warn('sendElicitationResult: no pending elicitation found', { elicitId: textForLog(elicitId) });
       return {
         content: [
           {
@@ -92,7 +95,7 @@ export class SendElicitationResultTool extends ToolContext {
     const caller = resolveElicitationOwner(this.tryGetContext());
     if (!pending.owner || pending.owner !== caller) {
       this.logger.warn('sendElicitationResult: refused a result from a caller the elicitation was not asked of', {
-        elicitId,
+        elicitId: textForLog(elicitId),
       });
       throw new ElicitationNotOwnedError(elicitId);
     }
@@ -100,7 +103,7 @@ export class SendElicitationResultTool extends ToolContext {
     // Check expiration
     if (Date.now() > pending.expiresAt) {
       await store.deletePendingFallback(elicitId);
-      this.logger.warn('sendElicitationResult: elicitation expired', { elicitId });
+      this.logger.warn('sendElicitationResult: elicitation expired', { elicitId: textForLog(elicitId) });
       return {
         content: [
           {
@@ -125,7 +128,7 @@ export class SendElicitationResultTool extends ToolContext {
     await store.deletePendingFallback(elicitId);
 
     this.logger.info('sendElicitationResult: re-invoking original tool', {
-      elicitId,
+      elicitId: textForLog(elicitId),
       toolName: pending.toolName,
     });
 
@@ -134,6 +137,7 @@ export class SendElicitationResultTool extends ToolContext {
     if (ctx) {
       ctx.setPreResolvedElicitResult(elicitResult);
     }
+    const dropAnswer = keepAnswer(store, elicitId, elicitResult, pending.sessionId);
 
     try {
       // Re-invoke the original tool using the flow
@@ -164,7 +168,7 @@ export class SendElicitationResultTool extends ToolContext {
       });
 
       this.logger.info('sendElicitationResult: original tool completed', {
-        elicitId,
+        elicitId: textForLog(elicitId),
         toolName: pending.toolName,
       });
 
@@ -175,12 +179,9 @@ export class SendElicitationResultTool extends ToolContext {
         result: toolResult,
       });
 
-      // Clean up resolved result
-      await store.deleteResolvedResult(elicitId);
-
       return toolResult;
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.failureTextOf(error, pending.toolName);
 
       // Publish the error to notify any waiting requests (distributed mode)
       await store.publishFallbackResult(elicitId, pending.sessionId, {
@@ -188,13 +189,9 @@ export class SendElicitationResultTool extends ToolContext {
         error: errorMessage,
       });
 
-      // Clean up resolved result on error
-      await store.deleteResolvedResult(elicitId);
-
       this.logger.error('sendElicitationResult: original tool failed', {
-        elicitId,
+        elicitId: textForLog(elicitId),
         toolName: pending.toolName,
-        error: errorMessage,
       });
 
       return {
@@ -206,6 +203,25 @@ export class SendElicitationResultTool extends ToolContext {
         ],
         isError: true,
       };
+    } finally {
+      // Also when the result could not be published. An answer that is not deleted now expires
+      await dropAnswer().catch((error: unknown) => {
+        this.logger.warn('sendElicitationResult: the answer could not be deleted', {
+          elicitId: textForLog(elicitId),
+          error: errorTextForLog(error),
+        });
+      });
+    }
+  }
+
+  /** What an inline call of the tool says about this error: an internal one is its error id only in production. */
+  private failureTextOf(error: unknown, toolName: string): string {
+    try {
+      const errorHandler = new ErrorHandler({ logger: this.logger });
+      const { content } = toolCallErrorResult(error, { errorHandler, toolName, logger: this.logger });
+      return content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n');
+    } catch (protocolError) {
+      return protocolError instanceof Error ? protocolError.message : String(protocolError);
     }
   }
 }

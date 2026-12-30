@@ -14,10 +14,11 @@
 import { isFrontMcpCredentials, type FetchCredentialApplier, type FrontMcpFetchInit } from '@frontmcp/auth';
 import { type ZodType } from '@frontmcp/lazy-zod';
 import { type AuthInfo, type LoggingLevel } from '@frontmcp/protocol';
-import { randomUUID, sha256Hex } from '@frontmcp/utils';
+import { classifyIpAddress, randomUUID, sha256Hex } from '@frontmcp/utils';
 
 import { type FrontMcpLogger } from '../common/interfaces/logger.interface';
 import { type SessionIdPayload } from '../common/types';
+import type { FetchEgressOptionsInterface } from '../common/types/options/outbound-fetch';
 import { type ElicitOptions, type ElicitResult } from '../elicitation';
 import { checkedElicitAnswer } from '../elicitation/helpers/checked-elicit-answer';
 import { InvalidInputError } from '../errors/mcp.error';
@@ -124,6 +125,8 @@ export interface FrontMcpContextConfig {
   autoInjectTracingHeaders?: boolean;
   /** Default fetch request timeout in milliseconds (default: 30000) */
   requestTimeout?: number;
+  /** Where fetch() may connect (default: anywhere) */
+  egress?: FetchEgressOptionsInterface;
 }
 
 /**
@@ -327,7 +330,7 @@ export class FrontMcpContext {
   // =====================
 
   /** Context configuration */
-  readonly config: Required<FrontMcpContextConfig>;
+  readonly config: Required<Omit<FrontMcpContextConfig, 'egress'>> & Pick<FrontMcpContextConfig, 'egress'>;
 
   // =====================
   // Metadata
@@ -416,6 +419,7 @@ export class FrontMcpContext {
       forwardCustomHeadersTo: toOrigins(args.config?.forwardCustomHeadersTo),
       autoInjectTracingHeaders: args.config?.autoInjectTracingHeaders ?? true,
       requestTimeout: args.config?.requestTimeout ?? 30000,
+      egress: args.config?.egress,
     };
 
     // Defensive normalization: ensure customHeaders is always an object
@@ -964,7 +968,7 @@ export class FrontMcpContext {
 
     // Apply credential middleware if provider-based credentials requested
     let providerCredentialsUsed = false;
-    let send: (input: RequestInfo | URL, init: RequestInit) => Promise<Response> = fetch;
+    let send: ((input: RequestInfo | URL, init: RequestInit) => Promise<Response>) | undefined;
     if (init) {
       const creds = (init as FrontMcpFetchInit).credentials;
       if (isFrontMcpCredentials(creds)) {
@@ -1051,17 +1055,46 @@ export class FrontMcpContext {
     const requestedRedirect = effectiveInit.redirect ?? inputRequest?.redirect;
 
     try {
-      return await send(effectiveInput, {
+      const sentInit: RequestInit = {
         ...effectiveInit,
         headers,
         signal,
         // A redirect could carry provider credentials or forwarded caller headers to an origin nobody allow-listed.
         redirect: forwardsCredentials && requestedRedirect !== 'error' ? 'manual' : requestedRedirect,
-      });
+      };
+      const { egress } = this.config;
+      if (!egress) {
+        this.noteInternalDestination(requestUrlOf(effectiveInput));
+        return await (send ?? fetch)(effectiveInput, sentInit);
+      }
+      const { fetchWithinEgress } = await import('./egress/egress-fetch.js');
+      return await fetchWithinEgress(egress, effectiveInput, sentInit, send);
     } finally {
       if (timeoutId !== undefined) clearTimeout(timeoutId);
     }
   }
+
+  /** Names `fetch.egress`, once for each server, where a request goes to an internal address without it. */
+  private noteInternalDestination(url: string): void {
+    const { scope } = this;
+    if (!scope || notedScopes.has(scope) || !isInternalUrl(url)) return;
+    notedScopes.add(scope);
+    scope.logger.warn(
+      `this.fetch() sends a request to ${originOf(url)}, an internal address. Set fetch: { egress: {} } in @FrontMcp to ` +
+        'refuse loopback, private and cloud metadata addresses, and list those that the server needs in egress.allow. ' +
+        'With egress: { allowPrivate: true } it reaches all but link-local and metadata addresses, without this line.',
+    );
+  }
+}
+
+const notedScopes = new WeakSet<object>();
+
+/** Whether a URL names a loopback, private or other internal address itself, without a lookup. */
+function isInternalUrl(url: string): boolean {
+  const hostname = URL.parse(url)?.hostname ?? '';
+  if (hostname === 'localhost' || hostname.endsWith('.localhost')) return true;
+  const classified = classifyIpAddress(hostname);
+  return classified !== undefined && classified.range !== 'public';
 }
 
 function requestUrlOf(input: RequestInfo | URL): string {

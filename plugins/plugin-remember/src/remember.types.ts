@@ -108,6 +108,9 @@ export const rememberEntrySchema = z.object({
 // Plugin Options
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Who may write `global` memory through the memory tools: nobody, signed-in callers, or every caller. */
+export type RememberGlobalWrite = 'none' | 'authenticated' | 'any';
+
 /**
  * Base options for all plugin configurations.
  */
@@ -162,6 +165,13 @@ export interface BaseRememberPluginOptions {
     enabled?: boolean;
     /** Restrict which scopes tools can access. The tools never offer `tool` scope, which is per tool. */
     allowedScopes?: RememberScope[];
+    /**
+     * Who may write `global` memory through the tools (`remember_this`, `forget`): nobody (`'none'`), only signed-in
+     * callers (`'authenticated'`), or every caller (`'any'`), anonymous ones included. `global` memory is shared by
+     * every caller, so what one stores, every other caller's `recall` reads. Unset, every caller writes it, with a
+     * warning at startup; 2.0 lets nobody. `this.remember` in your own code is not affected.
+     */
+    global?: { write?: RememberGlobalWrite };
     /** Tool name prefix (default: none) */
     prefix?: string;
   };

@@ -180,6 +180,26 @@ describe('the manifest of a lazy app', () => {
     await client.close();
   });
 
+  it('is read from the bundle of a serverless build, where no file is next to the entry script', async () => {
+    const lazy = billingImport();
+    const bundle = globalThis as Record<symbol, unknown>;
+    const bundled = Symbol.for('frontmcp:server-manifest');
+    bundle[bundled] = await buildManifest(lazyServer(billingImport()));
+
+    try {
+      await withNodeEnv('production', () => boot(lazyServer(lazy)));
+      const split = { ...(bundle[bundled] as ServerManifest), apps: [] };
+      await withNodeEnv('production', () =>
+        expect(boot(lazyServer(lazy, { manifest: split }))).rejects.toThrow(
+          /@FrontMcp\(\{ manifest \}\) does not list it/,
+        ),
+      );
+    } finally {
+      delete bundle[bundled];
+    }
+    expect(lazy).not.toHaveBeenCalled();
+  });
+
   it('refuses a manifest that is not a frontmcp.manifest.json', async () => {
     const config = lazyServer(billingImport(), { manifest: { manifestVersion: 99 } as unknown as ServerManifest });
 

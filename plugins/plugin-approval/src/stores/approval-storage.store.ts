@@ -86,6 +86,8 @@ interface KeyOwner {
   userId?: string;
   context?: ApprovalContext;
   timeLimited?: boolean;
+  /** Set for an approval of one call: the digest of its arguments. */
+  argumentsDigest?: string;
 }
 
 /** A key and the owner a record read from it must name. */
@@ -238,6 +240,7 @@ export class ApprovalStorageStore implements ApprovalStore {
     if (owner.userId) parts.push(`${userKeySegmentOf(owner.userId)}:${encode(owner.userId)}`);
     if (owner.context) parts.push(`ctx:${encode(owner.context.type)}:${encode(owner.context.identifier)}`);
     if (owner.timeLimited) parts.push(TIME_LIMITED_KEY_SEGMENT);
+    if (owner.argumentsDigest) parts.push(`args:${encode(owner.argumentsDigest)}`);
     return parts.join(':');
   }
 
@@ -246,12 +249,13 @@ export class ApprovalStorageStore implements ApprovalStore {
    * own, so it never replaces the session or user record, or a denial recorded there.
    */
   private recordKey(options: GrantApprovalOptions): string {
-    const { toolId, scope, sessionId, userId, context } = options;
+    const { toolId, scope, sessionId, userId, context, argumentsDigest } = options;
     return this.buildKey(toolId, {
       sessionId,
       userId,
       context,
       timeLimited: scope === ApprovalScope.TIME_LIMITED && !context,
+      argumentsDigest,
     });
   }
 
@@ -262,10 +266,10 @@ export class ApprovalStorageStore implements ApprovalStore {
 
   /** Whether `record` names exactly the session, user and context of `owner`, the owner of the key it was read from. */
   private isOwnedBy(record: ApprovalRecord, owner: KeyOwner): boolean {
-    const { sessionId, userId, context } = record;
+    const { sessionId, userId, context, argumentsDigest } = record;
     return (
-      this.buildKey(record.toolId, { sessionId, userId, context }) ===
-      this.buildKey(record.toolId, { sessionId: owner.sessionId, userId: owner.userId, context: owner.context })
+      this.buildKey(record.toolId, { sessionId, userId, context, argumentsDigest }) ===
+      this.buildKey(record.toolId, { ...owner, timeLimited: undefined })
     );
   }
 
@@ -322,11 +326,20 @@ export class ApprovalStorageStore implements ApprovalStore {
   /**
    * The keys a caller's records of a tool can be stored under, each with the owner a record read
    * from it must name. Keys written up to 1.12.0, with unencoded ids, are read too, as are records
-   * written by 1.8.2 (a time-limited grant without a user under the session key).
+   * written by 1.8.2 (a time-limited grant without a user under the session key). With `argumentsDigest`, the keys of
+   * approvals for a call with these arguments come first.
    */
-  private callerKeys(toolId: string, sessionId: string, userId?: string, context?: ApprovalContext): OwnedKey[] {
+  private callerKeys(
+    toolId: string,
+    sessionId: string,
+    userId?: string,
+    context?: ApprovalContext,
+    argumentsDigest?: string,
+  ): OwnedKey[] {
     const owners = new Map<string, KeyOwner>();
-    for (const owner of this.callerOwners(sessionId, userId, context)) {
+    const anyCall = this.callerOwners(sessionId, userId, context);
+    const oneCall = argumentsDigest ? anyCall.map((owner) => ({ ...owner, argumentsDigest })) : [];
+    for (const owner of [...oneCall, ...anyCall]) {
       const keys = [this.buildKey(toolId, owner)];
       // A principal-form user id was never in a key written up to 1.12.0.
       if (owner.userId === undefined || !isPrincipalFormId(owner.userId)) {
@@ -349,11 +362,12 @@ export class ApprovalStorageStore implements ApprovalStore {
     sessionId: string,
     userId?: string,
     context?: ApprovalContext,
+    argumentsDigest?: string,
   ): Promise<ApprovalRecord[]> {
     this.ensureInitialized();
 
     const records: ApprovalRecord[] = [];
-    for (const { key, owner } of this.callerKeys(toolId, sessionId, userId, context)) {
+    for (const { key, owner } of this.callerKeys(toolId, sessionId, userId, context, argumentsDigest)) {
       const record = this.parseRecord(await this.storage.get(key));
       if (
         record &&
@@ -458,6 +472,7 @@ export class ApprovalStorageStore implements ApprovalStore {
       grantedBy,
       reason: options.reason,
       metadata: options.metadata,
+      argumentsDigest: options.argumentsDigest,
     };
 
     const key = this.recordKey(options);
@@ -541,7 +556,7 @@ export class ApprovalStorageStore implements ApprovalStore {
   ): Promise<boolean> {
     this.ensureInitialized();
 
-    for (const { key, owner } of this.callerKeys(record.toolId, sessionId, userId, context)) {
+    for (const { key, owner } of this.callerKeys(record.toolId, sessionId, userId, context, record.argumentsDigest)) {
       const storedValue = await this.storage.get(key);
       const stored = this.parseRecord(storedValue);
       if (storedValue !== null && stored && this.isOwnedBy(stored, owner) && isSameRecord(stored, record)) {

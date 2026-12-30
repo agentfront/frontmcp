@@ -1,6 +1,7 @@
 // file: libs/sdk/src/hooks/entry-class-hooks.ts
 
 import { type FlowName, type FlowPhase, type HookMetadata, type HookRecord } from '../common';
+import { hooksOfClass } from '../common/decorators/class-hooks';
 
 /** A flow's plan: its stages by phase. */
 type EntryFlowPlan = Partial<Record<FlowPhase, readonly string[]>>;
@@ -60,8 +61,7 @@ export function describeUnreachableEntryClassHooks(
   const contextIndex = stages.indexOf(join.contextStage);
   const problems: string[] = [];
   for (const { metadata } of hooks) {
-    const kind = metadata.static ? 'static ' : '';
-    const label = `${kind}${metadata.method}() (${metadata.type} '${String(metadata.stage)}' of ${metadata.flow})`;
+    const label = hookLabel(metadata);
     if (listFlows.includes(metadata.flow)) {
       problems.push(`${label}: list flows build no entry instance and resolve no single entry to run it for`);
       continue;
@@ -109,6 +109,11 @@ export function leaveOutUnreachable(
   return reachable;
 }
 
+/** A hook as the messages about hooks that never run name it. */
+export function hookLabel({ static: isStatic, method, type, stage, flow }: HookMetadata): string {
+  return `${isStatic ? 'static ' : ''}${method}() (${type} '${String(stage)}' of ${flow})`;
+}
+
 /** The startup error for an entry class whose hooks would never run. */
 export function unreachableHooksMessage(kind: string, className: string, problems: readonly string[]): string {
   return (
@@ -116,6 +121,20 @@ export function unreachableHooksMessage(kind: string, className: string, problem
     `Hooks declared as instance methods on a ${kind.toLowerCase()} class run on the instance built for each call; ` +
     `static methods run without one, from the first stage of a call. ` +
     `Declare hooks for list flows on a provider or a plugin instead.`
+  );
+}
+
+const warnedClasses = new WeakSet<Function>();
+
+/** Warns, once, about the hooks of a class of a kind that runs none, such as an `@App`. */
+export function warnOfClassHooks(kind: string, cls: Function): void {
+  if (warnedClasses.has(cls)) return;
+  const hooks = hooksOfClass(cls);
+  if (hooks.length === 0) return;
+  warnedClasses.add(cls);
+  console.warn(
+    `[hook] The @${kind} class "${cls.name}" declares hooks that never run: ${hooks.map(hookLabel).join(', ')}. ` +
+      'Declare them on a provider or a plugin instead. FrontMCP 2.0 does not start with them.',
   );
 }
 

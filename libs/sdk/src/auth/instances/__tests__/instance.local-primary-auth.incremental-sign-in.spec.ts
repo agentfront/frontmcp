@@ -1,6 +1,7 @@
 /**
  * LocalPrimaryAuth — with incremental authorization on and `incrementalAuth.requireSignIn` not set, an "authorize this
- * app" link adds the app without a sign-in. The server says so once at startup; `requireSignIn: true` is quiet.
+ * app" link of local mode adds the app without a sign-in. The server says so once at startup; `requireSignIn: true` is
+ * quiet, and so is remote mode, whose links always sign the user in at the provider.
  */
 import 'reflect-metadata';
 
@@ -41,7 +42,6 @@ function warningsFor(options: Record<string, unknown>): string[] {
 describe('LocalPrimaryAuth — incremental authorization without a sign-in', () => {
   it.each([
     ['local mode', {}],
-    ['remote mode', remote],
     ['requireSignIn: false', { incrementalAuth: { enabled: true, requireSignIn: false } }],
   ])('warns once at startup in %s', (_label, options) => {
     const warnings = warningsFor({ incrementalAuth: { enabled: true }, ...options });
@@ -55,6 +55,7 @@ describe('LocalPrimaryAuth — incremental authorization without a sign-in', () 
 
   it.each([
     ['requireSignIn: true', { incrementalAuth: { enabled: true, requireSignIn: true } }],
+    ['remote mode', { ...remote, incrementalAuth: { enabled: true } }],
     ['requireSignIn: true in remote mode', { ...remote, incrementalAuth: { enabled: true, requireSignIn: true } }],
     ['incremental authorization off', { incrementalAuth: { enabled: false } }],
     ['no incrementalAuth', {}],
