@@ -36,6 +36,8 @@ export interface CliEntryOptions {
   oauthConfig?: OAuthConfig;
   /** When true, generate static requires that esbuild can resolve (for SEA builds). */
   selfContained?: boolean;
+  /** The file of the build that `install` makes the `package.json` of the installed copy. */
+  packageFile?: string;
   /** `deployments[].env` of the cli target: defaults set before anything runs (#680). */
   env?: Record<string, string>;
   /** The app's Node.js range; the generated `doctor` checks its minimum major. Defaults to the CLI's own. */
@@ -114,7 +116,7 @@ export function generateCliEntry(options: CliEntryOptions): string {
     ] : []),
     generateServeCommand(serverBundleFilename, selfContained),
     generateDoctorCommand(appName, options.nativeDeps, minNodeMajor),
-    generateInstallCommand(appName, options.nativeDeps, selfContained, skilledToolNames && { toolNames: skilledToolNames, topLevel: skilledTopLevel }),
+    generateInstallCommand(appName, options.nativeDeps, selfContained, skilledToolNames && { toolNames: skilledToolNames, topLevel: skilledTopLevel }, options.packageFile),
     generateDaemonCommands(appName, appVersion, serverBundleFilename, selfContained),
     generateFooter(),
   ];
@@ -1621,6 +1623,7 @@ function generateInstallCommand(
   nativeDeps: NonNullable<CliConfig['nativeDeps']>,
   selfContained?: boolean,
   skilled?: SkilledInstall,
+  packageFile = 'package.json',
 ): string {
   const depEntries: string[] = [];
   for (const pkg of nativeDepNames(nativeDeps.brew)) {
@@ -1932,6 +1935,10 @@ program
         fs.cpSync(pathMod.join(SCRIPT_DIR, ent.name), pathMod.join(appDir, ent.name), { recursive: true });
       }
     });
+${packageFile === 'package.json' ? '' : `
+    // The project's own package.json lists more than the program needs
+    fs.copyFileSync(pathMod.join(SCRIPT_DIR, ${JSON.stringify(packageFile)}), pathMod.join(appDir, 'package.json'));
+`}
     console.log('  Copied ' + files.length + ' files to ' + appDir);
 ${selfContained ? '' : `
     // The bundles load the packages package.json lists

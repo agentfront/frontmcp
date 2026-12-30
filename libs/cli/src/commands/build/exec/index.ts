@@ -35,6 +35,7 @@ import {
   isEsModuleFolder,
   markCompiledFilesCommonJs,
   outputDependencies,
+  outputPackageFile,
   writeOutputPackage,
 } from './output-package';
 import { REQUIRED_DECORATOR_FIELDS } from '../../../core/tsconfig';
@@ -146,6 +147,7 @@ export async function buildExec(
   console.log(`${c('cyan', '[build:exec]')} compiling TypeScript...`);
   await ensureDir(outDir);
   const writesPackage = await claimOutputPackage(outDir);
+  const packageFile = outputPackageFile(config.name, writesPackage);
   if (!writesPackage && (await isEsModuleFolder(outDir))) {
     console.warn(
       `${c('yellow', '[build:exec]')} ${path.join(outDir, 'package.json')} sets "type": "module", and this target writes ` +
@@ -374,6 +376,7 @@ export async function buildExec(
       selfContained: !!seaEnabled,
       env: opts.execOverrides?.env,
       nodeVersion: config.nodeVersion,
+      packageFile,
     });
 
     const cliEntryPath = path.join(tempDir, 'cli-entry.js');
@@ -465,10 +468,9 @@ export async function buildExec(
   );
 
   // A single executable holds its packages; the bundles beside it only need the CommonJS mark.
-  if (writesPackage) {
-    const dependencies = seaEnabled ? {} : await outputDependencies(cwd, externalImports);
-    await writeOutputPackage(outDir, config.version, dependencies);
-  }
+  const packagePath = path.join(outDir, packageFile);
+  const dependencies = seaEnabled ? {} : await outputDependencies(cwd, externalImports);
+  await writeOutputPackage(packagePath, config.version, dependencies);
 
   // 10. Generate runner script (dispatches to CLI bundle or SEA binary)
   const runnerContent = generateRunnerScript(config, !!cliEnabled, !!seaEnabled);
@@ -482,6 +484,7 @@ export async function buildExec(
   const installerContent = generateInstallerScript(config, {
     target: cliEnabled ? 'cli' : 'node',
     seaEnabled: !!seaEnabled,
+    packageFile,
   });
   const installerPath = path.join(outDir, `install-${config.name}.sh`);
   fs.writeFileSync(installerPath, installerContent, { mode: 0o755 });
@@ -495,6 +498,7 @@ export async function buildExec(
     `${config.name}-cli.bundle.js`,
     `${config.name}.manifest.json`,
     'package.json',
+    packageFile,
     config.name,
     `install-${config.name}.sh`,
     `${config.name}-bin`,
@@ -554,7 +558,7 @@ export async function buildExec(
     console.log(`  ${path.relative(cwd, seaCliResult.executablePath)}  ${c('gray', `(${formatSize(seaCliResult.executableSize)})`)}`);
   }
   console.log(`  ${path.relative(cwd, manifestPath)}`);
-  if (writesPackage) console.log(`  ${path.relative(cwd, path.join(outDir, 'package.json'))}`);
+  console.log(`  ${path.relative(cwd, packagePath)}`);
   console.log(`  ${path.relative(cwd, runnerPath)}`);
   console.log(`  ${path.relative(cwd, installerPath)}`);
 

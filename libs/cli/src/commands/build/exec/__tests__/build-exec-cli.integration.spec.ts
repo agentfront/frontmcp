@@ -35,6 +35,7 @@ jest.mock('../output-package', () => ({
   isEsModuleFolder: jest.fn(),
   markCompiledFilesCommonJs: jest.fn(),
   outputDependencies: jest.fn(),
+  outputPackageFile: jest.requireActual('../output-package').outputPackageFile,
   writeOutputPackage: jest.fn(),
 }));
 
@@ -762,16 +763,25 @@ describe('buildExec() integration', () => {
       await build({ cli: true });
 
       expect(outputPackage.outputDependencies).toHaveBeenCalledWith(expect.any(String), ['@frontmcp/sdk', 'sharp']);
-      expect(outputPackage.writeOutputPackage).toHaveBeenCalledWith(outDir, expect.any(String), dependencies);
+      expect(outputPackage.writeOutputPackage).toHaveBeenCalledWith(
+        path.join(outDir, 'package.json'),
+        expect.any(String),
+        dependencies,
+      );
     });
 
-    it('is left alone when no build wrote it', async () => {
+    it('is left alone when no build wrote it, and the list goes into a file of its own', async () => {
+      const dependencies = { dependencies: { '@frontmcp/sdk': '2.0.0' } };
       outputPackage.claimOutputPackage.mockResolvedValueOnce(false);
+      outputPackage.outputDependencies.mockResolvedValueOnce(dependencies);
 
       await build({ cli: false });
 
       expect(outputPackage.markCompiledFilesCommonJs).not.toHaveBeenCalled();
-      expect(outputPackage.writeOutputPackage).not.toHaveBeenCalled();
+      expect(outputPackage.writeOutputPackage.mock.calls).toEqual([
+        [path.join(outDir, 'test-app.package.json'), expect.any(String), dependencies],
+      ]);
+      expect(fs.readFileSync(path.join(outDir, 'install-test-app.sh'), 'utf-8')).toContain('test-app.package.json');
     });
 
     it('is left alone, with a warning, when it makes the output an ES module', async () => {
@@ -782,7 +792,7 @@ describe('buildExec() integration', () => {
       await build({ cli: false });
 
       expect(warn).toHaveBeenCalledWith(expect.stringMatching(/sets "type": "module".*--out-dir/));
-      expect(outputPackage.writeOutputPackage).not.toHaveBeenCalled();
+      expect(outputPackage.writeOutputPackage.mock.calls[0][0]).toBe(path.join(outDir, 'test-app.package.json'));
       warn.mockRestore();
     });
   });

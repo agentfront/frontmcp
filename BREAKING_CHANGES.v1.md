@@ -4577,7 +4577,7 @@ What `frontmcp build --target cli` and `--target node` write does this after a n
 
 - An optional yes/no option that is left out is not sent, so the tool's own case for it applies. 1.15.13 sends `false`. `--no-<option>` and `--<option> false` send `false`. A required yes/no option that is left out still counts as `false`, and a default in the input's schema is sent as before.
 - A list of numbers (`--ids 1 2`), a choice between numbers, an input whose name starts with `no`, and an object input with a default reach the tool. Up to 1.15.13 such a call fails, or leaves the value out.
-- `dist/cli` and `dist/node` have a `package.json`. It marks the bundles as CommonJS, so a project with `"type": "module"` builds and runs, and lists the packages the bundles load from `node_modules`. A `package.json` of your own there stays as it is.
+- `dist/cli` and `dist/node` have a `package.json`. It marks the bundles as CommonJS, so a project with `"type": "module"` builds and runs, and lists the packages the bundles load from `node_modules`. A `package.json` of your own there stays as it is, and the list is in `<name>.package.json`.
 - `install-<name>.sh` and `<name> install` copy the whole program and run `npm install` for these packages. Up to 1.15.13 the installed program stops with `Cannot find module '@frontmcp/sdk'`. When npm fails, the install fails, unless the packages are already found from the install folder. A single executable needs no npm.
 - The start script works through a symlink, such as the one npm makes for a global program. When the bundle is beside the symlink, that one runs, as before.
 - `frontmcp dev` in a project without `tsx` names the command that installs it.

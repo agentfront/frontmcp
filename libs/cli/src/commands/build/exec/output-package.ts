@@ -31,6 +31,11 @@ export interface OutputDependencies {
   optionalDependencies?: Record<string, string>;
 }
 
+/** The file in the output that lists the packages: one of its own next to a `package.json` no build wrote. */
+export function outputPackageFile(name: string, isClaimed: boolean): string {
+  return isClaimed ? 'package.json' : `${name}.package.json`;
+}
+
 function packageFileIn(directory: string): string {
   return path.join(directory, 'package.json');
 }
@@ -45,7 +50,7 @@ async function packageTypeOf(directory: string): Promise<string | undefined> {
 
 /**
  * Before compiling: whether the build writes the `package.json` of `outDir`. It does not when one is there that no
- * build wrote, such as the project's own with `--out-dir .`.
+ * build wrote, such as the project's own for a deployment with `outDir: '.'`.
  */
 export async function claimOutputPackage(outDir: string): Promise<boolean> {
   const file = packageFileIn(outDir);
@@ -77,13 +82,16 @@ export async function markCompiledFilesCommonJs(outDir: string, emittedEntryDir:
   if (!isOutputPackage) await markCompiledFilesCommonJs(outDir, outDir);
 }
 
-/** Write the `package.json` of `outDir`. It has the version of the program, for code that reads the nearest one. */
+/**
+ * Write the list of packages both installers put into the app folder as its `package.json`. It has the version of the
+ * program, for code that reads the nearest one.
+ */
 export async function writeOutputPackage(
-  outDir: string,
+  file: string,
   version: string | undefined,
   dependencies: OutputDependencies,
 ): Promise<void> {
-  await writeJSON(packageFileIn(outDir), {
+  await writeJSON(file, {
     private: true,
     description: GENERATED_DESCRIPTION,
     version,
@@ -147,12 +155,12 @@ export async function outputDependencies(
   }
   const imported = externalImports.filter((name) => /^[^./]/.test(name) && !isBuiltin(name)).map(packageNameOf);
   for (const name of new Set(imported)) {
-    if (name in dependencies || name in optionalDependencies) continue;
+    if (Object.hasOwn(dependencies, name) || Object.hasOwn(optionalDependencies, name)) continue;
     const version = await installedVersion(name, projectDir);
     if (!version) continue;
     const isRequired =
-      project?.dependencies?.[name] ||
-      (project?.devDependencies?.[name] && !(await isPlatformPackage(name, projectDir)));
+      Object.hasOwn(project?.dependencies ?? {}, name) ||
+      (Object.hasOwn(project?.devDependencies ?? {}, name) && !(await isPlatformPackage(name, projectDir)));
     if (isRequired) dependencies[name] = version;
     else optionalDependencies[name] = version;
   }

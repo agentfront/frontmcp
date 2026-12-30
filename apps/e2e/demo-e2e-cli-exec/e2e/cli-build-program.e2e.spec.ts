@@ -228,6 +228,63 @@ posixDescribe('the program a cli build writes', () => {
   });
 });
 
+posixDescribe('a cli build into the folder of the project', () => {
+  const own = {
+    ...PACKAGE,
+    scripts: { prepare: 'node scripts/prepare.cjs' },
+    devDependencies: { 'dev-tools': 'file:./tools/dev-tools.tgz' },
+  };
+  const tsconfig = JSON.parse(PROJECT['tsconfig.json']) as { compilerOptions: object };
+  let project: string;
+
+  beforeAll(async () => {
+    project = await createScratchProject('own-folder', {
+      ...PROJECT,
+      'package.json': JSON.stringify(own),
+      // Without `exclude`, tsc leaves the output folder out of the sources, which here is the whole project
+      'tsconfig.json': JSON.stringify({
+        ...tsconfig,
+        compilerOptions: { ...tsconfig.compilerOptions, rootDir: 'src' },
+        exclude: ['node_modules'],
+      }),
+      'src/main.ts': PROJECT['src/main.ts'].replace(
+        "import { version } from '../package.json'",
+        "const version = '1.2.3'",
+      ),
+      'frontmcp.config.js': `module.exports = { name: '${APP_NAME}', deployments: [{ target: 'cli', outDir: '.' }] };\n`,
+    });
+    buildTarget(project, 'cli', '--js');
+  }, TIMEOUT);
+
+  afterAll(() => removeScratchProject(project));
+
+  it.each([
+    ['its script', 'bash', () => [path.join(project, `install-${APP_NAME}.sh`), '--yes'], `.frontmcp/apps/${APP_NAME}`],
+    [
+      'its command',
+      '',
+      (home: string) => ['install', '--prefix', path.join(home, '.frontmcp'), '--bin-dir', path.join(home, 'bin')],
+      'bin',
+    ],
+  ])('keeps the package.json, and %s installs only what the program loads', async (_name, program, args, startsIn) => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'frontmcp-own-folder-'));
+    try {
+      const env = { HOME: home, ...(await npmStandIn(home)) };
+      const installed = run(program || path.join(project, APP_NAME), args(home), env);
+
+      expect(installed).toMatchObject({ exitCode: 0 });
+      const list = await readJSON<PackageJson>(path.join(home, '.frontmcp', 'apps', APP_NAME, 'package.json'));
+      expect(list).not.toHaveProperty('scripts');
+      expect(list).not.toHaveProperty('devDependencies');
+      expect(list?.dependencies).toHaveProperty(['@frontmcp/sdk'], expect.stringMatching(/^\d+\.\d+\.\d+/));
+      expect(run(path.join(home, startsIn, APP_NAME), ['find-orders'], env)).toMatchObject({ exitCode: 0 });
+      expect(await readJSON(path.join(project, 'package.json'))).toEqual(own);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+});
+
 posixDescribe('the builds of a project with "type": "module"', () => {
   let project: string;
 

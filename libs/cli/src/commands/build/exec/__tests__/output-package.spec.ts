@@ -8,6 +8,7 @@ import {
   isEsModuleFolder,
   markCompiledFilesCommonJs,
   outputDependencies,
+  outputPackageFile,
   writeOutputPackage,
 } from '../output-package';
 
@@ -36,7 +37,7 @@ describe('the package.json of a build output', () => {
   describe('claimOutputPackage', () => {
     it('claims an output folder without one, and one an earlier build wrote', async () => {
       expect(await claimOutputPackage(outDir)).toBe(true);
-      await writeOutputPackage(outDir, '1.2.3', {});
+      await writeOutputPackage(path.join(outDir, outputPackageFile('app', true)), '1.2.3', {});
       expect(await outputPackage()).toMatchObject({ version: '1.2.3', type: 'commonjs' });
       expect(await claimOutputPackage(outDir)).toBe(true);
       expect(await outputPackage()).toBeNull();
@@ -135,6 +136,17 @@ describe('the package.json of a build output', () => {
       '@frontmcp/storage-sqlite': '1.15.2',
       'reflect-metadata': expect.any(String),
     });
+  });
+
+  it('lists a package that is named like a member of every object', async () => {
+    await writePackage(project, { devDependencies: { constructor: '^1.0.0' } });
+    await installPackage('constructor', '1.0.0');
+    await installPackage('hasOwnProperty', '1.0.0');
+
+    const { dependencies, optionalDependencies } = await outputDependencies(project, ['constructor', 'hasOwnProperty']);
+
+    expect(Object.entries(dependencies ?? {})).toContainEqual(['constructor', '1.0.0']);
+    expect(Object.entries(optionalDependencies ?? {})).toEqual([['hasOwnProperty', '1.0.0']]);
   });
 
   it('keeps the package that an npm alias stands for', async () => {
