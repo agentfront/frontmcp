@@ -219,6 +219,32 @@ describe('SqliteTaskStore', () => {
       cleanup(p);
     });
 
+    it('fails a task whose server stopped saying that it runs it, and frees its place', async () => {
+      const p = tmpDbPath();
+      const s = new SqliteTaskStore({ path: p, ttlCleanupIntervalMs: 0 });
+      const lost = { host: 'in-process' as const, endsBy: Date.now() - 61_000 };
+      const alive = { host: 'in-process' as const, endsBy: Date.now() - 55_000 };
+      const session = { sessionId: 'session-lost' };
+      await s.create(makeRecord({ ...session, taskId: 'lost', executor: lost }));
+      await s.create(makeRecord({ ...session, taskId: 'alive', executor: alive }));
+      await s.create(makeRecord({ ...session, taskId: 'asking', status: 'input_required', executor: lost }));
+      await s.create(makeRecord({ ...session, taskId: 'here', executor: lost }));
+      await s.subscribeCancel('here', 'session-lost', () => undefined);
+
+      expect(await s.createWithinLimit(makeRecord({ ...session, taskId: 'next' }), 4)).toBe(true);
+      const message = 'The server that ran the task stopped before it finished. The task is not run again.';
+      expect(await s.get('lost', 'session-lost')).toMatchObject({
+        status: 'failed',
+        statusMessage: message,
+        outcome: { kind: 'error', error: { code: -32603, message } },
+      });
+      expect((await s.get('alive', 'session-lost'))?.status).toBe('working');
+      expect((await s.get('asking', 'session-lost'))?.status).toBe('input_required');
+      expect((await s.get('here', 'session-lost'))?.status).toBe('working');
+      await s.destroy();
+      cleanup(p);
+    });
+
     it('does not orphan-detect when status is terminal', async () => {
       const probe = jest.fn().mockReturnValue(false);
       const p = tmpDbPath();

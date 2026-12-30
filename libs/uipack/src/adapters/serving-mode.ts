@@ -49,10 +49,9 @@ export interface ServingModeResult {
  * Resolve the effective serving mode based on platform capabilities.
  *
  * - Gemini: No UI support
- * - OpenAI: UI supported; `'auto'` is `'static'`, so a result carries no page: the OpenAI Apps SDK
- *   renders the widget from its `ui://` resource and never reads `_meta['ui/html']`, and a widget's
- *   own call through `window.openai.callTool()` cannot be told from the model's
- * - ext-apps, claude, generic-mcp, unknown: UI supported, `'auto'` is `'inline'`
+ * - Every other client: UI supported; `'auto'` is `'static'`, so a result carries no page: MCP Apps
+ *   hosts and the OpenAI Apps SDK load the widget from its `ui://` resource. The SDK resolves the
+ *   `'auto'` of a template that needs a call's data to `'inline'` before it asks here
  * - `'hybrid'` (removed in 2.0, BC2-043) is served as `'static'` on every platform
  * - OpenAI/ext-apps/generic-mcp/codex/unknown: include structuredContent
  */
@@ -72,9 +71,8 @@ export function resolveServingMode(options: ResolveServingModeOptions): ServingM
 
   // Determine effective mode. 'hybrid' was removed in 2.0 (BC2-043): a config that still says it,
   // cast past the type or written in JavaScript, is served as 'static'
-  const autoMode = platformType === 'openai' ? 'static' : 'inline';
-  const requestedMode = configuredMode === LEGACY_HYBRID_SERVING_MODE ? 'static' : configuredMode;
-  const effectiveMode: string = requestedMode === 'auto' ? autoMode : requestedMode;
+  const builtOnce = configuredMode === LEGACY_HYBRID_SERVING_MODE || configuredMode === 'auto';
+  const effectiveMode = builtOnce ? 'static' : configuredMode;
 
   // Determine if structuredContent should be included
   const useStructuredContent =

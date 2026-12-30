@@ -385,6 +385,6 @@ export function useHostContext(): HostContext | null {
  * ```
  */
 export function useCapability(cap: keyof AdapterCapabilities): boolean {
-  const { capabilities } = useMcpBridgeContext();
-  return capabilities?.[cap] === true;
+  const { bridge } = useMcpBridgeContext();
+  return bridge?.hasCapability(cap) === true;
 }

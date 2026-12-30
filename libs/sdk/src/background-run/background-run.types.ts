@@ -57,7 +57,7 @@ export const MAX_SEALED_CALLER_LENGTH = 256 * 1024;
 export interface HandOverTimes {
   /** Until when (epoch ms) the run may start. */
   startBy?: number;
-  /** Set as the run starts: until when (epoch ms) it ends. */
+  /** Set as the run starts: until when (epoch ms) it ends, unless it says again that it goes on. */
   endsBy?: number;
 }
 

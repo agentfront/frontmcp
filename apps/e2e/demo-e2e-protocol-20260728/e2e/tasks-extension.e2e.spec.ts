@@ -77,8 +77,8 @@ test.describe('protocol 2026-07-28 — tasks extension', () => {
     const { result, error } = res.json();
     expect(error).toBeUndefined();
     expect(result.resultType).toBe('task');
-    expect(result.task.taskId).toEqual(expect.any(String));
-    expect(result.task.status).toBe('working');
+    expect(result.taskId).toEqual(expect.any(String));
+    expect(result.status).toBe('working');
   });
 
   test('uses the 2026 field names on the task handle', async ({ server, auth }) => {
@@ -91,7 +91,7 @@ test.describe('protocol 2026-07-28 — tasks extension', () => {
       headers: { authorization: `Bearer ${token}` },
     });
 
-    const { task } = res.json().result;
+    const task = res.json().result;
     // Renamed from `ttl` / `pollInterval` in the 2025-11-25 core protocol.
     expect(typeof task.ttlMs).toBe('number');
     expect(typeof task.pollIntervalMs).toBe('number');
@@ -125,7 +125,7 @@ test.describe('protocol 2026-07-28 — tasks extension', () => {
       headers: { authorization: `Bearer ${token}` },
     });
 
-    const { taskId } = created.json().result.task;
+    const { taskId } = created.json().result;
     const done = await pollUntil(server.info.baseUrl, token, taskId, (t) => t.status === 'completed');
 
     expect(done.status).toBe('completed');
@@ -157,7 +157,7 @@ test.describe('protocol 2026-07-28 — tasks extension', () => {
       clientCapabilities: TASKS_EXT,
       headers: { authorization: `Bearer ${owner}` },
     });
-    const { taskId } = created.json().result.task;
+    const { taskId } = created.json().result;
 
     const res = await mcpStatelessFetch(server.info.baseUrl, {
       method: 'tasks/get',
@@ -195,7 +195,7 @@ test.describe('protocol 2026-07-28 — tasks extension', () => {
       clientCapabilities: TASKS_EXT,
       headers: { authorization: `Bearer ${token}` },
     });
-    const { taskId } = created.json().result.task;
+    const { taskId } = created.json().result;
 
     const cancelled = await mcpStatelessFetch(server.info.baseUrl, {
       method: 'tasks/cancel',
@@ -221,7 +221,7 @@ test.describe('protocol 2026-07-28 — tasks extension', () => {
         headers: { authorization: `Bearer ${token}` },
       });
 
-      const { taskId } = created.json().result.task;
+      const { taskId } = created.json().result;
       const paused = await pollUntil(server.info.baseUrl, token, taskId, (t) => t.status === 'input_required');
 
       const entries = Object.entries(paused.inputRequests ?? {});
@@ -240,7 +240,7 @@ test.describe('protocol 2026-07-28 — tasks extension', () => {
         clientCapabilities: { ...TASKS_EXT, elicitation: { form: {} } },
         headers: { authorization: `Bearer ${token}` },
       });
-      const { taskId } = created.json().result.task;
+      const { taskId } = created.json().result;
 
       const paused = await pollUntil(server.info.baseUrl, token, taskId, (t) => t.status === 'input_required');
       const [key] = Object.keys(paused.inputRequests);
@@ -271,7 +271,7 @@ test.describe('protocol 2026-07-28 — tasks extension', () => {
         clientCapabilities: { ...TASKS_EXT, elicitation: { form: {} } },
         headers: { authorization: `Bearer ${owner}` },
       });
-      const { taskId } = created.json().result.task;
+      const { taskId } = created.json().result;
       const paused = await pollUntil(server.info.baseUrl, owner, taskId, (t) => t.status === 'input_required');
       const [key] = Object.keys(paused.inputRequests);
 
@@ -289,7 +289,7 @@ test.describe('protocol 2026-07-28 — tasks extension', () => {
       expect(Object.keys(state.inputRequests)).toEqual([key]);
     });
 
-    test('rejects tasks/update for a task that is not awaiting input', async ({ server, auth }) => {
+    test('ignores an answer that a finished task does not wait for', async ({ server, auth }) => {
       const token = await auth.createToken({ sub: 'user-badupdate', scopes: ['anonymous'] });
       const created = await mcpStatelessFetch(server.info.baseUrl, {
         method: 'tools/call',
@@ -298,7 +298,7 @@ test.describe('protocol 2026-07-28 — tasks extension', () => {
         clientCapabilities: TASKS_EXT,
         headers: { authorization: `Bearer ${token}` },
       });
-      const { taskId } = created.json().result.task;
+      const { taskId } = created.json().result;
       await pollUntil(server.info.baseUrl, token, taskId, (t) => t.status === 'completed');
 
       const res = await mcpStatelessFetch(server.info.baseUrl, {
@@ -309,7 +309,8 @@ test.describe('protocol 2026-07-28 — tasks extension', () => {
         headers: { authorization: `Bearer ${token}` },
       });
 
-      expect(res.json().error.message).toContain('not awaiting input');
+      expect(res.json().result).toMatchObject({ resultType: 'complete' });
+      expect((await pollUntil(server.info.baseUrl, token, taskId, () => true)).status).toBe('completed');
     });
 
     test('refuses tasks/update without inputResponses as invalid params and leaves the task waiting', async ({
@@ -324,7 +325,7 @@ test.describe('protocol 2026-07-28 — tasks extension', () => {
         clientCapabilities: { ...TASKS_EXT, elicitation: { form: {} } },
         headers: { authorization: `Bearer ${token}` },
       });
-      const { taskId } = created.json().result.task;
+      const { taskId } = created.json().result;
       await pollUntil(server.info.baseUrl, token, taskId, (t) => t.status === 'input_required');
 
       const refused = await mcpStatelessFetch(server.info.baseUrl, {

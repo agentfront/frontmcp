@@ -17,6 +17,7 @@ import type { ShellConfig, WidgetSizing } from '../shell/types';
 import type { FileBundleOptions, UIContentSecurity } from '../types/ui-config';
 import type { UIType } from '../types/ui-runtime';
 import { escapeHtml } from '../utils';
+import { createDefaultBaseTemplate } from './base-template';
 import { loadCodeHighlighter, type CodeHighlighter } from './code-highlight';
 import { MCP_APPS_MIME_TYPE } from './constants';
 import { detectContentType } from './content-detector';
@@ -39,15 +40,11 @@ export interface RenderToolTemplateOptions {
   output: unknown;
   /** The template — FileSource, function, or string */
   template: unknown;
-  /** Platform type for rendering decisions */
-  platformType?: string;
   /** Optional import resolver with CDN overrides */
   resolver?: ImportResolver;
   /**
-   * Resource loading mode. When `'inline'` and the template is a FileSource
-   * `.tsx`/`.jsx`, React is bundled into the output (no esm.sh import map)
-   * so the widget is fully self-contained — required for hosts that block
-   * external script execution like Claude (#454). Default `'cdn'`.
+   * Where a `.tsx`/`.jsx` FileSource gets React from: `'inline'` (default) has it in the page, `'cdn'`
+   * loads it from esm.sh, which hosts such as Claude block (#454).
    */
   resourceMode?: 'cdn' | 'inline';
   /**
@@ -128,6 +125,14 @@ export interface RenderToolTemplateResult {
   size: number;
   /** Platform-specific metadata */
   meta: Record<string, unknown>;
+}
+
+/** The page of a tool whose widget is rendered for each call: it shows the page the call's result brings. */
+export function renderCallPageShell(
+  options: Pick<RenderToolTemplateOptions, 'toolName' | 'resolver' | 'csp' | 'sizing'>,
+): string {
+  const { toolName, resolver, csp, sizing } = options;
+  return createDefaultBaseTemplate({ toolName, csp: buildCspConfig(resolver, csp), sizing });
 }
 
 function buildCspConfig(resolver?: ImportResolver, extra?: RenderToolTemplateOptions['csp']) {
@@ -321,21 +326,14 @@ function isDefinitelyReactComponent(template: unknown): boolean {
  * `template: { file: './my-component.tsx' }`.
  */
 export function renderToolTemplate(options: RenderToolTemplateOptions): RenderToolTemplateResult {
-  const { toolName, input, output, template, resolver, platformType, sizing } = options;
+  const { toolName, input, output, template, resolver, sizing } = options;
   const problems = describeRenderOptionProblems(template, options);
   if (problems.length > 0) throw new Error(`Tool "${toolName}": ${problems.join(' ')}`);
   const uiType = resolveUiType(template, options);
   const forced = forcedUiType(options);
 
-  // When the user didn't pick a resourceMode, host-detect: Claude widget
-  // iframes block all external script execution (esm.sh, cdnjs — see #447),
-  // so `.tsx` / `.jsx` FileSource widgets only render under
-  // `resourceMode: 'inline'`. Other hosts (OpenAI Apps SDK, ChatGPT, Cursor,
-  // MCP Inspector) accept the smaller CDN-loaded payload. This is the (B)
-  // half of #456; the (A) half (`resourceMode: 'inline'` actually inlining
-  // React) shipped in #454.
-  const isClaude = platformType === 'claude' || platformType === 'claude-code';
-  const resourceMode: 'cdn' | 'inline' = options.resourceMode ?? (isClaude ? 'inline' : 'cdn');
+  // React is in the page unless the tool asks for a CDN: MCP Apps hosts block the scripts of other hosts (#456)
+  const resourceMode: 'cdn' | 'inline' = options.resourceMode ?? 'inline';
 
   const shellConfig = {
     toolName,

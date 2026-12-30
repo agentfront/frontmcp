@@ -431,12 +431,12 @@ export interface FrontMcpBaseMetadata {
     /**
      * Serving mode for every tool whose `ui` does not set `servingMode` (an `@App({ ui })` default
      * overrides it for that app's tools). Same values as a tool's `ui.servingMode`; unset means
-     * `'auto'`, which renders the widget into every `tools/call` result (`_meta['ui/html']`), except
-     * for OpenAI Apps SDK clients, which render it from its `ui://` resource.
+     * `'auto'`: the widget is served from its `ui://` resource, and a result brings a page only when the
+     * template needs the call's data.
      *
-     * @example MCP Apps hosts and ChatGPT load widgets from `ui://` — skip the per-call page
+     * @example Serve every widget's page on a route of the server
      * ```typescript
-     * ui: { servingMode: 'static' }
+     * ui: { servingMode: 'direct-url' }
      * ```
      */
     servingMode?: WidgetServingMode;

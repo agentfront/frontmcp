@@ -247,12 +247,12 @@ export type TemplateBuilderFn<In = unknown, Out = unknown> = (ctx: TemplateConte
 /**
  * Widget serving mode determines how the widget HTML is delivered to the client.
  *
- * - `'auto'` (default): Automatically select mode based on client capabilities.
- *   For ext-apps and Claude: uses 'inline'. For OpenAI: uses 'static', so no result carries
- *   the page: the OpenAI Apps SDK renders the widget from its `ui://` resource.
- *   For unsupported clients (e.g., Gemini): skips UI entirely (returns JSON only).
+ * - `'auto'` (default): `'static'` for a `{ file }`, HTML or Markdown template, which is one page for
+ *   every call, and `'inline'` for a template that needs a call's data (a function, MDX, a component
+ *   rendered on the server, `hydrate`). For unsupported clients (e.g., Gemini): skips UI entirely (returns JSON only).
  *
- * - `'inline'`: HTML embedded directly in tool response `_meta['ui/html']`.
+ * - `'inline'`: HTML embedded directly in tool response `_meta['ui/html']`. The `ui://` resource is a
+ *   page that shows it, for the hosts that load the widget from there.
  *   Works on all platforms including network-blocked ones, **provided the HTML
  *   itself is fully self-contained** (no external `<script src>` / module
  *   import maps). See the Claude target note on {@link UITemplateConfig.resourceMode}.
@@ -393,9 +393,10 @@ export interface UITemplateConfig<In = unknown, Out = unknown> {
   widgetAccessible?: boolean;
 
   /**
-   * Preferred display mode for the widget, which the page asks the host for once its
-   * bridge connects (`ui/request-display-mode`, or `window.openai.requestDisplayMode()`).
-   * - 'inline': Rendered inline in the conversation (default; nothing is asked)
+   * Preferred display mode for the widget. Its resource says it (`_meta.ui.preferredDisplayMode`, and
+   * `_meta['openai/ui']` for ChatGPT), and the page asks the host for a mode other than 'inline' once its
+   * bridge connects (`ui/request-display-mode`).
+   * - 'inline': Rendered inline in the conversation
    * - 'fullscreen': Request fullscreen display
    * - 'pip': Picture-in-picture mode
    *
@@ -440,18 +441,10 @@ export interface UITemplateConfig<In = unknown, Out = unknown> {
    * whole document is measured, margins included; the first report is sent once
    * the host handshake completes.
    *
-   * Only takes effect when the widget configures sizing — i.e. at least one
-   * sizing field (`preferredHeight` / `minHeight` / `maxHeight` / `aspectRatio` /
-   * `autoResize`) is set, which is what causes the runtime to be injected. A
-   * widget with no sizing config does not auto-resize at all. When sizing is
-   * configured, auto-resize is on unless you set this to `false`.
+   * MCP Apps hosts get it with the standard `ui/notifications/size-changed` notification, and an older
+   * ChatGPT through `window.openai.notifyIntrinsicHeight()`.
    *
-   * - Claude / static widgets: the host measures DOM height itself, so this is
-   *   a CSS-only no-op.
-   * - OpenAI: forwarded through the Apps SDK sizing API.
-   * - ext-apps hosts: reported with the standard `ui/notifications/size-changed` notification.
-   *
-   * @default true (when the widget configures sizing)
+   * @default true
    */
   autoResize?: boolean;
 
@@ -463,7 +456,8 @@ export interface UITemplateConfig<In = unknown, Out = unknown> {
 
   /**
    * Status messages shown during tool invocation.
-   * Exposed via `ui/toolInvocation/invoking` and `ui/toolInvocation/invoked` meta keys.
+   * ChatGPT gets them as `openai/toolInvocation/invoking` and `openai/toolInvocation/invoked` (up to 64
+   * characters each), other clients as `ui/toolInvocation/…`.
    *
    * @example
    * ```typescript
@@ -483,17 +477,15 @@ export interface UITemplateConfig<In = unknown, Out = unknown> {
   /**
    * How the widget HTML should be served to the client.
    *
-   * - `'auto'` (default): Automatically select mode based on client capabilities.
-   *   For ext-apps and Claude clients: uses `'inline'` with `_meta`.
-   *   For OpenAI clients: uses `'static'`, so no result carries the page, not even the one a widget's
-   *   own `window.openai.callTool()` gets: the OpenAI Apps SDK renders the widget from its `ui://` resource.
-   *   For unsupported clients (Gemini, unknown): skips UI (returns JSON only).
+   * - `'auto'` (default): `'static'` for a `{ file }`, HTML or Markdown template, which is one page
+   *   for every call, and `'inline'` for a template that needs a call's data (a function, MDX, a
+   *   component rendered on the server, `hydrate`). For unsupported clients (Gemini): skips UI (returns JSON only).
    *
    * - `'inline'`: HTML embedded directly in tool response `_meta['ui/html']`.
-   *   Best for small widgets, works on all platforms including network-blocked ones.
+   *   The `ui://` resource is a page that shows it, for the hosts that load the widget from there.
    *
    * - `'static'`: Widget pre-compiled at server startup, registered as MCP resource with `ui://` URI.
-   *   Client fetches via `resources/read`. Good for OpenAI's template system.
+   *   Client fetches via `resources/read`, as MCP Apps hosts do.
    *   Widget is resolved during `tools/list`, not dependent on tool call.
    *
    * - `'direct-url'`: Compiled at startup, as with `'static'`, and served from the server's own
@@ -706,25 +698,13 @@ export interface UITemplateConfig<In = unknown, Out = unknown> {
   /**
    * Resource loading mode for renderer runtime scripts (React, MDX, Handlebars).
    *
-   * - `'cdn'`: Load runtime scripts from CDN URLs (lightweight). Works in OpenAI
-   *   Apps SDK, ChatGPT, Cursor, MCP Inspector, and other CDN-permissive hosts.
+   * - `'inline'` (default): React and ReactDOM are in the page of a `{ file }` `.tsx` / `.jsx` widget,
+   *   which loads no script from another host, so it shows in every MCP Apps host.
    *
-   * - `'inline'`: Embed everything in the HTML. For `FileSource` (`.tsx`/`.jsx`)
-   *   templates, React and ReactDOM are bundled into the widget's
-   *   `<script type="module">` (no esm.sh import map). The output is a fully
-   *   self-contained widget that runs in hosts which block external script
-   *   execution — including Claude Desktop / claude.ai (fix shipped for #454).
+   * - `'cdn'`: the page loads React from `https://esm.sh`. The widget's resource declares that host in
+   *   `_meta.ui.csp.resourceDomains`; a host may still block it.
    *
-   * @default `'cdn'` for most platforms. When left unset, FrontMCP host-detects
-   *   the right default: `platformType === 'claude'` auto-switches to
-   *   `'inline'` so widgets actually render under Claude's CSP (#456). Set
-   *   the value explicitly to opt out of the detection.
-   *
-   *   **Auto-detection only applies to per-call rendering modes (inline /
-   *   lean).** Static-mode widgets compile at server startup, before
-   *   any client connects, so the platform isn't known. If your tool uses
-   *   `servingMode: 'static'` and targets Claude, set `resourceMode: 'inline'`
-   *   explicitly.
+   * @default 'inline'
    */
   resourceMode?: 'cdn' | 'inline';
 

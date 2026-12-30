@@ -31,7 +31,8 @@ function loadEsbuild(filename: string | undefined): typeof import('esbuild') {
     const subject = filename ? `FileSource widget "${filename}"` : 'A FileSource widget';
     throw new Error(
       `${subject} needs esbuild, which is not installed. ` +
-        `@frontmcp/uipack loads esbuild on demand to bundle FileSource widgets (.tsx/.jsx) when the tool is called, ` +
+        `@frontmcp/uipack loads esbuild on demand to bundle FileSource widgets (.tsx/.jsx) when the server starts, ` +
+        `or when the tool is called if its widget is rendered for each call, ` +
         `so it must be installed where the server runs: \`npm install esbuild\` ` +
         `(in "dependencies", not "devDependencies"). ` +
         `Projects created with \`frontmcp create\` already get it through the \`frontmcp\` package.`,

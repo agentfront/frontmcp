@@ -241,8 +241,8 @@ Find the entries of an area:
 | Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203, BC2-204, BC2-207, BC2-356, BC2-380                                                                                                                                                                                                                                                                                                                                              |
 | The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130, BC2-231, BC2-256, BC2-290, BC2-296                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Configuration and ports                                        | BC2-022, BC2-161, BC2-267                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019, BC2-230, BC2-281, BC2-282, BC2-291, BC2-292, BC2-336, BC2-348, BC2-350, BC2-363                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120, BC2-246, BC2-272, BC2-282, BC2-283, BC2-287, BC2-290, BC2-292, BC2-298, BC2-299, BC2-320, BC2-323, BC2-347                                                                                                                                                                                                                                                                                                                                                       |
+| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019, BC2-230, BC2-281, BC2-282, BC2-291, BC2-292, BC2-336, BC2-348, BC2-350, BC2-363, BC2-386, BC2-387                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120, BC2-246, BC2-272, BC2-282, BC2-283, BC2-287, BC2-290, BC2-292, BC2-298, BC2-299, BC2-320, BC2-323, BC2-347, BC2-386, BC2-387                                                                                                                                                                                                                                                                                                                                     |
 | Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217, BC2-263, BC2-274, BC2-283, BC2-290, BC2-297, BC2-320, BC2-370                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229, BC2-240, BC2-241, BC2-242, BC2-243, BC2-254, BC2-258, BC2-260, BC2-261, BC2-262, BC2-263, BC2-264, BC2-265, BC2-266, BC2-270, BC2-271, BC2-275, BC2-280, BC2-284, BC2-285, BC2-286, BC2-287, BC2-294, BC2-318, BC2-323, BC2-324, BC2-326, BC2-327, BC2-332, BC2-336, BC2-339, BC2-343, BC2-344, BC2-345, BC2-361, BC2-362, BC2-364, BC2-371, BC2-372, BC2-382 |
 | Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224, BC2-228, BC2-243, BC2-260, BC2-301, BC2-332, BC2-361                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -251,10 +251,10 @@ Find the entries of an area:
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200, BC2-273, BC2-274, BC2-284, BC2-325, BC2-327, BC2-332                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257, BC2-297, BC2-298, BC2-299, BC2-355                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-272, BC2-314, BC2-315, BC2-318, BC2-319, BC2-381                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-237, BC2-244, BC2-272, BC2-295, BC2-316, BC2-383                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-237, BC2-244, BC2-272, BC2-295, BC2-316, BC2-383, BC2-384, BC2-385                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-232, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302, BC2-303, BC2-304, BC2-305, BC2-306, BC2-319, BC2-324, BC2-325, BC2-326, BC2-327, BC2-330, BC2-331, BC2-332, BC2-333, BC2-337, BC2-339, BC2-340, BC2-342, BC2-346, BC2-353, BC2-354, BC2-361, BC2-381                                                                                                                      |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| Jobs and workflows                                             | BC2-035, BC2-050, BC2-235, BC2-253, BC2-283, BC2-322, BC2-339, BC2-357, BC2-369                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Jobs and workflows                                             | BC2-035, BC2-050, BC2-235, BC2-253, BC2-283, BC2-322, BC2-339, BC2-357, BC2-369, BC2-388                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313, BC2-317, BC2-366, BC2-367                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | Servers in the browser                                         | BC2-076, BC2-185, BC2-321, BC2-326, BC2-342                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Channels                                                       | BC2-220, BC2-221, BC2-222, BC2-259, BC2-320, BC2-321, BC2-361                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -5068,6 +5068,96 @@ rg -n "\.name\b|displayName" -g '*.tsx' -g '*.jsx' -g '!node_modules'
 string, or set `fileBundleOptions: { minify: false }` on its tool.
 
 **Verify:** the widget renders and works in the host.
+
+#### BC2-384: Widgets show in ChatGPT, Claude and other MCP Apps hosts by default
+
+**Package:** `@frontmcp/sdk, @frontmcp/uipack, @frontmcp/ui` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-384-widgets-show-in-chatgpt-claude-and-other-mcp-apps-hosts-by-default)
+
+**Applies when:** a tool has a `ui`, and a client or test of yours reads `_meta['ui/html']` or `_meta['frontmcp/cdn']`, expects an import map for `esm.sh` in the page, or passes `platformType` to `renderToolTemplate()`; or a script in an HTML template reads `window.__mcpToolOutput`, or the height of a widget is a share of its frame (`80vh`):
+
+```bash
+rg -n "ui/html|frontmcp/cdn|importmap|toHaveRenderedHtml" -g '!node_modules'
+rg -n "__mcpTool(Output|Input)|__mcpStructuredContent" -g '!node_modules'
+rg -n "[0-9](d|s|l)?vh\b" -g '*.tsx' -g '*.jsx' -g '*.html' -g '*.tool.ts' -g '!node_modules'
+rg -n "servingMode|resourceMode|renderToolTemplate\(" -g '!node_modules'
+```
+
+**Change:** read the page of a `{ file }`, HTML or Markdown template from its `ui://` resource and hand it each result, or
+set `servingMode: 'inline'` on its tool. In the script of an HTML template, take the data from
+`window.FrontMcpBridge.onToolResult()`, or set `servingMode: 'inline'`. Set `autoResize: false` on a widget whose height
+is a share of its frame (`80vh`). Remove `platformType` from `renderToolTemplate()`.
+
+**Verify:** the server starts without an error on a widget, the widget shows its data in ChatGPT, Claude or another MCP
+Apps host, and its buttons work.
+
+#### BC2-385: A tool with a widget keeps the text it returns
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-385-a-tool-with-a-widget-keeps-the-text-it-returns)
+
+**Applies when:** a tool with a `ui` returns `content` itself:
+
+```bash
+rg -n "structuredContent" -g '*.tool.ts' -g '*.widget.tsx' -g '!node_modules'
+```
+
+**Change:** read `output` where a template reads `output.structuredContent`. A client that parsed the text as JSON reads
+`structuredContent`.
+
+**Verify:** the widget shows its data, and the client gets the text of the tool.
+
+#### BC2-386: A task answer under 2026-07-28 has the fields of the task at its top level
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-386-a-task-answer-under-2026-07-28-has-the-fields-of-the-task-at-its-top-level)
+
+**Applies when:** a client, script or test of yours sends JSON-RPC to a 2026-07-28 server and reads a task. FrontMCP's own
+clients need no change, but must be on 2.0 before the servers they call are:
+
+```bash
+rg -n "result\??\.task\b|\[.task.\]|not awaiting input" -g '!node_modules'
+```
+
+**Change:** read the task's fields from the result, `result.taskId` instead of `result.task.taskId`, where `resultType` is
+`'task'`. Leave code for protocol 2025-11-25 as it is: there the field `task` stays. Remove what handles
+`is not awaiting input` from `tasks/update`: such an answer is acknowledged now.
+
+**Verify:** a `tools/call` of a tool with `taskSupport`, from a client that declares `io.modelcontextprotocol/tasks`,
+answers `resultType: 'task'` with a `taskId` beside it.
+
+#### BC2-387: Without sign-in, a tool with optional task support runs within the call
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-387-without-sign-in-a-tool-with-optional-task-support-runs-within-the-call)
+
+**Applies when:** the server has callers without sign-in and a tool with `taskSupport: 'optional'`, or a test expects one of
+the two refusals:
+
+```bash
+rg -n "taskSupport: 'optional'|Tasks require an authenticated caller|Invalid task creation result|TASK_SESSION_REQUIRED" -g '!node_modules'
+```
+
+**Change:** nothing for most servers. Set `taskSupport: 'required'` on a tool that must never run within a request, and
+update tests that expect the refusal.
+
+**Verify:** on a public server, the tool answers with `resultType: 'complete'` to a client that declares the extension.
+
+#### BC2-388: Work whose server stopped ends for whoever reads it
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/storage-sqlite` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-388-work-whose-server-stopped-ends-for-whoever-reads-it)
+
+**Applies when:** the server runs background tasks, jobs or workflows on a serverless platform, or a test waits for a run
+to end after a crash:
+
+```bash
+rg -n "createFetchHandler|target\W+(vercel|lambda)|its runner is gone|JOB_INTERRUPTED|'interrupted'" -g '!node_modules'
+```
+
+**Change:** where the server is mounted with `createFetchHandler()`, pass the platform's `waitUntil` to the handler, on
+Vercel `handle(request, { waitUntil })` with `import { waitUntil } from '@vercel/functions'`. A function that
+`frontmcp build --target vercel` or `--target lambda` writes has no `waitUntil`: run jobs and workflows there with
+`background: false`, and leave `taskSupport` off the tools. In a test that kills a server, wait more than 30 seconds for
+the run to end.
+
+**Verify:** a task or a background job that takes some seconds reaches `completed` on the deployed function, with nobody
+polling it.
 
 ### Removals
 

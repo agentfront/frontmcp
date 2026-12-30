@@ -63,6 +63,7 @@ import {
   watchRequestCancellation,
   type JsonRpcErrorPayload,
 } from '../mcp-20260728';
+import { clientSupportsTasks, TASKS_EXTENSION_ID, tasksExtensionRequired } from '../mcp-20260728/tasks-extension';
 import { mcpRequestSurface } from '../mcp-handlers/mcp-surface';
 import { mcpRefusal } from '../mcp-refusal';
 import { streamHeartbeatMs, withKeepAlive } from '../stream-keep-alive';
@@ -97,6 +98,7 @@ const subscriptionParamsSchema = z.object({
           message: `subscriptions/listen takes at most ${MAX_RESOURCE_SUBSCRIPTIONS} resourceSubscriptions`,
         })
         .optional(),
+      taskIds: z.array(z.string()).optional(),
     })
     .default({}),
 });
@@ -415,6 +417,13 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       );
       return;
     }
+    const meta = (body['params'] as { _meta?: Record<string, unknown> } | undefined)?._meta;
+    const declared = (meta?.[MCP_20260728_META.clientCapabilities] ?? {}) as Record<string, unknown>;
+    if (parsedParams.data.notifications.taskIds && !clientSupportsTasks(declared)) {
+      const error = tasksExtensionRequired(`Task notifications require the ${TASKS_EXTENSION_ID} extension`);
+      this.respond(errorResponse(400, error, subscriptionId.data));
+      return;
+    }
     const auth = request[ServerRequestTokens.auth] as Authorization | undefined;
     const listenerAuthInfo = auth ? authInfoFromAuthorization(auth) : {};
     const listeningCaller = sessionCallerOf(listenerAuthInfo, this.scope.auth?.options);
@@ -436,9 +445,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     if (stdioSignal?.aborted) abort();
     else stdioSignal?.addEventListener('abort', abort, { once: true });
 
-    const channels = await this.listenedChannels(
-      (body['params'] as { _meta?: Record<string, unknown> } | undefined)?._meta,
-    );
+    const channels = await this.listenedChannels(meta);
     const listener = resolvePartitionKey('caller', buildPartitionContext(this.tryGetContext()));
     const refuse = () => {
       const failure = new QuotaExceededError('subscriptions/listen stream');

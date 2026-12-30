@@ -38,7 +38,7 @@ describe.each([
     frame = undefined;
   });
 
-  function open(sizing: Record<string, unknown>, layout?: StubLayout, bodyHtml = '<div id="root"></div>') {
+  function open(sizing?: Record<string, unknown>, layout?: StubLayout, bodyHtml = '<div id="root"></div>') {
     frame = createBridgeFrame({ sizing, layout, bodyHtml, minify });
     return frame;
   }
@@ -83,6 +83,44 @@ describe.each([
       });
       expect(f.posted.filter((m) => m.method === 'ui/setSize')).toHaveLength(0);
       expect(f.requests(SIZE_NOTIFICATION)).toHaveLength(0);
+    });
+
+    it('reports the height of a widget that sets no sizing option', async () => {
+      const f = open();
+      await f.settle();
+      await f.answer('ui/initialize', HANDSHAKE_RESULT);
+      f.flushFrames();
+      await f.settle();
+
+      expect(sizeRequests(f)).toHaveLength(1);
+    });
+
+    it('reports nothing with autoResize: false', async () => {
+      const f = open({ autoResize: false });
+      await f.settle();
+      await f.answer('ui/initialize', HANDSHAKE_RESULT);
+      f.flushFrames();
+      await f.settle();
+
+      expect(sizeRequests(f)).toHaveLength(0);
+    });
+
+    it('does not grow for ever when the page is as high as its frame plus a margin', async () => {
+      const f = open();
+      const reportedHeights = () => sizeRequests(f).map(({ params }) => params?.['height'] as number);
+      await f.settle();
+      await f.answer('ui/initialize', HANDSHAKE_RESULT);
+
+      for (let round = 0; round < 4; round++) {
+        const frameHeight = reportedHeights().at(-1) ?? 200;
+        Object.defineProperty(f.win, 'innerHeight', { value: frameHeight, configurable: true });
+        f.layout = { ...f.layout, html: () => ({ top: 0, height: frameHeight + 16, width: 400 }) };
+        f.triggerResize();
+        f.flushFrames();
+        await f.settle();
+      }
+
+      expect(reportedHeights()).toEqual([216]);
     });
 
     it('does not send an unchanged height again after a successful report', async () => {

@@ -11,7 +11,7 @@ const JWT_SECRET = 'protocol-2026-task-cancel-e2e-secret-0123456789';
 const TASKS = { extensions: { 'io.modelcontextprotocol/tasks': {} }, elicitation: { form: {} } };
 
 interface JsonRpcAnswer {
-  result?: { task?: { taskId: string } } & Record<string, unknown>;
+  result?: { taskId?: string } & Record<string, unknown>;
   error?: { message: string };
 }
 
@@ -64,7 +64,7 @@ test.describe('a task cancelled while it pauses for input', () => {
     const call = caller(server.info.baseUrl, token);
 
     const created = await call('tools/call', { name: 'ask-after-cancel', arguments: {} });
-    const taskId = created.result?.task?.taskId as string;
+    const taskId = created.result?.taskId as string;
     expect((await call('tasks/cancel', { taskId })).error).toBeUndefined();
 
     expect(await runsOnceAsked(call)).toContain('"runs":1');
@@ -74,15 +74,15 @@ test.describe('a task cancelled while it pauses for input', () => {
       taskId,
       inputResponses: { 'elicitation-1': { action: 'accept', content: { wanted: true } } },
     });
-    expect(update.error?.message).toContain('not awaiting input');
+    expect(update.error).toBeUndefined();
     expect(await statusAfter(call, taskId, 300)).toMatchObject({ status: 'cancelled' });
     expect(await runsOnceAsked(call)).toContain('"runs":1');
 
     const next = await call('tools/call', { name: 'ask-after-cancel', arguments: { maxMs: 5_000 } });
-    expect(next.result?.task?.taskId).toEqual(expect.any(String));
+    expect(next.result?.taskId).toEqual(expect.any(String));
     const overLimit = await call('tools/call', { name: 'ask-after-cancel', arguments: { maxMs: 5_000 } });
-    expect(overLimit.result?.task).toBeUndefined();
+    expect(overLimit.result?.taskId).toBeUndefined();
     expect(JSON.stringify(overLimit)).toContain('TASK_CONCURRENCY_LIMIT');
-    await call('tasks/cancel', { taskId: next.result?.task?.taskId });
+    await call('tasks/cancel', { taskId: next.result?.taskId });
   });
 });

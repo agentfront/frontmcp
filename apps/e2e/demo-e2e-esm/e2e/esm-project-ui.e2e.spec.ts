@@ -37,17 +37,17 @@ describe('ES-module project: .tsx UI on the built packages', () => {
     if (projectDir) await rm(projectDir, { recursive: true, force: true });
   });
 
-  it('returns the bundled .tsx widget for a tool call', async () => {
+  it('serves the bundled .tsx widget from the address its tool names', async () => {
     const server = await startServer();
     try {
       const client = await McpTestClient.create({ baseUrl: server.info.baseUrl }).buildAndConnect();
       try {
         const result = await client.tools.call('greet', { name: 'Ada' });
+        const page = await client.resources.read('ui://widget/greet.html');
 
         expect(result.isSuccess).toBe(true);
-        const html = (result.raw._meta as Record<string, unknown> | undefined)?.['ui/html'];
-        expect(typeof html).toBe('string');
-        expect(html as string).toContain('esm-greeting');
+        expect(page.isSuccess).toBe(true);
+        expect(page.text()).toContain('esm-greeting');
       } finally {
         await client.disconnect();
       }

@@ -43,6 +43,7 @@ function installBridge(): FakeBridge {
     get capabilities() {
       return state.capabilities;
     },
+    hasCapability: (name: string) => state.capabilities[name] === true,
     callTool: () => Promise.resolve({}),
     getTheme: () => state.theme,
     getHostContext: () => state.hostContext,
@@ -89,6 +90,16 @@ describe('hooks over a shared bridge that initializes after mount', () => {
     expect(result.current.can).toBe(true);
     expect(result.current.theme).toBe('dark');
     expect(result.current.host).toMatchObject({ theme: 'dark', locale: 'fr-FR' });
+  });
+
+  it('asks the bridge for a capability, which may have it where its adapter has not', () => {
+    installBridge().initialized = true;
+    const bridge = (globalThis as Record<string, unknown>)['FrontMcpBridge'] as object;
+    Object.assign(bridge, { hasCapability: (name: string) => name === 'canCallTools' });
+
+    const { result } = renderHook(() => [useCapability('canCallTools'), useCapability('canSendMessages')], { wrapper });
+
+    expect(result.current).toEqual([true, false]);
   });
 
   it('applies host context changes even before an initial context was read', () => {

@@ -2,8 +2,9 @@
  * A detached run keeps what it reports in memory and writes the latest of it to the store every 500 ms at most,
  * and every runner renews its heartbeat in the store while it holds runs.
  */
+import { LatestValueFlusher } from '../../../background-run/latest-value-flusher';
 import { MemoryJobStateStore } from '../../store/memory-job-state.store';
-import { LatestValueFlusher, RunnerHeartbeat } from '../run-flusher';
+import { RunnerHeartbeat } from '../run-flusher';
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve: () => void = () => undefined;

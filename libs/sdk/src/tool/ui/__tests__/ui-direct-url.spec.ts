@@ -154,11 +154,10 @@ describe("servingMode: 'direct-url'", () => {
       { name: 'badge', arguments: {} },
       MCP_APPS_HOST,
     );
-    expect((result(message)['_meta'] as Record<string, unknown>)['ui/html']).toEqual(
-      expect.stringContaining('badge-widget'),
-    );
+    expect(result(message)['_meta'] ?? {}).not.toHaveProperty('ui/html');
 
     const content = await readWidget(server, 'ui://widget/badge.html');
+    expect(content.text).toContain('badge-widget');
     expect(content.text).not.toContain('frontmcp-widget');
     expect(content._meta).toBeUndefined();
     expect((await get(server, '/widgets/badge')).status).toBe(404);
@@ -306,7 +305,7 @@ describe('startup refusals', () => {
     class InlinePathApp {}
 
     await expect(serve({ apps: [InlinePathApp] })).rejects.toThrow(
-      'Tool "inline_path": `ui.directPath` is set, but the widget is served \'auto\', so nothing serves that path.',
+      'Tool "inline_path": `ui.directPath` is set, but the widget is served \'static\', so nothing serves that path.',
     );
   });
 

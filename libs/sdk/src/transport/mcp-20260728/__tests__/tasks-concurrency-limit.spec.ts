@@ -57,7 +57,7 @@ function outcomeOf(response: Rpc20260728Response): string {
 }
 
 async function waitUntilFinished(server: TestFetchServer, key: string, started: Rpc20260728Response) {
-  const taskId = (started.message.result as { task: { taskId: string } }).task.taskId;
+  const taskId = (started.message.result as { taskId: string }).taskId;
   const deadline = Date.now() + 5_000;
   while (Date.now() < deadline) {
     const polled = await rpc20260728(
@@ -143,7 +143,7 @@ describe('tasks.maxConcurrentPerSession', () => {
     });
 
     it('creates no task for a caller with neither a session nor an authenticated subject', async () => {
-      await expect(callAsTask(undefined)).rejects.toThrow('Task-augmented tools/call requires an identified session');
+      await expect(callAsTask(undefined)).rejects.toMatchObject({ code: 'TASK_CALLER_REQUIRED' });
     });
   });
 });

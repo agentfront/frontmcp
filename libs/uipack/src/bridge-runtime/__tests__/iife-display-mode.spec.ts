@@ -81,7 +81,7 @@ describe('bridge display mode', () => {
     expect(frame.requests('ui/request-display-mode')).toEqual([]);
   });
 
-  it('asks the OpenAI Apps SDK for the configured mode', async () => {
+  it('asks an older ChatGPT, which knows only window.openai, for the configured mode', async () => {
     const requestDisplayMode = jest.fn().mockResolvedValue({ mode: 'pip' });
     frame = createBridgeFrame({
       beforeBridge: (win) => {
@@ -90,6 +90,7 @@ describe('bridge display mode', () => {
       },
     });
     await frame.settle();
+    await frame.fail('ui/initialize');
 
     expect(requestDisplayMode).toHaveBeenCalledWith({ mode: 'pip' });
   });

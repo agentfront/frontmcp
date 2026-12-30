@@ -69,6 +69,8 @@ export interface TaskRecord {
     spawnedAt?: string;
     /** Name of the machine running the CLI worker; its `pid` is probed or signalled only from that machine. */
     hostname?: string;
+    /** Until when (epoch ms) a server says that it runs the task; it moves this on while it does. */
+    endsBy?: number;
   };
 }
 
@@ -148,6 +150,8 @@ export interface SqliteTaskStoreOptions extends SqliteStorageOptions {
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_UPDATE_ATTEMPTS = 8;
+/** How long after its last moment a server still counts as running a task, as in the SDK's other task stores. */
+const LOST_TASK_MARGIN_MS = 60_000;
 const TERMINAL_STATUSES: ReadonlySet<TaskStatus> = new Set(['completed', 'failed', 'cancelled']);
 
 interface TaskRow {
@@ -164,7 +168,7 @@ interface TaskRow {
 interface Prepared {
   insert: SqliteStatement;
   insertWithinLimit: SqliteStatement;
-  runningWithWorker: SqliteStatement;
+  running: SqliteStatement;
   get: SqliteStatement;
   update: SqliteStatement;
   del: SqliteStatement;
@@ -249,9 +253,8 @@ export class SqliteTaskStore implements TaskStoreInterface {
           'SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM mcp_tasks WHERE session_id = ? ' +
           "AND status IN ('working', 'input_required') AND expires_at > ?) < ?",
       ),
-      runningWithWorker: this.db.prepare(
-        "SELECT * FROM mcp_tasks WHERE session_id = ? AND status = 'working' " +
-          'AND expires_at > ? AND executor_pid IS NOT NULL',
+      running: this.db.prepare(
+        "SELECT * FROM mcp_tasks WHERE session_id = ? AND status = 'working' AND expires_at > ?",
       ),
       get: this.db.prepare('SELECT * FROM mcp_tasks WHERE task_id = ? AND session_id = ?'),
       update: this.db.prepare(
@@ -282,7 +285,7 @@ export class SqliteTaskStore implements TaskStoreInterface {
     this.prepared().insert.run(...this.rowValues(record));
   }
 
-  /** Insert unless the owner has `maxActive` unfinished rows, after failing the ones whose CLI worker died. */
+  /** Insert unless the owner has `maxActive` unfinished rows, after failing the ones whose worker or server died. */
   async createWithinLimit(record: TaskRecord, maxActive: number): Promise<boolean> {
     if (record.expiresAt <= Date.now()) {
       await this.create(record);
@@ -301,7 +304,7 @@ export class SqliteTaskStore implements TaskStoreInterface {
       return null;
     }
     const record = this.rowToRecord(row);
-    // Orphan detection: a running task whose CLI worker died is marked failed.
+    // Orphan detection: a running task whose worker or server died is marked failed.
     if (this.isOrphaned(record)) {
       const failed = await this.failOrphan(record);
       if (failed) return failed;
@@ -467,9 +470,9 @@ export class SqliteTaskStore implements TaskStoreInterface {
     return inserted.changes === 1;
   }
 
-  /** Mark the owner's tasks whose CLI worker died as failed. Returns whether any were. */
+  /** Mark the owner's tasks whose worker or server died as failed. Returns whether any were. */
   private async failOrphanedTasks(sessionId: string): Promise<boolean> {
-    const rows = this.prepared().runningWithWorker.all(sessionId, Date.now()) as TaskRow[];
+    const rows = this.prepared().running.all(sessionId, Date.now()) as TaskRow[];
     let failedAny = false;
     for (const row of rows) {
       const record = this.rowToRecord(row);
@@ -479,10 +482,15 @@ export class SqliteTaskStore implements TaskStoreInterface {
   }
 
   /**
-   * Whether the task runs and its worker died. One that waits for the client's input has no worker any more. A worker on
-   * another host is never probed: its PID means nothing here. A record naming no host is probed.
+   * Whether the task runs and its worker or its server died. One that waits for the client's input has no worker any
+   * more. A worker on another host is never probed: its PID means nothing here. A record naming no host is probed. A
+   * server says how long it lives, and a run of this process, which subscribes to its cancel, is alive.
    */
   private isOrphaned(record: TaskRecord): boolean {
+    const { endsBy, host } = record.executor ?? {};
+    if (host === 'in-process' && record.status === 'working' && endsBy !== undefined) {
+      return Date.now() > endsBy + LOST_TASK_MARGIN_MS && this.emitter.listenerCount(`cancel:${record.taskId}`) === 0;
+    }
     return (
       record.status === 'working' &&
       record.executor?.host === 'cli' &&
@@ -494,9 +502,14 @@ export class SqliteTaskStore implements TaskStoreInterface {
 
   /** Publishes the terminal event so `tasks/result` waiters blocked on `subscribeTerminal` wake up now. */
   private async failOrphan(record: TaskRecord): Promise<TaskRecord | null> {
+    const message =
+      record.executor?.host === 'in-process'
+        ? 'The server that ran the task stopped before it finished. The task is not run again.'
+        : 'Task runner exited before completing the task';
     const failed = await this.update(record.taskId, record.sessionId, {
       status: 'failed',
-      statusMessage: 'Task runner exited before completing the task',
+      statusMessage: message,
+      outcome: { kind: 'error', error: { code: -32603, message } },
     });
     if (failed) await this.publishTerminal(failed);
     return failed;

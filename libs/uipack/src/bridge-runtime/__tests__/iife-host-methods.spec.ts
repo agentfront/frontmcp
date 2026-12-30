@@ -177,7 +177,7 @@ describe('bridge requests to an MCP Apps host', () => {
     expect(setTimeoutSpy.mock.calls.map(([, delay]) => delay)).toEqual([300_000, 300_000, 300_000, 10_000]);
   });
 
-  describe('in ChatGPT', () => {
+  describe('in an older ChatGPT, which knows only window.openai', () => {
     async function connectToChatGpt(openai: Record<string, unknown>): Promise<BridgeFrame> {
       const connected = createBridgeFrame({
         beforeBridge: (win) => {
@@ -185,6 +185,7 @@ describe('bridge requests to an MCP Apps host', () => {
         },
       });
       await connected.settle();
+      await connected.fail('ui/initialize');
       return connected;
     }
 
@@ -230,6 +231,24 @@ describe('bridge requests to an MCP Apps host', () => {
       frame = await connectToChatGpt({ setWidgetState, widgetState: { modelContent: { city: 'Oslo' } } });
 
       await frame.bridge.updateModelContext('The user picked nothing');
+      await frame.bridge.updateModelContext({ unit: 'C' });
+
+      expect(setWidgetState).toHaveBeenLastCalledWith({ modelContent: { unit: 'C' } });
+    });
+
+    it.each([
+      ['answers with a failure', () => Promise.reject(new Error('State not saved'))],
+      [
+        'throws',
+        () => {
+          throw new Error('State not saved');
+        },
+      ],
+    ])('fails when setWidgetState %s, and does not send that context again', async (_case, failOnce) => {
+      const setWidgetState = jest.fn().mockImplementationOnce(failOnce);
+      frame = await connectToChatGpt({ setWidgetState });
+
+      await expect(frame.bridge.updateModelContext({ city: 'Oslo' })).rejects.toThrow('State not saved');
       await frame.bridge.updateModelContext({ unit: 'C' });
 
       expect(setWidgetState).toHaveBeenLastCalledWith({ modelContent: { unit: 'C' } });

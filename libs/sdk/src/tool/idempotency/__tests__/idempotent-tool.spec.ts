@@ -194,6 +194,20 @@ class ReceiptCardTool extends ToolContext {
   }
 }
 
+@Tool({
+  name: 'receipt_note',
+  inputSchema: {},
+  outputSchema: { total: z.number() },
+  idempotent: true,
+  ui: { template: (ctx) => ctx.helpers.html`<b id="total">${(ctx.output as { total: number }).total}</b>` },
+})
+class ReceiptNoteTool extends ToolContext {
+  async execute() {
+    charges += 1;
+    return { content: [{ type: 'text' as const, text: 'You paid 5.' }], structuredContent: { total: 5 } };
+  }
+}
+
 @Tool({ name: 'echo_key', inputSchema: {} })
 class EchoKeyTool extends ToolContext {
   async execute() {
@@ -260,6 +274,7 @@ class DispatchAskTool extends ToolContext {
     StageFailedTool,
     BigTool,
     ReceiptCardTool,
+    ReceiptNoteTool,
     EchoKeyTool,
     CheckoutTool,
     AskChargeTool,
@@ -468,6 +483,18 @@ describe('idempotent tools', () => {
     expect(replayed.meta).toMatchObject({ 'frontmcp/idempotency': { replayed: true } });
     expect(replayed.inner).toEqual(original.inner);
     expect(replayed.parts).toEqual(original.parts);
+    expect(charges).toBe(1);
+  });
+
+  it("replays a UI tool's own text, with its UI", async () => {
+    const first = await server.callTool('checkout', { key: 'note-1', amount: 0, target: 'receipt_note' }, alice);
+    const repeat = await server.callTool('checkout', { key: 'note-1', amount: 0, target: 'receipt_note' }, alice);
+
+    for (const { structuredContent } of [first, repeat]) {
+      expect(structuredContent).toMatchObject({ inner: { total: 5 }, parts: [{ type: 'text', text: 'You paid 5.' }] });
+      const { meta } = structuredContent as { meta: Record<string, unknown> };
+      expect(meta['ui/html']).toContain('<b id="total">5</b>');
+    }
     expect(charges).toBe(1);
   });
 
