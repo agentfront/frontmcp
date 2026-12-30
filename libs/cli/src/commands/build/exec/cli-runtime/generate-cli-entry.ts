@@ -255,6 +255,12 @@ ${selfContained
 var SERVER_BUNDLE = '../${serverBundleFilename}';`
     : `var SERVER_BUNDLE = path.join(SCRIPT_DIR, ${JSON.stringify(serverBundleFilename)});`}
 
+// The choice an option names: Commander hands it over as text, also where the choice is a number
+function readChoice(raw, choices) {
+  if (choices.includes(raw)) return raw;
+  return choices.find(function(choice) { return String(choice) === String(raw); });
+}
+
 var _client = null;
 // The path the daemon serves MCP at: the server's http.entryPath, else what the SDK defaults it to.
 var BUILT_ENTRY_PATH = ${JSON.stringify(httpEntryPath ?? null)};
@@ -495,7 +501,7 @@ function generateArgMapping(inputSchema: Record<string, unknown>, target: 'args'
 
     const enumValues = propSchema?.enum;
     if (Array.isArray(enumValues) && enumValues.some((value) => typeof value !== 'string')) {
-      return `if (${option} !== undefined) ${input} = ${JSON.stringify(enumValues)}.find(function(value, _index, values) { return values.includes(${option}) ? value === ${option} : String(value) === String(${option}); });`;
+      return `if (${option} !== undefined) ${input} = readChoice(${option}, ${JSON.stringify(enumValues)});`;
     }
 
     if (propType === 'object') {

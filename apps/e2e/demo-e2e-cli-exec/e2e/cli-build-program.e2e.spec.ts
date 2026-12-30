@@ -305,6 +305,22 @@ posixDescribe('the builds of a project with "type": "module"', () => {
   );
 
   it(
+    'cli: builds again with --no-clean, once the code that did not compile is corrected',
+    async () => {
+      const main = path.join(project, 'src', 'main.ts');
+      await rm(path.join(project, 'dist'), { recursive: true, force: true });
+      await writeFile(main, `${PROJECT['src/main.ts']}export const wrong: number = 'text';\n`);
+      expect(() => buildTarget(project, 'cli', '--js', '--no-clean')).toThrow('TS2322');
+
+      await writeFile(main, PROJECT['src/main.ts']);
+      buildTarget(project, 'cli', '--js', '--no-clean');
+
+      expect(run(path.join(project, 'dist', 'cli', APP_NAME), ['find-orders'])).toMatchObject({ exitCode: 0 });
+    },
+    TIMEOUT,
+  );
+
+  it(
     'node: starts the server',
     async () => {
       buildTarget(project, 'node');

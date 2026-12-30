@@ -26,7 +26,7 @@ import { generateRunnerScript } from './runner-script';
 import { generateServerBundleBanner } from './server-bundle-banner';
 import { generateInstallerScript } from './installer-script';
 import { validateStepGraph } from './setup';
-import { ensureDir, fileExists } from '@frontmcp/utils';
+import { ensureDir, fileExists, rm } from '@frontmcp/utils';
 import { resolveEmittedEntry } from '../../../shared/emitted-entry';
 import { runTsc } from '../../../shared/tsc';
 import { cleanIntermediateFiles } from './clean-intermediates';
@@ -175,7 +175,13 @@ export async function buildExec(
   tscArgs.push('--outDir', outDir);
   tscArgs.push('--skipLibCheck');
 
-  await runTsc(tscArgs, { cwd });
+  try {
+    await runTsc(tscArgs, { cwd });
+  } catch (error) {
+    // `tsc` copies a package.json that the sources import also when it fails, and the next build would not claim it
+    if (writesPackage) await rm(path.join(outDir, packageFile), { force: true });
+    throw error;
+  }
   console.log(`${c('green', '[build:exec]')} TypeScript compiled.`);
 
   // 5. Bundle with esbuild
