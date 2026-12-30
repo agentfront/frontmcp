@@ -132,6 +132,7 @@ import {
   FlowControl,
   FrontMcpAuth,
   getPinnedPublicUrl,
+  getVercelProductionUrl,
   httpRespond,
   ProviderScope,
   resourceUriMatches,
@@ -1106,8 +1107,14 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       requestIssuer: this.issuerFor(request),
       issuerPinned: this.isIssuerPinned(),
       allowedHostsChecked: !!checkedAllowedHosts(this.scope)?.length,
-      audienceIssuers: this.expectedAudienceIssuers(),
+      audienceIssuers: this.addressFollowsRequest() ? this.vercelIssuers() : this.expectedAudienceIssuers(),
     };
+  }
+
+  /** This server's issuer at the production address Vercel names, if any. Never what stored records are kept under. */
+  private vercelIssuers(): string[] {
+    const origin = getVercelProductionUrl();
+    return origin ? [`${origin}${this.scope.fullPath}`] : [];
   }
 
   /**
@@ -1129,9 +1136,12 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     );
   }
 
-  /** The hosts an assertion grant may be sent to: `allowedHosts`, else `FRONTMCP_ALLOWED_HOSTS`. */
+  /** The hosts an assertion grant may be sent to: `allowedHosts`, else `FRONTMCP_ALLOWED_HOSTS`, else Vercel's. */
   private assertionGrantHosts(): string[] | undefined {
-    return this.scope.metadata.http?.security?.dnsRebindingProtection?.allowedHosts ?? allowedHostsFromEnv();
+    const configured =
+      this.scope.metadata.http?.security?.dnsRebindingProtection?.allowedHosts ?? allowedHostsFromEnv();
+    const vercelUrl = getVercelProductionUrl();
+    return configured ?? (vercelUrl ? [new URL(vercelUrl).host] : undefined);
   }
 
   /** Refuse to start with `auth.assertionGrants` unless the issuer is pinned, hosts are listed, or it is loopback. */
@@ -3195,11 +3205,12 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /**
-   * The address the OAuth endpoints (`/oauth/...`) are under, for a link made without a request: the issuer
-   * ({@link issuerFor}) without the entry path, which they are not under.
+   * The address the OAuth endpoints (`/oauth/...`) are under, for a link made without a request: the pinned issuer,
+   * else the one at Vercel's production address, else {@link issuerFor}; without the entry path, which they are not under.
    */
   private oauthAddress(): string {
-    const issuer = this.issuerFor();
+    const [vercelIssuer] = this.isIssuerPinned() ? [] : this.vercelIssuers();
+    const issuer = vercelIssuer ?? this.issuerFor();
     const entryPath = oauthBasePath(this.scope) ? '' : this.scope.fullPath;
     return entryPath && addressPathEndsWith(issuer, entryPath) ? issuer.slice(0, -entryPath.length) : issuer;
   }
@@ -3209,10 +3220,15 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     const callbackUrl = `${this.oauthAddress()}/oauth/provider/${providerId}/callback`;
     const namesPublicUrl = this.configuredIssuer(this.options) !== undefined || getPinnedPublicUrl() !== undefined;
     if (isProduction() && !namesPublicUrl && !this.isStartedToBeRead()) {
-      this.logger.warn(
-        `The provider "${providerId}" sends people back to ${callbackUrl}. Set FRONTMCP_PUBLIC_URL to the public ` +
-          `address of this server, and allow it at the provider with the path ${new URL(callbackUrl).pathname}`,
-      );
+      const sendsBack = `The provider "${providerId}" sends people back to ${callbackUrl}`;
+      if (getVercelProductionUrl() && !this.publicHostPinned) {
+        this.logger.info(`${sendsBack}. Allow it at the provider, or set FRONTMCP_PUBLIC_URL to use another domain`);
+      } else {
+        this.logger.warn(
+          `${sendsBack}. Set FRONTMCP_PUBLIC_URL to the public address of this server, and allow it at the provider ` +
+            `with the path ${new URL(callbackUrl).pathname}`,
+        );
+      }
     }
     return callbackUrl;
   }

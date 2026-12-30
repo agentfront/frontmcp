@@ -338,3 +338,54 @@ test.describe('CIMD private_key_jwt on a server whose only address is expectedAu
     expect(issued.body['access_token']).toEqual(expect.any(String));
   });
 });
+
+/** On Vercel, a server with no configured address knows its production address from the platform. */
+test.describe('CIMD private_key_jwt on a production deployment on Vercel', () => {
+  const PRODUCTION_HOST = 'desk.example.com';
+
+  test.use({
+    server: 'apps/e2e/demo-e2e-cimd/src/main.ts',
+    project: 'demo-e2e-cimd',
+    env: {
+      DNS_REBINDING_PROTECTION: 'off',
+      VERCEL_ENV: 'production',
+      VERCEL_PROJECT_PRODUCTION_URL: PRODUCTION_HOST,
+    },
+  });
+
+  test.beforeAll(startKeyedCimdServer);
+
+  test.afterAll(async () => {
+    await cimdServer?.stop();
+  });
+
+  async function exchangeUnder(baseUrl: string, port: number, host: string, tokenEndpoint: string) {
+    const clientId = registerKeyClient(`vercel-desk-${crypto.randomUUID()}`);
+    const codeVerifier = generateCodeVerifier();
+    const code = await codeFor(baseUrl, clientId, codeVerifier);
+    return tokenRequestUnder(port, host, {
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: REDIRECT_URI,
+      code_verifier: codeVerifier,
+      client_id: clientId,
+      client_assertion_type: ASSERTION_TYPE,
+      client_assertion: await assertionFor(clientId, tokenEndpoint),
+    });
+  }
+
+  test('takes an assertion for the production address', async ({ server }) => {
+    const { baseUrl, port } = server.info;
+    const issued = await exchangeUnder(baseUrl, port, PRODUCTION_HOST, `https://${PRODUCTION_HOST}/oauth/token`);
+
+    expect(issued.status).toBe(200);
+    expect(issued.body['access_token']).toEqual(expect.any(String));
+  });
+
+  test('refuses an assertion for another host the request names', async ({ server }) => {
+    const { baseUrl, port } = server.info;
+    const refused = await exchangeUnder(baseUrl, port, OTHER_HOST, `http://${OTHER_HOST}/oauth/token`);
+
+    expect([refused.status, refused.body['error']]).toEqual([400, 'invalid_client']);
+  });
+});

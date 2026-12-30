@@ -218,6 +218,25 @@ describe('SessionVerifyFlow — transparent audience validation (GHSA-hvvp-67p3-
     }
   });
 
+  it('accepts a token for the production address Vercel names when nothing configures the audience', async () => {
+    const savedEnv = { ...process.env };
+    Object.assign(process.env, { VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'mcp.example' });
+    try {
+      const forProduction = await mint({ sub: 'user123', aud: 'https://mcp.example' });
+      const accepted = await runVerify({ jwt: forProduction, providerJwks });
+      expect(accepted.output).toBeUndefined();
+      expect(accepted.error).toBeUndefined();
+
+      const forRequestHost = await mint({ sub: 'user123', aud: VICTIM_AUDIENCE });
+      expect((await runVerify({ jwt: forRequestHost, providerJwks })).output?.kind).toBe('unauthorized');
+
+      const listed = await runVerify({ jwt: forProduction, providerJwks, allowedHosts: [VICTIM_HOST] });
+      expect(listed.output?.kind).toBe('unauthorized');
+    } finally {
+      process.env = savedEnv;
+    }
+  });
+
   it("refuses a token for the request's host when nothing configures the audience", async () => {
     const jwt = await mint({ sub: 'user123', aud: VICTIM_AUDIENCE });
     const { output } = await runVerify({ jwt, providerJwks });

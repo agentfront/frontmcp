@@ -11,6 +11,7 @@ import {
   acceptsLoopbackAudience,
   assertTransparentAudienceConfigured,
   checkedAllowedHosts,
+  vercelAudienceUrl,
 } from '../transparent-audience';
 import { wagUpstreamNotice } from '../wag/wag-upstream-notice';
 
@@ -76,7 +77,7 @@ export class RemotePrimaryAuth extends FrontMcpAuth<TransparentAuthOptions> {
       return;
     }
     // audienceFromRequestHost takes any host the request names, the allowed ones included: warn while it is set
-    if (!this.options.audienceFromRequestHost && checkedAllowedHosts(scope)?.length) {
+    if (!this.options.audienceFromRequestHost && (checkedAllowedHosts(scope)?.length || vercelAudienceUrl(scope))) {
       return;
     }
     scope.logger.warn(

@@ -110,6 +110,13 @@ vercel env add LOG_LEVEL info
 | `NODE_ENV`                 | Runtime environment          | Yes              |
 | `LOG_LEVEL`                | Logging verbosity            | No               |
 
+### The server's address
+
+A server that signs people in must know its own address. A production deployment takes the one Vercel names
+(`VERCEL_PROJECT_PRODUCTION_URL`: the shortest custom domain, else `<project>.vercel.app`) for signed client logins, as
+ChatGPT sends them, for the address a sign-in provider sends people back to, and for the audience of a provider's tokens.
+Set `FRONTMCP_PUBLIC_URL` when clients use another domain of the project, or on a preview deployment they sign in to.
+
 ## Step 4: Deploy
 
 ### Preview Deployment

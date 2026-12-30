@@ -2281,6 +2281,9 @@ A server that sets only `auth.expectedAudience` (no `FRONTMCP_PUBLIC_URL`, `FRON
 or allowed hosts) takes only an assertion for the issuer or token endpoint of an address `expectedAudience` lists,
 whatever the Host: list each URL clients address assertions to, or set one of the settings above.
 
+A production deployment on Vercel needs no setting for its production address (`VERCEL_PROJECT_PRODUCTION_URL`). Set
+`FRONTMCP_PUBLIC_URL` when clients use another domain.
+
 **Verify:** a client assertion whose `aud` is `https://mcp.example.com/oauth/token` gets a token. Without the address,
 the token endpoint answers `invalid_client` and the server log says `client assertion refused`. With only
 `expectedAudience`, an assertion for the token endpoint on a Host it does not list answers `invalid_client`. The startup log has
@@ -5010,6 +5013,7 @@ rg -n "mode: 'remote'|providers: \[|FRONTMCP_PUBLIC_URL|entryPath|issuer:" -g '!
 ```
 
 **Change:** set `FRONTMCP_PUBLIC_URL` to the server's public address. `local.issuer`, where it is set, counts before it.
+A production deployment on Vercel that sets neither uses the project's production address.
 In this order the provider accepts the old and the new version, but a sign-in under way during the update may have to be
 started again:
 

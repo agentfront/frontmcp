@@ -757,7 +757,14 @@ describe('the wag: subject namespace', () => {
 });
 
 describe('the issuer an assertion names', () => {
-  const ENV_NAMES = ['NODE_ENV', 'FRONTMCP_PUBLIC_URL', 'FRONTMCP_ALLOWED_HOSTS'] as const;
+  const ENV_NAMES = [
+    'NODE_ENV',
+    'JWT_SECRET',
+    'FRONTMCP_PUBLIC_URL',
+    'FRONTMCP_ALLOWED_HOSTS',
+    'VERCEL_ENV',
+    'VERCEL_PROJECT_PRODUCTION_URL',
+  ] as const;
   const saved: Record<string, string | undefined> = {};
 
   beforeEach(() => {
@@ -777,6 +784,25 @@ describe('the issuer an assertion names', () => {
     delete process.env['FRONTMCP_ALLOWED_HOSTS'];
 
     await expect(serverWith({ local: undefined })).rejects.toThrow(/FRONTMCP_PUBLIC_URL/);
+  });
+
+  it('starts in production on Vercel, and takes an ID-JAG only at the production address Vercel names', async () => {
+    delete process.env['FRONTMCP_PUBLIC_URL'];
+    delete process.env['FRONTMCP_ALLOWED_HOSTS'];
+    Object.assign(process.env, {
+      NODE_ENV: 'production',
+      JWT_SECRET: 's'.repeat(32),
+      VERCEL_ENV: 'production',
+      VERCEL_PROJECT_PRODUCTION_URL: HOST,
+    });
+    const server = await serverWith({
+      local: undefined,
+      authenticate: async () => ({ ok: true, sub: 'dana' }),
+    });
+
+    expect((await redeem(server, await idJag(), {}, {}, HOST)).status).toBe(200);
+    const elsewhere = await redeem(server, await idJag({ aud: 'http://other.example' }), {}, {}, 'other.example');
+    expect(elsewhere.body['error']).toBe('invalid_grant');
   });
 
   it('starts on a loopback issuer outside production, and takes an ID-JAG sent to it there', async () => {
