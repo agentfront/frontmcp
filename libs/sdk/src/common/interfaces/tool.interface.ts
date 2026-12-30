@@ -66,6 +66,8 @@ export abstract class ToolContext<
   _onRespondInternal?: (value: Out) => void;
   /** @internal Set by CallToolFlow: the dispatcher's `onRecordsChanged`, which validates and counts each report */
   declare _onRecordsChangedInternal?: (count: number) => void;
+  /** @internal Set by CallToolFlow in the run of a task: writes the progress to the task's status message */
+  declare _onTaskProgressInternal?: (progress: number, total?: number, message?: string) => void;
   /** @internal Set by CallToolFlow: the call's files, when the server has the files extension on */
   declare _filesInternal?: ToolFiles;
 
@@ -261,10 +263,13 @@ export abstract class ToolContext<
    * progressToken in the request's _meta field. If no progressToken was
    * provided, this method logs a debug message and returns false.
    *
+   * In a background task the client reads the latest progress in the task's `statusMessage` too, such as
+   * `5 of 30: reading page 5`, written every 2 seconds at most and without a progressToken.
+   *
    * @param progress - Current progress value (should increase monotonically)
    * @param total - Total progress value (optional)
    * @param message - Progress message (optional)
-   * @returns true if the notification was sent, false if no progressToken or session
+   * @returns true if the notification was sent or the task takes the progress, false if no progressToken or session
    *
    * @example
    * ```typescript
@@ -279,24 +284,26 @@ export abstract class ToolContext<
    * ```
    */
   async progress(progress: number, total?: number, message?: string): Promise<boolean> {
+    const isTask = this._onTaskProgressInternal !== undefined;
+    this._onTaskProgressInternal?.(progress, total, message);
     // Protocol 2026-07-28: progress rides this request's own response stream.
     // The sink owns the progressToken check, so it is consulted before the
     // session-oriented path below.
     const sink = this.tryGetContext()?.getRequestNotificationSink?.();
-    if (sink) return sink.progress(progress, total, message);
+    if (sink) return sink.progress(progress, total, message) || isTask;
 
     if (this._progressToken === undefined) {
       this.logger.debug('Cannot send progress: no progressToken in request');
-      return false;
+      return isTask;
     }
 
     const sessionId = this.authInfo.sessionId;
     if (!sessionId) {
       this.logger.warn('Cannot send progress: no session ID');
-      return false;
+      return isTask;
     }
 
-    return this.scope.notifications.sendProgressNotification(
+    const sent = this.scope.notifications.sendProgressNotification(
       sessionId,
       this._progressToken,
       progress,
@@ -305,6 +312,7 @@ export abstract class ToolContext<
       this._jsonRpcRequestIdInternal,
       requestConnectionOf(this.authInfo),
     );
+    return sent || isTask;
   }
 
   /**

@@ -748,7 +748,7 @@ describe('work a WAG principal owns', () => {
           headers: { host: HOST, authorization: `Bearer ${token}` },
         },
       );
-      const taskId = (created.message?.result as { task?: { taskId?: string } } | undefined)?.task?.taskId;
+      const taskId = (created.message?.result as { taskId?: string } | undefined)?.taskId;
       if (!taskId) throw new Error(`no task: ${JSON.stringify(created.message)}`);
       const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()) as Record<string, string>;
       const principal = resolveTaskPrincipal({ clientId: claims['sub'], user: { iss: claims['iss'] } });

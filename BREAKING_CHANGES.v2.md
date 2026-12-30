@@ -7007,3 +7007,87 @@ return { content: [{ type: 'text', text: 'Two seats are free.' }], structuredCon
 ```
 
 **Automatic fix:** no
+
+## BC2-386: A task answer under 2026-07-28 has the fields of the task at its top level
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+The tasks extension (SEP-2663) defines `CreateTaskResult` as `Result & Task`: `taskId`, `status`, `createdAt`, `lastUpdatedAt`, `ttlMs` and `pollIntervalMs` stand beside `resultType`. 1.x and the release candidates of 2.0 put them in a `task` field, which the official clients refuse. 2.0 sends them flat. Protocol 2025-11-25 keeps its `task` field.
+
+More of the extension follows the SEP. A `failed` task always has an `error`. `tasks/update` acknowledges an answer to something the task does not ask, and changes nothing; before, it was refused with `is not awaiting input` (`-32602`). `subscriptions/listen` with `taskIds` from a client that did not declare the extension is refused with `-32021`. `server/discover` lists the extension only on a server that keeps tasks. While a task works, `statusMessage` tells the latest `this.progress()` of its tool, such as `5 of 30: reading page 5`.
+
+To change: in a client of your own, read `result.taskId` instead of `result.task.taskId`. FrontMCP's clients (`McpStatelessClient`, remote apps) read both forms since 2.0, and an older one cannot read a task of a 2.0 server: update the clients first.
+
+**Before:**
+
+```typescript
+const { result } = await callTool('report'); // JSON-RPC, protocol 2026-07-28
+result.resultType; // 'task'
+result.task.taskId;
+```
+
+**After:**
+
+```typescript
+const { result } = await callTool('report'); // JSON-RPC, protocol 2026-07-28
+result.resultType; // 'task'
+result.taskId;
+```
+
+**Automatic fix:** no
+
+## BC2-387: Without sign-in, a tool with optional task support runs within the call
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A caller without sign-in can own no task. In 1.x and the release candidates of 2.0, a 2026-07-28 client that declares the tasks extension, as the official ones do, is then refused every tool with `execution: { taskSupport: 'optional' }`. In 2.0 the tool runs within the call, as for a client without the extension. A tool with `taskSupport: 'required'` is refused as before.
+
+On protocol 2025-11-25 a call that asks for a task (`params.task`) and is refused gets the reason as the message of its `-32602` error, with the error's code in `data`. Before, the message was `Invalid task creation result`. For a caller without a session or sign-in it is now `Tasks require an authenticated caller or a session: ...`.
+
+To change: nothing, unless a test expects the refusal. Where such a tool must not hold a request open for long, set `taskSupport: 'required'`, or a `timeout`.
+
+**Before:**
+
+```typescript
+// a public server, a client that declares io.modelcontextprotocol/tasks
+@Tool({ name: 'report', execution: { taskSupport: 'optional' } })
+// tools/call: -32602 Tasks require an authenticated caller under protocol 2026-07-28: ...
+```
+
+**After:**
+
+```typescript
+// a public server, a client that declares io.modelcontextprotocol/tasks
+@Tool({ name: 'report', execution: { taskSupport: 'optional' } })
+// tools/call: the result of the tool, resultType 'complete'
+```
+
+**Automatic fix:** no
+
+## BC2-388: Work whose server stopped ends for whoever reads it
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/storage-sqlite` | **Category:** change | **Severity:** medium
+
+A background task in the server's process now says every 10 seconds that its process lives. Once that stops, whoever reads the task ends it as `failed`, about 90 seconds after it stopped. Before, it stayed `working` until its time to live was over, an hour by default. The task is not run again, and one that waits for input is not lost. A tool that computes for more than a minute without waiting for anything gives no sign of life, so another instance can take its task for lost: run such work with `this.offload()`.
+
+A job or workflow run whose runner is gone ends `interrupted`, with the job's `cleanup`, for whoever reads it (`get_job_status`, `get_workflow_status`, `job://runs/{runId}`) on every store. Before, only a starting server looked for such jobs, and a workflow run stayed `running`. A runner counts as gone 30 seconds after its last heartbeat, also on the host it ran on: before, a missing process id was enough there, which ended the runs of a live machine with the same host name. So a server that restarts at once settles the runs it left behind about 30 seconds later, no longer as it starts. For a detached runner that the running server started itself, the end of its process is still enough.
+
+On a serverless platform, background tasks, jobs and workflows are handed to `waitUntil` where the handler of `createFetchHandler()` gets one, and go on there after the answer. The functions that `frontmcp build --target vercel` and `--target lambda` write have none: such work can stop there once the call is answered, as in 1.x. To change: pass it as the second argument of the handler, on Vercel `handle(request, { waitUntil })` with `waitUntil` of `@vercel/functions`; in a function of these two builds, let the work end within the call (jobs and workflows with `background: false`, tools without `taskSupport`); and give a test that waits for `interrupted` after a crash more than 30 seconds.
+
+**Before:**
+
+```typescript
+// kill -9 of the instance that runs them, read on another one
+await getTask(taskId); // working, until its time to live is over
+await getJobStatus(runId); // running, until a server starts
+```
+
+**After:**
+
+```typescript
+// kill -9 of the instance that runs them, read on another one
+await getTask(taskId); // failed: The server that ran the task stopped before it finished. The task is not run again.
+await getJobStatus(runId); // interrupted: its runner is gone
+```
+
+**Automatic fix:** no

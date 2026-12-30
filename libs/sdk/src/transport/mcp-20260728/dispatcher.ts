@@ -54,6 +54,7 @@ import {
   resolveTaskOwner,
   TASKS_EXTENSION_ID,
   TASKS_EXTENSION_METHODS,
+  tasksExtensionRequired,
 } from './tasks-extension';
 
 export interface DispatchOptions {
@@ -150,6 +151,7 @@ type TaskDecision =
  * Three things must line up: the tool has to declare task support, the client
  * has to declare the extension, and the caller has to be identifiable (a task
  * outlives the request, and this revision has no session to scope it by).
+ * Without one of them, a tool with `taskSupport: 'optional'` runs within the call.
  */
 async function shouldCreateTask(params: {
   scope: Scope;
@@ -185,7 +187,9 @@ async function shouldCreateTask(params: {
   }
 
   const ownership = resolveTaskOwner(params.taskPrincipal);
-  if (!ownership.ok) return { kind: 'refuse', reason: ownership.reason };
+  if (!ownership.ok) {
+    return taskSupport === 'required' ? { kind: 'refuse', reason: ownership.reason } : { kind: 'skip' };
+  }
 
   return { kind: 'create', owner: ownership.owner };
 }
@@ -331,11 +335,7 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
       return {
         kind: 'error',
         status: 400,
-        error: {
-          code: MCP_20260728_ERROR_CODES.missingRequiredClientCapability,
-          message: `${method} requires the ${TASKS_EXTENSION_ID} extension`,
-          data: { requiredCapabilities: { extensions: { [TASKS_EXTENSION_ID]: {} } } },
-        },
+        error: tasksExtensionRequired(`${method} requires the ${TASKS_EXTENSION_ID} extension`),
       };
     }
 

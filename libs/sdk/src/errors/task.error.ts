@@ -67,6 +67,19 @@ export class TaskAugmentationRequiredError extends PublicMcpError {
   }
 }
 
+/** A `tools/call` that asks for a task from a caller without a session or a sign-in, who could not read the task later. */
+export class TaskCallerRequiredError extends PublicMcpError {
+  readonly mcpErrorCode = MCP_ERROR_CODES.INVALID_PARAMS;
+  override readonly outcome = 'protocol';
+  constructor() {
+    super(
+      'Tasks require an authenticated caller or a session: a task of an anonymous caller could not be scoped to its creator',
+      'TASK_CALLER_REQUIRED',
+      400,
+    );
+  }
+}
+
 /** The caller is at `tasks.maxConcurrentPerSession`: `TASK_CONCURRENCY_LIMIT`, with `maxConcurrent` in the data. */
 export class TaskConcurrencyLimitError extends PublicMcpError {
   readonly maxConcurrent: number;
@@ -93,7 +106,7 @@ export class TaskResultNotKeptError extends PublicMcpError {
   }
 }
 
-/** A `tasks/update` (2026-07-28) the task cannot take: no `inputResponses`, or a task that is not awaiting input. */
+/** A `tasks/update` (2026-07-28) without `inputResponses`. */
 export class TaskUpdateRefusedError extends PublicMcpError {
   readonly mcpErrorCode = MCP_ERROR_CODES.INVALID_PARAMS;
   constructor(message: string) {

@@ -102,6 +102,7 @@ import {
   ToolNotFoundError,
 } from '../../errors';
 import { answeringErrorOf, entryFailure, failureOf, isInterimSignal } from '../../errors/mcp-answer';
+import { TaskCallerRequiredError } from '../../errors/task.error';
 import type { CallFiles, FilesExchange } from '../../files/file-transfers';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
@@ -114,7 +115,12 @@ import { isSkillsOnlyRequest } from '../../skill/skill-mode.utils';
 import { assertEntryEnabled, isEntryEnabled, SURFACE_META_KEY, switchesOf } from '../../surface';
 import { generateTaskId } from '../../task/helpers/task-id';
 import { TaskNotifier } from '../../task/helpers/task-notifier';
-import { isAdmittedTaskRun, isCountedTaskRun, isTaskRunContext } from '../../task/helpers/task-run-context';
+import {
+  isAdmittedTaskRun,
+  isCountedTaskRun,
+  isTaskRunContext,
+  taskProgressOf,
+} from '../../task/helpers/task-run-context';
 import { taskOwnerOf } from '../../task/task-owner';
 import { TASK_DEFAULTS, toWireShape, type TaskRecord } from '../../task/task.types';
 import { linkedAbortController } from '../../utils/abort.utils';
@@ -782,10 +788,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const authInfo = this.state.authInfo;
     const taskOwner = (this.input.ctx as { taskOwner?: string } | undefined)?.taskOwner;
     const sessionId = taskOwner ?? taskOwnerOf(authInfo);
-    if (!sessionId) {
-      // Anonymous callers cannot be safely bound — task records must be session-scoped.
-      throw new InternalMcpError('Task-augmented tools/call requires an identified session', 'TASK_SESSION_REQUIRED');
-    }
+    // Anonymous callers cannot be safely bound — task records must be session-scoped.
+    if (!sessionId) throw new TaskCallerRequiredError();
 
     // Clamp the requested TTL against server policy. Spec §TTL: the server
     // MAY override any requested ttl, including `null` ("unlimited"). We do
@@ -1218,6 +1222,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       // A hook that answers with `respond(value)` ends the call before validateOutput records the output
       context._onRespondInternal = (value) => this.state.set('rawOutput', value);
       context._onRecordsChangedInternal = ctx.onRecordsChanged;
+      context._onTaskProgressInternal = taskProgressOf(ctx);
 
       // Wire transport to FrontMcpContext for elicitation support
       // The transport is stored in authInfo.transport by the local adapter

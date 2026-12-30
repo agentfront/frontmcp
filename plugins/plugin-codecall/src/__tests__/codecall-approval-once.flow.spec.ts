@@ -304,7 +304,7 @@ interface Answer {
   inputRequests?: Record<string, { params: { message: string } }>;
   requestState?: string;
   structuredContent?: { status?: string; result?: unknown; answer?: unknown; answers?: unknown[] };
-  task?: { taskId: string };
+  taskId?: string;
   status?: string;
 }
 type Send = (name: string, args: Record<string, unknown>, retry?: object) => Promise<Answer>;
@@ -508,7 +508,7 @@ describe('CodeCall: what one call asks a person for (2026-07-28)', () => {
     const { request } = await startServer({ review: {} });
     const tasks = { 'io.modelcontextprotocol/tasks': {} };
     const created = await request('tools/call', { name: 'ops.close-user', arguments: { tool, args } }, tasks);
-    const taskId = created.task?.taskId ?? '';
+    const taskId = created.taskId ?? '';
     const asked = new Set<string>();
     let task: Answer = {};
     for (let polls = 0; polls < 400 && task.status !== 'completed'; polls++) {
@@ -680,7 +680,7 @@ describe('CodeCall: what several calls of one request of a tool of the server as
     const tasks = { 'io.modelcontextprotocol/tasks': {} };
     const calls = [invokeClose('u1'), executeClose('u2')];
     const created = await request('tools/call', { name: 'ops.several', arguments: { calls, together } }, tasks);
-    const taskId = created.task?.taskId ?? '';
+    const taskId = created.taskId ?? '';
     const asked: string[] = [];
     let task: Answer = {};
     for (let polls = 0; polls < 400 && task.status !== 'completed'; polls++) {
