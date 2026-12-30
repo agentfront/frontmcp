@@ -52,7 +52,8 @@ const auditRecorded = event({
   authorize: auditAuthorize,
   check(_args, cursor) {
     const position = cursor === null ? audits.length : Number(cursor);
-    return { events: audits.slice(position).map((auditId) => ({ data: { auditId } })), cursor: String(audits.length) };
+    const since = audits.slice(position).map((auditId) => ({ eventId: `evt_${auditId}`, data: { auditId } }));
+    return { events: since, cursor: String(audits.length) };
   },
 });
 const mails: Array<{ owner: string; mailId: string }> = [];
@@ -76,6 +77,7 @@ class DeskApp {}
 
 interface Delivery {
   subscriptionId: string;
+  webhookId: string;
   json: { data: { ticketId: string }; cursor: string | null; eventId: string; name: string; type?: string };
 }
 
@@ -129,6 +131,7 @@ describe('webhook subscriptions of an event with check()', () => {
       request.on('end', () => {
         deliveries.push({
           subscriptionId: String(request.headers['x-mcp-subscription-id']),
+          webhookId: String(request.headers['webhook-id']),
           json: JSON.parse(Buffer.concat(chunks).toString('utf8')),
         });
         response.writeHead(200).end();
@@ -204,6 +207,27 @@ describe('webhook subscriptions of an event with check()', () => {
     expect(replayed.map((delivery) => delivery.json.data.ticketId)).toEqual(['t-3', 't-4']);
     expect(replayed.every((delivery) => delivery.json.cursor === String(before))).toBe(true);
     expect(subscribed.truncated).toBe(false);
+  });
+
+  it('replays to a subscription made anew under new webhook-ids, so a receiver takes the events again', async () => {
+    const cursor = String(audits.length);
+    audits.push('a-replayed');
+    const first = await subscribe('replay-anew', { cursor }, 'audit.recorded');
+    const [delivered] = await deliveredTo(first.id, 1);
+    await scope.runFlowForOutput('events:unsubscribe', {
+      request: {
+        method: 'events/unsubscribe',
+        params: { name: 'audit.recorded', delivery: { url: `${callback}/replay-anew` } },
+      },
+      ctx: asAda,
+    });
+
+    const anew = await subscribe('replay-anew', { cursor }, 'audit.recorded');
+    const [, replayed] = await deliveredTo(anew.id, 2);
+
+    expect(anew.id).toBe(first.id);
+    expect(replayed.json.eventId).toBe(delivered.json.eventId);
+    expect(replayed.webhookId).not.toBe(delivered.webhookId);
   });
 
   describe('a subscribe that lands while a new subscription reads its upstream', () => {
