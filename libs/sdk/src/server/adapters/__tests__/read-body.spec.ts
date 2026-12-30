@@ -1,6 +1,8 @@
 // The node:http host reads a body itself when raw-body is missing, as 2.0 runs without it (#1539).
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { EventEmitter } from 'node:events';
 import * as http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { gzipSync } from 'node:zlib';
 
 import { bodyStream, readBody, type BodyError } from '../node-http/read-body';
@@ -97,5 +99,26 @@ describe('readBody without raw-body', () => {
     );
 
     expect(outcome?.error).toMatchObject({ status: 500, type: 'stream.encoding.set' });
+  });
+
+  it('goes on in the async context of the request it read', async () => {
+    const running = new AsyncLocalStorage<string>();
+    const seen: Array<string | undefined> = [];
+    const server = http.createServer((req, res) =>
+      running.run(String(req.url), () =>
+        readBody(req, 1000, req.headers['content-length'], () => {
+          seen.push(running.getStore());
+          res.end();
+        }),
+      ),
+    );
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+
+    const send = (path: string) => fetch(`http://127.0.0.1:${port}${path}`, { method: 'POST', body: 'a body' });
+    await Promise.all([send('/first'), send('/second')]);
+    await new Promise((resolve) => server.close(resolve));
+
+    expect(seen.sort()).toEqual(['/first', '/second']);
   });
 });
