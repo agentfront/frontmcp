@@ -29,13 +29,11 @@ export function hasUIConfig(tool: unknown): boolean {
 type WidgetTools = Pick<ScopeEntry['tools'], 'getTools'>;
 
 /**
- * The tool that the page kept under `name` belongs to. Versions of a tool for different surfaces share a full name, and
+ * The tool with the full name `fullName` that its page belongs to. Versions of a tool for different surfaces share a full name, and
  * with it a page: that of the version clients can call, and of those the most visible one.
  */
-export function widgetToolOf(tools: WidgetTools, name: string): ToolEntry | undefined {
-  const toolsWithUI = tools.getTools(true).filter((tool) => hasUIConfig(tool.metadata));
-  const byFullName = toolsWithUI.filter((tool) => tool.fullName === name);
-  const versions = byFullName.length > 0 ? byFullName : toolsWithUI.filter((tool) => tool.name === name);
+export function widgetToolOf(tools: WidgetTools, fullName: string): ToolEntry | undefined {
+  const versions = tools.getTools(true).filter((tool) => tool.fullName === fullName && hasUIConfig(tool.metadata));
   const rankOf = ({ metadata }: ToolEntry): number =>
     (isOfferedOnSurface(metadata.availableWhen, 'mcp') ? 0 : VISIBILITIES.length) +
     VISIBILITIES.indexOf(resolveToolVisibility(metadata));
@@ -93,6 +91,7 @@ export class ToolUIRegistry {
   private manifests = new Map<string, Record<string, unknown>>();
   private resourceMeta = new Map<string, UIResourceMeta>();
   private uiTools = new Set<string>();
+  private ownerNames = new Map<string, string>();
   private customUris = new Map<string, string>();
   private listedNames = new Map<string, string>();
   private widgetUrls = new Map<string, WidgetUrlSource>();
@@ -121,8 +120,9 @@ export class ToolUIRegistry {
    * `tools/list` advertises that URI verbatim, so `resources/read` must resolve it back to the
    * tool; and only registered tools may be served a placeholder widget.
    */
-  registerTool(toolName: string, resourceUri?: string, listedNames: readonly string[] = []): void {
+  registerTool(toolName: string, resourceUri?: string, listedNames: readonly string[] = [], fullName = toolName): void {
     this.uiTools.add(toolName);
+    this.ownerNames.set(toolName, fullName);
     if (resourceUri) this.customUris.set(resourceUri, toolName);
     for (const listedName of listedNames) if (listedName !== toolName) this.listedNames.set(listedName, toolName);
   }
@@ -130,6 +130,11 @@ export class ToolUIRegistry {
   /** The name `toolName`'s widget is kept under, for any name the tool is read by (`billing.report` → `report`). */
   registeredToolName(toolName: string): string {
     return this.listedNames.get(toolName) ?? toolName;
+  }
+
+  /** The full name of the tool that the page kept under `toolName` was made for at startup. */
+  ownerNameOf(toolName: string): string | undefined {
+    return this.ownerNames.get(toolName);
   }
 
   /** Loads the rendering machinery (`@frontmcp/uipack`) once a tool with a UI needs it; only rendering needs it. */
@@ -370,8 +375,9 @@ export class ToolUIRegistry {
 
     // Sync resource meta BEFORE render so a render-time failure (graceful
     // degradation) still leaves `_meta.ui.csp` consistent with the current
-    // config — same reasoning as compileStaticWidgetAsync.
-    this.updateResourceMetaFromConfig(toolName, uiConfig);
+    // config — same reasoning as compileStaticWidgetAsync. A tool that shares
+    // the page of another one leaves the meta of that page alone.
+    if (options['ownsPage'] !== false) this.updateResourceMetaFromConfig(toolName, uiConfig);
 
     await this.load();
     const { renderToolTemplate, extractSizing, pageCsp } = this.loadedRenderer;

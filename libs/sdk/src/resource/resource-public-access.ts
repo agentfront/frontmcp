@@ -67,7 +67,7 @@ export async function enforceResourcePublicAccess(
   if (!resource) {
     const toolName = scope.toolUI?.widgetToolName(uri);
     if (toolName === undefined) return;
-    const tool = toolOfWidget(scope, toolName);
+    const tool = toolOfWidget(scope, scope.toolUI, toolName);
     if (!(await publicAccessMatcher(scope, publicAccess, 'tools'))(tool ?? { name: toolName })) {
       throw new PublicAccessDeniedError('resource', uri);
     }

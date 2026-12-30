@@ -30,6 +30,16 @@ function reportOf(id: string, ui: ReportUi, options: Record<string, unknown> = {
   return ReportTool;
 }
 
+/** Gives a running app other tools, as an adapter does when it reads its API again. */
+function replaceTools(server: TestFetchServer, app: string, ...tools: ToolType[]) {
+  const apps = server.instance.getScopes()[0].apps.getApps();
+  const registry = apps.find(({ id }) => id === app)?.tools as unknown as {
+    owner: unknown;
+    replaceAll(tools: ToolType[], owner: unknown): void;
+  };
+  registry.replaceAll(tools, registry.owner);
+}
+
 function appWith(id: string, ...tools: ToolType[]) {
   @App({ id, name: id, tools })
   class ReportApp {}
@@ -42,6 +52,11 @@ function appOf(id: string, ui: ReportUi, options: Record<string, unknown> = {}) 
 
 async function serve(...apps: ReturnType<typeof appOf>[]): Promise<TestFetchServer> {
   return createTestFetchServer({ info: { name: 'shared-names', version: '1.0.0' }, apps });
+}
+
+async function serveWith(auth: object, ...apps: ReturnType<typeof appOf>[]): Promise<TestFetchServer> {
+  const options = Object.keys(auth).length > 0 ? { auth } : {};
+  return createTestFetchServer({ info: { name: 'shared-names', version: '1.0.0' }, apps, ...options } as never);
 }
 
 async function read(server: TestFetchServer, name: string) {
@@ -146,6 +161,13 @@ describe('the pages of the tools in tools/list', () => {
       expect((await read(server, 'sales.report'))?.text).toContain('<p>A</p>');
     });
 
+    it('do not hide a wrong option of the other tool at startup', async () => {
+      const withoutUrl = { template: '<p>B</p>', servingMode: 'custom-url' } as ReportUi;
+      const tools = [reportOf('sales', page('A'), forClients), reportOf('sales', withoutUrl, forJobs)];
+
+      await expect(serve(appWith('sales', ...tools))).rejects.toThrow('custom-url');
+    });
+
     it('are those of the listed tool, when its name is the full name of the other one', async () => {
       const server = await serve(
         appOf('ops', page('A'), { name: 'sales.report', ...forClients }),
@@ -166,6 +188,45 @@ describe('the pages of the tools in tools/list', () => {
       expect((await read(server, 'sales.report'))?.text).toContain('<p>A</p>');
       expect(await read(server, 'ops.sales.report')).toBeUndefined();
     });
+  });
+});
+
+describe('the page made at startup, once the tools of a running server change', () => {
+  const page = (text: string) => ({ template: `<p>${text}</p>` });
+  const reads = async (server: TestFetchServer, name: string) => (await read(server, name))?.text !== undefined;
+
+  it.each([
+    ['internal', { visibility: 'internal' }, {}],
+    [
+      'not for anonymous callers',
+      { visibility: 'hidden' },
+      { mode: 'public', publicAccess: { tools: ['ops.report'] } },
+    ],
+  ])('keeps the rules of its tool, which is %s, beside a new tool of its name', async (_label, options, auth) => {
+    const apps = [appOf('sales', page('A'), options), appOf('ops', page('B'), { name: 'other' })];
+    for (const order of [apps, [...apps].reverse()]) {
+      const server = await serveWith(auth, ...order);
+      replaceTools(server, 'ops', reportOf('ops', page('C')));
+
+      expect(await reads(server, 'sales.report')).toBe(false);
+    }
+  });
+
+  it('keeps the rules of its tool beside a new tool whose full name is its name', async () => {
+    const forJobs = { name: 'sales.report', availableWhen: { surface: ['job'] } };
+    const server = await serve(appOf('ops', page('A'), forJobs), appOf('sales', page('B'), { name: 'other' }));
+    replaceTools(server, 'sales', reportOf('sales', page('C'), { availableWhen: { surface: ['mcp'] } }));
+
+    expect(await reads(server, 'ops.sales.report')).toBe(false);
+  });
+
+  it('is gone with its tool', async () => {
+    const server = await serve(appOf('sales', page('A')), appOf('ops', page('B'), { name: 'other' }));
+    expect(await reads(server, 'report')).toBe(true);
+    replaceTools(server, 'sales', reportOf('sales', page('C'), { name: 'unrelated' }));
+
+    expect(await reads(server, 'report')).toBe(false);
+    expect(await reads(server, 'sales.report')).toBe(false);
   });
 });
 

@@ -253,6 +253,19 @@ describe('ToolUIRegistry.getResourceMeta', () => {
     });
   });
 
+  it('leaves the resource meta of a page alone when a tool that shares it is rendered', async () => {
+    const registry = new ToolUIRegistry();
+    const ownCsp = { connectDomains: ['https://own.example'] };
+    await registry.compileCallPageShell('report', { csp: ownCsp });
+    const uiConfig = { template: '<p>job</p>', csp: { connectDomains: ['https://job.example'] } };
+
+    await registry.renderAndRegisterAsync({ toolName: 'report', uiConfig, ownsPage: false });
+    expect(registry.getResourceMeta('report')).toMatchObject({ csp: ownCsp });
+
+    await registry.renderAndRegisterAsync({ toolName: 'report', uiConfig, ownsPage: true });
+    expect(registry.getResourceMeta('report')).toMatchObject({ csp: uiConfig.csp });
+  });
+
   it('clears resourceMeta on re-compile when csp/permissions removed from uiConfig', () => {
     // Exercise the private updateResourceMetaFromConfig hook by reaching in —
     // we want to confirm the "delete on absence" branch protects against

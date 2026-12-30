@@ -139,7 +139,7 @@ import { resolveStructuredContentValidation, toolInputPolicies, toolOutputPolici
 import { asElicitationFallback, isReturnedCallToolResultAsync } from '../tool.utils';
 import { isAppOnlyTool, knownPlatformOf, rendersAppPages } from '../ui/app-only-tools';
 import { toolServingMode } from '../ui/serving-mode-default';
-import { hasUIConfig, WIDGET_CALL_META_KEY } from '../ui/ui-shared';
+import { hasUIConfig, WIDGET_CALL_META_KEY, widgetToolOf } from '../ui/ui-shared';
 import {
   findUndeclaredArguments,
   formatKeyPath,
@@ -1908,6 +1908,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         // For inline mode (default): render HTML with data embedded
         const uiRenderResult = await scope.toolUI.renderAndRegisterAsync({
           toolName: scope.toolUI.registeredToolName(tool.fullName),
+          ownsPage: widgetToolOf(scope.tools, tool.fullName) === tool,
           requestId,
           input:
             input?.arguments && typeof input.arguments === 'object' && !Array.isArray(input.arguments)
@@ -2012,6 +2013,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     if (html === undefined) {
       const rendered = await this.scope.toolUI.renderAndRegisterAsync({
         toolName: this.scope.toolUI.registeredToolName(tool.fullName),
+        ownsPage: widgetToolOf(this.scope.tools, tool.fullName) === tool,
         input:
           input?.arguments && typeof input.arguments === 'object' && !Array.isArray(input.arguments)
             ? input.arguments

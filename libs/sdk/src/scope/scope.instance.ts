@@ -1373,10 +1373,9 @@ export class Scope extends ScopeEntry {
   private async compileUIWidgets(): Promise<void> {
     const allTools = this.scopeTools.getTools(true);
     const listedTools = this.scopeTools.getTools();
-    const toolsWithUI = allTools.filter(
-      (tool) => hasUIConfig(tool.metadata) && widgetToolOf(this.scopeTools, tool.fullName) === tool,
-    );
-    if (toolsWithUI.length === 0) return;
+    const uiTools = allTools.filter((tool) => hasUIConfig(tool.metadata));
+    if (uiTools.length === 0) return;
+    const toolsWithUI = uiTools.filter((tool) => widgetToolOf(this.scopeTools, tool.fullName) === tool);
     const sharesName = (tool: ToolEntry, tools: readonly ToolEntry[]): boolean =>
       tools.some((other) => other !== tool && [other.name, other.fullName].includes(tool.name));
     // A widget is kept under the name its tool is found by: its own one, or the full name where another tool has it too
@@ -1403,11 +1402,14 @@ export class Scope extends ScopeEntry {
 
     for (const tool of toolsWithUI) {
       const resourceUri = tool.metadata.ui?.resourceUri;
-      this.toolUIRegistry.registerTool(widgetNameOf(tool), typeof resourceUri === 'string' ? resourceUri : undefined, [
-        listedNameOf(tool),
-        plainNameOf(tool),
+      this.toolUIRegistry.registerTool(
+        widgetNameOf(tool),
+        typeof resourceUri === 'string' ? resourceUri : undefined,
+        [listedNameOf(tool), plainNameOf(tool), tool.fullName],
         tool.fullName,
-      ]);
+      );
+    }
+    for (const tool of uiTools) {
       this.toolUIRegistry.checkTemplate(tool.metadata.name, tool.metadata.ui?.template, tool.metadata.ui?.uiType);
       await this.toolUIRegistry.checkRenderOptions(
         tool.metadata.name,
@@ -1437,9 +1439,9 @@ export class Scope extends ScopeEntry {
     this.logger.verbose(`Registered UI resource template for ${toolsWithUI.length} tool(s) with UI configs`);
 
     // Each tool's serving mode: its own `ui.servingMode`, else its app's or the server's default
-    const servingModes = new Map(toolsWithUI.map((t) => [t, toolServingMode(t, this)] as const));
+    const servingModes = new Map(uiTools.map((t) => [t, toolServingMode(t, this)] as const));
 
-    const servingProblems = toolsWithUI.flatMap((t) =>
+    const servingProblems = uiTools.flatMap((t) =>
       describeWidgetServingProblems(
         t.metadata.name,
         (t.metadata.ui ?? {}) as Record<string, unknown>,
@@ -1535,8 +1537,8 @@ export class Scope extends ScopeEntry {
       widgets,
       registry: this.toolUIRegistry,
       isToolOn: async (toolName) => {
-        const tool = toolOfWidget(this, toolName);
-        return !tool || isEntryEnabled(switchesOf(this, 'tools', tool), undefined, this.logger);
+        const tool = toolOfWidget(this, this.toolUIRegistry, toolName);
+        return !!tool && isEntryEnabled(switchesOf(this, 'tools', tool), undefined, this.logger);
       },
       server: this.httpRouteRegistrar,
       checkClientIp: (request, response) =>

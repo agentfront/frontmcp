@@ -519,17 +519,19 @@ var OpenAIAdapter = {
     }
     // ChatGPT shows the model the \`modelContent\` of the widget state, and keeps it when the page is loaded again.
     var isObject = function(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); };
-    var last = this.modelContext === undefined ? (context.sdk.widgetState || {}).modelContent : this.modelContext;
-    var modelContent = isObject(data) ? Object.assign({}, merge !== false && isObject(last) && last, data) : data;
+    var last = this.lastUpdate ? this.lastUpdate.content : (context.sdk.widgetState || {}).modelContent;
+    var modelContent = isObject(data) && merge !== false ? Object.assign({}, isObject(last) && last, data) : data;
     var self = this;
-    var contextBefore = this.modelContext;
-    // An object of its own for each update, so a late refusal only takes back its own
-    var newContext = isObject(data) ? modelContent : {};
-    this.modelContext = newContext;
+    var update = { content: modelContent, before: this.lastUpdate };
+    this.lastUpdate = update;
     return new Promise(function(resolve) {
       resolve(context.sdk.setWidgetState(Object.assign({}, context.sdk.widgetState, { modelContent: modelContent })));
-    }).catch(function(err) {
-      if (self.modelContext === newContext) self.modelContext = contextBefore;
+    }).then(function(result) {
+      update.before = undefined;
+      return result;
+    }, function(err) {
+      update.refused = true;
+      while (self.lastUpdate && self.lastUpdate.refused) self.lastUpdate = self.lastUpdate.before;
       throw err;
     });
   },
