@@ -110,6 +110,22 @@ describe('the package.json of a build output', () => {
     expect(optionalDependencies).toEqual({ ioredis: '^5.0.0', '@acme/native': '3.0.0' });
   });
 
+  it('lists the FrontMCP packages with the versions the project has, so an install brings one copy of each', async () => {
+    await writePackage(project, {
+      dependencies: { '@frontmcp/sdk': '^2.0.0', '@frontmcp/adapter-openapi': '^2.0.0' },
+      optionalDependencies: { '@frontmcp/storage-sqlite': '^2.0.0' },
+    });
+    const packages = ['sdk', 'adapter-openapi', 'utils', 'storage-sqlite'].map((name) => `@frontmcp/${name}`);
+    for (const name of packages) await installPackage(name, '2.0.1');
+
+    const { dependencies, optionalDependencies } = await outputDependencies(project, packages);
+
+    expect({ ...dependencies, ...optionalDependencies }).toEqual({
+      ...Object.fromEntries(packages.map((name) => [name, '2.0.1'])),
+      'reflect-metadata': expect.any(String),
+    });
+  });
+
   it('asks for the MCP client a CLI needs, before anything is built', async () => {
     await expect(assertClientInstalled(project)).rejects.toThrow('npm install @modelcontextprotocol/client');
     await installPackage('@modelcontextprotocol/client', '2.6.0');

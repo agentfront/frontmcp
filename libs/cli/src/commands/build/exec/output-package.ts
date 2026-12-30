@@ -120,8 +120,9 @@ function toDependencies(specs: readonly string[]): Record<string, string> {
 
 /**
  * What the bundles load from `node_modules`: the runtime packages `frontmcp install` installs, and each other package
- * the bundles import (`externalImports`), with the version the project has installed. One the project does not list in
- * `dependencies`, such as `fsevents`, is optional: another operating system may not have it.
+ * the bundles import (`externalImports`). These, and all FrontMCP packages, have the version the project has installed.
+ * One the project does not list in `dependencies`, such as `fsevents`, is optional: another operating system may not
+ * have it.
  */
 export async function outputDependencies(
   projectDir: string,
@@ -139,6 +140,12 @@ export async function outputDependencies(
     if (!version) continue;
     if (project?.dependencies?.[name]) dependencies[name] = version;
     else optionalDependencies[name] = version;
+  }
+  // With a range, npm could take a newer SDK, which brings a second copy of the packages it needs
+  for (const listed of [dependencies, optionalDependencies]) {
+    for (const name of Object.keys(listed).filter((listedName) => listedName.startsWith('@frontmcp/'))) {
+      listed[name] = (await installedVersion(name, projectDir)) ?? listed[name];
+    }
   }
   return { dependencies, optionalDependencies };
 }
