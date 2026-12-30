@@ -167,7 +167,10 @@ posixDescribe('the program a cli build writes', () => {
     expect(run(path.join(appDir, APP_NAME), ['find-orders'], env)).toMatchObject({ exitCode: 0 });
     expect(await readJSON(path.join(appDir, 'package.json'))).toMatchObject({
       type: 'commonjs',
-      dependencies: { '@frontmcp/sdk': expect.stringMatching(/^2\.\d+\.\d+/), '@modelcontextprotocol/client': '^2.5.0' },
+      dependencies: {
+        '@frontmcp/sdk': expect.stringMatching(/^2\.\d+\.\d+/),
+        '@modelcontextprotocol/client': '^2.5.0',
+      },
     });
   });
 
