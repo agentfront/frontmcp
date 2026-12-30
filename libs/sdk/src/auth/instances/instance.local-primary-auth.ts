@@ -115,12 +115,16 @@ import {
 import { acceptsIssuingServer, issuingServerClaim, TokenNotAvailableError } from '@frontmcp/auth/schemas';
 import { createGuardManager, type GuardManager, type RateLimitResult } from '@frontmcp/guard';
 import {
+  createNamespacedStorage,
+  fetchWithoutRedirect,
   getEnv,
   getRuntimeContext,
   isProduction,
   MemoryStorageAdapter,
   randomBytes,
   randomUUID,
+  readTextWithLimit,
+  shownAddress,
   StorageNotSupportedError,
   trimTrailing,
   type StorageAdapter,
@@ -153,6 +157,7 @@ import {
   type RemoteAuthOptions,
   type StaticAuthOptions,
 } from '../../common/types/options/auth';
+import { serverKeyPart } from '../../common/utils/server-keys.utils';
 import { getVercelProductionUrl } from '../../common/utils/vercel-url.utils';
 import { installContextExtensions } from '../../context/context-extension';
 import { requestClientIp } from '../../context/frontmcp-context-storage';
@@ -160,6 +165,7 @@ import { AuthConfigurationError, JwtSecretRequiredError, JwtSecretWeakError } fr
 import { addressPathEndsWith, oauthBasePath } from '../../flows/flow.http-path';
 import { FrontMcpConfig } from '../../front-mcp/front-mcp.tokens';
 import { isManifestMode } from '../../front-mcp/manifest-mode.flag';
+import { signInIdHash } from '../../logger/session-id-hash';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { normalizeHost } from '../../server/security/host-validation';
 import { allowedHostsFromEnv } from '../../server/security/resolve-allowed-hosts';
@@ -346,6 +352,20 @@ function normalizeIssuer(value: string): string {
   return trimTrailing(value, '/');
 }
 
+/** How long a provider may take for a token or a user, to the end of its answer, and how large that may be. */
+const PROVIDER_ANSWER_TIMEOUT_MS = 30_000;
+const MAX_PROVIDER_ANSWER_BYTES = 1_048_576;
+
+interface ProviderError {
+  error?: string;
+  error_description?: string;
+}
+
+/** The JSON a provider answers with. */
+async function readProviderAnswer<T>(response: Response): Promise<T> {
+  return JSON.parse(await readTextWithLimit(response, MAX_PROVIDER_ANSWER_BYTES)) as T;
+}
+
 /** The endpoints remote mode reads from its provider's metadata (`providerConfig.discoveryEnabled`). */
 interface RemoteProviderEndpoints {
   authorizationEndpoint: string;
@@ -383,12 +403,11 @@ async function discoverRemoteProviderEndpoints(provider: string): Promise<Remote
   for (const candidate of [...new Set(candidates)]) {
     let metadata: Record<string, unknown> | undefined;
     try {
-      const response = await fetch(candidate, {
+      const response = await fetchWithoutRedirect(candidate, {
         headers: { accept: 'application/json' },
-        redirect: 'error',
         signal: AbortSignal.timeout(10_000),
       });
-      metadata = response.ok ? ((await response.json()) as Record<string, unknown>) : undefined;
+      metadata = response.ok ? await readProviderAnswer<Record<string, unknown>>(response) : undefined;
     } catch {
       metadata = undefined;
     }
@@ -728,8 +747,10 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * limit), or in memory without one; it enables no other limit.
    */
   private createOwnRateLimiter(): Promise<GuardManager> {
-    const storage = this.scope.metadata.throttle?.storage ?? { type: 'memory' as const };
-    const created = createGuardManager({ config: { enabled: true, storage }, logger: this.logger });
+    const { throttle } = this.scope.metadata;
+    const storage = throttle?.storage ?? { type: 'memory' as const };
+    const keyPrefix = throttle?.keyPrefix ?? `mcp:guard:${serverKeyPart(this.serverName ?? '')}:`;
+    const created = createGuardManager({ config: { enabled: true, storage, keyPrefix }, logger: this.logger });
     const close = async () => (await created).destroy();
     this.storageClosers.push(close);
     created.catch(() => {
@@ -1245,18 +1266,24 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       // hashed under a fixed key, and still stay the same across restarts (the random fallback secret would not).
       this.authorizationStoreImpl = new StorageAuthorizationStore(adapter, {
         keyHashSecret: tokenStorageKeyHashSecret(this.tokenStorage, this.secretConfigured ? this.secret : undefined),
+        serverName: this.serverName,
       });
-      this.federatedSessionStoreImpl = new StorageFederatedAuthSessionStore(adapter, { encryptionKey: this.secret });
+      this.federatedSessionStoreImpl = new StorageFederatedAuthSessionStore(adapter, {
+        encryptionKey: this.secret,
+        serverName: this.serverName,
+      });
       this.orchestratedTokenStoreImpl = new StorageOrchestratedTokenStore(adapter, {
         encryptionKey: this.secret,
         refreshSkewMs: this.providerRefreshSkewMs(),
         providerIssuer: (providerId) => this.providerAuthorizationServer(providerId),
       });
-      this.consentStoreImpl = new StorageConsentStore(adapter);
-      this.clientApprovalStoreImpl = new StorageConsentStore(adapter, { namespace: 'approved-clients' });
+      const serverPart = serverKeyPart(this.serverName ?? '');
+      this.consentStoreImpl = new StorageConsentStore(adapter, { namespace: `remembered-consent:${serverPart}` });
+      this.clientApprovalStoreImpl = new StorageConsentStore(adapter, { namespace: `approved-clients:${serverPart}` });
       // Dynamically registered clients are kept next to the tokens issued to them (#1478)
       if (this.isDcrEnabled()) {
         this.dcrClientRegistry.useStore(adapter, {
+          serverName: this.serverName,
           onError: (operation, error) =>
             this.logger.warn(
               `Dynamic client registration: cannot ${operation} a client in the token storage, so only this ` +
@@ -1452,6 +1479,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     this.credentialVaultImpl = new SessionCredentialVault({
       storage,
       pepper,
+      keyPrefix: `mcp:cred:${serverKeyPart(this.serverName ?? '')}:`,
       logger: this.logger.child('SessionCredentialVault'),
     });
 
@@ -1465,6 +1493,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       createCredentialsProviders({
         vault: this.credentialVaultImpl,
         signingSecret,
+        serverName: this.serverName,
         basePath,
         asksForConnectCode: asksForConnectCode(this.options),
         userStoreIssuer: this.userStoreIssuer,
@@ -1539,6 +1568,10 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       config,
       pepper,
       storage: reuseAdapter,
+      defaultKeys: {
+        keyPrefix: `mcp:secret:${serverKeyPart(this.serverName ?? '')}:`,
+        earlierKeyPrefix: 'mcp:secret:',
+      },
       logger: this.logger.child('SecureStore'),
     });
     this.secureStoreBackendImpl = resolved.backend;
@@ -1834,7 +1867,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     const codeRecord = await this.authorizationStore.getAuthorizationCode(code);
 
     if (!codeRecord) {
-      this.logger.warn(`Authorization code not found or expired: ${code.substring(0, 8)}...`);
+      this.logger.warn(`Authorization code not found or expired: ${signInIdHash(code)}`);
       return {
         error: 'invalid_grant',
         error_description: 'Authorization code is invalid or expired',
@@ -1843,7 +1876,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
     // Verify code hasn't been used (single-use)
     if (codeRecord.used) {
-      this.logger.warn(`Authorization code already used: ${code.substring(0, 8)}...`);
+      this.logger.warn(`Authorization code already used: ${signInIdHash(code)}`);
       // OAuth 2.1 §4.1.2: a code presented again revokes the refresh token family issued from it
       try {
         // The family the code's refresh token joins is known from the code, before that token is issued
@@ -2123,7 +2156,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     const toAuthorizationId = deriveAuthorizationId(accessToken);
     try {
       await this.orchestratedTokenStore.migrateTokens(fromAuthorizationId, toAuthorizationId);
-      this.logger.info(`Migrated tokens from ${fromAuthorizationId} to ${toAuthorizationId}`);
+      const [, pendingAuthId] = /^pending:(.+)$/.exec(fromAuthorizationId) ?? [];
+      const source = pendingAuthId ? `sign-in ${signInIdHash(pendingAuthId)}` : fromAuthorizationId;
+      this.logger.info(`Migrated tokens from ${source} to ${toAuthorizationId}`);
       return toAuthorizationId;
     } catch (err) {
       this.logger.warn(`Failed to migrate tokens: ${err}`);
@@ -2467,8 +2502,10 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return (this.options as { tenant?: TenantResolver }).tenant;
   }
 
-  /** The store used assertions (`jti`) and admitted WAG agents are recorded in; set at startup. */
+  /** The store used assertions (`jti`) are recorded in, once for all servers on it; set at startup. */
   private assertionStore?: WagStore;
+  /** Where admitted WAG agents are kept, under this server's prefix; `wagSharedAgentStore` where that store cannot lock. */
+  private wagAgentStore?: WagStore;
   private wagSharedAgentStore?: WagStore;
   private wagRedeemerImpl?: WagRedeemer;
   /** The store-backed registry of `wag` entries (`auth.assertionGrants.registry`); set at startup. */
@@ -2527,22 +2564,28 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     if (agentCapEntry !== undefined) await wag.checkCompareAndSet(store, agentCapEntry);
     await wag.bindStaticWagEntries(
       {
-        store: this.storageAdapter ?? store,
+        store: this.ownWagStore(this.storageAdapter ?? store),
         allowPerInstanceReplay: grants.allowPerInstanceReplay === true,
         logger: this.logger,
       },
       entries,
     );
     this.assertionStore = store;
+    this.wagAgentStore = this.ownWagStore(store);
     // Replay kept in memory next to a shared store without conditional writes (KV): agents are admitted there
     if (
       this.storageAdapter &&
       store !== this.storageAdapter &&
       !(this.storageAdapter instanceof MemoryStorageAdapter)
     ) {
-      this.wagSharedAgentStore = this.storageAdapter;
+      this.wagSharedAgentStore = this.ownWagStore(this.storageAdapter);
     }
     if (grants.registry) await this.initializeWagRegistry(wag, grants, store);
+  }
+
+  /** `store` under a prefix that names this server: another server on it has registry entries and agents of its own. */
+  private ownWagStore(store: StorageAdapter): StorageAdapter {
+    return createNamespacedStorage(store, `wag:${serverKeyPart(this.serverName ?? '')}`);
   }
 
   /** Open the registry on a store with compare-and-set, disable stored entries that overlap static ones, expose it. */
@@ -2560,7 +2603,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     if (ruleProblems.length > 0) {
       throw new wag.WagStartupError(`auth.assertionGrants.registry.admins: ${ruleProblems.join('; ')}`);
     }
-    const store = await wag.prepareWagRegistryStore({
+    const registryStore = await wag.prepareWagRegistryStore({
       persistent: this.storageAdapter,
       deployment: getRuntimeContext().deployment,
       logger: this.logger,
@@ -2577,7 +2620,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       isProduction(),
     );
     const registry = new WagRegistry({
-      store,
+      store: this.ownWagStore(registryStore),
       macKey: wagRegistryMacKey(this.secret),
       previousMacKeys: previousSecrets.map((secret) => wagRegistryMacKey(secret)),
       options: registryOptions,
@@ -2701,6 +2744,10 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       {
         logger: wag.redactingLogger(this.logger),
         store: () => this.readyAssertionStore(),
+        agentStore: async () => {
+          await this.ready;
+          return this.wagAgentStore;
+        },
         sharedAgentStore: async () => {
           await this.ready;
           return this.wagSharedAgentStore;
@@ -3109,7 +3156,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
   private assertProviderAddress(providerId: string, what: string, url: string): void {
     const problem = providerAddressProblem(url);
-    if (problem) throw new AuthConfigurationError(`Provider "${providerId}": the ${what} ${url} ${problem}`);
+    if (!problem) return;
+    const address = shownAddress(url, { path: true });
+    throw new AuthConfigurationError(`Provider "${providerId}": the ${what} ${address} ${problem}`);
   }
 
   /** The authorization server a provider's tokens come from: its issuer, else its token endpoint. */
@@ -3441,18 +3490,18 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
       this.logger.debug(`Exchanging code with provider: ${providerId}`);
 
-      const response = await fetch(config.tokenEndpoint, {
+      const response = await fetchWithoutRedirect(config.tokenEndpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
           Accept: 'application/json',
         },
         body: body.toString(),
-        redirect: 'error',
+        signal: AbortSignal.timeout(PROVIDER_ANSWER_TIMEOUT_MS),
       });
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
+        const errorData = await readProviderAnswer<ProviderError>(response).catch((): ProviderError => ({}));
         this.logger.error(`Provider token exchange failed: ${response.status}`, errorData);
         return {
           error: errorData.error || 'provider_error',
@@ -3460,7 +3509,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         };
       }
 
-      const tokenData = (await response.json()) as UpstreamTokenResponse;
+      const tokenData = await readProviderAnswer<UpstreamTokenResponse>(response);
 
       // Defensive: a 200 MUST carry a usable access_token. A misbehaving upstream
       // (or a proxy under load) can return 200 with an error-ish or empty body that
@@ -3536,10 +3585,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
             Authorization: `Bearer ${accessToken}`,
             Accept: 'application/json',
           },
+          signal: AbortSignal.timeout(PROVIDER_ANSWER_TIMEOUT_MS),
         });
 
         if (response.ok) {
-          const userInfo = (await response.json()) as Record<string, unknown>;
+          const userInfo = await readProviderAnswer<Record<string, unknown>>(response);
           const sub =
             typeof userInfo['sub'] === 'string' && userInfo['sub'].trim() ? (userInfo['sub'] as string) : undefined;
           if (sub) {
@@ -3641,25 +3691,25 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         body.set('client_secret', config.clientSecret);
       }
 
-      const response = await fetch(config.tokenEndpoint, {
+      const response = await fetchWithoutRedirect(config.tokenEndpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
           Accept: 'application/json',
         },
         body: body.toString(),
-        redirect: 'error',
+        signal: AbortSignal.timeout(PROVIDER_ANSWER_TIMEOUT_MS),
       });
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
+        const errorData = await readProviderAnswer<ProviderError>(response).catch((): ProviderError => ({}));
         return {
           error: errorData.error || 'provider_error',
           error_description: errorData.error_description || `Provider returned ${response.status}`,
         };
       }
 
-      return (await response.json()) as UpstreamTokenResponse;
+      return await readProviderAnswer<UpstreamTokenResponse>(response);
     } catch (err) {
       return {
         error: 'provider_error',

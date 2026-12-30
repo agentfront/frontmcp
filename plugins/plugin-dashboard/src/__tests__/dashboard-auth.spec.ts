@@ -134,8 +134,29 @@ describe('the page surface', () => {
 });
 
 describe('deriveDashboardCookieValue', () => {
-  it('is stable for a token and never contains it', () => {
-    expect(deriveDashboardCookieValue(TOKEN)).toBe(deriveDashboardCookieValue(TOKEN));
+  const cookieEndingIn = (seconds: number) => {
+    const endsAt = Math.floor(Date.now() / 1000) + seconds;
+    return { endsAt, value: deriveDashboardCookieValue(TOKEN, endsAt) };
+  };
+  const isAccepted = (value: string) =>
+    createDashboardAuthValidator(
+      { enabled: true, token: TOKEN },
+      'mcp',
+    )?.({
+      headers: { cookie: `${DASHBOARD_SESSION_COOKIE}=${value}` },
+    }).authorized;
+
+  it('ends, and a later end cannot be written into it', () => {
+    const ended = cookieEndingIn(-1);
+
+    expect(isAccepted(cookieEndingIn(60).value)).toBe(true);
+    expect(isAccepted(ended.value)).toBe(false);
+    expect(isAccepted(ended.value.replace(String(ended.endsAt), String(ended.endsAt + 3600)))).toBe(false);
+    expect(isAccepted('Infinity.x')).toBe(false);
+  });
+
+  it('is stable for a token and an end, and never contains the token', () => {
+    expect(deriveDashboardCookieValue(TOKEN, 5)).toBe(deriveDashboardCookieValue(TOKEN, 5));
     expect(deriveDashboardCookieValue(TOKEN)).not.toContain(TOKEN);
     expect(deriveDashboardCookieValue(TOKEN)).not.toBe(deriveDashboardCookieValue(`${TOKEN}x`));
   });

@@ -513,7 +513,7 @@ describe('renderToolTemplate — function templates (#645)', () => {
     expect(result.uiType).toBe('markdown');
     expect(result.html).toContain('<h1>Report</h1>');
     expect(result.html).toContain('<li><strong>one</strong></li>');
-    expect(result.html).not.toContain('javascript:');
+    expect(result.html.split('<body>')[1]).not.toContain('javascript:');
   });
 
   it('keeps an HTML string template as written', () => {

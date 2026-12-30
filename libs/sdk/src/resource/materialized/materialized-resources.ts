@@ -22,6 +22,7 @@ export interface MaterializedResourcesScope {
     subscribe(options: { immediate?: boolean }, listener: (event: ResourceChangeEvent) => void): () => void;
     notifyContentChanged(uri: string, options?: { isInStore?: boolean }): void;
     watchedUris(): string[];
+    isWatched(uri: string): boolean;
     onWatchChange(listener: (uri: string, watched: boolean) => void): () => void;
   };
   readonly logger: Pick<FrontMcpLogger, 'warn'>;
@@ -83,7 +84,7 @@ export class MaterializedResources {
       this.scope.resources.subscribe({ immediate: false }, (event) => {
         if (event.kind !== 'updated') this.refresh();
       }),
-      this.scope.resources.onWatchChange((uri, watched) => this.watchChanged(uri, watched)),
+      this.scope.resources.onWatchChange((uri) => this.watchChanged(uri)),
     );
   }
 
@@ -104,14 +105,13 @@ export class MaterializedResources {
   /** The key each URI should follow now: every written key, and the others whose URI has a subscriber. */
   private wanted(): Map<string, ResourceKey> {
     const wanted = new Map<string, ResourceKey>();
-    const watched = this.scope.resources.watchedUris();
     for (const entry of this.scope.resources.listAllInstances()) {
       const from = (entry.metadata as ResourceMetadata).from;
       if (entry.isTemplate || !entry.uri || !isResourceKey(from)) continue;
       const uri = entry.uri;
-      if (!isProducedResourceKey(from) || watched.some((prefix) => uri.startsWith(prefix))) wanted.set(uri, from);
+      if (!isProducedResourceKey(from) || this.scope.resources.isWatched(uri)) wanted.set(uri, from);
     }
-    for (const uri of watched) {
+    for (const uri of this.scope.resources.watchedUris()) {
       if (wanted.has(uri)) continue;
       const key = this.templateKeyOf(uri);
       if (key) wanted.set(uri, key);
@@ -147,17 +147,17 @@ export class MaterializedResources {
     for (const [uri, key] of wanted) this.follow(uri, key);
   }
 
-  /** Follows what `uri` gaining its first subscriber or losing its last one changes, and nothing else. */
-  private watchChanged(uri: string, watched: boolean): void {
+  /** Follows what `uri`, or a prefix, gaining its first subscriber or losing its last one changes, and nothing else. */
+  private watchChanged(uri: string): void {
     for (const entry of this.scope.resources.listAllInstances()) {
       const from = (entry.metadata as ResourceMetadata).from;
       const entryUri = entry.uri;
       if (entry.isTemplate || !entryUri?.startsWith(uri) || !isResourceKey(from) || !isProducedResourceKey(from))
         continue;
-      const prefixes = watched ? [uri] : this.scope.resources.watchedUris();
-      this.follow(entryUri, prefixes.some((prefix) => entryUri.startsWith(prefix)) ? from : undefined);
+      this.follow(entryUri, this.scope.resources.isWatched(entryUri) ? from : undefined);
     }
-    if (this.templateMatchOf(uri)) this.follow(uri, watched ? this.templateKeyOf(uri) : undefined);
+    if (!this.templateMatchOf(uri)) return;
+    this.follow(uri, this.scope.resources.watchedUris().includes(uri) ? this.templateKeyOf(uri) : undefined);
   }
 
   /** Follows `key` for `uri`, or stops following `uri` when `key` is undefined. */

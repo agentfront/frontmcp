@@ -93,6 +93,30 @@ describe('trustedHtml / isTrustedHtml', () => {
   });
 });
 
+describe('a value that fills a URL attribute', () => {
+  const link = 'https://example.com/?a=1&b=2';
+
+  it.each([
+    ['an https link', html`<a href="${link}">x</a>`, '<a href="https://example.com/?a=1&amp;b=2">x</a>'],
+    ['a phone link', html`<a href="${'tel:+4712345678'}">x</a>`, '<a href="tel:+4712345678">x</a>'],
+    ['an image', html`<img src="${'data:image/png;base64,aa'}" />`, '<img src="data:image/png;base64,aa" />'],
+    ['a relative link', html`<a href="${'docs'}/${'a b'}">x</a>`, '<a href="docs/a b">x</a>'],
+    ['a trusted value', html`<a href="${trustedHtml('javascript:go()')}">x</a>`, '<a href="javascript:go()">x</a>'],
+    ['text of the page', html`<p>${'javascript:go()'}</p>`, '<p>javascript:go()</p>'],
+    ['another attribute', html`<p title="${'javascript:go()'}">x</p>`, '<p title="javascript:go()">x</p>'],
+  ])('keeps %s', (_label, markup, expected) => {
+    expect(String(markup)).toBe(expected);
+  });
+
+  it.each([
+    ['quoted', html`<a href="${'javascript:go()'}">x</a>`, '<a href="#">x</a>'],
+    ['unquoted', html`<a class="b" href=${'javascript:go()'}>x</a>`, '<a class="b" href=#>x</a>'],
+    ['in two parts', html`<form action="${'java'}${'script:go()'}">x</form>`, '<form action="#">x</form>'],
+  ])('writes # for a javascript: URL, %s', (_label, markup, expected) => {
+    expect(String(markup)).toBe(expected);
+  });
+});
+
 describe('template helpers', () => {
   it('expose html and trustedHtml that work when destructured', () => {
     const { html: tag, trustedHtml: trust } = createTemplateHelpers();

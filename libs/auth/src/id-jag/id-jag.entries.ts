@@ -1,6 +1,8 @@
 // The `id-jag` entries of a server: the configured ones, and those `assertionGrants.resolveIssuer` answers.
 import type { JWTVerifyGetKey } from 'jose';
 
+import { SharedRuns } from '@frontmcp/utils';
+
 import {
   assertionGrantIdConflict,
   assertionGrantKeySource,
@@ -106,7 +108,7 @@ export class IdJagIssuers {
   private readonly configured: ReadonlyMap<string, FoundIdJagEntry | undefined>;
   private readonly answered = new AnsweredEntries<AnsweredEntry>(MAX_KNOWN_ISSUERS);
   private readonly unfound = new Map<string, { until: number; problem?: string }>();
-  private readonly lookups = new Map<string, Promise<KnownIssuer>>();
+  private readonly lookups = new SharedRuns<KnownIssuer>({ inRequest: true });
   /** The questions of strangers the host still works on, each with when it stops to count. */
   private readonly strangers = new Set<{ until: number }>();
 
@@ -202,21 +204,20 @@ export class IdJagIssuers {
 
   /** Ask the host once for every request that waits for the same issuer. */
   private lookUp(issuer: string, previous: AnsweredEntry | undefined, isLimited: boolean): Promise<KnownIssuer> {
-    const running = this.lookups.get(issuer);
-    if (running) return running;
-    if (isLimited && this.waitingStrangers() >= MAX_CONCURRENT_STRANGERS) {
+    if (!this.lookups.has(issuer) && isLimited && this.waitingStrangers() >= MAX_CONCURRENT_STRANGERS) {
       return Promise.reject(new IdJagIssuerLookupError('too many unknown issuers are asked for at once'));
     }
-    const stranger = { until: this.now() + MAX_STRANGER_MS };
-    if (isLimited) this.strangers.add(stranger);
-    const calls: Promise<unknown>[] = [];
-    const lookup = this.ask(issuer, previous, calls).finally(() => {
-      this.lookups.delete(issuer);
-      // Nobody waits for a call that took too long, but the host may still work on it
-      void Promise.allSettled(calls).then(() => this.strangers.delete(stranger));
+    return this.lookups.join(issuer, async () => {
+      const stranger = { until: this.now() + MAX_STRANGER_MS };
+      if (isLimited) this.strangers.add(stranger);
+      const calls: Promise<unknown>[] = [];
+      try {
+        return await this.ask(issuer, previous, calls);
+      } finally {
+        // Nobody waits for a call that took too long, but the host may still work on it
+        void Promise.allSettled(calls).then(() => this.strangers.delete(stranger));
+      }
     });
-    this.lookups.set(issuer, lookup);
-    return lookup;
   }
 
   private waitingStrangers(): number {

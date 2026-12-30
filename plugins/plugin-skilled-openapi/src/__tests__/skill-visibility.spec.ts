@@ -61,7 +61,7 @@ describe('SkillVisibility', () => {
     expect(await visibility.isVisible('flagged-off')).toBe(false);
   });
 
-  it("hides an @Skill whose authorities evaluation throws, and applies them only with the server's engine", async () => {
+  it('hides an @Skill whose authorities evaluation throws, or that the server has no engine to evaluate', async () => {
     const gated = entry('gated', { roles: { any: ['admin'] } });
     const throwing = {
       authoritiesEngine: {
@@ -88,7 +88,7 @@ describe('SkillVisibility', () => {
     });
 
     expect(await withEngine.isVisible('gated')).toBe(false);
-    expect(await withoutEngine.isVisible('gated')).toBe(true);
+    expect(await withoutEngine.isVisible('gated')).toBe(false);
   });
 
   it('has nothing to resolve without a skill registry', async () => {

@@ -186,7 +186,7 @@ async function shouldCreateTask(params: {
     return { kind: 'skip' };
   }
 
-  const ownership = resolveTaskOwner(params.taskPrincipal);
+  const ownership = resolveTaskOwner(params.taskPrincipal, params.scope.metadata.info.name);
   if (!ownership.ok) {
     return taskSupport === 'required' ? { kind: 'refuse', reason: ownership.reason } : { kind: 'skip' };
   }
@@ -339,7 +339,7 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
       };
     }
 
-    const ownership = resolveTaskOwner(taskPrincipal);
+    const ownership = resolveTaskOwner(taskPrincipal, scope.metadata.info.name);
     if (!ownership.ok) {
       return { kind: 'error', status: 200, error: { code: -32602, message: ownership.reason } };
     }

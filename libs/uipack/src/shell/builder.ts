@@ -27,6 +27,7 @@ import type { ShellConfig, ShellDataInjectionDescriptor, ShellResult } from './t
 function resolveDataInjectionScript(args: {
   dataInjection?: ShellDataInjectionDescriptor;
   toolName: string;
+  serverName?: string;
   input?: unknown;
   output?: unknown;
   structuredContent?: unknown;
@@ -38,6 +39,7 @@ function resolveDataInjectionScript(args: {
   }
   return buildDataInjectionScript({
     toolName: args.toolName,
+    serverName: args.serverName,
     input: args.input,
     output: args.output,
     structuredContent: args.structuredContent,
@@ -69,6 +71,7 @@ function resolveDataInjectionScript(args: {
 export function buildShell(content: string, config: ShellConfig): ShellResult {
   const {
     toolName,
+    serverName,
     csp,
     withShell = true,
     input,
@@ -84,6 +87,7 @@ export function buildShell(content: string, config: ShellConfig): ShellResult {
   const dataScript = resolveDataInjectionScript({
     dataInjection,
     toolName,
+    serverName,
     input,
     output,
     structuredContent,
@@ -106,6 +110,7 @@ export function buildShell(content: string, config: ShellConfig): ShellResult {
     return buildCustomShell(content, customShell, {
       csp,
       toolName,
+      serverName,
       input,
       output,
       structuredContent,
@@ -172,6 +177,7 @@ function buildCustomShell(
   ctx: {
     csp?: ShellConfig['csp'];
     toolName: string;
+    serverName?: string;
     input?: unknown;
     output?: unknown;
     structuredContent?: unknown;
@@ -201,6 +207,7 @@ function buildCustomShell(
   const dataScript = resolveDataInjectionScript({
     dataInjection: ctx.dataInjection,
     toolName: ctx.toolName,
+    serverName: ctx.serverName,
     input: ctx.input,
     output: ctx.output,
     structuredContent: ctx.structuredContent,

@@ -1,8 +1,8 @@
 /**
  * `incrementalAuth.requireSignIn` (true by default): opening an "authorize this app" link asks for a sign-in, as an
  * ordinary sign-in does (the sign-in page in local mode, the identity provider in remote mode), and the app is added
- * only when the user who signed in is the user the link was made for. The browser that signed that user in here adds
- * the app without signing in again.
+ * only when the user who signed in is the user the link was made for. In local mode, the browser that signed that user
+ * in here adds the app without signing in again.
  */
 import 'reflect-metadata';
 
@@ -684,7 +684,7 @@ describe('incrementalAuth.requireSignIn in remote mode', () => {
     expect(await refused.text()).toContain(INCREMENTAL_OTHER_USER.slice(0, 40));
   });
 
-  it('adds the app without going to the provider in the browser that signed its user in, with connect.requireSignedInBrowser: false', async () => {
+  it('goes to the provider in the browser that signed its user in too, with connect.requireSignedInBrowser: false', async () => {
     const { server, scope, clientId } = await remoteServer({ connect: { requireSignedInBrowser: false } });
     providerUser = { sub: 'provider|ada', email: 'ada@example.com' };
     const browser = new CookieJar();
@@ -704,7 +704,7 @@ describe('incrementalAuth.requireSignIn in remote mode', () => {
 
     const authorize = await authorizeWith(server, ticketFor(scope, 'provider|ada'), browser, clientId);
 
-    expect(authorize.headers.get('location') ?? '').not.toContain(IDP);
+    expect(new URL(authorize.headers.get('location') ?? '').origin).toBe(IDP);
   });
 
   it('adds the app for the same user', async () => {

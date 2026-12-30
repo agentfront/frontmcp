@@ -61,9 +61,10 @@ export default class Server {}
   a restart find them. Set the same secret on every instance. The key never comes from `JWT_SECRET` (BC2-025): without
   `VAULT_SECRET`, a production server with a shared store refuses to start (`VAULT_SECRET_REQUIRED`), and development
   and tests use a key random to the process, with a startup warning. A `storage: 'memory'` vault needs no secret. To
-  change the secret without losing stored credentials, see "Rotating the vault secret" below. Servers that share a store but
-  not their providers each set their own `authProvidersVault.namespace` (default `authproviders:`). Otherwise, or with
-  `authProvidersVault.useSharedStorage: false`, each server instance keeps its own, in memory.
+  change the secret without losing stored credentials, see "Rotating the vault secret" below. Each server on
+  a store has credentials of its own: `authProvidersVault.namespace` names the server by default (`authproviders:<hash>:`,
+  in 1.x `authproviders:`). Servers with the same `namespace` share them. Without a shared
+  store, or with `authProvidersVault.useSharedStorage: false`, each server instance keeps its own, in memory.
 - `this.authProviders.refresh(name)` runs once per caller and provider, across requests and instances that share the
   store: the first takes a lock in the vault store (set only when absent, with a TTL) and calls the provider's
   `refresh` (else its `factory`) with a copy of the credential the vault keeps as `existingCredential`; the others wait

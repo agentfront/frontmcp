@@ -109,6 +109,16 @@ test.describe('Materialized resources E2E', () => {
     expect(updatesOf(mcp, 'board://columns/done')).toBe(0);
   });
 
+  test('a producer does not run for a session that subscribes to a URI its own begins with', async ({ mcp }) => {
+    await mcp.resources.subscribe('board://sum');
+    const runsBefore = await summaryRuns(mcp);
+
+    await mcp.tools.call('refresh_summary', {});
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect(await summaryRuns(mcp)).toBe(runsBefore);
+  });
+
   test('a producer-backed resource runs on a read, and on a dirty mark only while a session subscribes', async ({
     mcp,
   }) => {

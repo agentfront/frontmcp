@@ -125,18 +125,23 @@ describe('FrontMcp decorator — stdio auto-serve (FRONTMCP_STDIO)', () => {
   describe('when the server fails to start', () => {
     let exit: jest.SpyInstance;
     let consoleError: jest.SpyInstance;
+    const { exitCode } = process;
 
     beforeEach(() => {
+      // The timer that forces the end must not outlive its test
+      jest.useFakeTimers({ doNotFake: ['setImmediate'] });
       exit = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
       consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     });
 
     afterEach(() => {
+      jest.useRealTimers();
       exit.mockRestore();
       consoleError.mockRestore();
+      process.exitCode = exitCode;
     });
 
-    it('logs the failure and exits when bootstrap rejects', async () => {
+    it('logs the failure and ends with code 1 when bootstrap rejects', async () => {
       const failure = new Error('port in use');
       bootstrapMock.mockRejectedValueOnce(failure);
 
@@ -144,32 +149,25 @@ describe('FrontMcp decorator — stdio auto-serve (FRONTMCP_STDIO)', () => {
       await serverLoaded();
 
       expect(consoleError).toHaveBeenCalledWith('[FrontMCP] server failed to start:', failure);
-      expect(exit).toHaveBeenCalledWith(1);
+      expect(process.exitCode).toBe(1);
     });
 
     it('ends a stdio server with code 1, and forces it only after two seconds', async () => {
       const failure = new Error('no token');
-      const exitCode = process.exitCode;
       runStdioMock.mockRejectedValueOnce(failure);
       process.env[STDIO] = '1';
-      jest.useFakeTimers({ doNotFake: ['setImmediate'] });
-      try {
-        FrontMcp(config as never)(class S {});
-        await serverLoaded();
+      FrontMcp(config as never)(class S {});
+      await serverLoaded();
 
-        expect(consoleError).toHaveBeenCalledWith('[FrontMCP] stdio server failed:', failure);
-        expect(process.exitCode).toBe(1);
-        jest.advanceTimersByTime(1_999);
-        expect(exit).not.toHaveBeenCalled();
-        jest.advanceTimersByTime(1);
-        expect(exit).toHaveBeenCalledWith(1);
-      } finally {
-        jest.useRealTimers();
-        process.exitCode = exitCode;
-      }
+      expect(consoleError).toHaveBeenCalledWith('[FrontMCP] stdio server failed:', failure);
+      expect(process.exitCode).toBe(1);
+      jest.advanceTimersByTime(1_999);
+      expect(exit).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(1);
+      expect(exit).toHaveBeenCalledWith(1);
     });
 
-    it('logs the failure and exits when the server module fails to load', async () => {
+    it('logs the failure and ends with code 1 when the server module fails to load', async () => {
       const failure = new Error('server module failed to load');
       mockServerModuleError = failure;
       try {
@@ -180,7 +178,7 @@ describe('FrontMcp decorator — stdio auto-serve (FRONTMCP_STDIO)', () => {
       }
 
       expect(consoleError).toHaveBeenCalledWith('[FrontMCP] server failed to start:', failure);
-      expect(exit).toHaveBeenCalledWith(1);
+      expect(process.exitCode).toBe(1);
       expect(bootstrapMock).not.toHaveBeenCalled();
     });
   });

@@ -425,6 +425,46 @@ function fullCustomClient() {
   ) as Record<string, jest.Mock>;
 }
 
+describe('the error of a failed command', () => {
+  const readOnly = (name: string) =>
+    Object.assign(new Error("READONLY You can't write against a read only replica."), { command: { name, args: [] } });
+  const named = { message: "READONLY You can't write against a read only replica.", command: { name: 'set' } };
+
+  /** Sends `set` as ioredis does: the command is rejected once the server has answered. */
+  function failingSet(client: object): Promise<unknown> {
+    const { sendCommand } = client as { sendCommand(command: object): unknown };
+    return new Promise((resolve, reject) => sendCommand.call(client, { resolve, reject }));
+  }
+
+  const failingClient = () => ({
+    ...fakeEmitter(),
+    sendCommand: jest.fn(({ reject }: { reject(error: Error): void }) => reject(readOnly('set'))),
+    duplicate: jest.fn(() => failingClient()),
+  });
+
+  it('names the command and the reason, on a client of a single node and its copies', async () => {
+    MockRedis.mockReturnValueOnce(failingClient());
+    const { client } = createRedisConnection({ host: 'localhost' });
+
+    await expect(failingSet(client)).rejects.toMatchObject(named);
+    await expect(failingSet(client.duplicate())).rejects.toMatchObject(named);
+  });
+
+  it('names the command and the reason, on a client the application made', async () => {
+    const client = { ...ioredisShaped(false), set: jest.fn().mockRejectedValue(readOnly('set')) };
+
+    await expect(createRedisConnection({ client }).client.set('theme', 'dark')).rejects.toMatchObject(named);
+  });
+
+  it('leaves a command with a callback to the client the application made', async () => {
+    const answer = Promise.resolve('OK');
+    const own = { ...ioredisShaped(false), set: jest.fn((..._args: unknown[]) => answer) };
+    const client = createRedisConnection({ client: own }).client as unknown as typeof own;
+
+    expect(client.set('theme', 'dark', jest.fn())).toBe(answer);
+  });
+});
+
 describe('adoptRedisClient', () => {
   it('uses an unrecognized object as given unless strict', () => {
     const partial = { ping: jest.fn() };

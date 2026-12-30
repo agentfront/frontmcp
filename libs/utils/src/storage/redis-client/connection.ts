@@ -20,7 +20,9 @@ import {
   type RedisUrlMerge,
   type RedisUrlSiblingFields,
 } from '../redis-url';
+import { withoutCommand } from '../utils/client-errors';
 import { borrowRedisClient } from './borrow';
+import { isRedisClusterClient } from './cluster-ops';
 import {
   detectRedisClientKind,
   incompleteRedisClientMessage,
@@ -41,6 +43,7 @@ import type {
 type IoredisModule = typeof import('ioredis');
 type IoredisClass = IoredisModule['default'];
 type IoredisOptions = import('ioredis').RedisOptions;
+type IoredisCommand = import('ioredis').Command;
 
 /** The ioredis options of a URL, declared here so that the declarations need no ioredis (#1959). */
 export interface RedisUrlOptions extends Omit<RedisUrlConnection, 'tls' | 'queryOptions'> {
@@ -311,6 +314,26 @@ function openIoredisClient(settings: RedisConnectionSettings, overrides: Record<
   return client as unknown as FrontMcpRedisClient;
 }
 
+/** Rejects the commands of `client`, its nodes and its copies without their arguments, which ioredis attaches to an error. */
+function hideArgumentsInErrors(client: FrontMcpRedisClient): void {
+  const opened = client as unknown as {
+    sendCommand(command: IoredisCommand, ...rest: unknown[]): unknown;
+    duplicate(...options: unknown[]): FrontMcpRedisClient;
+  };
+  const { sendCommand, duplicate } = opened;
+  opened.sendCommand = (command, ...rest) => {
+    const { reject } = command;
+    command.reject = (error) => reject(withoutCommand(error) as Error);
+    return sendCommand.call(client, command, ...rest);
+  };
+  opened.duplicate = (...options) => {
+    const copy = duplicate.call(client, ...options);
+    hideArgumentsInErrors(copy);
+    return copy;
+  };
+  if (isRedisClusterClient(client)) client.on('+node', hideArgumentsInErrors);
+}
+
 /**
  * Adopt a client the application made, recognized by its shape. It is never closed by FrontMCP:
  * its `quit()`/`disconnect()` become no-ops here, while `duplicate()` still opens a real copy.
@@ -400,6 +423,7 @@ export function createRedisConnection(options: CreateRedisConnectionOptions): Re
   const overrides = options.ioredisOptions ?? {};
   const isCluster = wantsRedisCluster(options.cluster);
   const client = isCluster ? openIoredisCluster(options, overrides) : openIoredisClient(options, overrides);
+  hideArgumentsInErrors(client);
   if (!options.noErrorListener) {
     attachRedisErrorListener(client, { label: options.label ?? 'redis', logger: options.logger });
   }

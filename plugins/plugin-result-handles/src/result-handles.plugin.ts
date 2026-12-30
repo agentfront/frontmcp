@@ -87,7 +87,8 @@ async function foldedAnswerOf(tool: FoldedTool, folded: FoldedAnswer): Promise<C
 function jsonSchemaAdmits(jsonSchema: object, folded: FoldedAnswer): boolean {
   try {
     if (matchLimitCheck(jsonSchema, 'zod')?.(folded)) return false;
-    return z.fromJSONSchema(jsonSchema as Parameters<typeof z.fromJSONSchema>[0]).safeParse(folded).success;
+    const schema = z.fromJSONSchema(jsonSchema as Parameters<typeof z.fromJSONSchema>[0], { registry: z.registry() });
+    return schema.safeParse(folded).success;
   } catch {
     return false;
   }

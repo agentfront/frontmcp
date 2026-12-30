@@ -143,7 +143,7 @@ describe('WorkflowSchedules', () => {
     fs.rmSync(home, { recursive: true, force: true });
   });
 
-  function processWith(workflows: WorkflowEntry[], redis?: unknown): Process {
+  function processWith(workflows: WorkflowEntry[], redis?: unknown, appId?: string): Process {
     const registry = new FakeRegistry(workflows);
     const runs: Process['runs'] = [];
     const runIds: string[] = [];
@@ -169,6 +169,7 @@ describe('WorkflowSchedules', () => {
       authoritiesContextBuilder: () => builder as never,
       logger: logger as unknown as FrontMcpLogger,
       serverName: 'reports',
+      appId,
       redis,
     });
     started.push(schedules);
@@ -240,6 +241,26 @@ describe('WorkflowSchedules', () => {
 
     expect(first.runs).toHaveLength(2);
     expect(second.runs.map((run) => run.at)).toEqual(['09:02:00', '09:03:00']);
+  });
+
+  it("starts the run an app's schedule missed during the update from the key all apps shared", async () => {
+    const before = processWith([scheduled('digest')]);
+    await before.schedules.onReady();
+    await jest.advanceTimersByTimeAsync(MINUTE);
+    await before.schedules.stop();
+
+    await jest.advanceTimersByTimeAsync(MINUTE + 15_000);
+    const after = processWith([scheduled('digest')], undefined, 'sales');
+    await after.schedules.onReady();
+    await jest.advanceTimersByTimeAsync(MINUTE);
+    await after.schedules.stop();
+    const restarted = processWith([scheduled('digest')], undefined, 'sales');
+    await restarted.schedules.onReady();
+    await jest.advanceTimersByTimeAsync(1_000);
+
+    expect(before.runs.map((run) => run.at)).toEqual(['09:00:00']);
+    expect(after.runs.map((run) => run.at)).toEqual(['09:01:45', '09:02:00']);
+    expect(restarted.runs).toEqual([]);
   });
 
   it('starts one run at a takeover for the scheduled times that passed while no process held the schedule', async () => {

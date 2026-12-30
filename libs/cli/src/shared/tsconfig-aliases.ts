@@ -1,6 +1,8 @@
 import { existsSync } from 'fs';
 import * as path from 'path';
 
+import { loadProjectTypeScript } from './output-args';
+
 export interface TsPathAliases {
   /** Directory the `paths` targets are relative to. */
   basePath: string;
@@ -13,12 +15,8 @@ export interface TsPathAliases {
  * Returns `undefined` when TypeScript is not installed or the project declares no aliases.
  */
 export function readTsPathAliases(tsconfigPath: string, cwd: string): TsPathAliases | undefined {
-  let ts: typeof import('typescript');
-  try {
-    ts = require(require.resolve('typescript', { paths: [cwd] })) as typeof import('typescript');
-  } catch {
-    return undefined;
-  }
+  const ts = loadProjectTypeScript(cwd);
+  if (!ts) return undefined;
   const read = ts.readConfigFile(tsconfigPath, ts.sys.readFile);
   if (read.error || !read.config) return undefined;
   const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, path.dirname(tsconfigPath));

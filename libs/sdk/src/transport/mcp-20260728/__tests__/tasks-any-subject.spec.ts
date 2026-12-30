@@ -32,6 +32,9 @@ import {
 import { type Scope } from '../../../scope/scope.instance';
 import { TASKS_CLIENT_CAPABILITY } from '../index';
 
+// The first case starts a server whose code is not compiled yet
+jest.setTimeout(30_000);
+
 const SUBJECTS = [
   'nour-1',
   'auth0|nour',

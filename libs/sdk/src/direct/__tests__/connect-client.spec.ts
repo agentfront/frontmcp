@@ -5,7 +5,8 @@ import { z } from '@frontmcp/lazy-zod';
 import { App, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { PublicMcpError, ToolCallError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
-import { connect, connectClaude, connectOpenAI } from '../connect';
+import type LoggerRegistry from '../../logger/logger.registry';
+import { connect, connectClaude, connectOpenAI, joinInstance } from '../connect';
 
 @Tool({ name: 'confirm_delete', inputSchema: { path: z.string() } })
 class ConfirmDeleteTool extends ToolContext {
@@ -211,6 +212,21 @@ describe('connect() clients', () => {
     await second.close();
 
     expect(result.structuredContent).toEqual({ client: 'second-client' });
+  });
+
+  it('lets the added log transports write out when the last client closes', async () => {
+    const shared = config();
+    const [first, second] = [await connect(shared), await connect(shared)];
+    const { instancePromise, release } = joinInstance(shared);
+    const writeOut = jest.fn().mockResolvedValue(undefined);
+    const registry = Reflect.get(await instancePromise, 'logger') as LoggerRegistry;
+    registry.addTransport({ log: () => undefined }, writeOut);
+
+    await release();
+    await first.close();
+    expect(writeOut).not.toHaveBeenCalled();
+    await second.close();
+    expect(writeOut).toHaveBeenCalledTimes(1);
   });
 
   it('gives a client that connects while the last one closes a live server', async () => {

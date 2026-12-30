@@ -30,6 +30,13 @@ export interface TaskUpdateCondition {
   ifHandOver?: number;
   /** Write only while the run of the last hand-over has started, or has not. */
   ifStarted?: boolean;
+  /**
+   * Write only while this is still the moment the run says it ends by (`executor.endsBy`), so not once the run said
+   * again that it goes on. A store without this condition ends such a run.
+   */
+  ifEndsBy?: number;
+  /** Write only while the task's worker is this process (`executor.pid`), so not once another one runs it. */
+  ifPid?: number;
 }
 
 /** Result of a paginated list operation. */

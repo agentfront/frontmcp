@@ -56,7 +56,6 @@ class CoreApp {}
     RememberPlugin.init({
       type: 'redis',
       config: { host: process.env.REDIS_HOST!, port: 6379 },
-      keyPrefix: 'remember:',
       encryption: { enabled: true },
       tools: { enabled: true },
     }),

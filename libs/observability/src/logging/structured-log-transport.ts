@@ -91,6 +91,11 @@ export class StructuredLogTransport extends LogTransportInterface {
     }
   }
 
+  /** Let each sink write out what it holds and release what it uses. A sink that fails does not keep the others. */
+  async close(): Promise<void> {
+    await Promise.allSettled(this.sinks.map(async (sink) => (sink.close ? sink.close() : sink.flush?.())));
+  }
+
   private buildEntry(rec: LogRecord): StructuredLogEntry {
     const levelName = (LogLevelName[rec.level] ?? 'info') as StructuredLogEntry['level'];
 

@@ -364,6 +364,7 @@ async function sendOperation(
       // surface the redirect as a failure rather than chasing it with creds.
       // Browser runtimes report it as a status-0 `opaqueredirect`.
       if (isRedirectResponse(response)) {
+        await response.body?.cancel().catch(() => undefined);
         return failure(
           response.status,
           `upstream returned a redirect (${response.status}); not followed to protect injected credentials`,

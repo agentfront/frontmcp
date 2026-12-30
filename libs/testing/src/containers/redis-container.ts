@@ -5,7 +5,7 @@
  * Skips when Docker is not available or SKIP_REDIS_TESTS=1 is set.
  */
 
-import { GenericContainer, type StartedTestContainer } from 'testcontainers';
+import { GenericContainer, getContainerRuntimeClient, type StartedTestContainer } from 'testcontainers';
 
 export interface RedisContainerInfo {
   /** Redis host (usually localhost) */
@@ -20,6 +20,18 @@ export interface RedisContainerInfo {
 
 const REDIS_IMAGE = 'redis:7-alpine';
 const REDIS_PORT = 6379;
+const MEMORY_LIMIT_GB = 0.5;
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
+
+/** Publishes its ports on 127.0.0.1 only, unless Docker runs on another machine, whose loopback address is its own. */
+class LocalContainer extends GenericContainer {
+  protected override async beforeContainerCreated(): Promise<void> {
+    const client = await getContainerRuntimeClient();
+    if (!LOCAL_HOSTS.has(client.info.containerRuntime.host)) return;
+    const bindings = Object.values(this.hostConfig.PortBindings ?? {}) as Array<Array<{ HostIp?: string }>>;
+    for (const binding of bindings.flat()) binding.HostIp = '127.0.0.1';
+  }
+}
 
 /**
  * Start a Redis container for testing.
@@ -28,8 +40,9 @@ const REDIS_PORT = 6379;
  * @throws When Docker is not available
  */
 export async function startRedisContainer(): Promise<RedisContainerInfo> {
-  const container: StartedTestContainer = await new GenericContainer(REDIS_IMAGE)
+  const container: StartedTestContainer = await new LocalContainer(REDIS_IMAGE)
     .withExposedPorts(REDIS_PORT)
+    .withResourcesQuota({ memory: MEMORY_LIMIT_GB })
     .withStartupTimeout(30_000)
     .start();
 

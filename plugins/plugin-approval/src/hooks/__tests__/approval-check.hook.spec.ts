@@ -1,5 +1,7 @@
 import 'reflect-metadata';
 
+import { sha256Hex } from '@frontmcp/utils';
+
 import { ApprovalRequiredError } from '../../approval';
 import { ApprovalStoreToken, ExternalApproverToken } from '../../approval.symbols';
 import type { ApprovalStore } from '../../stores';
@@ -349,6 +351,17 @@ describe('ApprovalCheckPlugin', () => {
 
         await expect(plugin.checkApproval(mockFlowCtx as never)).rejects.toThrow(ApprovalRequiredError);
         expect(mockStore.consumeApproval).not.toHaveBeenCalled();
+      });
+
+      it('refuses a call with other arguments than the approval is for, whatever the store hands back', async () => {
+        mockStore.getApproval.mockResolvedValue({ ...approval, argumentsDigest: sha256Hex('{"to":"bob"}') });
+        mockStore.consumeApproval = jest.fn().mockResolvedValue(true);
+        const callWith = (args: object) =>
+          plugin.checkApproval({ state: { ...mockFlowCtx.state, input: { arguments: args } } } as never);
+
+        await expect(callWith({ to: 'eve' })).rejects.toThrow(ApprovalRequiredError);
+        expect(mockStore.consumeApproval).not.toHaveBeenCalled();
+        await expect(callWith({ to: 'bob' })).resolves.toBeUndefined();
       });
 
       it("revokes the caller's approvals on a store without consumeApproval", async () => {

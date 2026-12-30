@@ -540,7 +540,7 @@ export interface AuthProvidersVaultOptions {
   /** Where credentials live outside the vault, asked before a provider's factory (see {@link CredentialSource}) */
   source?: CredentialSource;
 
-  /** Custom namespace for credential storage (default: 'authproviders:') */
+  /** Prefix of every key the vault writes (default: `authproviders:<hash>:`, which names the server by its `info.name`) */
   namespace?: string;
 
   /** Default TTL for cached credentials in ms (default: 3600000 = 1 hour) */
@@ -638,7 +638,7 @@ export const authProvidersVaultOptionsSchema = z
     useSharedStorage: z.boolean().optional().default(true),
     // Checked when the vault starts, so a server without authProvidersVault never loads that check
     source: z.custom<CredentialSource>().optional(),
-    namespace: z.string().optional().default('authproviders:'),
+    namespace: z.string().optional(),
     defaultCacheTtl: z.number().nonnegative().optional().default(3600000),
     maxCredentialsPerSession: z.number().positive().optional().default(100),
     providers: z.array(credentialProviderConfigSchema).optional(),

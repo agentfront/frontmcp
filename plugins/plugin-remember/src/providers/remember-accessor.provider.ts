@@ -21,10 +21,10 @@ import type {
   RememberGetOptions,
   RememberKnowsOptions,
   RememberListOptions,
-  RememberPluginOptions,
   RememberScope,
   RememberSearchOptions,
   RememberSearchResult,
+  RememberServerOptions,
   RememberSetOptions,
 } from '../remember.types';
 import { callerErasure, RememberEraser } from './remember-eraser.provider';
@@ -33,6 +33,7 @@ import {
   encodeKeyPart,
   isExpiredIndexEntry,
   keysUnder,
+  leftKey,
   ownerIndex,
   ownerIndexKey,
   readIndexEntry,
@@ -77,6 +78,9 @@ export function legacyToolNameOf(tool: RunningTool | undefined): string | undefi
       : tool.name;
   return `${tool.fullName.slice(0, ownerEnd)}:${name}`;
 }
+
+/** The life of a mark that must not expire: a store gives a key without a TTL its `defaultTTL`. */
+const ENDLESS_SECONDS = 100 * 365 * 24 * 3600;
 
 /** How long past its value's TTL an index entry lives until the write's TTL update lands, or when it fails. */
 export const INDEX_EXPIRY_MARGIN_SECONDS = 3600;
@@ -151,14 +155,14 @@ function expiryAfter(ttlSeconds: number | undefined, now: number): number | unde
 export class RememberAccessor {
   private readonly store: RememberStoreInterface;
   private readonly ctx: FrontMcpContext;
-  private readonly config: RememberPluginOptions;
+  private readonly config: RememberServerOptions;
   private readonly keyPrefix: string;
   private readonly encryptionEnabled: boolean;
 
   constructor(
     store: RememberStoreInterface,
     ctx: FrontMcpContext,
-    config: RememberPluginOptions,
+    config: RememberServerOptions,
     private readonly logger?: Pick<FrontMcpLogger, 'warn' | 'debug'>,
     private readonly embedder?: RememberEmbedder,
   ) {
@@ -172,7 +176,7 @@ export class RememberAccessor {
     // providers are not eagerly instantiated. Scheduling only — the sweep itself runs later,
     // on a timer, so no request ever waits for it.
     if (!config.skipLegacyPurge) {
-      scheduleLegacyRememberPurge(store, this.keyPrefix, {
+      scheduleLegacyRememberPurge(store, config.earlierKeyPrefix ?? this.keyPrefix, {
         delayMs: config.legacyPurgeDelayMs,
         defaultTTL: config.defaultTTL,
         logger,
@@ -260,6 +264,7 @@ export class RememberAccessor {
   async forget(key: string, options: RememberForgetOptions = {}): Promise<void> {
     const scope = options.scope ?? 'session';
     const storageKey = this.buildStorageKey(key, scope);
+    await this.leaveEarlierEntries(key, scope);
     await this.forgetLegacyToolEntry(key, scope);
     await this.store.delete(storageKey);
     await this.deleteIndexEntry(scope, storageKey);
@@ -297,12 +302,14 @@ export class RememberAccessor {
    */
   async list(options: RememberListOptions = {}): Promise<string[]> {
     const scope = options.scope ?? 'session';
+    const earlierKeys = (await this.earlierEntries(scope, options.pattern)).map(([key]) => key);
     const keys = (await this.scopeEntries(scope, options.pattern)).map(([key]) => key);
     // TODO(3.0): remove the 1.x tool-name fallback.
     const legacyToolName = scope === 'tool' ? legacyToolNameOf(getRunningTool()) : undefined;
-    if (!legacyToolName) return keys;
-    const legacyKeys = (await this.scopeEntries(scope, options.pattern, legacyToolName)).map(([key]) => key);
-    return [...new Set([...keys, ...legacyKeys])];
+    const legacyKeys = legacyToolName
+      ? (await this.scopeEntries(scope, options.pattern, legacyToolName)).map(([key]) => key)
+      : [];
+    return [...new Set([...keys, ...legacyKeys, ...earlierKeys])];
   }
 
   /**
@@ -318,7 +325,8 @@ export class RememberAccessor {
     }
     const scope = options.scope ?? 'session';
     const minScore = options.minScore ?? semantic.minScore ?? DEFAULT_MIN_SCORE;
-    const entries = await this.scopeEntries<T>(scope);
+    const earlierEntries = await this.earlierEntries<T>(scope);
+    const entries = [...new Map([...earlierEntries, ...(await this.scopeEntries<T>(scope))])];
     const [queryVector] = await this.embedder.embed([query]);
     return entries
       .flatMap(([key, entry]) => {
@@ -334,15 +342,30 @@ export class RememberAccessor {
     scope: RememberScope,
     pattern = '*',
     toolName = this.toolName,
+    keyPrefix = this.keyPrefix,
   ): Promise<Array<[string, StoredEntry<T>]>> {
-    const scopePrefix = this.buildScopePrefix(scope, toolName);
+    const scopePrefix = this.buildScopePrefix(scope, toolName, keyPrefix);
     // An id may hold `*`, which encoding keeps: the ids are matched literally, and the prefix checked again.
-    const storageKeys = await keysUnder(this.store, this.keyPrefix, scopePrefix, pattern);
+    const storageKeys = await keysUnder(this.store, keyPrefix, scopePrefix, pattern);
     const entries = await Promise.all(storageKeys.map((storageKey) => this.readEntry<T>(storageKey, scope, toolName)));
     return storageKeys.flatMap((storageKey, index) => {
       const entry = entries[index];
       return entry ? [[storageKey.slice(scopePrefix.length), entry] as [string, StoredEntry<T>]] : [];
     });
+  }
+
+  /** The entries under the earlier prefix that still count for this server; none without such a prefix. */
+  private async earlierEntries<T>(scope: RememberScope, pattern?: string): Promise<Array<[string, StoredEntry<T>]>> {
+    const { earlierKeyPrefix } = this.config;
+    if (earlierKeyPrefix === undefined) return [];
+    const counting: Array<[string, StoredEntry<T>]> = [];
+    for (const toolName of this.earlierToolNames(scope)) {
+      for (const [key, entry] of await this.scopeEntries<T>(scope, pattern, toolName, earlierKeyPrefix)) {
+        const storageKey = this.buildStorageKey(key, scope, toolName, earlierKeyPrefix);
+        if (!(await this.isLeft(storageKey))) counting.push([key, entry]);
+      }
+    }
+    return counting;
   }
 
   /**
@@ -528,8 +551,9 @@ export class RememberAccessor {
       if (indexKey && ttlSeconds !== undefined) await this.expireIndexEntry(indexKey, written, ttlSeconds);
     };
     await (indexKey ? oneWriteAtATime(this.store, indexKey, write) : write());
-    // The 1.x copy goes only once its replacement is written
+    // The 1.x copy goes, and the earlier one stops counting, only once the replacement is written
     await this.forgetLegacyToolEntry(key, entry.scope);
+    await this.leaveEarlierEntries(key, entry.scope);
   }
 
   /**
@@ -633,21 +657,68 @@ export class RememberAccessor {
   /**
    * Build the full storage key including scope prefix.
    */
-  private buildStorageKey(key: string, scope: RememberScope, toolName = this.toolName): string {
-    return this.buildScopePrefix(scope, toolName) + key;
+  private buildStorageKey(
+    key: string,
+    scope: RememberScope,
+    toolName = this.toolName,
+    keyPrefix = this.keyPrefix,
+  ): string {
+    return this.buildScopePrefix(scope, toolName, keyPrefix) + key;
   }
 
   /**
    * The entry of `key` in `scope`. Tool-scoped memory stored by 1.x, under the tool's `owner:name` name (and
-   * encrypted for it), is read when the 2.0 name has no entry.
+   * encrypted for it), is read when the 2.0 name has no entry; an entry under the earlier prefix after both.
    */
   private async readScopedEntry<T>(key: string, scope: RememberScope): Promise<StoredEntry<T> | undefined> {
+    const entry = await this.readOwnEntry<T>(key, scope);
+    if (entry || this.config.earlierKeyPrefix === undefined) return entry;
+    // An entry written since the first read left the earlier one behind
+    return (await this.readEarlierEntry<T>(key, scope)) ?? (await this.readOwnEntry<T>(key, scope));
+  }
+
+  private async readOwnEntry<T>(key: string, scope: RememberScope): Promise<StoredEntry<T> | undefined> {
     const entry = await this.readEntry<T>(this.buildStorageKey(key, scope), scope);
     if (entry || scope !== 'tool') return entry;
     // TODO(3.0): remove the 1.x tool-name fallback.
     const legacyToolName = legacyToolNameOf(getRunningTool());
     if (!legacyToolName) return undefined;
     return this.readEntry<T>(this.buildStorageKey(key, scope, legacyToolName), scope, legacyToolName);
+  }
+
+  /** The entry of `key` under the earlier prefix, while it counts for this server. */
+  private async readEarlierEntry<T>(key: string, scope: RememberScope): Promise<StoredEntry<T> | undefined> {
+    for (const toolName of this.earlierToolNames(scope)) {
+      const storageKey = this.buildStorageKey(key, scope, toolName, this.config.earlierKeyPrefix);
+      const entry = await this.readEntry<T>(storageKey, scope, toolName);
+      if (entry && !(await this.isLeft(storageKey))) return entry;
+    }
+    return undefined;
+  }
+
+  /** The tool names a scope's earlier entries can be under: for tool scope the 1.x name too. */
+  private earlierToolNames(scope: RememberScope): string[] {
+    const legacyToolName = scope === 'tool' ? legacyToolNameOf(getRunningTool()) : undefined;
+    return legacyToolName ? [this.toolName, legacyToolName] : [this.toolName];
+  }
+
+  private async isLeft(earlierStorageKey: string): Promise<boolean> {
+    return this.store.exists(leftKey(this.keyPrefix, earlierStorageKey));
+  }
+
+  /**
+   * Marks the entries of `key` under the earlier prefix as left, each for as long as it can live, so none comes back
+   * once the entry that replaced it expires or is forgotten.
+   */
+  private async leaveEarlierEntries(key: string, scope: RememberScope): Promise<void> {
+    if (this.config.earlierKeyPrefix === undefined) return;
+    for (const toolName of this.earlierToolNames(scope)) {
+      const storageKey = this.buildStorageKey(key, scope, toolName, this.config.earlierKeyPrefix);
+      if (!(await this.store.exists(storageKey))) continue;
+      const expiresAt = (await this.readEntry(storageKey, scope, toolName))?.expiresAt;
+      const ttlSeconds = expiresAt === undefined ? ENDLESS_SECONDS : remainingSeconds(expiresAt, Date.now()) + 1;
+      await this.store.setValue(leftKey(this.keyPrefix, storageKey), '1', ttlSeconds);
+    }
   }
 
   /**
@@ -726,10 +797,10 @@ export class RememberAccessor {
    * the same storage key as identity `a:b` with key `c` — one client reading or overwriting
    * another's value through nothing more exotic than a colon in a name.
    */
-  private buildScopePrefix(scope: RememberScope, toolName = this.toolName): string {
+  private buildScopePrefix(scope: RememberScope, toolName = this.toolName, keyPrefix = this.keyPrefix): string {
     switch (scope) {
       case 'session':
-        return `${this.keyPrefix}${STORAGE_LAYOUT_VERSION}:session:${encodeKeyPart(this.resolveSessionIdentity())}:`;
+        return `${keyPrefix}${STORAGE_LAYOUT_VERSION}:session:${encodeKeyPart(this.resolveSessionIdentity())}:`;
       case 'user': {
         const userId = this.userId;
         // An anonymous subject (`anon:…`) is no user: it is made up for one session, or for each
@@ -742,15 +813,15 @@ export class RememberAccessor {
               "callers would share one namespace. Authenticate the request or use the 'global' scope.",
           );
         }
-        return `${this.keyPrefix}${STORAGE_LAYOUT_VERSION}:user:${encodeKeyPart(this.userIdentity ?? userId)}:`;
+        return `${keyPrefix}${STORAGE_LAYOUT_VERSION}:user:${encodeKeyPart(this.userIdentity ?? userId)}:`;
       }
       case 'tool':
         return (
-          `${this.keyPrefix}${STORAGE_LAYOUT_VERSION}:tool:` +
+          `${keyPrefix}${STORAGE_LAYOUT_VERSION}:tool:` +
           `${encodeKeyPart(toolName)}:${encodeKeyPart(this.resolveSessionIdentity())}:`
         );
       case 'global':
-        return `${this.keyPrefix}global:`;
+        return `${keyPrefix}global:`;
     }
   }
 
@@ -773,7 +844,7 @@ export class RememberAccessor {
     );
   }
 
-  /** The entry stored under `storageKey`, if readable and unexpired; an expired one is deleted. */
+  /** The entry stored under `storageKey`, if readable and unexpired; an expired one of this server is deleted. */
   private async readEntry<T>(
     storageKey: string,
     scope: RememberScope,
@@ -791,8 +862,10 @@ export class RememberAccessor {
 
     const expiresAt = this.expiryWithinRetention(scope, entry.createdAt, entry.expiresAt);
     if (expiresAt && Date.now() > expiresAt) {
-      await this.store.delete(storageKey);
-      await this.deleteIndexEntry(scope, storageKey);
+      if (storageKey.startsWith(this.keyPrefix)) {
+        await this.store.delete(storageKey);
+        await this.deleteIndexEntry(scope, storageKey);
+      }
       return undefined;
     }
     return entry;
@@ -817,7 +890,7 @@ export class RememberAccessor {
 export function createRememberAccessor(
   store: RememberStoreInterface,
   ctx: FrontMcpContext,
-  config: RememberPluginOptions,
+  config: RememberServerOptions,
   logger?: Pick<FrontMcpLogger, 'warn' | 'debug'>,
   embedder?: RememberEmbedder,
 ): RememberAccessor {

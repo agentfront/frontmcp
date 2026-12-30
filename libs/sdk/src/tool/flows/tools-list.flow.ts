@@ -37,6 +37,7 @@ import { isListedByAuthorities } from '../../surface/entry-authorized';
 import { hookOwnerIdOf } from '../../utils/lineage.utils';
 import { toolOutputPolicies } from '../tool-output-policy';
 import { isAppOnlyTool, knownPlatformOf, rendersAppPages } from '../ui/app-only-tools';
+import { listedToolMeta } from '../ui/remote-page-link';
 import { buildStaticWidgetUri, hasUIConfig } from '../ui/ui-shared';
 
 const inputSchema = z.object({
@@ -436,7 +437,7 @@ export default class ToolsListFlow extends FlowBase<typeof name> {
       sessionId ? this.scope.notifications?.getPlatformType(sessionId, authInfo) : undefined,
       authInfo?.sessionIdPayload?.platformType,
     );
-    if (rendersAppPages(callerPlatform)) return;
+    if (rendersAppPages(callerPlatform, authInfo)) return;
     this.state.set(
       'tools',
       this.state.required.tools.filter(({ tool }) => !isAppOnlyTool(tool.metadata)),
@@ -571,7 +572,7 @@ export default class ToolsListFlow extends FlowBase<typeof name> {
           annotations: tool.metadata.annotations,
           ...(tool.metadata.icons && { icons: tool.metadata.icons }),
           inputSchema,
-          ...(tool.metadata._meta && { _meta: { ...tool.metadata._meta } }),
+          ...(tool.metadata._meta && { _meta: listedToolMeta(tool, this.scope) }),
         };
 
         // Expose execution.taskSupport per MCP 2025-11-25 tasks spec so clients

@@ -33,6 +33,7 @@ import {
   type FederatedAuthSessionStore,
 } from './federated-auth.session';
 import { decryptRecord, encryptRecord } from './orchestrated-token.crypto';
+import { namedRecord, ownRecord, type RecordServer } from './record-server';
 
 export interface StorageFederatedAuthSessionStoreOptions {
   /**
@@ -46,6 +47,12 @@ export interface StorageFederatedAuthSessionStoreOptions {
    * plain JSON (dev only).
    */
   encryptionKey?: Uint8Array;
+
+  /**
+   * The server these sessions belong to: its `info.name`, the same on all its instances. A session that another
+   * server wrote is not found. Without it every session is found.
+   */
+  serverName?: string;
 }
 
 /** A record sealed with the session's derived key. */
@@ -53,7 +60,8 @@ interface SealedFederatedAuthSession {
   sealed: string;
 }
 
-type StoredFederatedAuthSession = FederatedAuthSessionRecord | SealedFederatedAuthSession;
+type NamedSessionRecord = FederatedAuthSessionRecord & RecordServer;
+type StoredFederatedAuthSession = NamedSessionRecord | SealedFederatedAuthSession;
 
 const HKDF_SALT = new TextEncoder().encode('frontmcp-federated-session');
 
@@ -62,10 +70,12 @@ export class StorageFederatedAuthSessionStore implements FederatedAuthSessionSto
   private readonly namespace: string;
   private readonly storageIsNamespaced: boolean;
   private readonly encryptionKey?: Uint8Array;
+  private readonly serverName: string | undefined;
 
   constructor(storage: StorageAdapter | NamespacedStorage, options: StorageFederatedAuthSessionStoreOptions = {}) {
     this.namespace = options.namespace ?? 'fed';
     this.encryptionKey = options.encryptionKey;
+    this.serverName = options.serverName;
     this.storageIsNamespaced = this.isNamespacedStorage(storage);
 
     const namespacedStorage = this.storageIsNamespaced
@@ -96,7 +106,8 @@ export class StorageFederatedAuthSessionStore implements FederatedAuthSessionSto
     }
 
     // A record this key can't open may belong to another instance's key: leave it to its TTL.
-    const record = this.open(id, stored);
+    const opened = this.open(id, stored);
+    const record = opened && ownRecord<FederatedAuthSessionRecord>(opened, this.serverName, 'refused');
     if (!record) {
       return null;
     }
@@ -115,7 +126,7 @@ export class StorageFederatedAuthSessionStore implements FederatedAuthSessionSto
   }
 
   private async put(session: FederatedAuthSession, options: SetOptions = {}): Promise<void> {
-    const record = toSessionRecord(session);
+    const record = namedRecord(toSessionRecord(session), this.serverName);
     const ttlSeconds = this.calculateTtl(record.expiresAt);
     const stored: StoredFederatedAuthSession = this.encryptionKey
       ? { sealed: encryptRecord(this.keyFor(session.id, this.encryptionKey), record) }
@@ -124,7 +135,7 @@ export class StorageFederatedAuthSessionStore implements FederatedAuthSessionSto
   }
 
   /** The stored record, decrypted when sealed; null when it cannot be decrypted. */
-  private open(id: string, stored: StoredFederatedAuthSession): FederatedAuthSessionRecord | null {
+  private open(id: string, stored: StoredFederatedAuthSession): NamedSessionRecord | null {
     if (!this.isSealed(stored)) {
       return stored;
     }
@@ -132,7 +143,7 @@ export class StorageFederatedAuthSessionStore implements FederatedAuthSessionSto
       return null;
     }
     try {
-      return decryptRecord<FederatedAuthSessionRecord>(this.keyFor(id, this.encryptionKey), stored.sealed);
+      return decryptRecord<NamedSessionRecord>(this.keyFor(id, this.encryptionKey), stored.sealed);
     } catch {
       return null;
     }

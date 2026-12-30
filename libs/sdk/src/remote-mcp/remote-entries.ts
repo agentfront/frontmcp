@@ -13,7 +13,11 @@ import {
   type ToolRecord,
   type ToolRemoteRecord,
 } from '../common';
-import { pickExternalEntry, type ExternalEntryCandidate } from '../common/utils/external-entry.utils';
+import {
+  externalEntrySource,
+  pickExternalEntry,
+  type ExternalEntryCandidate,
+} from '../common/utils/external-entry.utils';
 import { ExternalEntryLoadError, type ExternalEntryKind } from '../errors/external-entry.errors';
 import {
   buildRemotePromptRecord,
@@ -149,7 +153,7 @@ async function loadRemoteEntry<R extends { metadata: object }>(
   candidatesOf: (server: RemoteEntryServer) => ExternalEntryCandidate<R>[],
 ): Promise<R> {
   const server = await connectOnce(scope, record).catch((error: unknown) => {
-    throw new ExternalEntryLoadError(entryKind, record.targetName, record.url, error);
+    throw new ExternalEntryLoadError(entryKind, record.targetName, externalEntrySource(record), error);
   });
   return pickExternalEntry(entryKind, record, candidatesOf(server), record.options?.metadata);
 }

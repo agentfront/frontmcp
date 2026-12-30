@@ -13,7 +13,7 @@
  * No PII — synthetic namespaces and secrets only.
  */
 
-import { MemoryStorageAdapter } from '@frontmcp/utils';
+import { MemoryStorageAdapter, StorageNotSupportedError } from '@frontmcp/utils';
 
 import { EncryptedStorageSecureStoreBackend } from '../secure-store-backends';
 
@@ -154,5 +154,94 @@ describe('EncryptedStorageSecureStoreBackend', () => {
     await custom.set(NS, 'k', 'v');
     expect(await adapter.get(`x:y:data:${NS}:k`)).toBeTruthy();
     expect(await custom.get(NS, 'k')).toBe('v');
+  });
+
+  describe('with an earlier prefix', () => {
+    let desk: EncryptedStorageSecureStoreBackend;
+    let support: EncryptedStorageSecureStoreBackend;
+
+    const backendOf = (server: string) =>
+      new EncryptedStorageSecureStoreBackend({
+        storage: adapter,
+        pepper: PEPPER,
+        keyPrefix: `mcp:secret:${server}:`,
+        earlierKeyPrefix: 'mcp:secret:',
+      });
+
+    beforeEach(async () => {
+      desk = backendOf('desk');
+      support = backendOf('support');
+      await backend.set(NS, 'token', 'earlier');
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('reads and lists an earlier value, and keeps new ones apart', async () => {
+      await desk.set(NS, 'own', 'of desk');
+
+      expect(await desk.get(NS, 'token')).toBe('earlier');
+      expect((await desk.list(NS)).sort()).toEqual(['own', 'token']);
+      expect(await support.get(NS, 'own')).toBeNull();
+      expect(await support.list(NS)).toEqual(['token']);
+    });
+
+    it('lists a key with a new and an earlier value once', async () => {
+      await desk.set(NS, 'token', 'new');
+
+      expect(await desk.get(NS, 'token')).toBe('new');
+      expect(await desk.list(NS)).toEqual(['token']);
+      expect(await support.get(NS, 'token')).toBe('earlier');
+    });
+
+    it('does not bring a deleted value back, also for a key that was set in between', async () => {
+      expect(await desk.delete(NS, 'token')).toBe(true);
+      expect(await desk.delete(NS, 'token')).toBe(false);
+      await support.set(NS, 'token', 'new');
+      expect(await support.delete(NS, 'token')).toBe(true);
+
+      for (const server of [desk, support]) {
+        expect(await server.get(NS, 'token')).toBeNull();
+        expect(await server.list(NS)).toEqual([]);
+      }
+      expect(await backend.get(NS, 'token')).toBe('earlier');
+    });
+
+    it('does not bring the earlier value back once the new one expired', async () => {
+      await desk.set(NS, 'token', 'new', 1000);
+      const { now } = Date;
+      jest.spyOn(Date, 'now').mockImplementation(() => now() + 1500);
+
+      expect(await desk.get(NS, 'token')).toBeNull();
+      expect(await desk.list(NS)).toEqual([]);
+    });
+
+    it('keeps the mark of a deleted value for as long as the value can live', async () => {
+      await backend.set(NS, 'short', 'earlier', 60_000);
+      await desk.delete(NS, 'short');
+      await desk.delete(NS, 'token');
+
+      const secondsLeft = await adapter.ttl(`mcp:secret:desk:left:${NS}:short`);
+      expect(secondsLeft).toBeGreaterThanOrEqual(60);
+      expect(secondsLeft).toBeLessThanOrEqual(62);
+      expect(await adapter.ttl(`mcp:secret:desk:left:${NS}:token`)).toBe(-1);
+    });
+
+    it('keeps the mark for good on a storage that cannot tell how long a value lives', async () => {
+      jest.spyOn(adapter, 'ttl').mockRejectedValueOnce(new StorageNotSupportedError('ttl', 'kv', 'no TTL'));
+
+      expect(await desk.delete(NS, 'token')).toBe(true);
+      expect(await desk.get(NS, 'token')).toBeNull();
+      jest.restoreAllMocks();
+      expect(await adapter.ttl(`mcp:secret:desk:left:${NS}:token`)).toBe(-1);
+    });
+
+    it('keeps no mark for a key without an earlier value', async () => {
+      await desk.set(NS, 'own', 'of desk');
+      await desk.delete(NS, 'own');
+
+      expect(await adapter.keys('mcp:secret:desk:left:*')).toEqual([]);
+    });
   });
 });

@@ -62,8 +62,8 @@ function slotKey(sessionId: string, slot: number): string {
 
 /**
  * Whether a record may change: a terminal task never does, `ifStatus` names the statuses it may change from,
- * `ifAsked` the input requests of which it must ask one, `ifHandOver` its hand-over and `ifStarted` whether that run
- * has started.
+ * `ifAsked` the input requests of which it must ask one, `ifHandOver` its hand-over, `ifStarted` whether that run has
+ * started, `ifEndsBy` until when it said it runs and `ifPid` its worker.
  */
 function isUpdatable(record: TaskRecord, condition: TaskUpdateCondition): boolean {
   if (isTerminal(record.status)) return false;
@@ -71,6 +71,8 @@ function isUpdatable(record: TaskRecord, condition: TaskUpdateCondition): boolea
   if (condition.ifHandOver !== undefined && record.handOver !== condition.ifHandOver) return false;
   const hasStarted = record.executor?.endsBy !== undefined;
   if (condition.ifStarted !== undefined && condition.ifStarted !== hasStarted) return false;
+  if (condition.ifEndsBy !== undefined && record.executor?.endsBy !== condition.ifEndsBy) return false;
+  if (condition.ifPid !== undefined && record.executor?.pid !== condition.ifPid) return false;
   return condition.ifStatus === undefined || condition.ifStatus.includes(record.status);
 }
 
@@ -280,10 +282,12 @@ export class StorageTaskStore implements TaskStore {
       const workerPid =
         holder.executor?.host === 'cli' && isLocalWorker(holder.executor) ? holder.executor.pid : undefined;
       if (workerPid === undefined || isAlive(workerPid)) continue;
-      const failed = await this.update(holderTaskId, owner, {
-        status: 'failed',
-        statusMessage: 'Task runner exited before completing the task',
-      });
+      const failed = await this.update(
+        holderTaskId,
+        owner,
+        { status: 'failed', statusMessage: 'Task runner exited before completing the task' },
+        { ifStatus: ['working'], ifPid: workerPid },
+      );
       if (failed) await this.publishTerminal(failed);
       reclaimed = true;
     }

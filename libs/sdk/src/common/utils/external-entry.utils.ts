@@ -1,3 +1,5 @@
+import { shownAddress } from '@frontmcp/utils';
+
 import {
   ExternalEntryNotFoundError,
   ExternalEntryNotSupportedError,
@@ -23,7 +25,7 @@ export function isExternalEntryRecord(value: unknown): value is ExternalEntryRec
 
 /** The package specifier or server URL an external entry comes from. */
 export function externalEntrySource(record: ExternalEntryRecord): string {
-  return 'url' in record ? record.url : record.specifier.raw;
+  return 'url' in record ? shownAddress(record.url, { path: true }) : record.specifier.raw;
 }
 
 /** The candidate the entry names, with `overrides` laid over its metadata; `ExternalEntryNotFoundError` if none. */

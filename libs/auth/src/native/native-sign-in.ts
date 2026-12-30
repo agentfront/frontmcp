@@ -1,7 +1,12 @@
 import { base64urlEncode, generatePkcePair, getSpawnFn, randomBytes } from '@frontmcp/utils';
 
 import { normalizeIssuer } from '../jwks/jwks.utils';
-import { assertSecureEndpoint, discoverAuthorizationServer, requestWithTimeout } from './authorization-server-metadata';
+import {
+  assertSecureEndpoint,
+  discoverAuthorizationServer,
+  limitedJsonOf,
+  requestWithTimeout,
+} from './authorization-server-metadata';
 import { listenForRedirect } from './loopback-redirect';
 import { NativeSignInError } from './native-sign-in.error';
 import { memoryTokenStore, type NativeTokenSet, type NativeTokenStore } from './native-token-store';
@@ -314,7 +319,7 @@ async function requestTokens(
     headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
     body: form,
   });
-  const body = (await response.json().catch(() => undefined)) as Record<string, unknown> | undefined;
+  const body = (await limitedJsonOf(response).catch(() => undefined)) as Record<string, unknown> | undefined;
   if (!response.ok || typeof body?.['access_token'] !== 'string') {
     const error = typeof body?.['error'] === 'string' ? body['error'] : 'invalid_token_response';
     const description = typeof body?.['error_description'] === 'string' ? `: ${body['error_description']}` : '';

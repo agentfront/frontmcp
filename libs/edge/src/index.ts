@@ -54,7 +54,7 @@ import {
   type SkillIndexCache,
   type WebFetchHandler,
 } from '@frontmcp/sdk';
-import { setWorkerBindings } from '@frontmcp/utils';
+import { runCancellable, setWorkerBindings } from '@frontmcp/utils';
 
 import { StorageDurableObject } from './auth-store';
 import { createEdgeChangeHub, DEFAULT_HUB_BINDING, HubDurableObject } from './change-hub';
@@ -446,8 +446,7 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
   // the plugin and captures the plugin's scheduler for Cron runs. It's
   // created inside `build(env)` — not here — because the cache may be a factory
   // that resolves a binding from the per-request `env` (CF bindings don't exist
-  // at module-eval). Shared between `fetch` and `scheduled` via this closure.
-  let controller: EdgeRefreshController | undefined;
+  // at module-eval). Each server has its own; a Cron run refreshes the one that serves.
   const { clock: clockOptions } = config;
   const newClock = () => clockOptions && new ServerClock(clockOptions);
   const clock = newClock();
@@ -460,7 +459,10 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
   // to resolve the cache; the handler is built once (see `server` below), so it
   // runs once. `buildServer` is ALSO called by the Durable Object (in its own
   // isolate) to build a session-local scope.
-  const buildServer = async (env: unknown, host: GraphHostOptions): Promise<{ scope: Scope; scopes: Scope[] }> => {
+  const buildServer = async (
+    env: unknown,
+    host: GraphHostOptions,
+  ): Promise<{ scope: Scope; scopes: Scope[]; controller?: EdgeRefreshController }> => {
     assertExplicitAuth(config);
     const {
       managed,
@@ -479,6 +481,7 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
     const base = { ...rest, serve: false } as BaseConfig;
     applyProductionThrottle(base);
     let frontmcpConfig = base;
+    let controller: EdgeRefreshController | undefined;
 
     if (managed) {
       controller = new EdgeRefreshController(
@@ -517,7 +520,7 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
     // session Durable Object isolate (both call buildServer), all sharing one KV.
     await wireSkillIndexCache(scope, config, env);
     await instance.emitProvidersReady();
-    return { scope, scopes: instance.getScopes() as Scope[] };
+    return { scope, scopes: instance.getScopes() as Scope[], controller };
   };
   const buildScope = async (env: unknown, host: GraphHostOptions): Promise<Scope> =>
     (await buildServer(env, host)).scope;
@@ -531,13 +534,13 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
     config.notifications && sessionsBinding ? createEdgeSessionMessageSender(sessionsBinding) : undefined;
   const notice = noticeWithoutNotifications(config);
 
-  const build = async (env: unknown): Promise<WebFetchHandler> => {
-    const scope = await buildScope(env, { clock });
+  const build = async (env: unknown) => {
+    const { scope, controller } = await buildServer(env, { clock });
     if (notice) scope.logger.info(notice);
     // The web-fetch handler derives entryPath / cors / sse from the scope's
     // `http` + `transport` config (same surface the decorator path uses). The
     // sessionRouter (if any) routes MCP requests to the Durable Object.
-    return createWebFetchHandler(scope, sessionRouter ? { sessionRouter } : {});
+    return { handler: createWebFetchHandler(scope, sessionRouter ? { sessionRouter } : {}), controller };
   };
 
   // Build (once) on the first request, resolving the cache from that request's
@@ -555,10 +558,10 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
       ),
   });
   let serverBuilt = false;
-  const ensureHandler = async (env: unknown): Promise<WebFetchHandler> => {
-    const handler = await server.get(env);
+  const ensureServer = async (env: unknown, ctx: unknown) => {
+    const built = await runCancellable(ctx as FetchHandlerCtx | undefined, () => server.get(env));
     serverBuilt = true;
-    return handler;
+    return built;
   };
 
   const mcp: EdgeMcp = {
@@ -566,7 +569,7 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
       bridgeEnvToProcessEnv(env);
       let handler: WebFetchHandler;
       try {
-        handler = await ensureHandler(env);
+        ({ handler } = await ensureServer(env, ctx));
       } catch (error) {
         // A failed build is answered, never thrown to the platform (whose own 500 says nothing):
         // a configuration fault as 500 `server_misconfigured`, anything else as 503
@@ -597,19 +600,21 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
   };
 
   if (config.managed || clock) {
-    mcp.scheduled = async (event?: unknown, env?: unknown): Promise<void> => {
+    mcp.scheduled = async (event?: unknown, env?: unknown, ctx?: unknown): Promise<void> => {
       bridgeEnvToProcessEnv(env);
       const { cron } = Object(event) as { cron?: unknown };
       if (clock && (!config.managed || cron === (clockOptions?.cron ?? DEFAULT_CLOCK_CRON))) {
-        await ensureHandler(env);
-        return clock.tick(env);
+        await ensureServer(env, ctx);
+        return runCancellable(ctx as FetchHandlerCtx | undefined, () => clock.tick(env));
       }
       // Ensure the scope is built (which resolves the cache from `env` and
       // attaches the plugin's scheduler to the controller), then pull + hot-swap.
       // A run that builds it only starts the bundle sync: its first pull is this run's pull.
       const buildsServer = !serverBuilt;
-      await ensureHandler(env);
-      const outcome = await (buildsServer ? controller?.start() : controller?.refresh());
+      const { controller } = await ensureServer(env, ctx);
+      const outcome = await runCancellable(ctx as FetchHandlerCtx | undefined, () =>
+        buildsServer ? controller?.start() : controller?.refresh(),
+      );
       if (outcome) assertBundleSynced(outcome);
     };
   }

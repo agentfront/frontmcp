@@ -12,7 +12,7 @@
  */
 
 import { providerAddressProblem, tokenBindingOf } from '@frontmcp/auth';
-import { timingSafeEqual } from '@frontmcp/utils';
+import { shownAddress, timingSafeEqual } from '@frontmcp/utils';
 
 import {
   authInfoFromAuthorization,
@@ -51,7 +51,9 @@ export function assertBearerKeysAddress(skillsConfig: SkillsConfigOptions): void
   const problem = providerAddressProblem(url);
   if (!problem) return;
   const option = jwt.jwksUrl ? 'skillsConfig.jwt.jwksUrl' : 'skillsConfig.jwt.issuer';
-  throw new AuthConfigurationError(`${option}: the address of its keys, ${url}, ${problem}`);
+  throw new AuthConfigurationError(
+    `${option}: the address of its keys, ${shownAddress(url, { path: true })}, ${problem}`,
+  );
 }
 
 /**

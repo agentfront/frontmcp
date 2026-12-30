@@ -134,6 +134,9 @@ function toolFailureName(error: unknown): string {
   return typeof name === 'string' && name ? name.slice(0, 128) : 'ToolError';
 }
 
+/** What the sandbox says of a script it stopped as it made a call; a disposed one says why after it. */
+const STOPPED_SCRIPT_MESSAGES: ReadonlySet<string | undefined> = new Set(['Execution aborted', 'Execution ended']);
+
 /** How the sandbox's messages for a loop that ran too often start; a `for` loop's names no count. */
 const ITERATION_LIMIT_PREFIX = 'Maximum iteration limit exceeded';
 
@@ -657,7 +660,9 @@ export default class EnclaveService {
       };
     }
 
-    const timedOut = error.message?.includes('timed out') || error.code === 'TIMEOUT';
+    const stoppedAtLimit =
+      STOPPED_SCRIPT_MESSAGES.has(error.message) && result.stats.duration >= this.vmOptions.timeoutMs;
+    const timedOut = error.message?.includes('timed out') || error.code === 'TIMEOUT' || stoppedAtLimit;
 
     // Check if it's a validation error
     if (error.code === 'VALIDATION_ERROR') {

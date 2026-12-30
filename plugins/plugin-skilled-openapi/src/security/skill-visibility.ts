@@ -180,11 +180,12 @@ export class SkillVisibility {
     return visible;
   }
 
-  /** The server's `@Skill({ authorities })` rule, evaluated as the SDK's skill surfaces do. */
+  /** The server's `@Skill({ authorities })` rule, evaluated as the SDK's skill surfaces do: a rule that nothing can check admits no one. */
   private async passesSkillAuthorities(entry: SkillEntry): Promise<boolean> {
     const { authoritiesEngine: engine, authoritiesContextBuilder: contextBuilder } = this.deps.scope;
     const authorities = (entry.metadata as unknown as Record<string, unknown>)['authorities'];
-    if (!engine || !contextBuilder || !authorities) return true;
+    if (!authorities) return true;
+    if (!engine || !contextBuilder) return false;
     try {
       const result = await engine.evaluate(
         authorities as AuthoritiesMetadata,

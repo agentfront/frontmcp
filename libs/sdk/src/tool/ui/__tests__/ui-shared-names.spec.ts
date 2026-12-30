@@ -228,6 +228,41 @@ describe('the page made at startup, once the tools of a running server change', 
     expect(await reads(server, 'report')).toBe(false);
     expect(await reads(server, 'sales.report')).toBe(false);
   });
+
+  describe('in an app with versions of the tool for different surfaces', () => {
+    const onRoute = { servingMode: 'direct-url' } as const;
+    const version = (text: string, surface: string, ui: object = {}) =>
+      reportOf('sales', { ...page(text), ...ui }, { availableWhen: { surface: [surface] } });
+    const routeStatus = async (server: TestFetchServer) =>
+      (await server.handler(new Request('http://localhost/widgets/sales.report'))).status;
+
+    it('is gone with its version, from its route too, while the other one stays', async () => {
+      const forJobs = version('B', 'job', onRoute);
+      const server = await serve(appWith('sales', version('A', 'mcp', onRoute), forJobs));
+      expect(await routeStatus(server)).toBe(200);
+      replaceTools(server, 'sales', forJobs);
+
+      expect(await routeStatus(server)).toBe(404);
+      expect(await reads(server, 'sales.report')).toBe(false);
+    });
+
+    it('does not become the page of a new version for clients', async () => {
+      const forJobs = version('A', 'job');
+      const server = await serve(appWith('sales', forJobs));
+      for (const tools of [[forJobs, version('C', 'mcp')], [version('C', 'mcp')]]) {
+        replaceTools(server, 'sales', ...tools);
+
+        expect(await reads(server, 'sales.report')).toBe(false);
+      }
+    });
+
+    it('stays when its version is replaced by a newer one', async () => {
+      const server = await serve(appWith('sales', version('A', 'mcp'), version('B', 'job')));
+      replaceTools(server, 'sales', version('A2', 'mcp'), version('B2', 'job'));
+
+      expect((await read(server, 'sales.report'))?.text).toContain('<p>A</p>');
+    });
+  });
 });
 
 describe('tools of one name in two apps', () => {

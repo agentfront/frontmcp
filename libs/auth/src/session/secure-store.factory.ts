@@ -24,7 +24,10 @@ import { SecureStoreConfigError } from '../errors/auth-internal.errors';
 import { type SecureStoreConfig, type TokenStorageConfig, type TokenStorageSqliteConfig } from '../options/interfaces';
 import { secureStoreConfigSchema } from '../options/shared.schemas';
 import { type SecureStoreBackend, type SecureStoreScope } from './secure-store';
-import { EncryptedStorageSecureStoreBackend } from './secure-store-backends';
+import {
+  EncryptedStorageSecureStoreBackend,
+  type EncryptedStorageSecureStoreBackendOptions,
+} from './secure-store-backends';
 import { createTokenStorageAdapter } from './token-storage.factory';
 import { type RedisConfig } from './transport-session.types';
 
@@ -64,6 +67,8 @@ export interface CreateSecureStoreOptions {
    * reported `kind`). Ignored for the `{ backend }` (custom) path.
    */
   storage?: StorageAdapter;
+  /** The prefixes of the built-in backings where the config sets no `keyPrefix`. */
+  defaultKeys?: Pick<EncryptedStorageSecureStoreBackendOptions, 'keyPrefix' | 'earlierKeyPrefix'>;
   /** Scoped logger. */
   logger?: AuthLogger;
 }
@@ -103,6 +108,12 @@ function readTtlMs(config: SecureStoreConfig | undefined): number | undefined {
     return config.ttlMs;
   }
   return undefined;
+}
+
+/** The prefixes of the built-in backings: the config's `keyPrefix` alone, else the defaults. */
+function keysOf({ config, defaultKeys }: CreateSecureStoreOptions): CreateSecureStoreOptions['defaultKeys'] {
+  if (typeof config === 'object' && config !== null && config.keyPrefix) return { keyPrefix: config.keyPrefix };
+  return defaultKeys;
 }
 
 /** Read the pepper override off a config's `encryption` block (object forms only). */
@@ -175,6 +186,7 @@ export async function createSecureStore(options: CreateSecureStoreOptions): Prom
   const backend = new EncryptedStorageSecureStoreBackend({
     storage: adapter,
     pepper: effectivePepper,
+    ...keysOf(options),
     logger,
   });
 

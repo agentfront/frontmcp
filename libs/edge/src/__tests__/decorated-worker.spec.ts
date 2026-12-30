@@ -1,4 +1,4 @@
-import { createRequestStore, setWorkerBindings, workerBinding } from '@frontmcp/utils';
+import { createRequestStore, setWorkerBindings, startSharedWork, workerBinding } from '@frontmcp/utils';
 
 import { AuthStoreDurableObject, DurableObjectStorageClient, StorageDurableObject } from '../auth-store';
 import { createDecoratedWorker } from '../decorated-worker';
@@ -58,6 +58,21 @@ describe('createDecoratedWorker', () => {
     expect(handler).toHaveBeenCalledWith(expect.any(Request), ctx, env);
   });
 
+  it('goes on creating the handler after the request that needed it first ended', async () => {
+    createFetchHandler.mockResolvedValue(jest.fn(async () => new Response('served')));
+    const worker = createDecoratedWorker();
+    const ctx = { waitUntil: jest.fn() };
+    (globalThis as Record<string, unknown>)['EdgeRuntime'] = 'edge-runtime';
+
+    try {
+      await worker.fetch(new Request('https://w.example.com/mcp'), {}, ctx);
+    } finally {
+      delete (globalThis as Record<string, unknown>)['EdgeRuntime'];
+    }
+
+    expect(ctx.waitUntil.mock.calls).toEqual([[expect.any(Promise)]]);
+  });
+
   it('builds the server outside the request a call reaches it from, and serves that call in it', async () => {
     const request = createRequestStore<string>();
     const ranIn: Array<string | undefined> = [];
@@ -104,6 +119,32 @@ describe('createDecoratedWorker', () => {
     expect(workerBinding('FRONTMCP_DB')).toBe(env.FRONTMCP_DB);
     expect(createDecoratedWorker().scheduled).toBeUndefined();
     setWorkerBindings({});
+  });
+
+  it('goes on with its start, and with work that a tick shares, after the Cron run ended', async () => {
+    createFetchHandler.mockResolvedValue(async () => new Response('served'));
+    const worker = createDecoratedWorker({ clock: { store: { type: 'cloudflare-d1' } } });
+    let endShared = (): void => undefined;
+    tick.mockImplementationOnce(async () => {
+      void startSharedWork(() => new Promise<void>((resolve) => (endShared = resolve)));
+      return undefined;
+    });
+    const ctx = { waitUntil: jest.fn() };
+    (globalThis as Record<string, unknown>)['EdgeRuntime'] = 'edge-runtime';
+
+    try {
+      await worker.scheduled?.({ cron: '* * * * *' }, {}, ctx);
+    } finally {
+      delete (globalThis as Record<string, unknown>)['EdgeRuntime'];
+    }
+
+    expect(ctx.waitUntil.mock.calls).toEqual([[expect.any(Promise)], [expect.any(Promise)]]);
+    const ended = jest.fn();
+    const shared = ctx.waitUntil.mock.calls[1][0].then(ended);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(ended).not.toHaveBeenCalled();
+    endShared();
+    await shared;
   });
 
   it('routes requests to the sessions Durable Object binding when sessions are on', async () => {

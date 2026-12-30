@@ -256,6 +256,24 @@ export interface HttpOptionsInterface {
   requestTimeout?: number;
 
   /**
+   * Connections the server's listener holds at once; it closes one more without an answer. An open
+   * SSE or Streamable HTTP stream holds its connection, so set it above the streams you expect.
+   *
+   * @default no limit
+   */
+  maxConnections?: number;
+
+  /**
+   * JSON and form requests whose body may still be arriving at the same time. One more answers the
+   * request that has waited longest with `503` and `Retry-After`. A body arrives before the caller
+   * is signed in, so `maxPendingBodies` times `bodyLimit` (or a larger `urlencodedLimit`) is the most memory these
+   * bodies hold.
+   *
+   * @default no limit
+   */
+  maxPendingBodies?: number;
+
+  /**
    * First-class custom HTTP routes served beside the MCP endpoint. Each route
    * shares the configured CORS, body limits, and security middleware. Use these
    * for out-of-band byte delivery (file/stream/binary downloads), health probes

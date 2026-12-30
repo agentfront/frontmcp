@@ -1,12 +1,12 @@
 /**
- * E2E: `frontmcp build --target cloudflare` with `deployments[].runs`, served by workerd as two isolates.
+ * E2E: `frontmcp build --target cloudflare` with `deployments[].runs` and `clock`, served by workerd as two isolates.
  */
 import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 
 import { readFile, rm, writeFile } from '@frontmcp/utils';
 
-import { bundleRunsWorker, RunsWorker } from './helpers/runs-worker';
+import { bundleRunsWorker, pause, RunsWorker } from './helpers/runs-worker';
 
 const FRONTMCP_BIN = resolve(__dirname, '../../../../libs/cli/dist/src/core/cli.js');
 const FIXTURE_DIR = resolve(__dirname, '../fixture-runs-build');
@@ -41,7 +41,18 @@ it('writes the class of the runs, its binding, its migration and the CPU limit',
   expect(builtWranglerToml).toContain('name = "FRONTMCP_RUNS"\nclass_name = "FrontMcpRun"');
   expect(builtWranglerToml).toMatch(/new_sqlite_classes = \[.*"FrontMcpRun".*\]/);
   expect(builtWranglerToml).toContain('[limits]\ncpu_ms = 60000');
+  expect(builtWranglerToml).toContain('[triggers]\ncrons = ["* * * * *"]');
 });
+
+it('goes on with the shared work that a tick of the clock began, after the tick ended', async () => {
+  const warmed = async () => (await worker.callTool('catalogs_warmed', {}))?.structuredContent;
+  expect(await warmed()).toEqual({ count: 0 });
+
+  expect(await worker.tick()).toBe('ok');
+  await pause(4_000);
+
+  expect(await warmed()).toEqual({ count: 1 });
+}, 30_000);
 
 it('runs a task and a job of the decorated server as their caller', async () => {
   const taskId = await worker.startTask('stamp', {});

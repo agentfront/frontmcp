@@ -28,6 +28,7 @@ import type {
   Unsubscribe,
 } from '../types';
 import { validateOptionalTTL, validateTTL } from '../utils';
+import { hidingCommandsInErrors, withoutCommand } from '../utils/client-errors';
 import {
   ADD_TO_SET_SCRIPT,
   COMPARE_AND_DELETE_SCRIPT,
@@ -378,7 +379,10 @@ export class RedisStorageAdapter extends BaseStorageAdapter {
     // Use pipeline for efficiency
     const pipeline = client.pipeline();
     for (const [key, value, ...args] of commands) pipeline.set(key, value, ...args);
-    await pipeline.exec();
+    const results = await pipeline.exec();
+    // A client of the user's own may answer with the replies alone
+    const refused = results?.find((result) => Array.isArray(result) && result[0]);
+    if (refused) throw withoutCommand(refused[0]);
   }
 
   override async mdelete(keys: string[]): Promise<number> {
@@ -524,7 +528,7 @@ export class RedisStorageAdapter extends BaseStorageAdapter {
       subscriber = this.newClient();
     } else if (this.options.client && this.client) {
       // A copy of the external client for subscribing: this adapter made it, so it closes it
-      subscriber = this.client.duplicate();
+      subscriber = hidingCommandsInErrors(this.client.duplicate());
     } else {
       throw new StorageConfigError('redis', 'Cannot create subscriber without url, config, or client');
     }

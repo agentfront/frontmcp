@@ -26,20 +26,24 @@ describe('namesGrantToExpand', () => {
     const anonymous = { sub: 'anon:1', frontmcp_server: 'chat' };
     expect(namesGrantToExpand(anonymous, local)).toBe(false);
     expect(namesGrantToExpand(anonymous, { mode: 'local', incrementalAuth: { requireSignIn: false } })).toBe(true);
+    expect(namesGrantToExpand(anonymous, { mode: 'remote', incrementalAuth: { requireSignIn: false } })).toBe(false);
   });
 });
 
 describe('incrementalAuthRequiresSignIn', () => {
-  it('asks for a sign-in in local or remote mode with incremental auth on, unless requireSignIn is false', () => {
+  it('asks for a sign-in with incremental auth on, unless requireSignIn is false in local mode', () => {
     expect(incrementalAuthRequiresSignIn({ mode: 'local', incrementalAuth: { requireSignIn: true } })).toBe(true);
     expect(incrementalAuthRequiresSignIn({ mode: 'remote', incrementalAuth: { requireSignIn: true } })).toBe(true);
     expect(incrementalAuthRequiresSignIn({ mode: 'local', incrementalAuth: {} })).toBe(true);
     expect(incrementalAuthRequiresSignIn({ mode: 'remote', incrementalAuth: {} })).toBe(true);
     expect(incrementalAuthRequiresSignIn({ mode: 'local', incrementalAuth: { requireSignIn: false } })).toBe(false);
+    expect(incrementalAuthRequiresSignIn({ mode: 'remote', incrementalAuth: { requireSignIn: false } })).toBe(true);
     expect(incrementalAuthRequiresSignIn({ mode: 'local' })).toBe(false);
+    expect(incrementalAuthRequiresSignIn({ mode: 'remote' })).toBe(false);
     expect(
       incrementalAuthRequiresSignIn({ mode: 'local', incrementalAuth: { enabled: false, requireSignIn: true } }),
     ).toBe(false);
+    expect(incrementalAuthRequiresSignIn({ mode: 'remote', incrementalAuth: { enabled: false } })).toBe(false);
     expect(incrementalAuthRequiresSignIn({ mode: 'transparent', incrementalAuth: { requireSignIn: true } })).toBe(
       false,
     );

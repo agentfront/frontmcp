@@ -10,6 +10,19 @@ function headersOf(init: RequestInit | undefined): Record<string, string> {
   return headers;
 }
 
+function responseOf(response: http.IncomingMessage): Response {
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(response.headers)) {
+    if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(', ') : value);
+  }
+  const status = response.statusCode ?? 502;
+  if (status === 204 || status === 304 || response.headers['content-length'] === '0') {
+    response.resume();
+    return new Response(null, { status, headers });
+  }
+  return new Response(Readable.toWeb(response) as ReadableStream<Uint8Array>, { status, headers });
+}
+
 /**
  * A `fetch` over Node's `http.request` to `target`, whatever host a URL names. `refuseSocket` sees the connection each
  * request is given before anything is written to it, and fails the request when it returns an error.
@@ -30,17 +43,12 @@ export function nodeHttpFetch(
           signal: init?.signal ?? undefined,
         },
         (response) => {
-          const headers = new Headers();
-          for (const [name, value] of Object.entries(response.headers)) {
-            if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(', ') : value);
+          try {
+            resolve(responseOf(response));
+          } catch (error) {
+            request.destroy();
+            reject(error);
           }
-          const status = response.statusCode ?? 502;
-          if (status === 204 || status === 304 || response.headers['content-length'] === '0') {
-            response.resume();
-            resolve(new Response(null, { status, headers }));
-            return;
-          }
-          resolve(new Response(Readable.toWeb(response) as ReadableStream<Uint8Array>, { status, headers }));
         },
       );
       request.on('socket', (socket: Socket) => {
@@ -48,6 +56,7 @@ export function nodeHttpFetch(
         if (refusal) request.destroy(refusal);
       });
       request.on('error', reject);
+      request.on('close', () => reject(new Error('the server gave no final answer')));
       request.end(typeof init?.body === 'string' ? init.body : undefined);
     });
 }

@@ -325,6 +325,24 @@ describe.each(backends)('StorageTaskStore.createWithinLimit (%s)', (_name, openB
     expect((await store.get(paused.taskId, paused.sessionId))?.status).toBe('input_required');
   });
 
+  it.each([
+    ['waits for input', { status: 'input_required' as const }],
+    ['another worker runs', { executor: { host: 'cli' as const, pid: process.pid } }],
+  ])('keeps the slot of a task that %s once its ended worker was looked up', async (_label, change) => {
+    const task = newTask({ executor: { host: 'cli', pid: DEAD_WORKER_PID } });
+    await store.createWithinLimit(task, 1);
+    const update = store.update.bind(store);
+    jest.spyOn(store, 'update').mockImplementationOnce(async (...args) => {
+      await update(task.taskId, 'owner-A', change);
+      return update(...args);
+    });
+    const published = jest.spyOn(store, 'publishTerminal');
+
+    expect(await store.createWithinLimit(newTask(), 1)).toBe(false);
+    expect(published).not.toHaveBeenCalled();
+    expect(await store.get(task.taskId, 'owner-A')).toMatchObject({ status: 'working', ...change });
+  });
+
   it('keeps the slot of a task that runs in process', async () => {
     const running = newTask();
     await store.createWithinLimit(running, 1);

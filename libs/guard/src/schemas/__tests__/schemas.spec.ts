@@ -212,10 +212,10 @@ describe('guardConfigSchema', () => {
     expect(result.ipFilter).toBeDefined();
   });
 
-  it('should apply default keyPrefix', () => {
+  it('leaves keyPrefix unset, so whoever builds the guard can tell the default from a chosen one', () => {
     const result = guardConfigSchema.parse({ enabled: true });
 
-    expect(result.keyPrefix).toBe('mcp:guard:');
+    expect(result.keyPrefix).toBeUndefined();
   });
 
   it('should allow optional storage as looseObject', () => {
@@ -234,7 +234,6 @@ describe('guardConfigSchema', () => {
   it('should accept minimal config with only enabled', () => {
     const result = guardConfigSchema.parse({ enabled: false });
     expect(result.enabled).toBe(false);
-    expect(result.keyPrefix).toBe('mcp:guard:');
     expect(result.global).toBeUndefined();
   });
 });

@@ -59,6 +59,7 @@ class TokensApp {}
 const HOST = 'desk.example.com';
 const RESOURCE = `http://${HOST}`;
 const SECRET = 'c'.repeat(64);
+const SERVER_NAME = 'desk-connect';
 
 const crm: CredentialProviderConfig = {
   name: 'crm',
@@ -104,7 +105,7 @@ async function serverWith(
 ): Promise<TestFetchServer> {
   const { confirmationCode, ...config } = extra;
   const server = await createTestFetchServer({
-    info: { name: 'desk-connect', version: '1.0.0' },
+    info: { name: SERVER_NAME, version: '1.0.0' },
     apps: [app],
     auth,
     authProvidersVault: {
@@ -162,11 +163,13 @@ function signedInBrowser(server: TestFetchServer, ...subs: string[]): Record<str
   const signinOf = (sub: string) => {
     const owner = ownerOf(sub);
     const exp = Date.now() + 60_000;
-    return typeof owner === 'string' ? { sub, exp } : { sub, qualified: owner.qualified, exp };
+    const names = typeof owner === 'string' ? { sub } : { sub, qualified: owner.qualified };
+    return { ...names, server: SERVER_NAME, exp };
   };
   let value = '';
   for (const sub of subs) {
-    value = browserSigninCookieValue(subs.slice(0, subs.indexOf(sub)).map(signinOf), ownerOf(sub), auth.signingSecret);
+    const earlier = subs.slice(0, subs.indexOf(sub)).map(signinOf);
+    value = browserSigninCookieValue(earlier, ownerOf(sub), auth.signingSecret, Date.now(), SERVER_NAME);
   }
   return { cookie: `frontmcp_browser=${value}` };
 }
@@ -371,7 +374,9 @@ describe('a credential kept through the connect page', () => {
 
     await submit(server, await connectPathFrom(server, await issuer.sign({ aud: RESOURCE }, 'alice')), 'crm_kept');
 
-    const credentialWrite = writes.mock.calls.find(([key]) => /^authproviders:q:user:[0-9a-f]+:crm$/.test(key));
+    const credentialWrite = writes.mock.calls.find(([key]) =>
+      /^authproviders:[0-9a-f]{16}:q:user:[0-9a-f]+:crm$/.test(key),
+    );
     expect(credentialWrite).toBeDefined();
     expect(credentialWrite?.[2]).toBeUndefined();
   });
@@ -402,7 +407,7 @@ describe('connect on a provider whose scope is not user', () => {
   it('stops the server from starting', async () => {
     await expect(
       createTestFetchServer({
-        info: { name: 'desk-connect', version: '1.0.0' },
+        info: { name: SERVER_NAME, version: '1.0.0' },
         apps: [DeskApp],
         authProvidersVault: { providers: [{ ...crm, scope: 'session' }] },
       }),
@@ -483,7 +488,8 @@ describe('the connect page of a user in a tenant, bound to the signed-in browser
 
   const browserSignedInTo = (sub: string, org: string) => {
     const owner = qualifiedUser(sub, issuerTenantSubjectKey(auth.issuer, org, sub));
-    return { cookie: `frontmcp_browser=${browserSigninCookieValue([], owner, auth.signingSecret)}` };
+    const value = browserSigninCookieValue([], owner, auth.signingSecret, Date.now(), SERVER_NAME);
+    return { cookie: `frontmcp_browser=${value}` };
   };
 
   it('is refused in a browser signed in as the same subject in another tenant, and opens for its own tenant', async () => {
@@ -529,7 +535,8 @@ describe('the connect page of a user of another issuer, bound to the signed-in b
 
   const browserSignedInAsPartner = (sub: string) => {
     const owner = credentialUserOwner({ sub, principalIssuer: PARTNER_ISSUER });
-    return { cookie: `frontmcp_browser=${browserSigninCookieValue([], owner, auth.signingSecret)}` };
+    const value = browserSigninCookieValue([], owner, auth.signingSecret, Date.now(), SERVER_NAME);
+    return { cookie: `frontmcp_browser=${value}` };
   };
 
   it("opens where that issuer's user signed in, and is refused where the same subject of the own issuer did", async () => {

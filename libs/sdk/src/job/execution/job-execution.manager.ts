@@ -1,5 +1,5 @@
 import { normalizeIssuer } from '@frontmcp/auth';
-import { getHostname, randomUUID, runRequestExclusive } from '@frontmcp/utils';
+import { getHostname, randomUUID, runRequestExclusive, Turns } from '@frontmcp/utils';
 
 import { LatestValueFlusher } from '../../background-run/latest-value-flusher';
 import { type ScopeEntry } from '../../common';
@@ -260,7 +260,7 @@ export class JobExecutionManager {
   private readonly options: JobExecutionManagerOptions;
   private readonly activeRuns = new Map<string, ActiveRun>();
   /** The last write this process queued for each run, so the next one waits for it. */
-  private readonly runWrites = new Map<string, Promise<unknown>>();
+  private readonly runWrites = new Turns();
   /** This process as the runner of its inline and worker runs, alive in the store while it has any. */
   private backgroundLimit?: BackgroundRunLimit;
   private readonly heartbeat: RunnerHeartbeat;
@@ -2013,13 +2013,7 @@ export class JobExecutionManager {
    * the run and writes it back, so two writes that overlap would lose one of them.
    */
   private withRunLock<T>(runId: string, task: () => Promise<T>): Promise<T> {
-    const queued = (this.runWrites.get(runId) ?? Promise.resolve()).then(task);
-    const done = queued.catch(() => undefined);
-    this.runWrites.set(runId, done);
-    void done.then(() => {
-      if (this.runWrites.get(runId) === done) this.runWrites.delete(runId);
-    });
-    return queued;
+    return this.runWrites.take(runId, task);
   }
 
   /**

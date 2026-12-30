@@ -26,6 +26,8 @@ export class CodeCallBudgetStore implements OnShutdown {
   /**
    * @param maxEntries - The entries a memory storage holds at most, past which no new count begins; 0 for no limit.
    * @param canCount - Whether the storage has an atomic increment; without one every check fails, so no call runs.
+   * @param countsPrefix - What the keys of the counts start with, so servers on one storage count apart. The marks of
+   *   grants and of started runs have ids of their own, and stay common: each counts once, whichever server reads it.
    */
   constructor(
     private readonly storage: NamespacedStorage,
@@ -33,6 +35,7 @@ export class CodeCallBudgetStore implements OnShutdown {
     private readonly now: () => number = Date.now,
     private readonly maxEntries = 0,
     private readonly canCount = true,
+    private readonly countsPrefix = '',
   ) {
     this.starts = new RunStarts(storage, maxEntries);
   }
@@ -137,7 +140,7 @@ export class CodeCallBudgetStore implements OnShutdown {
 
   /** The caller is hashed: a subject or session id never appears in a key. */
   private keyOf(budget: CodeCallBudget, caller: string, nowSeconds: number): string {
-    return `${budget.name}:${sha256Hex(caller)}:${windowStartOf(budget, nowSeconds)}`;
+    return `${this.countsPrefix}${budget.name}:${sha256Hex(caller)}:${windowStartOf(budget, nowSeconds)}`;
   }
 }
 

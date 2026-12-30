@@ -173,7 +173,7 @@ signed-in caller of the call that made it.
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
 | [Run records](#run-records) and paused runs | The session and caller that started the run                                                                   | No record is kept, and the run can't pause |
 | [Values a script keeps](#keep-and-recall)   | The session and caller that kept them                                                                         | `keep` and `recall` are refused            |
-| [Counts of a budget](#budgets)              | Nobody reads them. A signed-in caller has one count across its sessions, an anonymous one has one per session | All such calls share one count             |
+| [Counts of a budget](#budgets)              | Nobody reads them. A signed-in caller has one count across its sessions, an anonymous one has one per session | One count per client address               |
 | [Approvals](#approvals)                     | The caller they were granted to, through the Approval plugin                                                  | See that plugin's README                   |
 
 For another caller, a run or a kept value doesn't exist: the answer is the same as for an id that was never made.
@@ -254,16 +254,16 @@ runs within `runs.ttlSeconds`, counted with the window before. A run past it run
 most `storage.memory.maxEntries` entries (10000 by default) and drops none of them to make room: past it, new runs keep
 no record until earlier ones expire, so no caller's run pushes out another caller's paused run.
 
-| Option                    | Default            | Description                                                                                                                                            |
-| ------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `runs.enabled`            | `true`             | `false` keeps no records, and results carry no `runId`.                                                                                                |
-| `runs.ttlSeconds`         | `600`              | How long a record can be read.                                                                                                                         |
-| `runs.maxRecordBytes`     | `262144` (256 KiB) | The most one record takes; journal entries past it are left out and counted. A record whose metadata alone is over it isn't kept.                      |
-| `runs.resume`             | `true`             | Make runs replayable: each call's result or error, and the script's clock and random values, in memory while the run runs; pause runs and resume them. |
-| `runs.pause`              | 1800 and 1800      | `{ waitSeconds, lifetimeSeconds }`: how long a paused run waits, and how long a run lives from its first start, across resumes.                        |
-| `runs.maxRecordsPerOwner` | `100`              | The most new runs of one owner with records within `runs.ttlSeconds`, and the most of its requests that wait for a person or keep answers in 24 hours. |
-| `runs.storage`            | `{ type: 'auto' }` | Where records are kept, through `createStorage()`; at most 10000 entries in memory, none dropped for a new one.                                        |
-| `runs.namespace`          | `'codecall-runs'`  | The key prefix of records in the storage.                                                                                                              |
+| Option                    | Default                | Description                                                                                                                                            |
+| ------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `runs.enabled`            | `true`                 | `false` keeps no records, and results carry no `runId`.                                                                                                |
+| `runs.ttlSeconds`         | `600`                  | How long a record can be read.                                                                                                                         |
+| `runs.maxRecordBytes`     | `262144` (256 KiB)     | The most one record takes; journal entries past it are left out and counted. A record whose metadata alone is over it isn't kept.                      |
+| `runs.resume`             | `true`                 | Make runs replayable: each call's result or error, and the script's clock and random values, in memory while the run runs; pause runs and resume them. |
+| `runs.pause`              | 1800 and 1800          | `{ waitSeconds, lifetimeSeconds }`: how long a paused run waits, and how long a run lives from its first start, across resumes.                        |
+| `runs.maxRecordsPerOwner` | `100`                  | The most new runs of one owner with records within `runs.ttlSeconds`, and the most of its requests that wait for a person or keep answers in 24 hours. |
+| `runs.storage`            | `{ type: 'auto' }`     | Where records are kept, through `createStorage()`; at most 10000 entries in memory, none dropped for a new one.                                        |
+| `runs.namespace`          | `codecall-runs:<hash>` | The key prefix of records in the storage. By default it names the server by its `info.name`.                                                           |
 
 A store that fails is logged as a warning, and the result goes out without `runId`.
 
@@ -592,14 +592,14 @@ return overdue.filter((invoice) => invoice.amount > 1000);
   within 2 seconds), reach no tool and no budget, and an MCP client can't call them. A script that declares its own
   `keep` or `recall` keeps it.
 
-| Option            | Default            | Description                                                                                                         |
-| ----------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| `keep.enabled`    | `true`             | `false` gives scripts neither function.                                                                             |
-| `keep.ttlSeconds` | `600`              | How long a kept value can be recalled.                                                                              |
-| `keep.maxBytes`   | `1048576` (1 MiB)  | The most one owner's kept values take at once, as UTF-8 JSON.                                                       |
-| `keep.maxValues`  | `100`              | The most names one owner keeps values under within `keep.ttlSeconds`.                                               |
-| `keep.storage`    | `{ type: 'auto' }` | Where kept values are kept, through `createStorage()`; at most 10000 entries in memory, none dropped for a new one. |
-| `keep.namespace`  | `'codecall-kept'`  | The key prefix of kept values in the storage.                                                                       |
+| Option            | Default                | Description                                                                                                         |
+| ----------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `keep.enabled`    | `true`                 | `false` gives scripts neither function.                                                                             |
+| `keep.ttlSeconds` | `600`                  | How long a kept value can be recalled.                                                                              |
+| `keep.maxBytes`   | `1048576` (1 MiB)      | The most one owner's kept values take at once, as UTF-8 JSON.                                                       |
+| `keep.maxValues`  | `100`                  | The most names one owner keeps values under within `keep.ttlSeconds`.                                               |
+| `keep.storage`    | `{ type: 'auto' }`     | Where kept values are kept, through `createStorage()`; at most 10000 entries in memory, none dropped for a new one. |
+| `keep.namespace`  | `codecall-kept:<hash>` | The key prefix of kept values in the storage. By default it names the server by its `info.name`.                    |
 
 Kept values are stored like run records: each one encrypted under keys derived from its name, its owner and the server
 secret. In memory, a store at `storage.memory.maxEntries` keeps no value under a new name until earlier ones expire. The
@@ -706,12 +706,12 @@ the review's.
 With `review` on, `codecall.execute` has four more statuses, and its description lists them (with only
 [`budgets`](#budgets) on, it has `needs_approval` and `denied`, and its description says what a budget stop means):
 
-| `status`         | Payload                                                                         | What the agent does                                                                                                                                                                                                                                           |
-| ---------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `needs_changes`  | `findings` (`rule`, `message`, `location`, `suggestion`, `toolName`), `paused?` | Fixes the script and sends it again. With `paused`, sends corrected arguments and their `position` with `codecall.resume`, or cancels the run first.                                                                                                          |
-| `needs_approval` | `reason`, `approval`, `findings?`, `paused?`                                    | Waits for a person to approve, then resumes the run with `codecall.resume` when it has `paused`, or sends the same script again.                                                                                                                              |
-| `denied`         | `reason`, `findings?`, `paused?`                                                | Doesn't retry. With `paused`, does what the reason says: resumes the run once the reason is gone, or with other arguments and their `position`, or cancels it before it sends the calls that did not run in a new script.                                     |
-| `review_failed`  | `error.message`, `paused?`                                                      | Reads the message: a review that failed before the script ran nothing, and the same script can be sent again; one that failed at a call stopped the run after the calls before it, whose effects are not rolled back. With `paused`, resumes the run instead. |
+| `status`         | Payload                                                                         | What the agent does                                                                                                                                                                                                                                                              |
+| ---------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `needs_changes`  | `findings` (`rule`, `message`, `location`, `suggestion`, `toolName`), `paused?` | Fixes the script and sends it again. With `paused`, sends corrected arguments and their `position` with `codecall.resume`, or cancels the run first.                                                                                                                             |
+| `needs_approval` | `reason`, `approval`, `findings?`, `paused?`                                    | Waits for a person to approve, then resumes the run with `codecall.resume` when it has `paused`, or sends the same script again.                                                                                                                                                 |
+| `denied`         | `reason`, `findings?`, `paused?`                                                | Doesn't retry. With `paused`, does what the reason says: resumes the run once the reason is gone, or with other arguments and their `position`, or cancels it before it sends the calls that did not run in a new script.                                                        |
+| `review_failed`  | `error.message`, `paused?`                                                      | Reads the message: a review that failed before the script ran nothing, and the same script can be sent again; one that failed at a call names its tool and stopped the run after the calls before it, whose effects are not rolled back. With `paused`, resumes the run instead. |
 
 A refused script runs no statement. A call the rules refuse while the script runs (a computed argument of the wrong
 type, a computed tool name) throws in the script, which may catch it; uncaught, it ends the run with that status. A
@@ -878,15 +878,15 @@ async execute({ ids }: { ids: string[] }) {
 }
 ```
 
-| Option                           | Default              | Description                                                                                                                |
-| -------------------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `budgets.limits[].name`          |                      | Names the budget in answers and in its keys: letters, digits, `_` and `-`, unique.                                         |
-| `budgets.limits[].counts`        |                      | `'toolCalls'` or `'recordsChanged'`.                                                                                       |
-| `budgets.limits[].limit`         |                      | The most a caller may use in one window.                                                                                   |
-| `budgets.limits[].windowSeconds` |                      | The window's length. Windows are fixed, from the Unix epoch: `3600` is each hour on the hour.                              |
-| `budgets.limits[].onExceeded`    | `'needs_approval'`   | What a call gets once its caller reached the limit: `'needs_approval'` (`'denied'` when nobody can approve) or `'denied'`. |
-| `budgets.storage`                | `{ type: 'auto' }`   | Where counts and markers of spent grants and answers are kept, through `createStorage()`. Share it across instances.       |
-| `budgets.namespace`              | `'codecall-budgets'` | The key prefix of counts in the storage.                                                                                   |
+| Option                           | Default              | Description                                                                                                                                   |
+| -------------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `budgets.limits[].name`          |                      | Names the budget in answers and in its keys: letters, digits, `_` and `-`, unique.                                                            |
+| `budgets.limits[].counts`        |                      | `'toolCalls'` or `'recordsChanged'`.                                                                                                          |
+| `budgets.limits[].limit`         |                      | The most a caller may use in one window.                                                                                                      |
+| `budgets.limits[].windowSeconds` |                      | The window's length. Windows are fixed, from the Unix epoch: `3600` is each hour on the hour.                                                 |
+| `budgets.limits[].onExceeded`    | `'needs_approval'`   | What a call gets once its caller reached the limit: `'needs_approval'` (`'denied'` when nobody can approve) or `'denied'`.                    |
+| `budgets.storage`                | `{ type: 'auto' }`   | Where counts and markers of spent grants and answers are kept, through `createStorage()`. Share it across instances.                          |
+| `budgets.namespace`              | `'codecall-budgets'` | The key prefix in the storage. Unless you set it, each count also names the server by its `info.name`, so servers on one storage count apart. |
 
 - **What counts.** `toolCalls` counts each call whose tool started: the SDK's tool flow tells CodeCall as the tool's
   `execute()` starts, after every hook before it. A call refused before that (by the CodeCall policy, its input, an
@@ -934,7 +934,8 @@ async execute({ ids }: { ids: string[] }) {
   or in two scripts at once, since each is counted before it runs.
 - **Who is a caller.** A signed-in user, or an API key in `static` auth, is one caller across its sessions, named by
   the issuer and tenant of its token as well as its subject (the `claimsMapping.userId` claim when one is set). An
-  anonymous caller counts per verified session; anonymous calls without a session share one count. Counts made by
+  anonymous caller counts per verified session; without a session it counts by its client address, and calls whose
+  address is unknown share one count. Counts made by
   FrontMCP 1.x are not read by 2.0, so each signed-in caller starts its windows again.
 - **Shared counts.** Each count is one key per budget, caller (as a SHA-256) and window, added to with an atomic
   increment and kept for at least the window. On Redis or SQLite every instance on the store counts together; in
@@ -967,7 +968,9 @@ Three settings are easy to confuse, and they are separate:
     `nodejs_compat`. Select it explicitly in a Worker build. It needs `@enclave-vm/core` 2.20.0 or later, which the
     plugin depends on; if an older Enclave is what resolves, execution fails closed instead of running the script.
 
-  Neither runtime is a process boundary. Both run scripts inside the server's own process.
+  Neither runtime is a process boundary. Both run scripts inside the server's own process. Do not start that process
+  with Node's `--unhandled-rejections=strict`: a script that does not await a failing call would end the server. Node's
+  default is safe.
 
 - **The deployment boundary** is the process or container that runs the server. On Node, running CodeCall in a
   dedicated, constrained child process or container is what contains native stderr output and a process-wide memory

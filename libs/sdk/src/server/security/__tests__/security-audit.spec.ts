@@ -427,6 +427,22 @@ describe('auditSecurityDefaults() on a server reachable beyond loopback', () => 
     expect(findings).toContainEqual(expect.objectContaining({ code: 'METRICS_PUBLIC', level: 'warn' }));
   });
 
+  it('warns when a reachable production server limits neither connections nor arriving bodies', () => {
+    const reachable = { resolvedBindAddress: '0.0.0.0', nodeEnv: 'production' };
+
+    expect(auditSecurityDefaults({ ...reachable, boundsOpenRequests: false }, true)).toContainEqual(
+      expect.objectContaining({
+        code: 'OPEN_REQUESTS_UNLIMITED',
+        level: 'warn',
+        recommendation: expect.stringContaining('http.maxPendingBodies'),
+      }),
+    );
+    expect(codes(auditSecurityDefaults({ ...reachable, boundsOpenRequests: true }, true))).not.toContain(
+      'OPEN_REQUESTS_UNLIMITED',
+    );
+    expect(codes(auditSecurityDefaults({ boundsOpenRequests: false }, true))).not.toContain('OPEN_REQUESTS_UNLIMITED');
+  });
+
   it('stays quiet about /metrics on loopback or with a token', () => {
     expect(codes(auditSecurityDefaults({ publicMetricsPath: '/metrics' }, true))).not.toContain('METRICS_PUBLIC');
     expect(codes(auditSecurityDefaults({ resolvedBindAddress: '0.0.0.0' }, true))).not.toContain('METRICS_PUBLIC');

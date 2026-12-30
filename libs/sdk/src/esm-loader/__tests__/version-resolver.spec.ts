@@ -1,5 +1,5 @@
 import { EsmRegistryAuthError, EsmVersionResolutionError } from '../../errors/esm.errors';
-import { VersionResolver } from '../version-resolver';
+import { MAX_PACKAGE_ANSWER_BYTES, VersionResolver } from '../version-resolver';
 
 // We mock global fetch
 const mockFetch = jest.fn();
@@ -39,11 +39,18 @@ describe('VersionResolver', () => {
   }
 
   describe('resolve()', () => {
+    it('reads no description of a package that is larger than its limit', async () => {
+      const headers = { 'content-length': String(MAX_PACKAGE_ANSWER_BYTES + 1) };
+      mockFetch.mockResolvedValue(new Response(JSON.stringify(makeRegistryResponse()), { headers }));
+
+      await expect(new VersionResolver().resolve(makeSpecifier('latest'))).rejects.toThrow(EsmVersionResolutionError);
+    });
+
     it('resolves latest tag via dist-tags', async () => {
       mockFetch.mockResolvedValue({
         ok: true,
         status: 200,
-        json: async () => makeRegistryResponse(),
+        text: async () => JSON.stringify(makeRegistryResponse()),
       });
 
       const resolver = new VersionResolver();
@@ -58,7 +65,7 @@ describe('VersionResolver', () => {
       mockFetch.mockResolvedValue({
         ok: true,
         status: 200,
-        json: async () => makeRegistryResponse(),
+        text: async () => JSON.stringify(makeRegistryResponse()),
       });
 
       const resolver = new VersionResolver();
@@ -71,7 +78,7 @@ describe('VersionResolver', () => {
       mockFetch.mockResolvedValue({
         ok: true,
         status: 200,
-        json: async () => makeRegistryResponse(),
+        text: async () => JSON.stringify(makeRegistryResponse()),
       });
 
       const resolver = new VersionResolver();
@@ -125,7 +132,7 @@ describe('VersionResolver', () => {
       mockFetch.mockResolvedValue({
         ok: true,
         status: 200,
-        json: async () => makeRegistryResponse(),
+        text: async () => JSON.stringify(makeRegistryResponse()),
       });
 
       const resolver = new VersionResolver({
@@ -147,7 +154,7 @@ describe('VersionResolver', () => {
       mockFetch.mockResolvedValue({
         ok: true,
         status: 200,
-        json: async () => makeRegistryResponse(),
+        text: async () => JSON.stringify(makeRegistryResponse()),
       });
 
       const resolver = new VersionResolver();
@@ -161,7 +168,7 @@ describe('VersionResolver', () => {
       mockFetch.mockResolvedValue({
         ok: true,
         status: 200,
-        json: async () => makeRegistryResponse(),
+        text: async () => JSON.stringify(makeRegistryResponse()),
       });
 
       const resolver = new VersionResolver({
@@ -177,7 +184,7 @@ describe('VersionResolver', () => {
       mockFetch.mockResolvedValue({
         ok: true,
         status: 200,
-        json: async () => makeRegistryResponse({ versions: {} }),
+        text: async () => JSON.stringify(makeRegistryResponse({ versions: {} })),
       });
 
       const resolver = new VersionResolver();
@@ -188,11 +195,13 @@ describe('VersionResolver', () => {
       mockFetch.mockResolvedValue({
         ok: true,
         status: 200,
-        json: async () =>
-          makeRegistryResponse({
-            'dist-tags': { latest: '1.2.0' },
-            versions: { '1.0.0': {}, '1.1.0': {}, '1.2.0': {} },
-          }),
+        text: async () =>
+          JSON.stringify(
+            makeRegistryResponse({
+              'dist-tags': { latest: '1.2.0' },
+              versions: { '1.0.0': {}, '1.1.0': {}, '1.2.0': {} },
+            }),
+          ),
       });
 
       const resolver = new VersionResolver();
@@ -202,7 +211,7 @@ describe('VersionResolver', () => {
     });
 
     it('refuses a word that is not one of the dist-tags, naming it and the dist-tags there are', async () => {
-      mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => makeRegistryResponse() });
+      mockFetch.mockResolvedValue(new Response(JSON.stringify(makeRegistryResponse())));
 
       const resolver = new VersionResolver();
       const resolving = resolver.resolve(makeSpecifier('stabel'));
@@ -217,7 +226,7 @@ describe('VersionResolver', () => {
       mockFetch.mockResolvedValue({
         ok: true,
         status: 200,
-        json: async () => makeRegistryResponse({ 'dist-tags': {} }),
+        text: async () => JSON.stringify(makeRegistryResponse({ 'dist-tags': {} })),
       });
 
       const result = await new VersionResolver().resolve(makeSpecifier('latest'));
@@ -229,7 +238,8 @@ describe('VersionResolver', () => {
       mockFetch.mockResolvedValue({
         ok: true,
         status: 200,
-        json: async () => makeRegistryResponse({ 'dist-tags': { latest: '1.2.0', '1.0.0': '2.0.0-beta.1' } }),
+        text: async () =>
+          JSON.stringify(makeRegistryResponse({ 'dist-tags': { latest: '1.2.0', '1.0.0': '2.0.0-beta.1' } })),
       });
 
       const result = await new VersionResolver().resolve(makeSpecifier('1.0.0'));
@@ -241,7 +251,8 @@ describe('VersionResolver', () => {
       mockFetch.mockResolvedValue({
         ok: true,
         status: 200,
-        json: async () => makeRegistryResponse({ 'dist-tags': { latest: '1.2.0', '~1.1.0': '2.0.0-beta.1' } }),
+        text: async () =>
+          JSON.stringify(makeRegistryResponse({ 'dist-tags': { latest: '1.2.0', '~1.1.0': '2.0.0-beta.1' } })),
       });
 
       const result = await new VersionResolver().resolve(makeSpecifier('~1.1.0'));

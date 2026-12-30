@@ -53,7 +53,7 @@ describe('a subscriptions/listen stream whose signal is already aborted', () => 
 });
 
 describe('a subscriptions/listen stream with resource subscriptions', () => {
-  it('counts each URI on the registry while it is open, and stops counting when it closes', () => {
+  it('counts each URI as a prefix on the registry while it is open, and stops counting when it closes', () => {
     const resources = { subscribe: jest.fn(() => () => undefined), watchUri: jest.fn(), unwatchUri: jest.fn() };
     const controller = new AbortController();
 
@@ -63,11 +63,17 @@ describe('a subscriptions/listen stream with resource subscriptions', () => {
       requested: { resourceSubscriptions: ['board://status', 'tables://'] },
       signal: controller.signal,
     });
-    expect(resources.watchUri.mock.calls).toEqual([['board://status'], ['tables://']]);
+    expect(resources.watchUri.mock.calls).toEqual([
+      ['board://status', 'prefix'],
+      ['tables://', 'prefix'],
+    ]);
     expect(resources.unwatchUri).not.toHaveBeenCalled();
     controller.abort();
 
-    expect(resources.unwatchUri.mock.calls).toEqual([['board://status'], ['tables://']]);
+    expect(resources.unwatchUri.mock.calls).toEqual([
+      ['board://status', 'prefix'],
+      ['tables://', 'prefix'],
+    ]);
   });
 });
 

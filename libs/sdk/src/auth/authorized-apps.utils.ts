@@ -143,12 +143,16 @@ export function mayReachApp(
 }
 
 /**
- * The audience of an incremental-authorization ticket: the issuer and path of the scope it is minted for, so a
- * ticket from another server or endpoint that shares the signing secret is refused.
+ * The audience of an incremental-authorization ticket: the issuer, path and server name (`info.name`) of the scope it
+ * is minted for, so a ticket from another server or endpoint that shares the signing secret is refused.
  */
-export function incrementalTicketAudience(scope: { fullPath: string; auth?: unknown }): string {
+export function incrementalTicketAudience(scope: {
+  fullPath: string;
+  auth?: unknown;
+  metadata?: { info?: { name?: string } };
+}): string {
   const issuer = (scope.auth as { issuer?: unknown } | undefined)?.issuer;
-  return JSON.stringify([typeof issuer === 'string' ? issuer : '', scope.fullPath]);
+  return JSON.stringify([typeof issuer === 'string' ? issuer : '', scope.fullPath, scope.metadata?.info?.name ?? '']);
 }
 
 /**

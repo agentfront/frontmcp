@@ -654,6 +654,7 @@ export class JwksService {
       }
     } finally {
       clearTimeout(timer);
+      ctl?.abort();
     }
   }
 }

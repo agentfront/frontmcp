@@ -12,6 +12,9 @@ import { FrontMcpInstance } from '../../../front-mcp/front-mcp';
 import { type Scope } from '../../../scope/scope.instance';
 import { createInMemoryServer, type InMemoryServerResult } from '../../../transport/in-memory-server';
 
+// The first case starts a server whose code is not compiled yet
+jest.setTimeout(30_000);
+
 const booked: string[] = [];
 
 @Tool({ name: 'book', inputSchema: { room: z.string() }, execution: { taskSupport: 'optional' } })

@@ -1,7 +1,6 @@
 /** SSRF-hardened HTTP for a URL a client chose: validated addresses only, no redirects, bounded time and sizes. */
 
 import type { LookupAddress } from 'node:dns';
-import type { IncomingMessage } from 'node:http';
 
 import { isEdgeRuntime } from '#env';
 
@@ -13,7 +12,7 @@ import {
   validateOutboundUrl,
   type OutboundTargetOptions,
 } from './outbound-url';
-import { pinnedLookup } from './pinned-fetch';
+import { answerFrom, pinnedLookup } from './pinned-fetch';
 
 export const OUTBOUND_TIMEOUT_MS = 10_000;
 export const OUTBOUND_MAX_REQUEST_BYTES = 262_144;
@@ -196,11 +195,7 @@ async function exchangeOverNode(
   const { url, method, headers, body, signal } = exchange;
   const lookup = pinnedLookup(await resolveAllowedAddresses(node, exchange, options));
   const transport = url.protocol === 'https:' ? node.https : node.http;
-  const incoming = await new Promise<IncomingMessage>((resolve, reject) => {
-    const outgoing = transport.request(url, { method, headers, signal, lookup, agent: false }, resolve);
-    outgoing.on('error', reject);
-    outgoing.end(body);
-  });
+  const incoming = await answerFrom(transport, url, { method, headers, signal, lookup, agent: false }, body);
   return {
     status: Number(incoming.statusCode),
     headerOf: (name) => {

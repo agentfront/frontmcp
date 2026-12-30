@@ -24,7 +24,8 @@ async function sdkNameOfGetStream(sessionId: string): Promise<StreamId> {
  * A session's event store for the MCP SDK's transport, which puts a part made of the session id before the name of each
  * stream, and gives the stream of the GET request a name of its own. A stored event keeps the plain name instead,
  * because {@link createSessionScopedEventStore} keeps the sessions apart: so a client can resume a stream on every
- * FrontMCP release that shares the store.
+ * FrontMCP release that shares the store. After an event the session does not have, as after a restart that emptied the
+ * store, the client gets what a GET request without an event gets: the session's stream from now on, and nothing again.
  *
  * @param store - the store of this session.
  * @param sessionId - the session id that the transport has.
@@ -51,10 +52,11 @@ export function createPlainNamesEventStore(store: EventStoreWithLookup, sessionI
     },
     async getStreamIdForEventId(eventId: EventId): Promise<StreamId | undefined> {
       const plain = await store.getStreamIdForEventId?.(eventId);
-      return plain === undefined ? undefined : toSdk(plain);
+      return toSdk(plain ?? GET_STREAM);
     },
     async replayEventsAfter(lastEventId, options): Promise<StreamId> {
-      return toSdk(await store.replayEventsAfter(lastEventId, options));
+      const isKnown = (await store.getStreamIdForEventId?.(lastEventId)) !== undefined;
+      return toSdk(isKnown ? await store.replayEventsAfter(lastEventId, options) : GET_STREAM);
     },
   };
 }

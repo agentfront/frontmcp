@@ -903,7 +903,9 @@ describe('TypeFetcher', () => {
 
     it('does not read a response that a redirect took to another host', async () => {
       const mockFetch = jest.fn(async (url: string) =>
-        url === 'https://esm.sh/zod' ? respond('') : respond('internal data', 'https://internal.example/x.d.ts'),
+        url === 'https://esm.sh/zod'
+          ? respond('')
+          : respond('internal data', 'https://internal.example/x.d.ts?key=value'),
       );
       const fetcher = new TypeFetcher({ fetch: mockFetch as typeof fetch }, new MemoryTypeCache());
 
@@ -911,6 +913,7 @@ describe('TypeFetcher', () => {
 
       expect(result.results).toHaveLength(0);
       expect(result.errors[0].message).toContain('outside https://esm.sh');
+      expect(result.errors[0].message).toMatch(/^https:\/\/internal\.example\/x\.d\.ts is outside/);
     });
   });
 });

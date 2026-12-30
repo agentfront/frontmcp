@@ -64,6 +64,12 @@ afterEach(() => {
 });
 
 describe('authorizationServerMetadataUrls', () => {
+  it('leaves out a document larger than 1 MiB', async () => {
+    serve({ [RFC8414_URL]: metadata({ padding: 'x'.repeat(1_048_576) }) });
+
+    await rejection(discoverAuthorizationServer(ISSUER));
+  });
+
   it('tries the RFC 8414 document, then the OpenID one', () => {
     expect(authorizationServerMetadataUrls('https://auth.example.com/')).toEqual([
       'https://auth.example.com/.well-known/oauth-authorization-server',

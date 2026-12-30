@@ -118,8 +118,8 @@ export default class ResourceRegistry extends RegistryAbstract<
   // version + emitter
   private version = 0;
   private emitter = new ResourceEmitter((error) => this.reportListenerError('resource change', error));
-  /** Subscribers by URI: a session's `resources/subscribe`, or a `subscriptions/listen` stream's URI prefix. */
-  private readonly watchers = new Map<string, number>();
+  /** Subscribers by URI: those of a session's `resources/subscribe`, and those of a `subscriptions/listen` URI prefix. */
+  private readonly watchers = { uri: new Map<string, number>(), prefix: new Map<string, number>() };
   private readonly watchListeners = new Set<(uri: string, watched: boolean) => void>();
 
   /**
@@ -647,30 +647,37 @@ export default class ResourceRegistry extends RegistryAbstract<
     return this.emitter.on((e) => cb({ ...e, snapshot: this.listAllInstances().filter(filter) }));
   }
 
-  /** Count a subscriber of `uri` until {@link unwatchUri}: a session's `resources/subscribe`, or a listen stream's prefix. */
-  watchUri(uri: string): void {
-    const count = this.watchers.get(uri) ?? 0;
-    this.watchers.set(uri, count + 1);
+  /** Count a subscriber until {@link unwatchUri}: of one URI (`resources/subscribe`), or of a listen stream's prefix. */
+  watchUri(uri: string, kind: 'uri' | 'prefix' = 'uri'): void {
+    const watchers = this.watchers[kind];
+    const count = watchers.get(uri) ?? 0;
+    watchers.set(uri, count + 1);
     if (count === 0) this.emitWatchChange(uri, true);
   }
 
-  unwatchUri(uri: string): void {
-    const count = this.watchers.get(uri);
+  unwatchUri(uri: string, kind: 'uri' | 'prefix' = 'uri'): void {
+    const watchers = this.watchers[kind];
+    const count = watchers.get(uri);
     if (count === undefined) return;
     if (count > 1) {
-      this.watchers.set(uri, count - 1);
+      watchers.set(uri, count - 1);
       return;
     }
-    this.watchers.delete(uri);
+    watchers.delete(uri);
     this.emitWatchChange(uri, false);
   }
 
-  /** The URIs (or listen-stream prefixes) that have a subscriber now. */
+  /** The URIs, and the listen-stream prefixes, that have a subscriber now. */
   watchedUris(): string[] {
-    return [...this.watchers.keys()];
+    return [...new Set([...this.watchers.uri.keys(), ...this.watchers.prefix.keys()])];
   }
 
-  /** Call `listener` with the URI when it gets its first subscriber (`watched` true) or loses its last one. */
+  /** Whether a change of `uri` has a subscriber now. */
+  isWatched(uri: string): boolean {
+    return this.watchers.uri.has(uri) || [...this.watchers.prefix.keys()].some((prefix) => uri.startsWith(prefix));
+  }
+
+  /** Call `listener` with a URI or a prefix that gets its first subscriber (`watched` true) or loses its last one. */
   onWatchChange(listener: (uri: string, watched: boolean) => void): () => void {
     this.watchListeners.add(listener);
     return () => this.watchListeners.delete(listener);

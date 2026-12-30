@@ -1,3 +1,5 @@
+import { shownAddress } from '@frontmcp/utils';
+
 import { InternalMcpError, PublicMcpError } from './mcp.error';
 
 /**
@@ -162,7 +164,7 @@ export class InvalidSkillError extends InternalMcpError {
 export class SkillInstructionFetchError extends InternalMcpError {
   constructor(url: string, status: number, statusText: string) {
     super(
-      `Failed to fetch skill instructions from "${url}": ${status} ${statusText}`,
+      `Failed to fetch skill instructions from "${shownAddress(url)}": ${status} ${statusText}`,
       'SKILL_INSTRUCTION_FETCH_FAILED',
     );
   }

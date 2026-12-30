@@ -95,6 +95,7 @@ export const approvalRecordSchema = z.object({
   approvalChain: z.array(approvalGrantorSchema).optional(),
   reason: z.string().optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
+  argumentsDigest: z.string().optional(),
   revokedAt: z.number().optional(),
   revokedBy: approvalRevokerSchema.optional(),
   revocationReason: z.string().optional(),

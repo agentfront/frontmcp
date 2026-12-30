@@ -1,6 +1,7 @@
 import { type Token } from '@frontmcp/di';
 import { isEdgeRuntime, type SqliteAdapterOptions } from '@frontmcp/utils';
 
+import { layoutScopeOf } from '../auth/user-store-issuer';
 import { RUN_LIMIT_MS, type BackgroundRunHost } from '../background-run/background-run.types';
 import { ChannelEventBus } from '../channel/sources/app-event.source';
 import {
@@ -448,6 +449,7 @@ async function startSchedulesWhenServing(
     authoritiesContextBuilder: () => scope.authoritiesContextBuilder,
     logger: scope.logger,
     serverName: config.info?.name ?? 'frontmcp',
+    appId: layoutScopeOf(scope),
     redis: config.redis,
     clocked,
   });

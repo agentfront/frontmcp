@@ -20,6 +20,9 @@ export const DEFAULT_RECHECK_INTERVAL_MS = 2_000;
 /** How many times a request polls `recheck.url` when `recheck.maxAttempts` is not set. */
 export const DEFAULT_RECHECK_MAX_ATTEMPTS = 5;
 
+/** How many approval requests may wait for a decision when `webhook.maxPendingRequests` is not set. */
+export const DEFAULT_MAX_PENDING_REQUESTS = { perUser: 50, withoutUser: 500 };
+
 /** The longest a call may wait for `recheck.url`'s decision: `interval × (maxAttempts − 1)`. */
 const MAX_RECHECK_WAIT_MS = 120_000;
 
@@ -33,6 +36,8 @@ export interface ResolvedWebhook {
   url: string;
   signingKey: Uint8Array;
   includeJwt: boolean;
+  includeArguments: boolean;
+  maxPendingRequests: { perUser: number; withoutUser: number };
   callbackPath: string;
   challengeTtlSeconds: number;
 }
@@ -45,6 +50,7 @@ export interface ResolvedRecheck {
   token?: string;
   headers?: RecheckHeaders;
   signingKey?: Uint8Array;
+  includeArguments: boolean;
   intervalMs: number;
   maxAttempts: number;
 }
@@ -114,9 +120,17 @@ function checkWholeNumber(option: string, value: number, min: number, max: numbe
   return value;
 }
 
+function checkPendingLimit(name: keyof typeof DEFAULT_MAX_PENDING_REQUESTS, value: number | undefined): number {
+  const limit = value ?? DEFAULT_MAX_PENDING_REQUESTS[name];
+  return checkWholeNumber(`webhook.maxPendingRequests.${name}`, limit, 1, Number.MAX_SAFE_INTEGER);
+}
+
 function resolveWebhook(options: ApprovalPluginOptions): ResolvedWebhook | undefined {
   const { url, secret, includeJwt, callbackPath, challengeTtl } = options.webhook ?? {};
-  const external = setOptions({ url, secret, includeJwt, callbackPath }).map((name) => `\`webhook.${name}\``);
+  const { includeArguments, maxPendingRequests } = options.webhook ?? {};
+  const external = setOptions({ url, secret, includeJwt, includeArguments, maxPendingRequests, callbackPath }).map(
+    (name) => `\`webhook.${name}\``,
+  );
   if (external.length === 0) return undefined;
   if (options.mode !== 'webhook') refuse(`${external.join(', ')} need \`mode: 'webhook'\``);
   if (url === undefined) refuse(`${external.join(', ')} need \`webhook.url\``);
@@ -129,6 +143,11 @@ function resolveWebhook(options: ApprovalPluginOptions): ResolvedWebhook | undef
     url: checkOutboundUrl('webhook.url', url),
     signingKey: checkSecret('webhook.secret', secret),
     includeJwt: includeJwt === true,
+    includeArguments: includeArguments !== false,
+    maxPendingRequests: {
+      perUser: checkPendingLimit('perUser', maxPendingRequests?.perUser),
+      withoutUser: checkPendingLimit('withoutUser', maxPendingRequests?.withoutUser),
+    },
     callbackPath: path,
     challengeTtlSeconds: challengeTtl ?? 300,
   };
@@ -166,6 +185,7 @@ function resolveRecheck(options: ApprovalPluginOptions): ResolvedRecheck | undef
     token,
     headers,
     signingKey: secret === undefined ? undefined : checkSecret('recheck.secret', secret),
+    includeArguments: options.recheck.includeArguments !== false,
     intervalMs,
     maxAttempts: attempts,
   };

@@ -50,7 +50,7 @@ describe('McpStatelessClient — redirects', () => {
       const failure = await client.callTool('lookup', {}).catch((error: unknown) => error);
 
       expect(failure).toBeInstanceOf(McpStatelessError);
-      expect((failure as Error).message).toContain('redirects to https://moved.test/mcp');
+      expect((failure as Error).message).toContain('redirects to https://moved.test, which is not followed');
       expect(sent.map((request) => request.url)).toEqual(['http://remote.test/old']);
     },
   );

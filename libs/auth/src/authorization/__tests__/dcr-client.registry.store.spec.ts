@@ -54,6 +54,21 @@ describe('DcrClientRegistry — clients kept in the token storage', () => {
     expect(restarted.has('c1')).toBe(true);
   });
 
+  it('loads a client registered at another instance of the server, or before clients named theirs, and no other', async () => {
+    const storage = await memoryStorage();
+    const registryOf = (serverName?: string) => {
+      const registry = new DcrClientRegistry({});
+      registry.useStore(storage, { serverName });
+      return registry;
+    };
+    await registerAndPersist(registryOf('desk'), dynamicClient('of-the-desk'));
+    await registerAndPersist(registryOf(), dynamicClient('without-a-name'));
+
+    expect(await registryOf('desk').load('of-the-desk')).toEqual(dynamicClient('of-the-desk'));
+    expect(await registryOf('support').load('of-the-desk')).toBeUndefined();
+    expect(await registryOf('support').load('without-a-name')).toEqual(dynamicClient('without-a-name'));
+  });
+
   it('finds nothing for a client no registry registered', async () => {
     const registry = registryOn(await memoryStorage());
     expect(await registry.load('never-registered')).toBeUndefined();

@@ -68,6 +68,7 @@ export function validateElicitationContent(
       jsonSchema as Parameters<typeof z.fromJSONSchema>[0],
       {
         defaultTarget: 'draft-2020-12',
+        registry: z.registry(),
       } as Parameters<typeof z.fromJSONSchema>[1],
     );
     const parseResult = safeParseInput(zodSchema, content);

@@ -18,6 +18,7 @@ type EchoOutput = z.infer<typeof outputSchema>;
   description: 'Echoes the input message back - useful for connectivity testing',
   inputSchema,
   outputSchema,
+  _meta: { ui: { resourceUri: 'ui://pages/echo' } },
 })
 export default class EchoTool extends ToolContext {
   async execute(input: EchoInput): Promise<EchoOutput> {

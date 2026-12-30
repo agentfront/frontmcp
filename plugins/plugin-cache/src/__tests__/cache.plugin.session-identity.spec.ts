@@ -3,7 +3,7 @@ import 'reflect-metadata';
 
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 
-import { App, FrontMcpInstance, LogLevel, Tool, ToolContext, type FlowCtxOf } from '@frontmcp/sdk';
+import { App, FrontMcpInstance, LogLevel, ScopeEntry, Tool, ToolContext, type FlowCtxOf } from '@frontmcp/sdk';
 
 import CachePlugin from '../cache.plugin';
 import { CacheStoreToken } from '../cache.symbol';
@@ -22,7 +22,11 @@ function createHarness() {
     setValue: jest.fn().mockResolvedValue(undefined),
     delete: jest.fn().mockResolvedValue(undefined),
   };
-  const resolve = (token: unknown): unknown => (token === CacheStoreToken ? store : { getStore: () => undefined });
+  const resolve = (token: unknown): unknown => {
+    if (token === CacheStoreToken) return store;
+    if (token === ScopeEntry) return { metadata: { info: { name: 'desk' } } };
+    return { getStore: () => undefined };
+  };
   (plugin as unknown as { get: (token: unknown) => unknown }).get = resolve;
   return { plugin, store };
 }

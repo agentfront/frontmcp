@@ -1,0 +1,216 @@
+/**
+ * Without a `keyPrefix` of the host, each server keeps its values under a prefix that names it, and reads the values
+ * stored under `remember:` before 2.0 until it sets or forgets their key.
+ */
+import 'reflect-metadata';
+
+import type { FrontMcpContext, RunningTool } from '@frontmcp/sdk';
+
+import { RememberAccessor } from '../providers/remember-accessor.provider';
+import { RememberEraser } from '../providers/remember-eraser.provider';
+import RememberMemoryProvider from '../providers/remember-memory.provider';
+import { RememberReindex } from '../providers/remember-reindex';
+import { RememberRetentionSweep } from '../providers/remember-retention.duty';
+import type { RememberServerOptions } from '../remember.types';
+
+let runningTool: RunningTool | undefined;
+
+jest.mock('@frontmcp/sdk', () => ({
+  ...jest.requireActual('@frontmcp/sdk'),
+  getRunningTool: () => runningTool,
+}));
+
+const EARLIER = 'remember:';
+const alice = {
+  sessionId: 'session-a',
+  authInfo: { sessionId: 'session-a', clientId: 'alice', extra: { sub: 'alice' } },
+} as unknown as FrontMcpContext;
+
+const optionsOf = (server: string, extra: object = {}): RememberServerOptions =>
+  ({
+    type: 'memory',
+    keyPrefix: `remember:${server}:`,
+    earlierKeyPrefix: EARLIER,
+    encryption: { enabled: false },
+    skipLegacyPurge: true,
+    ...extra,
+  }) as RememberServerOptions;
+
+describe('Remember with a prefix per server', () => {
+  let store: RememberMemoryProvider;
+  let before: RememberAccessor;
+  let desk: RememberAccessor;
+  let support: RememberAccessor;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    store = new RememberMemoryProvider();
+    before = new RememberAccessor(store, alice, {
+      ...optionsOf('x'),
+      keyPrefix: EARLIER,
+      earlierKeyPrefix: undefined,
+    } as RememberServerOptions);
+    desk = new RememberAccessor(store, alice, optionsOf('desk'));
+    support = new RememberAccessor(store, alice, optionsOf('support'));
+    runningTool = undefined;
+  });
+
+  afterEach(async () => {
+    await store.close();
+    jest.useRealTimers();
+  });
+
+  it.each(['session', 'user', 'tool', 'global'] as const)('keeps the %s values of two servers apart', async (scope) => {
+    await desk.set('note', 'of desk', { scope });
+
+    await expect(support.get('note', { scope })).resolves.toBeUndefined();
+    await expect(support.knows('note', { scope })).resolves.toBe(false);
+    await expect(support.list({ scope })).resolves.toEqual([]);
+    await expect(desk.get('note', { scope })).resolves.toBe('of desk');
+  });
+
+  describe.each(['session', 'user', 'tool', 'global'] as const)('an earlier %s value', (scope) => {
+    beforeEach(async () => {
+      await before.set('note', 'earlier', { scope });
+    });
+
+    it('is read and listed by each server', async () => {
+      for (const server of [desk, support]) {
+        await expect(server.get('note', { scope })).resolves.toBe('earlier');
+        await expect(server.knows('note', { scope })).resolves.toBe(true);
+        await expect(server.list({ scope })).resolves.toEqual(['note']);
+      }
+    });
+
+    it('gives way to a new one, listed once, and stays as it is for the other server', async () => {
+      await desk.set('note', 'new', { scope });
+
+      await expect(desk.get('note', { scope })).resolves.toBe('new');
+      await expect(desk.list({ scope })).resolves.toEqual(['note']);
+      await expect(support.get('note', { scope })).resolves.toBe('earlier');
+    });
+
+    it('does not come back once the server forgot it, or its new value', async () => {
+      await support.set('note', 'new', { scope });
+      await support.forget('note', { scope });
+      await desk.forget('note', { scope });
+
+      for (const server of [desk, support]) {
+        await expect(server.get('note', { scope })).resolves.toBeUndefined();
+        await expect(server.knows('note', { scope })).resolves.toBe(false);
+        await expect(server.list({ scope })).resolves.toEqual([]);
+      }
+    });
+
+    it('does not come back once its new value expired', async () => {
+      await desk.set('note', 'new', { scope, ttl: 60 });
+      jest.setSystemTime(Date.now() + 61_000);
+
+      await expect(desk.get('note', { scope })).resolves.toBeUndefined();
+      await expect(desk.list({ scope })).resolves.toEqual([]);
+    });
+
+    it('is updated under the prefix of the server', async () => {
+      await expect(desk.update('note', 'updated', { scope })).resolves.toBe(true);
+
+      await expect(desk.get('note', { scope })).resolves.toBe('updated');
+      await expect(support.get('note', { scope })).resolves.toBe('earlier');
+    });
+  });
+
+  it('forgets an earlier value for good on a store with a default TTL', async () => {
+    const withDefaultTtl = new RememberMemoryProvider(undefined, 60);
+    await before.set('note', 'earlier', { scope: 'user' });
+    for (const key of await store.keys('remember:*')) await withDefaultTtl.setValue(key, await store.getValue(key), 0);
+    const accessor = new RememberAccessor(withDefaultTtl, alice, optionsOf('desk', { defaultTTL: 60 }));
+    await expect(accessor.get('note', { scope: 'user' })).resolves.toBe('earlier');
+    await accessor.forget('note', { scope: 'user' });
+    jest.setSystemTime(Date.now() + 365 * 24 * 3600_000);
+
+    await expect(accessor.get('note', { scope: 'user' })).resolves.toBeUndefined();
+    await withDefaultTtl.close();
+  });
+
+  it('keeps no mark for a key without an earlier value, and one no longer than the earlier value lives', async () => {
+    await desk.set('fresh', 'a', { scope: 'user' });
+    expect(await store.keys('remember:desk:v2:left:*')).toEqual([]);
+
+    await before.set('note', 'earlier', { scope: 'user', ttl: 60 });
+    await desk.forget('note', { scope: 'user' });
+    expect(await store.keys('remember:desk:v2:left:*')).toHaveLength(1);
+    jest.setSystemTime(Date.now() + 63_000);
+    await expect(store.exists((await store.keys('remember:desk:v2:left:*'))[0] ?? 'none')).resolves.toBe(false);
+  });
+
+  it('reads what a tool stored in 1.x under its earlier name, until it is forgotten', async () => {
+    runningTool = { name: 'notes', fullName: 'notebook:notes' };
+    await before.set('note', 'from 1.x', { scope: 'tool' });
+    runningTool = { name: 'notes', fullName: 'notebook.notes' };
+
+    await expect(desk.get('note', { scope: 'tool' })).resolves.toBe('from 1.x');
+    await expect(desk.list({ scope: 'tool' })).resolves.toEqual(['note']);
+    await desk.forget('note', { scope: 'tool' });
+    await expect(desk.get('note', { scope: 'tool' })).resolves.toBeUndefined();
+    await expect(desk.list({ scope: 'tool' })).resolves.toEqual([]);
+    await expect(support.get('note', { scope: 'tool' })).resolves.toBe('from 1.x');
+  });
+
+  it('erases the earlier values of a person with the new ones, and the marks', async () => {
+    await before.set('note', 'earlier', { scope: 'user' });
+    await before.set('draft', 'earlier', { scope: 'session' });
+    await desk.set('note', 'new', { scope: 'user' });
+
+    await expect(desk.forgetAll()).resolves.toBe(3);
+    await expect(support.get('note', { scope: 'user' })).resolves.toBeUndefined();
+    expect((await store.keys('remember:*')).filter((key) => key.includes('alice'))).toEqual([]);
+  });
+
+  it('erases its marks for the earlier values that another server erased before', async () => {
+    for (const scope of ['session', 'user', 'tool'] as const) {
+      await before.set('note', 'earlier', { scope });
+      await desk.forget('note', { scope });
+    }
+    await expect(support.forgetAll()).resolves.toBe(3);
+    expect(await store.keys('remember:desk:v2:left:*')).toHaveLength(3);
+
+    await expect(desk.forgetAll()).resolves.toBe(0);
+    expect(await store.keys('remember:*')).toEqual([]);
+  });
+
+  it('erases its marks of a session that ended, whichever server erases first', async () => {
+    await before.set('draft', 'earlier', { scope: 'session' });
+    await desk.forget('draft');
+    await new RememberEraser(store, optionsOf('support')).eraseSession('session-a');
+
+    await expect(new RememberEraser(store, optionsOf('desk')).eraseSession('session-a')).resolves.toBe(0);
+    expect(await store.keys('remember:*')).toEqual([]);
+  });
+
+  it('erases the earlier values of a session that ended', async () => {
+    await before.set('draft', 'earlier', { scope: 'session' });
+
+    await expect(new RememberEraser(store, optionsOf('desk')).eraseSession('session-a')).resolves.toBe(1);
+    await expect(desk.get('draft')).resolves.toBeUndefined();
+  });
+
+  it('indexes and sweeps the earlier values too', async () => {
+    const options = optionsOf('desk', { retention: { user: 3600 } });
+    await before.set('note', 'earlier', { scope: 'user' });
+
+    await expect(new RememberReindex(store, options).reindex()).resolves.toMatchObject({ indexed: 1, complete: true });
+    await expect(new RememberRetentionSweep(store, options).sweep(Date.now() + 3_700_000)).resolves.toBe(1);
+    await expect(desk.get('note', { scope: 'user' })).resolves.toBeUndefined();
+    await expect(new RememberReindex(store, options).reindex()).resolves.toMatchObject({ alreadyDone: true });
+  });
+
+  it('reads nothing else with a prefix of the host', async () => {
+    await before.set('note', 'earlier', { scope: 'user' });
+    const own = new RememberAccessor(store, alice, {
+      ...optionsOf('desk'),
+      earlierKeyPrefix: undefined,
+    } as RememberServerOptions);
+
+    await expect(own.get('note', { scope: 'user' })).resolves.toBeUndefined();
+    await expect(own.list({ scope: 'user' })).resolves.toEqual([]);
+  });
+});

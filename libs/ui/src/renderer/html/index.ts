@@ -2,7 +2,10 @@ import Box from '@mui/material/Box';
 import { styled } from '@mui/material/styles';
 import React, { useEffect, useMemo, useState } from 'react';
 
+import { sanitizeStyleAttribute } from '@frontmcp/uipack/shell';
+
 import { esmShUrl, runtimeImportWithFallback } from '../common/lazy-import';
+import { FORBIDDEN_OUTPUT_ATTRIBUTES, FORBIDDEN_OUTPUT_TAGS, OUTPUT_BOX_STYLES } from '../common/output-policy';
 import type { ContentRenderer, RenderOptions } from '../types';
 
 // ============================================
@@ -13,6 +16,7 @@ const HtmlRoot = styled(Box, {
   name: 'FrontMcpHtml',
   slot: 'Root',
 })(({ theme }) => ({
+  ...OUTPUT_BOX_STYLES,
   '& a': { color: theme.palette.primary.main },
   '& table': { borderCollapse: 'collapse', width: '100%' },
   '& th, & td': { border: `1px solid ${theme.palette.divider}`, padding: theme.spacing(1) },
@@ -28,8 +32,22 @@ const HtmlRoot = styled(Box, {
 // DOMPurify lazy loader
 // ============================================
 
-type DOMPurifyModule = { default?: { sanitize: (html: string) => string }; sanitize?: (html: string) => string };
+interface AttributeEvent {
+  attrName: string;
+  attrValue: string;
+}
+
+interface DOMPurifyInstance {
+  sanitize?: (html: string, config: Record<string, unknown>) => string;
+  addHook?: (name: 'uponSanitizeAttribute', hook: (node: unknown, attribute: AttributeEvent) => void) => void;
+}
+
+type DOMPurifyModule = DOMPurifyInstance & { default?: DOMPurifyInstance | (() => DOMPurifyInstance) };
+
+const OUTPUT_POLICY = { FORBID_TAGS: FORBIDDEN_OUTPUT_TAGS, FORBID_ATTR: FORBIDDEN_OUTPUT_ATTRIBUTES };
+
 let purifyModule: DOMPurifyModule | null = null;
+let purifyInstance: DOMPurifyInstance | null = null;
 let purifyPromise: Promise<DOMPurifyModule> | null = null;
 
 function loadDOMPurify(): Promise<DOMPurifyModule> {
@@ -39,16 +57,28 @@ function loadDOMPurify(): Promise<DOMPurifyModule> {
   purifyPromise = (runtimeImportWithFallback('dompurify', esmShUrl('dompurify@3')) as Promise<DOMPurifyModule>)
     .then((mod) => {
       purifyModule = mod;
+      purifyInstance = createInstance(mod);
       return purifyModule;
     })
     .catch(() => {
       // DOMPurify not available — return null, will render unsanitized
       purifyModule = null;
+      purifyInstance = null;
       purifyPromise = null;
       return null as unknown as DOMPurifyModule;
     });
 
   return purifyPromise;
+}
+
+/** An instance of our own, so that the hook does not reach the app's use of DOMPurify. */
+function createInstance(mod: DOMPurifyModule): DOMPurifyInstance {
+  const shared = mod.default ?? mod;
+  const instance = typeof shared === 'function' ? shared() : shared;
+  instance.addHook?.('uponSanitizeAttribute', (_node, attribute) => {
+    if (attribute.attrName === 'style') attribute.attrValue = sanitizeStyleAttribute(attribute.attrValue);
+  });
+  return instance;
 }
 
 /** @internal Exported for testing */
@@ -62,9 +92,7 @@ export function escapeHtml(html: string): string {
 }
 
 function sanitizeSync(html: string): string {
-  if (!purifyModule) return escapeHtml(html);
-  const sanitize = purifyModule.default?.sanitize ?? purifyModule.sanitize;
-  return sanitize ? sanitize(html) : escapeHtml(html);
+  return purifyInstance?.sanitize ? purifyInstance.sanitize(html, OUTPUT_POLICY) : escapeHtml(html);
 }
 
 // Eagerly attempt to load DOMPurify so it's available for synchronous render

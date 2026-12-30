@@ -38,6 +38,15 @@ test.describe('Per-entry .remote() loading E2E', () => {
     expect(prompts).toEqual(['greeting']);
   });
 
+  test('lists a remote tool without the page that the gateway answers itself', async ({ mcp }) => {
+    const tools = await mcp.tools.list();
+    const pageOf = (name: string) => tools.find((tool) => tool.name === name)?._meta?.['ui'];
+
+    expect(await mcp.resources.read('ui://pages/echo')).toHaveTextContent('a page of the gateway');
+    expect(pageOf('echo')).toBeUndefined();
+    expect(pageOf('sum')).toEqual({ resourceUri: 'ui://pages/add' });
+  });
+
   test('proxies a tool call to the remote server', async ({ mcp }) => {
     const result = await mcp.tools.call('echo', { message: 'over the wire' });
 

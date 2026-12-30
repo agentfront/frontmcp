@@ -25,6 +25,7 @@ import {
 import { availabilityForCall, callSurfaceOf } from '../../common/availability';
 import { runOnSurface } from '../../context/call-surface';
 import { InvalidInputError, InvalidMethodError } from '../../errors';
+import { shortenZodMessage } from '../../errors/validation-issues';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { grantedPrompt, lookupPrompt } from '../../prompt/prompt-lookup.utils';
 import { enforceResourcePublicAccess } from '../../resource/resource-public-access';
@@ -417,6 +418,7 @@ export default class CompleteFlow extends FlowBase<typeof name> {
               total = result.total;
               hasMore = result.hasMore;
             } catch (e) {
+              shortenZodMessage(e);
               this.logger.warn(`complete: completer failed for prompt "${promptName}" argument "${argName}": ${e}`);
             }
           }
@@ -458,6 +460,7 @@ export default class CompleteFlow extends FlowBase<typeof name> {
             total = result.total;
             hasMore = result.hasMore;
           } catch (e) {
+            shortenZodMessage(e);
             this.logger.warn(`complete: completer failed for resource "${uri}" argument "${argName}": ${e}`);
           }
         }

@@ -62,6 +62,24 @@ describe('ApprovalStorageStore keys', () => {
     expect(records.map((record) => record.sessionId)).toEqual(['stateless-user:alice']);
   });
 
+  it('finds, counts and clears its own records only, where another namespace starts with its own', async () => {
+    const options = { storageInstance: storage, cleanupIntervalSeconds: 0 };
+    const other = new ApprovalStorageStore({ ...options, namespace: 'approval:desk' });
+    await other.initialize();
+    const denial = { toolId: TOOL_ID, scope: ApprovalScope.SESSION, sessionId: 's1' };
+    await other.denyApproval(denial);
+    await other.grantApproval({ ...denial, toolId: 'accounts:rename', ttlMs: 1 });
+    await store.denyApproval(denial);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    await expect(store.queryApprovals({ includeExpired: true })).resolves.toHaveLength(1);
+    await expect(store.getStats()).resolves.toMatchObject({ totalApprovals: 1 });
+    await expect(store.clearExpiredApprovals()).resolves.toBe(0);
+    await expect(store.clearSessionApprovals('s1')).resolves.toBe(1);
+    await expect(other.getStats()).resolves.toMatchObject({ totalApprovals: 2 });
+    await other.close();
+  });
+
   it('stores an id holding a colon or a percent sign encoded, and other ids as before', async () => {
     await store.grantApproval({ toolId: TOOL_ID, scope: ApprovalScope.SESSION, sessionId: 'stateless-user:50%' });
     await store.grantApproval({ toolId: TOOL_ID, scope: ApprovalScope.USER, userId: 'alice' });
