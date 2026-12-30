@@ -2158,12 +2158,12 @@ ${selfContained ? `    // SEA mode: spawn the binary itself in daemon mode — a
         'process.env.PORT = ' + JSON.stringify(String(opts.port)) + ';' +
         'FrontMcpInstance.bootstrap(config)' +
         '.then(function() { console.log("Daemon listening on port ' + opts.port + '"); })' +
-        '.catch(function(e) { console.error("Daemon failed:", e); process.exit(1); });';
+        '.catch(function(e) { console.error("Daemon failed:", e); process.exitCode = 1; setTimeout(function() { process.exit(1); }, 2000).unref(); });';
     } else {
       daemonScript +=
         'FrontMcpInstance.runUnixSocket(Object.assign({}, config, { socketPath: ' + JSON.stringify(socketPath) + ' }))' +
         '.then(function() { console.log("Daemon listening on " + ' + JSON.stringify(socketPath) + '); })' +
-        '.catch(function(e) { console.error("Daemon failed:", e); process.exit(1); });';
+        '.catch(function(e) { console.error("Daemon failed:", e); process.exitCode = 1; setTimeout(function() { process.exit(1); }, 2000).unref(); });';
     }
 
     var child = spawn('node', ['-e', daemonScript], {

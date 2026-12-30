@@ -468,7 +468,6 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
     logger.info('onInitialize: creating transport', {
       sessionId: session.id?.slice(0, 20),
       hasToken: !!token,
-      tokenPrefix: token?.slice(0, 10),
     });
 
     try {
