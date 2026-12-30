@@ -140,7 +140,7 @@ describe('installer-script', () => {
 
     /** Installs a build of `files` with an npm that writes down where it ran, or fails. */
     function install(context: InstallerScriptContext, files: string[], npmExitCode = 0) {
-      for (const file of files) fs.writeFileSync(path.join(dir, 'build', file), '');
+      for (const file of files) fs.writeFileSync(path.join(dir, 'build', file), file.endsWith('.json') ? '{}' : '');
       fs.writeFileSync(path.join(dir, 'build', 'install.sh'), generateInstallerScript({ name: 'demo' }, context));
       const npm = `#!/bin/sh\necho "$PWD: npm $*" >> "${dir}/npm.log"\nexit ${npmExitCode}\n`;
       fs.writeFileSync(path.join(dir, 'npm', 'npm'), npm, { mode: 0o755 });
@@ -182,11 +182,32 @@ describe('installer-script', () => {
       expect(npmRuns).toBe('');
     });
 
-    it('fails when npm does', () => {
+    it('installs a copy of a build that has no package.json, without npm', () => {
+      const files = ['demo', 'demo.bundle.js', 'demo.manifest.json'];
+      const { status, installed, npmRuns } = install({ target: 'node', seaEnabled: false }, files);
+
+      expect(status).toBe(0);
+      expect(installed).toEqual([...files, '_skills'].sort());
+      expect(npmRuns).toBe('');
+    });
+
+    it('fails when npm does and the packages are not there', () => {
+      const { status, stdout, stderr } = install({ target: 'node', seaEnabled: false }, serverFiles, 1);
+
+      expect(status).toBe(1);
+      expect(stdout).not.toContain('Installed to');
+      expect(stderr).toContain('npm could not install the packages');
+    });
+
+    it('installs without npm where the packages are already found', () => {
+      const sdkDir = path.join(dir, 'home', 'node_modules', '@frontmcp', 'sdk');
+      fs.mkdirSync(sdkDir, { recursive: true });
+      fs.writeFileSync(path.join(sdkDir, 'index.js'), '');
+
       const { status, stdout } = install({ target: 'node', seaEnabled: false }, serverFiles, 1);
 
-      expect(status).not.toBe(0);
-      expect(stdout).not.toContain('Installed to');
+      expect(status).toBe(0);
+      expect(stdout).toContain('Installed to');
     });
   });
 

@@ -48,14 +48,8 @@ fi`;
 
   const cli = context.target === 'cli';
   const singleExecutable = context.seaEnabled ? [cli ? `${name}-cli-bin` : `${name}-bin`] : [];
-  const programFiles = [
-    `${name}.bundle.js`,
-    `${name}.manifest.json`,
-    'package.json',
-    name,
-    ...(cli ? [`${name}-cli.bundle.js`, 'bin-meta.json'] : []),
-    ...singleExecutable,
-  ];
+  const programFiles = [`${name}.bundle.js`, `${name}.manifest.json`, name, ...singleExecutable];
+  const besideProgram = ['package.json', ...(cli ? [`${name}-cli.bundle.js`, 'bin-meta.json'] : [])];
 
   return `#!/usr/bin/env bash
 set -euo pipefail
@@ -85,8 +79,8 @@ mkdir -p "\${INSTALL_DIR}"
 
 # Copy files
 ${programFiles.map((file) => `cp "\${SCRIPT_DIR}/${file}" "\${INSTALL_DIR}/"`).join('\n')}
-for WIDGET in "\${SCRIPT_DIR}"/*.widget.[jt]sx; do
-  if [ -f "\${WIDGET}" ]; then cp "\${WIDGET}" "\${INSTALL_DIR}/"; fi
+for FILE in ${besideProgram.map((file) => `"\${SCRIPT_DIR}/${file}"`).join(' ')} "\${SCRIPT_DIR}"/*.widget.[jt]sx; do
+  if [ -f "\${FILE}" ]; then cp "\${FILE}" "\${INSTALL_DIR}/"; fi
 done
 if [ -d "\${SCRIPT_DIR}/_skills" ]; then cp -R "\${SCRIPT_DIR}/_skills" "\${INSTALL_DIR}/"; fi
 ${[name, ...singleExecutable].map((file) => `chmod +x "\${INSTALL_DIR}/${file}"`).join('\n')}
@@ -116,8 +110,14 @@ echo ""
 }
 
 const INSTALL_PACKAGES = `# Install the packages the program loads, which package.json lists
-echo "Installing packages..."
-(cd "\${INSTALL_DIR}" && npm install --omit=dev --no-audit --no-fund --loglevel=error)`;
+if [ -f "\${INSTALL_DIR}/package.json" ]; then
+  echo "Installing packages..."
+  if ! (cd "\${INSTALL_DIR}" && npm install --omit=dev --no-audit --no-fund --loglevel=error) &&
+    ! (cd "\${INSTALL_DIR}" && node -e "require.resolve('@frontmcp/sdk')") 2> /dev/null; then
+    echo "Error: npm could not install the packages of \${INSTALL_DIR}/package.json. Run 'npm install' there." >&2
+    exit 1
+  fi
+fi`;
 
 function generateNativeAddonInstall(addons: string[]): string {
   const addonList = addons.map(shellQuoted).join(' ');
