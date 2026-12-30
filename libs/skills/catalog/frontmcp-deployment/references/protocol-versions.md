@@ -287,8 +287,8 @@ A task that runs in the server's process says every 10 seconds that its process 
 reads the task ends it as `failed` (`The server that ran the task stopped before it finished. The task is not run
 again.`), 90 seconds after the last sign of life. A task that waits in `input_required` is not lost. A tool that
 computes for longer than that without waiting for anything gives no sign of life: run such work with `this.offload()`.
-On a serverless platform, pass `waitUntil` to the fetch handler, or the platform stops
-the task after the answer of its call (see `mount-in-web-frameworks`).
+On Vercel the task goes on after the answer of its call, until the function's `maxDuration`. On another serverless
+platform, pass its `waitUntil` to the fetch handler, or the platform stops the task there (see `mount-in-web-frameworks`).
 
 Tasks require an **authenticated** caller: without protocol sessions an anonymous task cannot be scoped to its creator.
 For a caller without sign-in, a tool with `taskSupport: 'optional'` runs within the call, and a `'required'` one is

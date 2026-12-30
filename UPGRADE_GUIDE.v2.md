@@ -5150,11 +5150,10 @@ to end after a crash:
 rg -n "createFetchHandler|target\W+(vercel|lambda)|its runner is gone|JOB_INTERRUPTED|'interrupted'" -g '!node_modules'
 ```
 
-**Change:** where the server is mounted with `createFetchHandler()`, pass the platform's `waitUntil` to the handler, on
-Vercel `handle(request, { waitUntil })` with `import { waitUntil } from '@vercel/functions'`. A function that
-`frontmcp build --target vercel` or `--target lambda` writes has no `waitUntil`: run jobs and workflows there with
-`background: false`, and leave `taskSupport` off the tools. In a test that kills a server, wait more than 30 seconds for
-the run to end.
+**Change:** nothing on Vercel, where FrontMCP finds the platform's `waitUntil` itself. On another platform, where the
+server is mounted with `createFetchHandler()`, pass it to the handler: `handle(request, { waitUntil })`. A function that
+`frontmcp build --target lambda` writes has no `waitUntil`: run jobs and workflows there with `background: false`, and
+leave `taskSupport` off the tools. In a test that kills a server, wait more than 30 seconds for the run to end.
 
 **Verify:** a task or a background job that takes some seconds reaches `completed` on the deployed function, with nobody
 polling it.

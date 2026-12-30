@@ -1,4 +1,5 @@
 // A request body for the node:http host, read with raw-body's limits and errors, without raw-body (#1582).
+import { AsyncResource } from 'node:async_hooks';
 import type * as http from 'node:http';
 import type { Readable } from 'node:stream';
 import type * as Zlib from 'node:zlib';
@@ -67,6 +68,8 @@ export function readBody(stream: BodyStream, limit: number | null, length: strin
     );
     return;
   }
+  // The stream's events belong to the connection: the caller goes on in its own async context, as with raw-body
+  const answer = AsyncResource.bind(done);
   const bytes = new ReceivedBytes(limit ?? Infinity);
   let received = 0;
   let finished = false;
@@ -74,7 +77,7 @@ export function readBody(stream: BodyStream, limit: number | null, length: strin
     if (finished) return;
     finished = true;
     stream.off('data', onData).off('end', onEnd).off('aborted', onAborted).off('close', onClose).off('error', onError);
-    done(error, error ? Buffer.alloc(0) : Buffer.from(bytes.take().buffer));
+    answer(error, error ? Buffer.alloc(0) : Buffer.from(bytes.take().buffer));
   };
   const onData = (chunk: Buffer) => {
     received += chunk.length;

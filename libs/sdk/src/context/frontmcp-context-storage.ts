@@ -58,6 +58,16 @@ export function workerEnvOf(context: FrontMcpContext | undefined): Readonly<Reco
   return env !== null && typeof env === 'object' ? (env as Readonly<Record<string, unknown>>) : undefined;
 }
 
+interface KeepsAlive {
+  waitUntil?(work: Promise<unknown>): void;
+}
+
+/** What Vercel offers the running request, read where `@vercel/functions` reads it; undefined elsewhere. */
+function vercelRequestContext(): KeepsAlive | undefined {
+  const holder = (globalThis as Record<PropertyKey, unknown>)[Symbol.for('@vercel/request-context')];
+  return (holder as { get?(): KeepsAlive | undefined } | undefined)?.get?.();
+}
+
 /** The platform's `waitUntil` of each HTTP request, by its own context alone: no other request or shared work has it. */
 const waitUntilOf = new WeakMap<FrontMcpContext, (work: Promise<unknown>) => void>();
 
@@ -234,9 +244,9 @@ export class FrontMcpContextStorage {
         unverifiedRequest: fromStdio ? undefined : request,
       },
       () => {
-        const webCtx = (request as Record<PropertyKey, unknown>)[ServerRequestTokens.webCtx] as
-          { waitUntil?(work: Promise<unknown>): void } | undefined;
-        if (webCtx?.waitUntil) waitUntilOf.set(this.getStoreOrThrow(), webCtx.waitUntil.bind(webCtx));
+        const webCtx = (request as Record<PropertyKey, unknown>)[ServerRequestTokens.webCtx] as KeepsAlive | undefined;
+        const platform = webCtx?.waitUntil ? webCtx : vercelRequestContext();
+        if (platform?.waitUntil) waitUntilOf.set(this.getStoreOrThrow(), platform.waitUntil.bind(platform));
         return fn();
       },
     );
