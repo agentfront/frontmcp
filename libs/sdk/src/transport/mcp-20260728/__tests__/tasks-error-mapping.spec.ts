@@ -125,7 +125,7 @@ describe('a tool error in a task', () => {
         { capabilities: TASKS_EXT, headers: auth },
       );
       const owner = created.mock.calls[0]?.[0].sessionId;
-      const taskId = (createResponse.message.result as { task?: { taskId?: string } } | undefined)?.task?.taskId;
+      const taskId = (createResponse.message.result as { taskId?: string } | undefined)?.taskId;
       if (!owner || !taskId) throw new Error(`no task was created: ${JSON.stringify(createResponse.message)}`);
       const record = await settled(store, taskId, owner);
       const getResponse = await rpc20260728(

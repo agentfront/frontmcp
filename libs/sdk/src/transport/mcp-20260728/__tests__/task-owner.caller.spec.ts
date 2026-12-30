@@ -90,7 +90,7 @@ describe('MCP 2026-07-28 task owner', () => {
 
   async function startTask(token: string): Promise<string> {
     const { message } = await call(token, 'tools/call', { name: 'ledger_report', arguments: {} });
-    const taskId = message['result']?.task?.taskId as string;
+    const taskId = message['result']?.taskId as string;
     expect(taskId).toEqual(expect.any(String));
     return taskId;
   }

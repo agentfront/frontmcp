@@ -150,14 +150,6 @@ describe('tasks:update flow', () => {
     expect(resume).not.toHaveBeenCalled();
   });
 
-  it('refuses a task that is not awaiting input', async () => {
-    await storeTask(parkedTask('task-working', { status: 'working', inputRequests: undefined }));
-
-    await expect(continueAs({ sessionId: OWNER }, 'task-working')).rejects.toEqual(
-      new TaskUpdateRefusedError('Task task-working is not awaiting input (status: working)'),
-    );
-  });
-
   it.each([undefined, null])('refuses inputResponses of %p as required, not as a flow state error', async (answers) => {
     await storeTask(parkedTask('task-no-answers'));
     const resume = jest.fn(async () => undefined);
@@ -170,13 +162,11 @@ describe('tasks:update flow', () => {
     expect(resume).not.toHaveBeenCalled();
   });
 
-  it('refuses an answer to another question than the task asks before the task changes', async () => {
+  it('ignores an answer to a question the task never asked', async () => {
     await storeTask(parkedTask('task-asks-another', { inputRequests: { next: { method: 'elicitation/create' } } }));
     const resume = jest.fn(async () => undefined);
 
-    await expect(continueAs({ sessionId: OWNER }, 'task-asks-another', resume)).rejects.toBeInstanceOf(
-      TaskUpdateRefusedError,
-    );
+    await expect(continueAs({ sessionId: OWNER }, 'task-asks-another', resume)).resolves.toEqual({});
 
     expect(await scope.taskStore?.get('task-asks-another', OWNER)).toMatchObject({
       status: 'input_required',

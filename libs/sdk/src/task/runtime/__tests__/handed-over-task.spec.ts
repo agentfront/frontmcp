@@ -114,8 +114,8 @@ async function call(method: string, params: Record<string, unknown>, token = ALI
 
 async function startTask(name = 'export', args: Record<string, unknown> = {}, token = ALICE): Promise<string> {
   const { result, error } = await call('tools/call', { name, arguments: args }, token, { 'user-agent': 'desk/1' });
-  if (!result) throw new Error(error?.message);
-  return (result['task'] as { taskId: string }).taskId;
+  if (!result?.['taskId']) throw new Error(error?.message);
+  return result['taskId'] as string;
 }
 
 async function taskOf(taskId: string) {

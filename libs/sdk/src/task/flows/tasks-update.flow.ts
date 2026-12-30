@@ -5,6 +5,7 @@ import { type AuthInfo } from '@frontmcp/protocol';
 
 import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
 import { isWorkloadOwnerLive, workloadOwnerOf } from '../../common/utils/workload-owner.utils';
+import { keepRequestAlive } from '../../context/frontmcp-context-storage';
 import {
   InternalMcpError,
   InvalidInputError,
@@ -14,7 +15,7 @@ import {
   TaskUpdateRefusedError,
   WorkloadEntryDisabledError,
 } from '../../errors';
-import { askedBefore, asksFor } from '../helpers/asked-inputs';
+import { asksFor } from '../helpers/asked-inputs';
 import type { TaskRecord } from '../task.types';
 
 /** Re-runs a resumed task in the background; the transport that received the update supplies it. */
@@ -116,19 +117,15 @@ export default class TasksUpdateFlow extends FlowBase<typeof name> {
 
   @Stage('checkAwaitingInput')
   async checkAwaitingInput() {
-    const { taskId, record } = this.state.required;
+    const { record } = this.state.required;
     const inputResponses = this.state.get('inputResponses');
     if (!inputResponses || typeof inputResponses !== 'object') {
       throw new TaskUpdateRefusedError('inputResponses is required');
     }
-    // An answer counts for a question the task asks now: any other key is ignored
+    // An answer counts for a question the task asks now: any other key is ignored (SEP-2663)
     const asksNow = (key: string) => record.status === 'input_required' && asksFor(record, key);
     const answers = Object.entries(inputResponses).filter(([key]) => asksNow(key));
-    if (answers.length === 0) this.acknowledgeRepeated(record, inputResponses);
-    if (record.status !== 'input_required') {
-      throw new TaskUpdateRefusedError(`Task ${taskId} is not awaiting input (status: ${record.status})`);
-    }
-    if (answers.length === 0) throw new TaskUpdateRefusedError(`Task ${taskId} is not awaiting this input`);
+    if (answers.length === 0) this.respond({});
     this.state.set({ inputResponses: Object.fromEntries(answers) });
   }
 
@@ -172,9 +169,8 @@ export default class TasksUpdateFlow extends FlowBase<typeof name> {
       { ifStatus: ['input_required'], ifAsked: Object.keys(inputResponses as object) },
     );
     if (!resumed) {
-      const changed = await store.get(taskId, owner);
-      if (changed) this.acknowledgeRepeated(changed, inputResponses);
-      throw new TaskUpdateRefusedError(`Task ${taskId} is not awaiting input`);
+      if (!(await store.get(taskId, owner))) throw new TaskNotFoundError(taskId);
+      return this.respond({});
     }
 
     const resuming = resume(resumed).catch((error: unknown) => {
@@ -183,17 +179,10 @@ export default class TasksUpdateFlow extends FlowBase<typeof name> {
         error: error instanceof Error ? error.message : String(error),
       });
     });
+    keepRequestAlive(resuming);
     // Only a hand-over is awaited, as nothing goes on here after the answer: else tasks/update acknowledges at once
     if (this.scope.tasks?.runner?.kind === 'durable-object') await resuming;
 
     this.respond({});
-  }
-
-  /**
-   * Acknowledges an update that answers a question the task asked before and went on from, and changes nothing: a client
-   * sends its request again when the answer to it was lost.
-   */
-  private acknowledgeRepeated(record: TaskRecord, inputResponses: unknown): void {
-    if (Object.keys(inputResponses as object).some((key) => askedBefore(record, key))) this.respond({});
   }
 }
