@@ -47,9 +47,9 @@ export function checkSessionSecret(
   return true;
 }
 
-/** Whether a server on this protocol can open a session: the protocol has them, and production the secret of their ids. */
+/** Whether a server on this protocol can open a session: the protocol has them, and their ids the secret they need. */
 export function canOpenSessions(protocol: Parameters<typeof isSessionlessProtocol>[0]): boolean {
-  return !isSessionlessProtocol(protocol) && (!isProduction() || isSessionSecretConfigured());
+  return !isSessionlessProtocol(protocol) && (!needsSessionSecret() || isSessionSecretConfigured());
 }
 
 /** {@link checkSessionSecret} for a Node server, which needs no secret on a protocol without sessions. */

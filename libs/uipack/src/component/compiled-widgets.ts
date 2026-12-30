@@ -1,3 +1,4 @@
+import type { FileBundleOptions } from '../types/ui-config';
 import type { FileSource, ResolvedComponent } from './types';
 
 /** How a `.tsx` / `.jsx` FileSource is built: with React in the page, hydrated from server markup, or not bundled. */
@@ -5,6 +6,8 @@ export interface FileSourceBuild {
   inlineReact: boolean;
   hydrate: boolean;
   transformOnly: boolean;
+  /** `ui.fileBundleOptions`. */
+  bundleOptions?: FileBundleOptions;
 }
 
 /** A FileSource widget built before the server runs. */

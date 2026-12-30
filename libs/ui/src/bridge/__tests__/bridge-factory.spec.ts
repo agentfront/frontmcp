@@ -209,6 +209,26 @@ describe('FrontMcpBridge', () => {
     });
   });
 
+  describe('model context', () => {
+    it('goes to an adapter that can take it', async () => {
+      const updateModelContext = jest.fn().mockResolvedValue(undefined);
+      Object.assign(mockAdapter, { updateModelContext });
+      const bridge = new FrontMcpBridge({}, registry);
+      await bridge.initialize();
+
+      await bridge.updateModelContext({ city: 'Oslo' }, false);
+
+      expect(updateModelContext).toHaveBeenCalledWith({ city: 'Oslo' }, false);
+    });
+
+    it('is refused by an adapter that can not', async () => {
+      const bridge = new FrontMcpBridge({}, registry);
+      await bridge.initialize();
+
+      await expect(bridge.updateModelContext('Oslo')).rejects.toThrow('Model context updates are not supported');
+    });
+  });
+
   describe('disposal', () => {
     it('should dispose adapter on bridge disposal', async () => {
       const bridge = new FrontMcpBridge({}, registry);

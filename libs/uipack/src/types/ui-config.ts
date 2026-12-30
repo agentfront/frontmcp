@@ -14,23 +14,15 @@ import type { CustomShellSource } from '../shell/custom-shell-types';
 import type { TrustedHtml } from '../shell/trusted-html';
 
 /**
- * Configuration options for bundling file-based components.
+ * How the page of a `{ file }` `.tsx` / `.jsx` widget is bundled.
  */
 export interface FileBundleOptions {
-  /** Minify the bundled output */
+  /** Minify the page. Default `true`; `false` also puts the paths of the source files into the page. */
   minify?: boolean;
-  /** Generate source maps for debugging */
+  /** Put a source map into the page, with the widget's source code, for debugging. Default `false`. */
   sourceMaps?: boolean;
-  /** Target JavaScript version */
+  /** The JavaScript version of the page. Default `'es2020'`. */
   target?: 'es2018' | 'es2019' | 'es2020' | 'es2021' | 'es2022' | 'esnext';
-  /** Enable tree shaking */
-  treeShake?: boolean;
-  /** JSX factory function */
-  jsxFactory?: string;
-  /** JSX fragment factory */
-  jsxFragment?: string;
-  /** JSX import source for automatic runtime */
-  jsxImportSource?: string;
 }
 
 // ============================================
@@ -879,31 +871,13 @@ export interface UITemplateConfig<In = unknown, Out = unknown> {
   dependencies?: Record<string, CDNDependency>;
 
   /**
-   * Bundle options for file-based templates.
+   * How the page of a `{ file }` `.tsx` / `.jsx` widget is bundled. By default it is minified.
    *
-   * Controls how the file-based template is compiled and bundled.
-   * These options are only used when `template` is a file path.
-   *
-   * @example
+   * @example A page to debug
    * ```typescript
-   * // Development mode
    * ui: {
-   *   template: './debug-widget.tsx',
-   *   bundleOptions: {
-   *     minify: false,
-   *     sourceMaps: true,
-   *     target: 'esnext',
-   *   },
-   * }
-   *
-   * // Production mode (defaults)
-   * ui: {
-   *   template: './widget.tsx',
-   *   bundleOptions: {
-   *     minify: true,
-   *     treeShake: true,
-   *     target: 'es2020',
-   *   },
+   *   template: { file: widgetPath },
+   *   fileBundleOptions: { minify: false, sourceMaps: true },
    * }
    * ```
    */

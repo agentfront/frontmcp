@@ -32,6 +32,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { type FrontMcpBridgeInterface } from '../../bridge';
 import { useMcpBridge, useMcpBridgeContext } from './context';
 
 // ============================================
@@ -546,19 +547,49 @@ export function useToolCalls<T extends Record<string, string>>(
  * }
  * ```
  */
-export function useSendMessage(): [
-  (content: string) => Promise<void>,
-  { loading: boolean; error: Error | null; sent: boolean },
-] {
-  const bridge = useMcpBridge();
-  const [state, setState] = useState({
-    loading: false,
-    error: null as Error | null,
-    sent: false,
-  });
+export function useSendMessage(): [(content: string) => Promise<void>, SendState] {
+  return useSendToHost(sendMessageThrough);
+}
 
-  const sendMessage = useCallback(
-    async (content: string): Promise<void> => {
+/**
+ * Hook to tell the model something about the widget, such as what the person picked, without a message in the chat.
+ * An object is merged into the last one, unless `merge` is `false`. An app that can't take it sets `error`.
+ *
+ * @example
+ * ```tsx
+ * function Seats() {
+ *   const [tellModel] = useUpdateModelContext();
+ *
+ *   return <button onClick={() => tellModel({ pickedSeats: ['A1', 'A2'] })}>Pick A1 and A2</button>;
+ * }
+ * ```
+ */
+export function useUpdateModelContext(): [(context: unknown, merge?: boolean) => Promise<void>, SendState] {
+  return useSendToHost(updateModelContextThrough);
+}
+
+export interface SendState {
+  loading: boolean;
+  error: Error | null;
+  sent: boolean;
+}
+
+function sendMessageThrough(bridge: FrontMcpBridgeInterface, content: string): Promise<void> {
+  return bridge.sendMessage(content);
+}
+
+function updateModelContextThrough(bridge: FrontMcpBridgeInterface, context: unknown, merge?: boolean): Promise<void> {
+  return bridge.updateModelContext(context, merge);
+}
+
+function useSendToHost<Args extends unknown[]>(
+  sendThrough: (bridge: FrontMcpBridgeInterface, ...args: Args) => Promise<void>,
+): [(...args: Args) => Promise<void>, SendState] {
+  const bridge = useMcpBridge();
+  const [state, setState] = useState<SendState>({ loading: false, error: null, sent: false });
+
+  const send = useCallback(
+    async (...args: Args): Promise<void> => {
       if (!bridge) {
         setState({ loading: false, error: new Error('Bridge not initialized'), sent: false });
         return;
@@ -567,17 +598,17 @@ export function useSendMessage(): [
       setState({ loading: true, error: null, sent: false });
 
       try {
-        await bridge.sendMessage(content);
+        await sendThrough(bridge, ...args);
         setState({ loading: false, error: null, sent: true });
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
         setState({ loading: false, error, sent: false });
       }
     },
-    [bridge],
+    [bridge, sendThrough],
   );
 
-  return [sendMessage, state];
+  return [send, state];
 }
 
 /**

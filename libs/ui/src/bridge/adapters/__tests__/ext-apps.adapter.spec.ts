@@ -406,6 +406,18 @@ describe('ExtAppsAdapter', () => {
         expect(adapterWithConfig.getHostContext().displayMode).toBe('pip');
       });
 
+      it('sends a message as the user, in content blocks, and fails when the host does not deliver it', async () => {
+        connectTo({ message: { text: {} } });
+
+        const refused = expect(adapterWithConfig.sendMessage('I hold A1')).rejects.toThrow(
+          'The host did not send the message',
+        );
+        answer('ui/message', { isError: true });
+
+        await refused;
+        expect(sent('ui/message')).toEqual([{ role: 'user', content: [{ type: 'text', text: 'I hold A1' }] }]);
+      });
+
       it('sends model context as ui/update-model-context, merging object updates', () => {
         connectTo({ updateModelContext: { text: {} } });
 
