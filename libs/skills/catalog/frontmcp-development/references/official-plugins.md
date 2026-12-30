@@ -686,7 +686,7 @@ subject (`remember:v2:user:<base64url(issuer)>%3A<sub>:<key>`), and entries stor
 for a token with an issuer are not found again. A token without an issuer kept the subject alone
 until 2.0, where its users start with empty memory (BC2-337). To keep such entries, copy each one to
 its new key and encrypt it again (its key is derived from the same identity), or let the tools write
-it again.
+it again. User memory also moves when the server's own issuer changes, as on Vercel in 2.0 (BC2-210).
 
 **Upgrading past that change moves existing `session`, `tool` and `user` entries.** The key
 derivation change orphans `session` and `tool` ciphertext, and the namespace now percent-encodes

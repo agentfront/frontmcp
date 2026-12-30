@@ -3,6 +3,7 @@
 import { getEnv, joinPath, trimSlashes } from '@frontmcp/utils';
 
 import type { ServerRequest } from '../interfaces';
+import { getVercelProductionUrl } from './vercel-url.utils';
 
 // Re-export for backwards compatibility
 export { trimSlashes, joinPath } from '@frontmcp/utils';
@@ -110,7 +111,7 @@ export function isProxyTrusted(): boolean {
  * and the request headers are IGNORED — this fully closes the poisoning vector.
  * Production deployments (especially behind a proxy/CDN that forwards client
  * headers) SHOULD set it. When unset we fall back to the request-derived host
- * for backward compatibility.
+ * for backward compatibility, with `https` in production on Vercel.
  */
 export function getRequestBaseUrl(req: ServerRequest, entryPath?: string) {
   const pin = readPublicUrlPin();
@@ -124,7 +125,8 @@ export function getRequestBaseUrl(req: ServerRequest, entryPath?: string) {
   const trustProxy = isProxyTrusted();
   const fwdProto = trustProxy ? forwardedScheme(req.headers['x-forwarded-proto']) : undefined;
   const fwdHost = trustProxy ? forwardedHostName(req.headers['x-forwarded-host']) : undefined;
-  const proto = fwdProto || (req as any).protocol || 'http';
+  // Vercel ends TLS before the function, so the connection itself says http there
+  const proto = fwdProto || (getVercelProductionUrl() ? 'https' : (req as { protocol?: string }).protocol) || 'http';
   const host = fwdHost || req.headers['host'];
   return `${proto}://${host}${entryPath ?? ''}`;
 }
