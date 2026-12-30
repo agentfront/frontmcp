@@ -109,6 +109,9 @@ const DETACHED_WATCH_MS = 1_000;
 /** How often a cleanup is taken over from an isolate that stopped during it, which the cleanup itself may cause. */
 const MAX_CLEANUP_TAKEOVERS = 3;
 
+/** How often a list of runs asks the store for one page, as settling can take each run of it out of the wanted state. */
+const LIST_ROUNDS = 5;
+
 /** How many abandoned runs an isolate of a Worker settles beside a run it starts, each with queries of that request. */
 const ABANDONED_RUNS_AT_ONCE = 10;
 
@@ -972,7 +975,7 @@ export class JobExecutionManager {
   }
 
   /**
-   * List runs with optional filters.
+   * List runs with optional filters. With `state` and `limit`, a list behind many stopped runs can be shorter.
    */
   async listRuns(opts?: {
     jobId?: string;
@@ -980,9 +983,15 @@ export class JobExecutionManager {
     state?: JobExecutionState;
     limit?: number;
   }): Promise<(JobRunRecord | WorkflowRunRecord)[]> {
-    const runs = await this.stateStore.listRuns(opts);
-    const settled = await Promise.all(runs.map((run) => this.settled(run)));
-    return opts?.state ? settled.filter(({ state }) => state === opts.state) : settled;
+    let listed: (JobRunRecord | WorkflowRunRecord)[] = [];
+    for (let round = 0; round < LIST_ROUNDS; round++) {
+      const runs = await this.stateStore.listRuns(opts);
+      const settled = await Promise.all(runs.map((run) => this.settled(run)));
+      listed = opts?.state ? settled.filter(({ state }) => state === opts.state) : settled;
+      const mayHaveMore = listed.length < runs.length && runs.length === opts?.limit;
+      if (!mayHaveMore) break;
+    }
+    return listed;
   }
 
   // ---- Private: runs of isolates that stopped ----
