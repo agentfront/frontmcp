@@ -48,7 +48,7 @@ function interpolate(value: unknown): string {
   return escapeHtml(value);
 }
 
-const ATTRIBUTE_VALUE_START = /(?:^|[\s"'/])([a-z:]+)\s*=\s*["']?\s*$/i;
+const ATTRIBUTE_VALUE_START = /(?:^|[\s"'/])([a-z:]+)\s*=\s*(?:["']\s*)?$/i;
 const LONGEST_VALUE_START = 64;
 
 /** Whether a value written after `literal` begins the value of a URL attribute, as in `<a href="${url}">`. */

@@ -283,8 +283,8 @@ function hasCredentialsName(
   throw refusedName(tool, mapper.key, problem, isCookie ? 'Cookie' : 'Header');
 }
 
-/** What a cookie can carry as it is (RFC 6265): printable ASCII without a space, `"`, `,`, `;` and a backslash. */
-const COOKIE_TEXT = /^[!#-+\--:<-[\]-~]*$/;
+/** The cookie-octets of RFC 6265: printable ASCII without a space, `"`, `,`, `;` and a backslash. */
+const COOKIE_TEXT = /^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*$/;
 
 function cookiePairOf(name: string, value: unknown): string {
   const text = coerceToString(value, name, 'security cookie');
