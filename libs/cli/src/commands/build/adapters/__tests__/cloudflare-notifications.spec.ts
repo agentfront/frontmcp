@@ -55,7 +55,7 @@ describe('cloudflare entry with notifications', () => {
   });
 });
 
-describe('the class names of a Worker with notifications', () => {
+describe('the names of a Worker with notifications', () => {
   const validate = (options: object) =>
     cloudflareAdapter.validate?.(
       {},
@@ -74,6 +74,26 @@ describe('the class names of a Worker with notifications', () => {
   ])('refuses %j before it writes a file, and names both options', (options, first, second, className) => {
     expect(() => validate(options)).toThrow(
       `deployments[].${first} and deployments[].${second} name one class, "${className}"`,
+    );
+  });
+
+  it.each([
+    [{ sessions: { binding: 'FRONTMCP_HUB' }, notifications: {} }, 'sessions', 'notifications', 'FRONTMCP_HUB'],
+    [
+      { notifications: {}, storage: { kv: { id: 'kv-id', binding: 'FRONTMCP_HUB' } } },
+      'notifications',
+      'storage.kv',
+      'FRONTMCP_HUB',
+    ],
+    [
+      { storage: { kv: { id: 'kv-id', binding: 'DESK' }, d1: { databaseId: 'd1-id', binding: 'DESK' } } },
+      'storage.kv',
+      'storage.d1',
+      'DESK',
+    ],
+  ])('refuses one binding name for two in %j', (options, first, second, binding) => {
+    expect(() => validate(options)).toThrow(
+      `deployments[].${first} and deployments[].${second} name one binding, "${binding}"`,
     );
   });
 

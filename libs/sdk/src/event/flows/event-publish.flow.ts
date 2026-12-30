@@ -1,6 +1,6 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { EventOccurrenceSchema, type EventOccurrence } from '@frontmcp/protocol';
-import { runEach, sha256Hex } from '@frontmcp/utils';
+import { runEach } from '@frontmcp/utils';
 
 import { CHANNEL_NOTIFICATION_METHOD } from '../../channel/channel.utils';
 import {
@@ -24,6 +24,7 @@ import {
   MAX_CALLER_RECHECKS,
   type RegisteredServer,
 } from '../../notification/notification.service';
+import { eventWebhookIdOf } from '../delivery/event-webhook-id';
 import { channelSessionReader, eventChannelMessage, type EventChannelMessage } from '../event-channel';
 import { EVENT_DIALECTS } from '../event-dialect';
 import { ownerRequestOf, type EventOwnerRequest } from '../event-owner';
@@ -112,11 +113,6 @@ declare global {
       typeof stateSchema
     >;
   }
-}
-
-/** The `webhook-id` of one event on one subscription: a publish the client repeats sends the same one, to deduplicate. */
-export function eventWebhookIdOf(subscriptionId: string, eventId: string): string {
-  return `msg_${sha256Hex(`${subscriptionId}\u0000${eventId}`).slice(0, 32)}`;
 }
 
 const name = 'events:publish' as const;

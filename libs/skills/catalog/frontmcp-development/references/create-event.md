@@ -1478,7 +1478,9 @@ export const ticketUpdated = event({
 
 - `check(args, null)` returns no events and the current position.
 - Each item is `{ data, eventId?, timestamp? }`. `data` must match `payloadSchema`; an item without an id or a time
-  gets `evt_…` and the time of the poll.
+  gets `evt_…` and the time of the poll. Set `eventId` to the upstream's id of the event, a different one for each event:
+  the webhook loop can queue an item a second time, and then sends it with the same `webhook-id`, so a receiver that
+  deduplicates takes it once.
 - `limits` is `{ maxEvents, maxAgeMs? }` from the request. `check()` must return at most `limits.maxEvents` items,
   with a cursor after the last one it returned and `hasMore: true` when more are waiting: the server fails a poll
   whose `check()` returned more, with `InvalidEventPublishError` (`check() returned <n> events, more than
