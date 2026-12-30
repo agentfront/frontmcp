@@ -276,11 +276,12 @@ describe('bridge requests to an MCP Apps host', () => {
           });
         const setWidgetState = jest.fn();
         frame = await connectToChatGpt({ setWidgetState });
+        const { bridge } = frame;
         await frame.bridge.updateModelContext({ zoom: 2 });
 
         setWidgetState.mockReturnValueOnce(answerOf('first')).mockReturnValueOnce(answerOf('second'));
         const updates = [{ city: 'Oslo' }, { city: 'Bergen' }].map((context) =>
-          frame.bridge.updateModelContext(context, false).catch(() => undefined),
+          bridge.updateModelContext(context, false).catch(() => undefined),
         );
         for (const update of outcome.order.split(', ')) {
           settle[update]();
