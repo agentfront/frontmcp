@@ -125,7 +125,9 @@ describe('resolveFileSource — absolute .tsx/.jsx FileSource that is missing (#
     expect(err.message).toContain('"/proj/lib/queue.widget.tsx"');
     expect(err.message).toMatch(/ENOENT/);
     expect(err.code).toBe('ENOENT');
-    expect(err.message).toMatch(/read from this path when the tool is called/);
+    expect(err.message).toMatch(
+      /read from this path when the server starts, or when the tool is called if its widget is rendered/,
+    );
     expect(err.message).toMatch(/tsc does not copy `\*\.widget\.tsx`/);
     expect(err.message).toMatch(/frontmcp build/);
     expect(err.message).not.toMatch(/source widget exists at/);

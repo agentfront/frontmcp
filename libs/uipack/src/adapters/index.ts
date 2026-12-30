@@ -42,6 +42,7 @@ export { isUIRenderFailure, type UIRenderFailure } from './render-failure';
 // Template Renderer
 // ============================================
 export {
+  renderCallPageShell,
   renderToolTemplate,
   warnIfComponentReference,
   type RenderToolTemplateOptions,

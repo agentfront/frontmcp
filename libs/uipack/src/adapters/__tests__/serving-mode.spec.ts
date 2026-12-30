@@ -1,20 +1,18 @@
 import { resolveServingMode } from '../serving-mode';
 
 describe('resolveServingMode', () => {
-  it('keeps structuredContent for Codex, as for the generic MCP clients it was detected as before', () => {
-    expect(resolveServingMode({ configuredMode: 'auto', platformType: 'codex' })).toMatchObject({
-      supportsUI: true,
-      effectiveMode: 'inline',
-      useStructuredContent: true,
-    });
-  });
+  it.each(['openai', 'ext-apps', 'claude', 'cursor', 'codex', 'generic-mcp', 'unknown'])(
+    "serves 'auto' to %s without a page in the result: a host loads the widget from its ui:// resource",
+    (platformType) => {
+      expect(resolveServingMode({ configuredMode: 'auto', platformType })).toMatchObject({
+        supportsUI: true,
+        effectiveMode: 'static',
+      });
+    },
+  );
 
-  it("serves 'auto' for the OpenAI Apps SDK without a page in the result, which it never reads", () => {
-    expect(resolveServingMode({ configuredMode: 'auto', platformType: 'openai' })).toMatchObject({
-      supportsUI: true,
-      effectiveMode: 'static',
-      useStructuredContent: true,
-    });
+  it('keeps structuredContent for Codex, as for the generic MCP clients it was detected as before', () => {
+    expect(resolveServingMode({ configuredMode: 'auto', platformType: 'codex' }).useStructuredContent).toBe(true);
   });
 
   it("keeps an explicit 'inline' for the OpenAI Apps SDK", () => {
