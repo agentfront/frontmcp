@@ -249,10 +249,12 @@ client could get them after the call's result.
 ```
 
 A tool with `execution: { taskSupport: 'optional' }` then returns
-`{ "resultType": "task", "task": { "taskId", "status", "ttlMs", "pollIntervalMs" } }`.
-Poll `tasks/get`; answer `input_required` with `tasks/update`, which takes the
-answers to what the task asks now. An update sent once more, for one whose
-answer was lost, is acknowledged and changes nothing. `tasks/cancel`
+`{ "resultType": "task", "taskId", "status", "createdAt", "lastUpdatedAt", "ttlMs", "pollIntervalMs" }`:
+the task's fields are the result's own, as SEP-2663 says (a release candidate of 2.0 and 1.x put
+them in a `task` field, BC2-386). Poll `tasks/get`; answer `input_required` with
+`tasks/update`, which takes the answers to what the task asks now. An answer to
+anything else, such as an update sent once more, is acknowledged and changes
+nothing. `tasks/cancel`
 still works, through the same hookable `tasks:cancel` flow a 2025-11-25 cancel
 runs: it aborts an in-process task and sends a CLI-runner worker `SIGTERM`. A
 worker records the host it runs on, and only that host signals it or checks
@@ -278,8 +280,19 @@ a tool error. Up to 1.9.4 such a task was `failed` with an `error` whose message
 was the tool's raw error. Under 2025-11-25 the same task is still `failed` and
 `tasks/result` replays that `isError` result.
 
-Tasks require an **authenticated** caller — without protocol sessions an
-anonymous task cannot be scoped to its creator, so a public server refuses.
+While the task works, `statusMessage` tells the latest `this.progress(5, 30, 'reading page 5')` of its tool as
+`5 of 30: reading page 5`, written every 2 seconds at most; the client needs no progress token.
+
+A task that runs in the server's process says every 10 seconds that its process lives. When the process stops, whoever
+reads the task ends it as `failed` (`The server that ran the task stopped before it finished. The task is not run
+again.`), 90 seconds after the last sign of life. A task that waits in `input_required` is not lost. A tool that
+computes for longer than that without waiting for anything gives no sign of life: run such work with `this.offload()`.
+On Vercel the task goes on after the answer of its call, until the function's `maxDuration`. On another serverless
+platform, pass its `waitUntil` to the fetch handler, or the platform stops the task there (see `mount-in-web-frameworks`).
+
+Tasks require an **authenticated** caller: without protocol sessions an anonymous task cannot be scoped to its creator.
+For a caller without sign-in, a tool with `taskSupport: 'optional'` runs within the call, and a `'required'` one is
+refused with `-32602`.
 Over stdio the connection identifies the caller (only the process that spawned
 the server can reach it), so its tasks belong to that connection.
 

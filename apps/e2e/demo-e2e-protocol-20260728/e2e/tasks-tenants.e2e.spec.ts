@@ -26,7 +26,7 @@ test.describe('protocol 2026-07-28 — tasks with auth.tenant', () => {
       clientCapabilities: TASKS_EXT,
       headers: { authorization: `Bearer ${acme}` },
     });
-    const taskId = created.json().result.task.taskId as string;
+    const taskId = created.json().result.taskId as string;
 
     for (const method of ['tasks/get', 'tasks/cancel']) {
       const other = await mcpStatelessFetch(server.info.baseUrl, {
@@ -63,7 +63,7 @@ test.describe('protocol 2026-07-28 — tasks with auth.tenant', () => {
       clientCapabilities: TASKS_EXT,
       headers: { authorization: `Bearer ${nour}` },
     });
-    const taskId = created.json().result.task.taskId as string;
+    const taskId = created.json().result.taskId as string;
 
     const other = await mcpStatelessFetch(server.info.baseUrl, {
       method: 'tasks/get',

@@ -253,6 +253,63 @@ describe('bridge requests to an MCP Apps host', () => {
 
       expect(setWidgetState).toHaveBeenLastCalledWith({ modelContent: { unit: 'C' } });
     });
+
+    const settleOrders = [
+      ['first', 'second'],
+      ['second', 'first'],
+    ] as const;
+    const outcomes = [
+      { first: 'taken', second: 'taken', after: { city: 'Bergen', unit: 'C' } },
+      { first: 'refused', second: 'taken', after: { city: 'Bergen', unit: 'C' } },
+      { first: 'taken', second: 'refused', after: { city: 'Oslo', unit: 'C' } },
+      { first: 'refused', second: 'refused', after: { zoom: 2, unit: 'C' } },
+    ] as const;
+    const cases = settleOrders.flatMap((order) => outcomes.map((outcome) => ({ ...outcome, order: order.join(', ') })));
+
+    it.each(cases)(
+      'goes on from the last context ChatGPT took: first $first, second $second, settled $order',
+      async (outcome) => {
+        const settle: Record<string, () => void> = {};
+        const answerOf = (update: 'first' | 'second') =>
+          new Promise<void>((resolve, reject) => {
+            settle[update] = () => (outcome[update] === 'taken' ? resolve() : reject(new Error('State not saved')));
+          });
+        const setWidgetState = jest.fn();
+        frame = await connectToChatGpt({ setWidgetState });
+        const { bridge } = frame;
+        await frame.bridge.updateModelContext({ zoom: 2 });
+
+        setWidgetState.mockReturnValueOnce(answerOf('first')).mockReturnValueOnce(answerOf('second'));
+        const updates = [{ city: 'Oslo' }, { city: 'Bergen' }].map((context) =>
+          bridge.updateModelContext(context, false).catch(() => undefined),
+        );
+        for (const update of outcome.order.split(', ')) {
+          settle[update]();
+          await frame.settle();
+        }
+        await Promise.all(updates);
+        await frame.bridge.updateModelContext({ unit: 'C' });
+
+        expect(setWidgetState).toHaveBeenLastCalledWith({ modelContent: outcome.after });
+      },
+    );
+
+    it('does not go back to an object that a text replaced, when that text is refused late', async () => {
+      let refuse: () => void = () => undefined;
+      const late = new Promise<void>((_resolve, reject) => (refuse = () => reject(new Error('Too late'))));
+      const setWidgetState = jest.fn();
+      frame = await connectToChatGpt({ setWidgetState });
+      await frame.bridge.updateModelContext({ zoom: 2 });
+
+      setWidgetState.mockReturnValueOnce(late);
+      const refused = expect(frame.bridge.updateModelContext('Oslo')).rejects.toThrow('Too late');
+      await frame.bridge.updateModelContext('Bergen');
+      refuse();
+      await refused;
+      await frame.bridge.updateModelContext({ unit: 'C' });
+
+      expect(setWidgetState).toHaveBeenLastCalledWith({ modelContent: { unit: 'C' } });
+    });
   });
 
   it('sends none of the earlier method names', async () => {

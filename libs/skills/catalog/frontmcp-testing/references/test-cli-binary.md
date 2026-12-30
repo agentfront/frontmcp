@@ -11,19 +11,20 @@ After building with `frontmcp build --target cli`, test the binary:
 import { execSync, spawn } from 'child_process';
 import * as path from 'path';
 
-const BINARY = path.resolve(__dirname, '../dist/my-server');
+const BINARY = path.resolve(__dirname, '../dist/cli/my-server');
 
 describe('CLI Binary', () => {
   it('should start and respond to health check', async () => {
-    const child = spawn(BINARY, [], {
-      env: { ...process.env, PORT: '0' },
+    // Without a command the program prints its help; `serve` starts the server
+    const child = spawn(BINARY, ['serve', '--port', '3001'], {
+      env: { ...process.env, NODE_ENV: 'test' },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
     // Wait for server to start
     await new Promise<void>((resolve) => {
       child.stdout.on('data', (data: Buffer) => {
-        if (data.toString().includes('listening')) resolve();
+        if (data.toString().includes('MCP HTTP')) resolve();
       });
     });
 
@@ -43,10 +44,13 @@ describe('CLI Binary', () => {
 
 ## Testing JS Bundle
 
+`frontmcp build --target cli --js` writes the server to `dist/cli/<name>.bundle.js`. It loads `@frontmcp/sdk` from
+`node_modules`, so test it in the project.
+
 ```typescript
 describe('JS Bundle', () => {
   it('should be importable', async () => {
-    const mod = await import('../dist/my-server.cjs.js');
+    const mod = await import('../dist/cli/my-server.bundle.js');
     expect(mod).toBeDefined();
   });
 });

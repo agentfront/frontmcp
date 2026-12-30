@@ -39,7 +39,15 @@ Build the handler once, on the first request, and share it between the route fil
 
 ```typescript
 // lib/mcp.ts (Next.js), src/lib/server/mcp.ts (SvelteKit), server/utils/mcp.ts (Nuxt)
-import { app, FrontMcpInstance, tool, z, type HttpRouteConfig, type WebFetchHandler } from '@frontmcp/sdk';
+import {
+  app,
+  FrontMcpInstance,
+  tool,
+  z,
+  type FetchHandlerCtx,
+  type HttpRouteConfig,
+  type WebFetchHandler,
+} from '@frontmcp/sdk';
 
 const addTool = tool({
   name: 'add',
@@ -60,7 +68,7 @@ const routes: HttpRouteConfig[] = [
 
 let fetchHandler: Promise<WebFetchHandler> | undefined;
 
-export async function handleMcpRequest(request: Request): Promise<Response> {
+export async function handleMcpRequest(request: Request, ctx?: FetchHandlerCtx): Promise<Response> {
   fetchHandler ??= FrontMcpInstance.createFetchHandler({
     info: { name: 'my-app-mcp', version: '1.0.0' },
     apps: [app({ name: 'Calculator', tools: [addTool] })],
@@ -75,7 +83,7 @@ export async function handleMcpRequest(request: Request): Promise<Response> {
     throw error;
   });
   const handle = await fetchHandler;
-  return handle(request);
+  return handle(request, ctx);
 }
 ```
 
@@ -117,7 +125,8 @@ export { GET, OPTIONS } from '../../../mcp/[[...path]]/route';
 
 - Set `serverExternalPackages: ['@frontmcp/sdk']` in `next.config.ts`. Without it, `next build` bundles FrontMCP and stops on its optional packages you haven't installed (`Module not found: Can't resolve 'croner'`).
 - Exporting `OPTIONS` lets FrontMCP answer CORS preflights from `http.cors`; without it Next.js answers `OPTIONS` itself with an `Allow` header only.
-- The handler takes only the `Request`: Next.js passes `{ params }` as a second argument, which is not a FrontMCP context.
+- Hand on only the `Request`: Next.js passes `{ params }` as a second argument, which is not a FrontMCP context.
+- On Vercel, background tasks, jobs and workflows go on after the answer by themselves: FrontMCP hands them to Vercel's `waitUntil`. The function's `maxDuration` ends them.
 - Keep the default `nodejs` runtime (`runtime = 'edge'` is deprecated in Next.js). `export const maxDuration = 60` raises the platform's limit on a long tool call.
 - Folders starting with `_` are private in the App Router; `.well-known` is routed.
 - With CodeCall, set `CodeCallPlugin.init({ vm: { runtime: 'interpreter' } })`: a Next.js build leaves the package of the default runtime out, and `codecall.execute` fails.

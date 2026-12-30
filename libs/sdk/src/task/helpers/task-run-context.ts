@@ -1,9 +1,20 @@
-/** The call contexts the task runner re-dispatches a task-augmented `tools/call` with, known by object, never by a field. */
-const taskRunContexts = new WeakSet<object>();
+/** Takes what the tool of a task reports with `this.progress()`. */
+export type TaskProgress = (progress: number, total?: number, message?: string) => void;
+
+/**
+ * The call contexts the task runner re-dispatches a task-augmented `tools/call` with, known by object, never by a field,
+ * and what takes the progress of each.
+ */
+const taskRunContexts = new WeakMap<object, TaskProgress | undefined>();
 
 /** Record `ctx` as the context of the task runner's own run of a task. */
-export function markTaskRunContext(ctx: object): void {
-  taskRunContexts.add(ctx);
+export function markTaskRunContext(ctx: object, onProgress?: TaskProgress): void {
+  taskRunContexts.set(ctx, onProgress);
+}
+
+/** What takes the progress of the task that runs with `ctx`. */
+export function taskProgressOf(ctx: object): TaskProgress | undefined {
+  return taskRunContexts.get(ctx);
 }
 
 /** Whether `ctx` is the context of the task runner's own run of a task. */

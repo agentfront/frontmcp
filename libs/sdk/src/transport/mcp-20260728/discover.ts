@@ -37,7 +37,8 @@ export function buildDiscoverCapabilities(scope: Scope, caller: DiscoverCaller =
 
   const files = scope.files?.extensionSettings({ stdio: caller.viaStdio === true });
   const extensions: Record<string, Record<string, unknown>> = {
-    ...ADVERTISED_EXTENSIONS,
+    // Without a task store no call ever becomes a task
+    ...(scope.taskStore && ADVERTISED_EXTENSIONS),
     ...((source['extensions'] as Record<string, Record<string, unknown>> | undefined) ?? {}),
     ...(files && { [FILES_EXTENSION_ID]: files as Record<string, unknown> }),
   };

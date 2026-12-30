@@ -100,13 +100,16 @@ RUN FRONTMCP_DEPLOYMENT_MODE=distributed npx frontmcp build --target distributed
 FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production
+# The server binds 127.0.0.1 by default, which other pods and the probes cannot reach.
+ENV FRONTMCP_BIND_ADDRESS=all
 COPY --from=builder /app/dist/distributed ./dist
-COPY --from=builder /app/package.json ./
+COPY --from=builder /app/package.json /app/yarn.lock ./
 RUN yarn install --frozen-lockfile --production && yarn cache clean
 EXPOSE 3000
 HEALTHCHECK --interval=15s --timeout=5s --retries=3 --start-period=10s \
-  CMD wget -qO- http://localhost:3000/healthz || exit 1
-CMD ["node", "dist/main.js"]
+  CMD wget -qO- http://127.0.0.1:3000/healthz || exit 1
+# index.js sets the distributed mode, then loads the server
+CMD ["node", "dist/index.js"]
 ```
 
 ### Kubernetes Manifests

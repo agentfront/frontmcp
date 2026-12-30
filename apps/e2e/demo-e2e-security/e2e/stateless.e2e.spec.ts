@@ -111,7 +111,10 @@ describe('Stateless HTTP transport, public server', () => {
     const answer = await rpc(server, slowEcho(1, 'anonymous', 0, { task: {} }));
     const plain = await rpc(server, slowEcho(2, 'anonymous', 0));
 
-    expect(answer.error).toBeDefined();
+    expect(answer.error).toMatchObject({
+      code: -32602,
+      message: expect.stringContaining('Tasks require an authenticated caller or a session'),
+    });
     expect(labelOf(plain)).toBe('anonymous');
   });
 });

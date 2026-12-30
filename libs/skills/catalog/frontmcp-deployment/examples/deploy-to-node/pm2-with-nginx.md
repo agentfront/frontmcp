@@ -23,7 +23,9 @@ frontmcp build --target node
 # Install PM2 globally
 npm install -g pm2
 
-# Start with cluster mode (one instance per CPU core)
+# Start with cluster mode (one instance per CPU core), with the settings of the .env below:
+# the bundle does not read the file itself
+set -a; . ./.env; set +a
 pm2 start dist/node/my-server.bundle.js --name frontmcp-server -i max
 
 # Save the process list for auto-restart on reboot
@@ -56,6 +58,11 @@ PORT=3000
 NODE_ENV=production
 # No FRONTMCP_BIND_ADDRESS here on purpose: the server binds 127.0.0.1 by default,
 # which is exactly right when NGINX on the same host is the only thing talking to it.
+# NGINX passes on the public name, which a server on 127.0.0.1 refuses with 403 "Invalid Host header" unless it is
+# listed. The list replaces the loopback names: 127.0.0.1:3000 keeps a health check on this machine working.
+FRONTMCP_ALLOWED_HOSTS=mcp.example.com,127.0.0.1:3000
+# openssl rand -hex 32
+MCP_SESSION_SECRET=replace-with-your-secret
 REDIS_URL=redis://localhost:6379
 LOG_LEVEL=info
 ```

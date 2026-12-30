@@ -72,6 +72,20 @@ describe('getRequestBaseUrl — FRONTMCP_PUBLIC_URL pin + trust-proxy gating (SE
     }
   });
 
+  it.each([
+    ['production on Vercel', { VERCEL: '1', VERCEL_ENV: 'production' }, 'https'],
+    ['a preview on Vercel', { VERCEL: '1', VERCEL_ENV: 'preview' }, 'http'],
+    ["Vercel's variables on another platform", { VERCEL_ENV: 'production' }, 'http'],
+  ])('names the request host in %s with the scheme people use there', (_place, env, scheme) => {
+    const savedEnv = { ...process.env };
+    Object.assign(process.env, { ...env, VERCEL_PROJECT_PRODUCTION_URL: 'mcp.example.com' });
+    const overNode = { protocol: 'http', headers: { host: 'www.example.com' } } as unknown as ServerRequest;
+    const url = getRequestBaseUrl(overNode, '/mcp');
+    process.env = savedEnv;
+
+    expect(url).toBe(`${scheme}://www.example.com/mcp`);
+  });
+
   it('appends entryPath to the pinned origin', () => {
     process.env['FRONTMCP_PUBLIC_URL'] = 'https://mcp.example.com';
     expect(getRequestBaseUrl(mkReq({ host: 'evil.com' }), '/mcp')).toBe('https://mcp.example.com/mcp');

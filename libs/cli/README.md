@@ -427,6 +427,8 @@ runs without `node_modules`. Its `--help` groups the commands:
 ```
 
 An object field takes a JSON string; an array field takes the flag once per value (`--tags a --tags b`).
+A yes/no field takes `--late`, or `--no-late` for no. A flag that is left out is not sent, so the tool's default applies.
+A tool's error goes to stderr with exit code 1; with `--output json` the result stays on stdout.
 
 **Resources & Prompts:**
 

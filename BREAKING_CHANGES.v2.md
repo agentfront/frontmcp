@@ -3229,7 +3229,19 @@ async update(session: FederatedAuthSession): Promise<void> {
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-In 1.x a local or remote server that names no address (no `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer`, `auth.expectedAudience`, `http.security.dnsRebindingProtection.allowedHosts` or `FRONTMCP_ALLOWED_HOSTS`) takes its issuer from the Host of each request, and accepts a `private_key_jwt` client assertion (RFC 7523) whose `aud` names the token endpoint on that Host. The client chooses the Host, so it also chooses the audience the server checks, and an assertion a client signed for another server's token endpoint is accepted under that server's Host. A server whose only address is `auth.expectedAudience` does the same: `expectedAudience` sets the `aud` of the tokens it issues but does not pin its issuer, so the token endpoint an assertion must name still follows the Host. In 2.0 a server with no address refuses every client assertion (`invalid_client`: 400 on code exchange and refresh, 401 on `client_credentials`; the server log names the settings below), apart from one sent to a loopback address (`localhost`, `127.0.0.1`, `[::1]`), so local development keeps working. A server whose only address is `auth.expectedAudience` takes only an assertion for the issuer or token endpoint of an address `expectedAudience` lists (`<origin>/oauth/token`), whatever the Host, and refuses every assertion when it lists no URL. This reaches a server that answers any Host: behind a proxy that forwards every Host, on the fetch handler or a Worker, or with DNS-rebinding protection off; a routable listener with no address already refuses to start (BC2-170). 1.15.9 warns at startup where this applies, and turns the 2.0 behaviour on with `future: { strictRequestHost: true }` (which also covers BC2-210, BC2-211 and BC2-212). 2.0 no longer accepts the flag: a config that still sets it, true or false, starts with one warning naming BC2-210, and a TypeScript config fails to compile; remove it. Unchanged: client secrets (`client_secret_basic`, `client_secret_post`), public clients, and every server with `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer` or allowed hosts. To prepare: on a server that takes client assertions (CIMD or registered clients with `private_key_jwt`, `client_credentials` with a key), set `FRONTMCP_PUBLIC_URL` to the URL clients use, or `auth.local.issuer`, or list the hosts clients use in `http.security.dnsRebindingProtection.allowedHosts` (or `FRONTMCP_ALLOWED_HOSTS`); a server that sets only `auth.expectedAudience` lists in it each URL clients address assertions to. Verify: a client assertion whose `aud` is `<that URL>/oauth/token` gets a token.
+In 1.x a local or remote server that names no address (no `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer`, `auth.expectedAudience`, `http.security.dnsRebindingProtection.allowedHosts` or `FRONTMCP_ALLOWED_HOSTS`) takes its issuer from the Host of each request, and accepts a `private_key_jwt` client assertion (RFC 7523) whose `aud` names the token endpoint on that Host. The client chooses the Host, so it also chooses the audience the server checks, and an assertion a client signed for another server's token endpoint is accepted under that server's Host. A server whose only address is `auth.expectedAudience` does the same: `expectedAudience` sets the `aud` of the tokens it issues but does not pin its issuer, so the token endpoint an assertion must name still follows the Host. In 2.0 a server with no address refuses every client assertion (`invalid_client`: 400 on code exchange and refresh, 401 on `client_credentials`; the server log names the settings below), apart from one sent to a loopback address (`localhost`, `127.0.0.1`, `[::1]`), so local development keeps working. On Vercel, a production deployment that sets none of these takes an assertion for the production address Vercel names (`VERCEL_PROJECT_PRODUCTION_URL`), whatever the Host, so ChatGPT, which signs in with an assertion, connects without a setting. For another domain of the project, set `FRONTMCP_PUBLIC_URL`. A server whose only address is `auth.expectedAudience` takes only an assertion for the issuer or token endpoint of an address `expectedAudience` lists (`<origin>/oauth/token`), whatever the Host, and refuses every assertion when it lists no URL. This reaches a server that answers any Host: behind a proxy that forwards every Host, on the fetch handler or a Worker, or with DNS-rebinding protection off; a routable listener with no address already refuses to start (BC2-170). 1.15.9 warns at startup where this applies, and turns the 2.0 behaviour on with `future: { strictRequestHost: true }` (which also covers BC2-210, BC2-211 and BC2-212). 2.0 no longer accepts the flag: a config that still sets it, true or false, starts with one warning naming BC2-210, and a TypeScript config fails to compile; remove it. Unchanged: client secrets (`client_secret_basic`, `client_secret_post`), public clients, and every server with `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer` or allowed hosts. To prepare: on a server that takes client assertions (CIMD or registered clients with `private_key_jwt`, `client_credentials` with a key), set `FRONTMCP_PUBLIC_URL` to the URL clients use, or `auth.local.issuer`, or list the hosts clients use in `http.security.dnsRebindingProtection.allowedHosts` (or `FRONTMCP_ALLOWED_HOSTS`); a server that sets only `auth.expectedAudience` lists in it each URL clients address assertions to. Verify: a client assertion whose `aud` is `<that URL>/oauth/token` gets a token.
+
+On Vercel, a production deployment names itself with `https://` in 2.0. The function that `frontmcp build --target vercel` writes named itself with `http://`, unless `FRONTMCP_PUBLIC_URL` or `FRONTMCP_TRUST_PROXY` was set. After the update of such a server:
+
+- People sign in once more: a token for the `http://` address gets 401, also after a refresh. In transparent mode with allowed hosts, the provider's tokens have to name the `https://` address.
+- Data kept under the `http://` issuer of a token is not found again: user memory of `RememberPlugin`, webhook subscriptions (clients subscribe again, and the old ones end when they expire), job runs, tasks of callers without a session, persistent questions and their answers, and stored results of `idempotent` tools.
+- User credentials (`authProvidersVault`, `this.credentials`, `this.secureStore`) stay, except with `auth.tenant`: then they are not found again either.
+
+To keep the data that is not found again, set `auth.local.issuer` to the old issuer, the `issuer` in the server's metadata before the update, such as `http://desk.example.com/mcp`. The owner of the server has to choose, because of what comes with it:
+
+- Without `auth.tenant`, the setting moves the user credentials instead, so people connect their accounts again. On a server whose apps have different sign-ins, it moves approvals too.
+- Use it only with a `JWT_SECRET` that no other server uses: a server with `auth.local.issuer` accepts a token another server with the same key issued for that issuer (BC2-211).
+- People still sign in once more. A sign-in provider sends them back to an `http://` address, and a client that accepts only an `https://` issuer refuses the server.
 
 **Before:**
 
@@ -6900,7 +6912,7 @@ await client.listTools();
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-In remote mode, and in local mode with `auth.providers`, FrontMCP tells the provider where to send people back to after the sign-in. In 1.x that address starts with `local.issuer`, else `http://<FRONTMCP_PUBLIC_HOST or localhost>:<port>`. It ignores `FRONTMCP_PUBLIC_URL`, and has the entry path in it (`http: { entryPath: '/mcp' }`), where the server answers 404. In 2.0 `FRONTMCP_PUBLIC_URL` counts after `local.issuer`, as it does for the issuer, and the entry path is not in the address: `<public address>/oauth/provider/<id>/callback`. The path of an app with its own sign-in stays in it. In production a server warns at startup when neither `FRONTMCP_PUBLIC_URL` nor `local.issuer` is set.
+In remote mode, and in local mode with `auth.providers`, FrontMCP tells the provider where to send people back to after the sign-in. In 1.x that address starts with `local.issuer`, else `http://<FRONTMCP_PUBLIC_HOST or localhost>:<port>`. It ignores `FRONTMCP_PUBLIC_URL`, and has the entry path in it (`http: { entryPath: '/mcp' }`), where the server answers 404. In 2.0 `FRONTMCP_PUBLIC_URL` counts after `local.issuer`, as it does for the issuer, and the entry path is not in the address: `<public address>/oauth/provider/<id>/callback`. The path of an app with its own sign-in stays in it. In production a server warns at startup when neither `FRONTMCP_PUBLIC_URL` nor `local.issuer` is set. On Vercel, a production deployment that names no address uses `https://<VERCEL_PROJECT_PRODUCTION_URL>`, and says so in the log. That address changes when the project gets a shorter custom domain: set `FRONTMCP_PUBLIC_URL` to keep one.
 
 To change: set `FRONTMCP_PUBLIC_URL` to the server's public address. Allow the new address at the provider beside the old one, then update all instances of the server, then remove the old address and a proxy rule that rewrites `/mcp/oauth/...` to `/oauth/...`. In this order the provider accepts the old and the new version. A sign-in under way during the update may have to be started again. A server that names its address with `local.issuer` and has no entry path in it keeps its address.
 
@@ -7004,6 +7016,121 @@ return { content: [{ type: 'text', text: 'Two seats are free.' }], structuredCon
 ```typescript
 // 2.0: the client gets both as returned, and the widget gets { free: 2 }
 return { content: [{ type: 'text', text: 'Two seats are free.' }], structuredContent: { free: 2 } };
+```
+
+**Automatic fix:** no
+
+## BC2-386: A task answer under 2026-07-28 has the fields of the task at its top level
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+The tasks extension (SEP-2663) defines `CreateTaskResult` as `Result & Task`: `taskId`, `status`, `createdAt`, `lastUpdatedAt`, `ttlMs` and `pollIntervalMs` stand beside `resultType`. 1.x and the release candidates of 2.0 put them in a `task` field, which the official clients refuse. 2.0 sends them flat. Protocol 2025-11-25 keeps its `task` field.
+
+More of the extension follows the SEP. A `failed` task always has an `error`. `tasks/update` acknowledges an answer to something the task does not ask, and changes nothing; before, it was refused with `is not awaiting input` (`-32602`). `subscriptions/listen` with `taskIds` from a client that did not declare the extension is refused with `-32021`. `server/discover` lists the extension only on a server that keeps tasks. While a task works, `statusMessage` tells the latest `this.progress()` of its tool, such as `5 of 30: reading page 5`.
+
+To change: in a client of your own, read `result.taskId` instead of `result.task.taskId`. FrontMCP's clients (`McpStatelessClient`, remote apps) read both forms since 2.0, and an older one cannot read a task of a 2.0 server: update the clients first.
+
+**Before:**
+
+```typescript
+const { result } = await callTool('report'); // JSON-RPC, protocol 2026-07-28
+result.resultType; // 'task'
+result.task.taskId;
+```
+
+**After:**
+
+```typescript
+const { result } = await callTool('report'); // JSON-RPC, protocol 2026-07-28
+result.resultType; // 'task'
+result.taskId;
+```
+
+**Automatic fix:** no
+
+## BC2-387: Without sign-in, a tool with optional task support runs within the call
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A caller without sign-in can own no task. In 1.x and the release candidates of 2.0, a 2026-07-28 client that declares the tasks extension, as the official ones do, is then refused every tool with `execution: { taskSupport: 'optional' }`. In 2.0 the tool runs within the call, as for a client without the extension. A tool with `taskSupport: 'required'` is refused as before.
+
+On protocol 2025-11-25 a call that asks for a task (`params.task`) and is refused gets the reason as the message of its `-32602` error, with the error's code in `data`. Before, the message was `Invalid task creation result`. For a caller without a session or sign-in it is now `Tasks require an authenticated caller or a session: ...`.
+
+To change: nothing, unless a test expects the refusal. Where such a tool must not hold a request open for long, set `taskSupport: 'required'`, or a `timeout`.
+
+**Before:**
+
+```typescript
+// a public server, a client that declares io.modelcontextprotocol/tasks
+@Tool({ name: 'report', execution: { taskSupport: 'optional' } })
+// tools/call: -32602 Tasks require an authenticated caller under protocol 2026-07-28: ...
+```
+
+**After:**
+
+```typescript
+// a public server, a client that declares io.modelcontextprotocol/tasks
+@Tool({ name: 'report', execution: { taskSupport: 'optional' } })
+// tools/call: the result of the tool, resultType 'complete'
+```
+
+**Automatic fix:** no
+
+## BC2-388: Work whose server stopped ends for whoever reads it
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/storage-sqlite` | **Category:** change | **Severity:** medium
+
+A background task in the server's process now says every 10 seconds that its process lives. Once that stops, whoever reads the task ends it as `failed`, about 90 seconds after it stopped. Before, it stayed `working` until its time to live was over, an hour by default. The task is not run again, and one that waits for input is not lost. A tool that computes for more than a minute without waiting for anything gives no sign of life, so another instance can take its task for lost: run such work with `this.offload()`.
+
+A job or workflow run whose runner is gone ends `interrupted`, with the job's `cleanup`, for whoever reads it (`get_job_status`, `get_workflow_status`, `job://runs/{runId}`) on every store. Before, only a starting server looked for such jobs, and a workflow run stayed `running`. A runner counts as gone 30 seconds after its last heartbeat, also on the host it ran on: before, a missing process id was enough there, which ended the runs of a live machine with the same host name. So a server that restarts at once settles the runs it left behind about 30 seconds later, no longer as it starts. For a detached runner that the running server started itself, the end of its process is still enough.
+
+On a serverless platform, background tasks, jobs and workflows are handed to `waitUntil`, and go on there after the answer. On Vercel, FrontMCP finds it itself, also in the function that `frontmcp build --target vercel` writes. On another platform, the handler of `createFetchHandler()` needs one. The function that `--target lambda` writes has none: such work can stop there once the call is answered, as in 1.x. To change: on Vercel nothing; on another platform, pass it as the second argument of the handler, `handle(request, { waitUntil })`; in a function of `--target lambda`, let the work end within the call (jobs and workflows with `background: false`, tools without `taskSupport`); and give a test that waits for `interrupted` after a crash more than 30 seconds.
+
+**Before:**
+
+```typescript
+// kill -9 of the instance that runs them, read on another one
+await getTask(taskId); // working, until its time to live is over
+await getJobStatus(runId); // running, until a server starts
+```
+
+**After:**
+
+```typescript
+// kill -9 of the instance that runs them, read on another one
+await getTask(taskId); // failed: The server that ran the task stopped before it finished. The task is not run again.
+await getJobStatus(runId); // interrupted: its runner is gone
+```
+
+**Automatic fix:** no
+
+## BC2-433: A built command-line program sends only the options it is given
+
+**Package:** `frontmcp` | **Category:** change | **Severity:** medium
+
+In 1.x the program that `frontmcp build --target cli` makes sends `false` for each yes/no option the person leaves out. A tool with an optional yes/no input then gets an answer nobody gave, and there is no way to say no on purpose. In 2.0 an option that is left out is not sent, so the tool's own default applies, or its case for "not given". `--no-late` and `--late false` send `false`. The same holds for the options of a job.
+
+Values are read more strictly. A number option takes a number and nothing else: 1.x reads `--limit 10abc` as 10, and cuts `2.5` to 2 for a whole number, before the tool sees it. A list of numbers keeps all its values, where 1.x keeps the last. A wrong value is a usage error, with exit code 2.
+
+Without `--output json`, the error of a tool goes to stderr as `Error: <message>`, where 1.x writes it to stdout, so stdout has only answers. With `--output json` the result stays on stdout as one document, with `"isError": true`. The exit codes stay as they are: 0, 1 when the tool fails, 2 for a wrong input. The script that starts the program writes its own errors to stderr too.
+
+`dist/cli` and `dist/node` now have a `package.json`. It marks the bundles as CommonJS, so a project with `"type": "module"` can be built, and names the packages they load from `node_modules`. `install-<name>.sh` and `<name> install` run `npm install` with it, unless the program is a single executable. In 1.x they leave these packages out, and the installed program stops with `Cannot find module '@frontmcp/sdk'`.
+
+To change: in a script, add `--no-<option>` (or `--<option> false`) where the tool must get `false`, and read a tool's error from stderr, or use `--output json`. Where you copy a bundle out of `dist/cli` or `dist/node`, copy its `package.json` along when the target folder is in a project with `"type": "module"`. An installer needs npm and its registry.
+
+**Before:**
+
+```bash
+# 1.x: a yes/no option left out is sent as false, and a tool's error is on stdout
+orders=$(my-server find-orders)     # sends { "late": false }
+```
+
+**After:**
+
+```bash
+# 2.0: an option left out is not sent, and a tool's error is on stderr
+orders=$(my-server find-orders)     # sends {}
+my-server find-orders --no-late     # sends { "late": false }, as --late false does
 ```
 
 **Automatic fix:** no

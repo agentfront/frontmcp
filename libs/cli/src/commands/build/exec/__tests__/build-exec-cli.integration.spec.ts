@@ -31,6 +31,15 @@ jest.mock('../esbuild-bundler', () => ({
   formatSize: (bytes: number) => `${bytes} B`,
 }));
 
+jest.mock('../output-package', () => ({
+  CLIENT_PACKAGE: '@modelcontextprotocol/client',
+  assertClientInstalled: jest.fn(),
+  claimOutputPackage: jest.fn(),
+  markCompiledFilesCommonJs: jest.fn(),
+  outputDependencies: jest.fn(),
+  writeOutputPackage: jest.fn(),
+}));
+
 jest.mock('../config', () => {
   const actual = jest.requireActual('../config');
   return {
@@ -163,7 +172,7 @@ beforeEach(() => {
     const name = options?.outputName || config.name;
     const bundlePath = path.join(outDirPath, `${name}.bundle.js`);
     fs.writeFileSync(bundlePath, '// fake server bundle\nmodule.exports = {};');
-    return { bundlePath, bundleSize: 1024 };
+    return { bundlePath, bundleSize: 1024, externalImports: ['@frontmcp/sdk'] };
   });
 
   // Setup SEA builder mock
@@ -221,7 +230,7 @@ beforeEach(() => {
   cli.bundleCliWithEsbuild.mockImplementation(async (_entry: string, outDirPath: string, config: { name: string }) => {
     const bundlePath = path.join(outDirPath, `${config.name}-cli.bundle.js`);
     fs.writeFileSync(bundlePath, '#!/usr/bin/env node\n// fake CLI bundle');
-    return { bundlePath, bundleSize: 2048 };
+    return { bundlePath, bundleSize: 2048, externalImports: ['sharp'] };
   });
 });
 
@@ -731,6 +740,52 @@ describe('buildExec() integration', () => {
       } finally {
         process.chdir(originalCwd);
       }
+    });
+  });
+
+  describe('package.json of the output', () => {
+    const outputPackage = jest.requireMock('../output-package') as Record<string, jest.Mock>;
+
+    async function build(opts: Record<string, unknown>): Promise<void> {
+      const originalCwd = process.cwd();
+      process.chdir(tmpDir);
+      try {
+        await buildExec({ outDir, ...opts } as any);
+      } finally {
+        process.chdir(originalCwd);
+      }
+    }
+
+    it('lists what both bundles import, and the MCP client of a CLI', async () => {
+      const dependencies = { dependencies: { '@frontmcp/sdk': '2.0.0' } };
+      outputPackage.claimOutputPackage.mockResolvedValueOnce(true);
+      outputPackage.outputDependencies.mockResolvedValueOnce(dependencies);
+
+      await build({ cli: true });
+
+      expect(outputPackage.outputDependencies).toHaveBeenCalledWith(expect.any(String), [
+        '@frontmcp/sdk',
+        '@modelcontextprotocol/client',
+        'sharp',
+      ]);
+      expect(outputPackage.writeOutputPackage).toHaveBeenCalledWith(outDir, dependencies);
+    });
+
+    it('is left alone when no build wrote it', async () => {
+      outputPackage.claimOutputPackage.mockResolvedValueOnce(false);
+
+      await build({ cli: false });
+
+      expect(outputPackage.markCompiledFilesCommonJs).not.toHaveBeenCalled();
+      expect(outputPackage.writeOutputPackage).not.toHaveBeenCalled();
+    });
+
+    it('is not reached without the MCP client: a CLI build stops before it compiles', async () => {
+      outputPackage.assertClientInstalled.mockRejectedValueOnce(new Error('install the client'));
+
+      await expect(build({ cli: true })).rejects.toThrow('install the client');
+
+      expect(mockRunCmd).not.toHaveBeenCalled();
     });
   });
 

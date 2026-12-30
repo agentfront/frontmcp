@@ -312,8 +312,9 @@ export interface HttpOptionsInterface {
    * style sheet, and every value from the server's metadata is escaped. `render` replaces the page.
    *
    * The MCP URL it shows is built as the OAuth discovery documents build theirs: `FRONTMCP_PUBLIC_URL` when set, else
-   * the request's `Host` and scheme (`https` when TLS ends in this process), with `X-Forwarded-Host` and
-   * `X-Forwarded-Proto` read only under `FRONTMCP_TRUST_PROXY`. Behind a proxy that ends TLS, set one of them.
+   * the request's `Host` and scheme (`https` when TLS ends in this process, and in production on Vercel), with
+   * `X-Forwarded-Host` and `X-Forwarded-Proto` read only under `FRONTMCP_TRUST_PROXY`. Behind another proxy that ends
+   * TLS, set one of them.
    *
    * It answers before the caller is verified: a `throttle.global` keyed on the caller (the production default) or by
    * a function counts it under the client IP, and a `'session'`, `'userId'` or `'tenant'` limit does not count it.

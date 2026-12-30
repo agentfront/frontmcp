@@ -64,7 +64,6 @@ import { resolveDefaultSqlitePath, type SqliteOptionsInput } from '../common/typ
 import { createHeaderForwarder } from '../common/utils/forward-headers.utils';
 import { resolveEntryPath } from '../common/utils/path.utils';
 import { chosenKeyPrefix, serverKeyPart, sessionKeysPrefix } from '../common/utils/server-keys.utils';
-import { lookupTool } from '../common/utils/tool-lookup.utils';
 import CompleteFlow from '../completion/flows/complete.flow';
 import { FrontMcpContextProvider, FrontMcpContextStorage } from '../context';
 import { proxyTrustOf } from '../context/metadata.utils';
@@ -128,7 +127,8 @@ import { ToolInstance } from '../tool/tool.instance';
 import ToolRegistry from '../tool/tool.registry';
 import { normalizeTool } from '../tool/tool.utils';
 import { toolServingMode } from '../tool/ui/serving-mode-default';
-import { hasUIConfig, ToolUIRegistry } from '../tool/ui/ui-shared';
+import { hasUIConfig, ToolUIRegistry, widgetToolOf } from '../tool/ui/ui-shared';
+import { toolOfWidget } from '../tool/ui/widget-access';
 import type { RedisTransportBus } from '../transport/bus';
 import { warnIfRequestStateKeyNotShared } from '../transport/mcp-20260728/request-state';
 import type { SessionRelayHandle } from '../transport/relay/relay-scope.helper';
@@ -1373,11 +1373,9 @@ export class Scope extends ScopeEntry {
   private async compileUIWidgets(): Promise<void> {
     const allTools = this.scopeTools.getTools(true);
     const listedTools = this.scopeTools.getTools();
-    // Two versions of a tool for different surfaces share a full name, and with it a page: that of the listed one
-    const isBehindListedOne = (tool: ToolEntry): boolean =>
-      !listedTools.includes(tool) && listedTools.some((other) => other.fullName === tool.fullName);
-    const toolsWithUI = allTools.filter((t) => hasUIConfig(t.metadata) && !isBehindListedOne(t));
-    if (toolsWithUI.length === 0) return;
+    const uiTools = allTools.filter((tool) => hasUIConfig(tool.metadata));
+    if (uiTools.length === 0) return;
+    const toolsWithUI = uiTools.filter((tool) => widgetToolOf(this.scopeTools, tool.fullName) === tool);
     const sharesName = (tool: ToolEntry, tools: readonly ToolEntry[]): boolean =>
       tools.some((other) => other !== tool && [other.name, other.fullName].includes(tool.name));
     // A widget is kept under the name its tool is found by: its own one, or the full name where another tool has it too
@@ -1404,11 +1402,14 @@ export class Scope extends ScopeEntry {
 
     for (const tool of toolsWithUI) {
       const resourceUri = tool.metadata.ui?.resourceUri;
-      this.toolUIRegistry.registerTool(widgetNameOf(tool), typeof resourceUri === 'string' ? resourceUri : undefined, [
-        listedNameOf(tool),
-        plainNameOf(tool),
+      this.toolUIRegistry.registerTool(
+        widgetNameOf(tool),
+        typeof resourceUri === 'string' ? resourceUri : undefined,
+        [listedNameOf(tool), plainNameOf(tool), tool.fullName],
         tool.fullName,
-      ]);
+      );
+    }
+    for (const tool of uiTools) {
       this.toolUIRegistry.checkTemplate(tool.metadata.name, tool.metadata.ui?.template, tool.metadata.ui?.uiType);
       await this.toolUIRegistry.checkRenderOptions(
         tool.metadata.name,
@@ -1438,9 +1439,9 @@ export class Scope extends ScopeEntry {
     this.logger.verbose(`Registered UI resource template for ${toolsWithUI.length} tool(s) with UI configs`);
 
     // Each tool's serving mode: its own `ui.servingMode`, else its app's or the server's default
-    const servingModes = new Map(toolsWithUI.map((t) => [t, toolServingMode(t, this)] as const));
+    const servingModes = new Map(uiTools.map((t) => [t, toolServingMode(t, this)] as const));
 
-    const servingProblems = toolsWithUI.flatMap((t) =>
+    const servingProblems = uiTools.flatMap((t) =>
       describeWidgetServingProblems(
         t.metadata.name,
         (t.metadata.ui ?? {}) as Record<string, unknown>,
@@ -1536,8 +1537,8 @@ export class Scope extends ScopeEntry {
       widgets,
       registry: this.toolUIRegistry,
       isToolOn: async (toolName) => {
-        const tool = lookupTool(this, toolName);
-        return !tool || isEntryEnabled(switchesOf(this, 'tools', tool), undefined, this.logger);
+        const tool = toolOfWidget(this, this.toolUIRegistry, toolName);
+        return !!tool && isEntryEnabled(switchesOf(this, 'tools', tool), undefined, this.logger);
       },
       server: this.httpRouteRegistrar,
       checkClientIp: (request, response) =>

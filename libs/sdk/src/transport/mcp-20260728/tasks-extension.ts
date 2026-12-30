@@ -15,14 +15,17 @@
  *
  * The wire shape also renames `ttl` → `ttlMs` and `pollInterval` → `pollIntervalMs`,
  * and a task-bearing response is discriminated by `resultType: "task"` rather
- * than by a `task` field on a normal result.
+ * than by a `task` field on a normal result: the task's fields are the result's own.
  */
+import { MCP_20260728_ERROR_CODES } from '@frontmcp/protocol';
+
 import {
   TaskAlreadyTerminalError,
   TaskNotFoundError,
   TaskUpdateRefusedError,
   WorkloadEntryDisabledError,
 } from '../../errors';
+import { MCP_ERROR_CODES } from '../../errors/mcp.error';
 import { type Scope } from '../../scope';
 import { type TaskRecord } from '../../task/task.types';
 
@@ -40,6 +43,15 @@ export function clientSupportsTasks(clientCapabilities: Record<string, unknown>)
   const extensions = clientCapabilities['extensions'];
   if (!extensions || typeof extensions !== 'object') return false;
   return TASKS_EXTENSION_ID in (extensions as Record<string, unknown>);
+}
+
+/** The spec's answer to a request that needs the extension, from a client that did not declare it. */
+export function tasksExtensionRequired(message: string) {
+  return {
+    code: MCP_20260728_ERROR_CODES.missingRequiredClientCapability,
+    message,
+    data: { requiredCapabilities: { extensions: { [TASKS_EXTENSION_ID]: {} } } },
+  };
 }
 
 /**
@@ -66,8 +78,10 @@ export function taskToWire20260728(record: TaskRecord): Record<string, unknown> 
   if (status === 'completed' && record.outcome?.kind === 'ok') {
     wire['result'] = record.outcome.data;
   }
-  if (record.status === 'failed' && record.outcome?.kind === 'error') {
-    wire['error'] = record.outcome.error;
+  if (status === 'failed') {
+    const { outcome, statusMessage = 'The task failed.' } = record;
+    wire['error'] =
+      outcome?.kind === 'error' ? outcome.error : { code: MCP_ERROR_CODES.INTERNAL_ERROR, message: statusMessage };
   }
   if (record.status === 'input_required' && record.inputRequests) {
     wire['inputRequests'] = record.inputRequests;
@@ -77,7 +91,7 @@ export function taskToWire20260728(record: TaskRecord): Record<string, unknown> 
 }
 
 /**
- * Build the `CreateTaskResult` a server returns instead of an inline result.
+ * Build the `CreateTaskResult` (`Result & Task`) a server returns instead of an inline result.
  *
  * Discriminated by `resultType: "task"`, which is why the shared result
  * decorator must not overwrite it.
@@ -85,7 +99,7 @@ export function taskToWire20260728(record: TaskRecord): Record<string, unknown> 
 export function buildCreateTaskResult(record: TaskRecord): Record<string, unknown> {
   return {
     resultType: 'task',
-    task: taskToWire20260728(record),
+    ...taskToWire20260728(record),
   };
 }
 
