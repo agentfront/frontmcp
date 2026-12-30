@@ -2260,11 +2260,12 @@ under a name other than loopback, and sets none of `FRONTMCP_PUBLIC_URL`, `FRONT
 `http.security.dnsRebindingProtection.allowedHosts` or `FRONTMCP_ALLOWED_HOSTS` (with or without
 `auth.expectedAudience`). 1.15.9 logs `Auth takes client assertions (private_key_jwt) for the address each request
 names` at startup on such a server.
-Also applies when the config sets `future.strictRequestHost` (1.15.9), for BC2-210, BC2-211 and BC2-212 alike:
+Also applies when the config sets `future.strictRequestHost` (1.15.9), for BC2-210, BC2-211 and BC2-212 alike, and to a
+server deployed with `frontmcp build --target vercel` that checks tokens and sets no `FRONTMCP_PUBLIC_URL`:
 
 ```bash
 rg -n -uu -g '!node_modules' 'strictRequestHost'
-rg -n -uu -g '!node_modules' 'private_key_jwt|client_assertion|jwks_uri|clientCredentials|cimd'
+rg -n -uu -g '!node_modules' 'private_key_jwt|client_assertion|jwks_uri|clientCredentials|cimd|target\W+vercel'
 rg -n -uu -g '!node_modules' 'FRONTMCP_PUBLIC_URL|FRONTMCP_PUBLIC_HOST|issuer|expectedAudience|allowedHosts|FRONTMCP_ALLOWED_HOSTS'
 ```
 
@@ -2280,6 +2281,32 @@ longer compiles with it).
 A server that sets only `auth.expectedAudience` (no `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer`
 or allowed hosts) takes only an assertion for the issuer or token endpoint of an address `expectedAudience` lists,
 whatever the Host: list each URL clients address assertions to, or set one of the settings above.
+
+A production deployment on Vercel needs no setting for its production address (`VERCEL_PROJECT_PRODUCTION_URL`). Set
+`FRONTMCP_PUBLIC_URL` when clients use another domain.
+
+On Vercel, a production deployment names itself with `https://` in 2.0. The function that
+`frontmcp build --target vercel` writes named itself with `http://`, unless `FRONTMCP_PUBLIC_URL` or
+`FRONTMCP_TRUST_PROXY` was set. After the update of such a server:
+
+- People sign in once more: a token for the `http://` address gets 401, also after a refresh. In transparent mode with
+  allowed hosts, the provider's tokens have to name the `https://` address.
+- Data kept under the `http://` issuer of a token is not found again: user memory of `RememberPlugin`, webhook
+  subscriptions (clients subscribe again, and the old ones end when they expire), job runs, tasks of callers without a
+  session, persistent questions and their answers, and stored results of `idempotent` tools.
+- User credentials (`authProvidersVault`, `this.credentials`, `this.secureStore`) stay, except with `auth.tenant`: then
+  they are not found again either.
+
+To keep the data that is not found again, set `auth.local.issuer` to the old issuer, the `issuer` in the server's
+metadata before the update, such as `http://desk.example.com/mcp`. The owner of the server has to choose, because of
+what comes with it:
+
+- Without `auth.tenant`, the setting moves the user credentials instead, so people connect their accounts again. On a
+  server whose apps have different sign-ins, it moves approvals too.
+- Use it only with a `JWT_SECRET` that no other server uses: a server with `auth.local.issuer` accepts a token another
+  server with the same key issued for that issuer (BC2-211).
+- People still sign in once more. A sign-in provider sends them back to an `http://` address, and a client that accepts
+  only an `https://` issuer refuses the server.
 
 **Verify:** a client assertion whose `aud` is `https://mcp.example.com/oauth/token` gets a token. Without the address,
 the token endpoint answers `invalid_client` and the server log says `client assertion refused`. With only
@@ -5012,6 +5039,7 @@ rg -n "mode: 'remote'|providers: \[|FRONTMCP_PUBLIC_URL|entryPath|issuer:" -g '!
 ```
 
 **Change:** set `FRONTMCP_PUBLIC_URL` to the server's public address. `local.issuer`, where it is set, counts before it.
+A production deployment on Vercel that sets neither uses the project's production address.
 In this order the provider accepts the old and the new version, but a sign-in under way during the update may have to be
 started again:
 
@@ -5122,11 +5150,10 @@ to end after a crash:
 rg -n "createFetchHandler|target\W+(vercel|lambda)|its runner is gone|JOB_INTERRUPTED|'interrupted'" -g '!node_modules'
 ```
 
-**Change:** where the server is mounted with `createFetchHandler()`, pass the platform's `waitUntil` to the handler, on
-Vercel `handle(request, { waitUntil })` with `import { waitUntil } from '@vercel/functions'`. A function that
-`frontmcp build --target vercel` or `--target lambda` writes has no `waitUntil`: run jobs and workflows there with
-`background: false`, and leave `taskSupport` off the tools. In a test that kills a server, wait more than 30 seconds for
-the run to end.
+**Change:** nothing on Vercel, where FrontMCP finds the platform's `waitUntil` itself. On another platform, where the
+server is mounted with `createFetchHandler()`, pass it to the handler: `handle(request, { waitUntil })`. A function that
+`frontmcp build --target lambda` writes has no `waitUntil`: run jobs and workflows there with `background: false`, and
+leave `taskSupport` off the tools. In a test that kills a server, wait more than 30 seconds for the run to end.
 
 **Verify:** a task or a background job that takes some seconds reaches `completed` on the deployed function, with nobody
 polling it.

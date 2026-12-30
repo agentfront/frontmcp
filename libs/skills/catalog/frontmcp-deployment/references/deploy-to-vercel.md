@@ -110,6 +110,24 @@ vercel env add LOG_LEVEL info
 | `NODE_ENV`                 | Runtime environment          | Yes              |
 | `LOG_LEVEL`                | Logging verbosity            | No               |
 
+### The server's address
+
+A server that signs people in must know its own address. A production deployment takes the one Vercel names
+(`VERCEL_PROJECT_PRODUCTION_URL`: the shortest custom domain, else `<project>.vercel.app`) for signed client logins, as
+ChatGPT sends them, for the address a sign-in provider sends people back to, and for the audience of a provider's tokens.
+It names itself with `https://`.
+
+Set `FRONTMCP_PUBLIC_URL`:
+
+- when clients use another domain of the project: with `example.com` and `www.example.com`, Vercel names `example.com`, so
+  clients of the other one need `FRONTMCP_PUBLIC_URL=https://www.example.com`;
+- on a preview deployment people sign in to;
+- when "Enable access to System Environment Variables" is off in the project's settings (**Environment Variables**): the
+  server does not know its address then.
+
+Keep `VERCEL`, `VERCEL_ENV` and `VERCEL_PROJECT_PRODUCTION_URL` on Vercel. A server elsewhere that gets all three, from an
+env file copied from Vercel, takes that address for its own.
+
 ## Step 4: Deploy
 
 ### Preview Deployment
@@ -158,13 +176,12 @@ Vercel serverless functions experience cold starts after periods of inactivity. 
 
 ### Execution Limits
 
-| Plan       | Max Duration |
-| ---------- | ------------ |
-| Hobby      | 10 seconds   |
-| Pro        | 60 seconds   |
-| Enterprise | 900 seconds  |
+| Plan            | Default     | Longest     |
+| --------------- | ----------- | ----------- |
+| Hobby           | 300 seconds | 300 seconds |
+| Pro, Enterprise | 300 seconds | 800 seconds |
 
-Long-running MCP operations should complete within these limits or use streaming responses.
+These are the limits with Fluid compute, the default for new projects ([Vercel's docs](https://vercel.com/docs/fluid-compute)). Raise the limit of one function with `maxDuration`.
 
 ### Statelessness
 
@@ -172,7 +189,7 @@ Serverless functions are stateless between invocations. All persistent state mus
 
 ### Background work
 
-The function that `frontmcp build --target vercel` writes has no `waitUntil`: Vercel can stop it once the call is answered, and with it a background task, job or workflow. Let the work end within the call and the function's maximum duration: run jobs and workflows with `background: false`, and leave `execution: { taskSupport }` off the tools. For work that goes on after the answer, mount the server with `createFetchHandler()` in a route of a web framework and pass `waitUntil` of `@vercel/functions` (see `mount-in-web-frameworks`), or use `deploy-to-node`.
+FrontMCP hands background tasks, jobs and workflows (`execution: { taskSupport }`, `@Job`, `@Workflow`) to Vercel's `waitUntil`, in a server built with `frontmcp build --target vercel` and in a route of your own. They go on after the answer, up to the function's maximum duration. Work that needs longer belongs in a queue or in [Vercel Workflow](https://vercel.com/docs/workflows), or on a server of its own (see `deploy-to-node`).
 
 ## Common Patterns
 

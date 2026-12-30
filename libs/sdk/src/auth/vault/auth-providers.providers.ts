@@ -18,6 +18,7 @@ import {
   CredentialCache,
   credentialUserOwner,
   InMemoryAuthorizationVault,
+  isOrchestratedMode,
   isPublicMode,
   isQualifiedUser,
   LazyCredentialLoader,
@@ -44,6 +45,7 @@ import {
 } from '@frontmcp/utils';
 
 import { defaultHttpPort, FrontMcpLogger, getPinnedPublicUrl, type ProviderType } from '../../common';
+import { getVercelProductionUrl } from '../../common/utils/vercel-url.utils';
 import type { FrontMcpContext } from '../../context/frontmcp-context';
 import { FRONTMCP_CONTEXT } from '../../context/frontmcp-context.provider';
 import { oauthBasePath } from '../../flows/flow.http-path';
@@ -406,9 +408,13 @@ function connectSiteOf(
       logger,
     );
   }
+  const { auth } = scope.metadata;
+  const issuer = auth && isOrchestratedMode(auth) ? auth.local?.issuer : undefined;
+  const configuredOrigin = getPinnedPublicUrl() ?? URL.parse(issuer ?? '')?.origin;
+  const vercelUrl = getEnv('FRONTMCP_PUBLIC_HOST')?.trim() ? undefined : getVercelProductionUrl();
   return {
     scopePath: oauthBasePath(scope),
-    fallbackOrigin: getPinnedPublicUrl() ?? `http://localhost:${port}`,
+    fallbackOrigin: configuredOrigin ?? vercelUrl ?? `http://localhost:${port}`,
     // A key of its own, so a connect link is never a token anything else signed with the same secret accepts
     signingSecret: bytesToHex(hkdfSha256(keyMaterial, new Uint8Array(0), CONNECT_LINK_KEY_INFO, 32)),
     ...(options.confirmationCode !== undefined && { confirmationCode: options.confirmationCode }),
