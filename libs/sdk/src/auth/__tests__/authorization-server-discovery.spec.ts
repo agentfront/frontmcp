@@ -145,6 +145,27 @@ describe('authorization server discovery by auth mode', () => {
     },
   );
 
+  it.each(['', '/mcp', '/mcp/desk'].map((path) => `http://${HOST}${path}`))(
+    'local, for one app: the keys are where jwks_uri leads with %s as local.issuer',
+    async (issuer) => {
+      const server = await createTestFetchServer({
+        info: { name: 'desk', version: '1.0.0' },
+        apps: [DeskApp],
+        splitByApp: true,
+        auth: { mode: 'local', local: { issuer } },
+        http: { entryPath: '/mcp' },
+      });
+      servers.push(server);
+
+      const metadata = await httpGet(server.handler, '/.well-known/oauth-authorization-server/mcp/desk', HOST);
+      const { jwks_uri: keysAddress } = (await metadata.json()) as { jwks_uri: string };
+      const keys = await httpGet(server.handler, new URL(keysAddress).pathname, HOST);
+
+      expect(keysAddress).toBe(`http://${HOST}/mcp/desk/.well-known/jwks.json`);
+      expect(keys.status).toBe(200);
+    },
+  );
+
   it('local with an entry path: answers nowhere else', async () => {
     const auth = { mode: 'local', local: { issuer: `http://${HOST}` } } as AuthConfig;
     const server = await serverWith(auth, { entryPath: '/mcp' });

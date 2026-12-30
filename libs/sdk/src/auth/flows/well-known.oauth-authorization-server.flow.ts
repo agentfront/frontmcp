@@ -28,6 +28,7 @@ import {
   isOrchestratedMode,
   isRemoteMode,
   isTransparentMode,
+  normalizeEntryPrefix,
   StageHookOf,
   type FlowPlan,
   type FlowRunOptions,
@@ -265,7 +266,9 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
       const dpop = dpopOptionsOf(this.scope.auth?.options);
       const baseIssuer = issuer ?? baseUrl;
       const { fullPath } = this.scope;
-      const keysBaseUrl = addressPathEndsWith(baseIssuer, fullPath) ? baseIssuer : `${baseIssuer}${fullPath}`;
+      const entryPath = normalizeEntryPrefix(this.scope.entryPath);
+      const pathInIssuer = [fullPath, entryPath].find((path) => path && addressPathEndsWith(baseIssuer, path)) ?? '';
+      const keysBaseUrl = `${baseIssuer}${fullPath.slice(pathInIssuer.length)}`;
       // OAuth endpoints live at the ROOT origin (oauthBaseUrl), not under the
       // entryPath-carrying issuer base — their flows register literal
       // `/oauth/*` paths at root (#467). jwks.json is under the scope's own path, which
