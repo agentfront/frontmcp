@@ -302,7 +302,7 @@ describe('bundleFileSource', () => {
       }
       expect(message).toContain('"/app/src/tools/queue.widget.tsx"');
       expect(message).toMatch(/@frontmcp\/uipack loads esbuild on demand to bundle FileSource widgets/);
-      expect(message).toMatch(/when the tool is called/);
+      expect(message).toMatch(/when the server starts, or when the tool is called if its widget is rendered/);
       expect(message).toMatch(/npm install esbuild/);
       expect(message).toMatch(/"dependencies", not "devDependencies"/);
       expect(message).toMatch(/frontmcp create/);

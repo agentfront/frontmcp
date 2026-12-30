@@ -10,10 +10,12 @@
 
 import {
   MCP_APPS_DISPLAY_MODES,
+  MCP_APPS_PROTOCOL_VERSION,
   PERSON_ANSWER_TIMEOUT_MS,
   WIDGET_CALL_META_KEY,
 } from '@frontmcp/uipack/bridge-runtime';
 
+import { NoAnswerError } from '../core/no-answer.error';
 import type {
   AdapterConfig,
   DisplayMode,
@@ -30,6 +32,8 @@ import type {
 } from '../types';
 import { BaseAdapter, DEFAULT_CAPABILITIES } from './base-adapter';
 
+const METHOD_NOT_FOUND = -32601;
+
 /**
  * Configuration options for ext-apps adapter.
  */
@@ -41,7 +45,7 @@ export interface ExtAppsAdapterConfig extends AdapterConfig {
     appName?: string;
     /** Application version for handshake */
     appVersion?: string;
-    /** Protocol version (defaults to '2024-11-05') */
+    /** Protocol version (defaults to '2026-01-26') */
     protocolVersion?: string;
     /** Timeout for initialization handshake (ms) */
     initTimeout?: number;
@@ -71,7 +75,7 @@ export interface ExtAppsAdapterConfig extends AdapterConfig {
 export class ExtAppsAdapter extends BaseAdapter {
   readonly id = 'ext-apps';
   readonly name = 'ext-apps (SEP-1865)';
-  readonly priority = 80; // High priority, but below OpenAI native
+  readonly priority = 110; // Before window.openai, which ChatGPT keeps for older widgets
 
   private _config: ExtAppsAdapterConfig;
   private _messageListener: ((event: MessageEvent) => void) | undefined;
@@ -120,10 +124,6 @@ export class ExtAppsAdapter extends BaseAdapter {
 
     const win = window as any;
 
-    // Check we're not already detected as OpenAI
-    if (win.openai?.canvas) return false;
-    if (win.openai && typeof win.openai.callTool === 'function') return false;
-
     // Explicit ext-apps marker
     if (win.__mcpPlatform === 'ext-apps') return true;
 
@@ -169,6 +169,9 @@ export class ExtAppsAdapter extends BaseAdapter {
 
       // Perform ui/initialize handshake
       await this._performHandshake();
+
+      // A host sends the tool's result only after this
+      this._sendNotification('ui/notifications/initialized', {});
 
       this._initialized = true;
     } catch (error) {
@@ -426,7 +429,8 @@ export class ExtAppsAdapter extends BaseAdapter {
     this._pendingRequests.delete(response.id);
 
     if (response.error) {
-      pending.reject(new Error(`${response.error.message} (code: ${response.error.code})`));
+      const ErrorType = response.error.code === METHOD_NOT_FOUND ? NoAnswerError : Error;
+      pending.reject(new ErrorType(`${response.error.message} (code: ${response.error.code})`));
     } else {
       pending.resolve(response.result);
     }
@@ -561,7 +565,7 @@ export class ExtAppsAdapter extends BaseAdapter {
 
       const timeoutHandle = setTimeout(() => {
         this._pendingRequests.delete(id);
-        reject(new Error(`Request ${method} timed out after ${timeout}ms`));
+        reject(new NoAnswerError(`Request ${method} timed out after ${timeout}ms`));
       }, timeout);
 
       this._pendingRequests.set(id, {
@@ -656,7 +660,7 @@ export class ExtAppsAdapter extends BaseAdapter {
         },
         availableDisplayModes: [...MCP_APPS_DISPLAY_MODES],
       },
-      protocolVersion: this._config.options?.protocolVersion || '2024-11-05',
+      protocolVersion: this._config.options?.protocolVersion || MCP_APPS_PROTOCOL_VERSION,
     };
 
     try {
@@ -714,7 +718,9 @@ export class ExtAppsAdapter extends BaseAdapter {
     // Explicit trusted origins from config (preferred for security)
     const trustedOrigins = this._config.options?.trustedOrigins;
     if (trustedOrigins && trustedOrigins.length > 0) {
-      return trustedOrigins.includes(origin);
+      const isTrusted = trustedOrigins.includes(origin);
+      if (isTrusted) this._trustedOrigin ??= origin;
+      return isTrusted;
     }
 
     // Trust-on-first-use: trust the first origin we receive from

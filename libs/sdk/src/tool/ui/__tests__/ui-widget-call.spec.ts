@@ -44,7 +44,14 @@ class GetInlineTicketTool extends ToolContext {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', tools: [GetTicketTool, GetInlineTicketTool] })
+@Tool({ name: 'get_file_ticket', inputSchema: { id: z.string() }, ui: { template: '<h2 id="ticket"></h2>' } })
+class GetFileTicketTool extends ToolContext {
+  async execute(input: TicketInput): Promise<Ticket> {
+    return { id: input.id, status: 'open' };
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', tools: [GetTicketTool, GetInlineTicketTool, GetFileTicketTool] })
 class DeskApp {}
 
 const OPENAI_CLIENT = { [MCP_20260728_META.clientInfo]: { name: 'openai-mcp', version: '1.0.0' } };
@@ -68,11 +75,11 @@ describe('a widget calling a tool that has a widget', () => {
     expect(message.result?.['_meta']).not.toHaveProperty('ui/html');
   });
 
-  it('gets the data without the page under the OpenAI Apps SDK, whose window.openai.callTool() cannot mark it', async () => {
+  it('gets the data without the page of a widget that is one page for every call, marked or not', async () => {
     const { message } = await rpc20260728(
       server.handler,
       'tools/call',
-      { name: 'get_ticket', arguments: { id: 'T-1' } },
+      { name: 'get_file_ticket', arguments: { id: 'T-1' } },
       { meta: OPENAI_CLIENT },
     );
 

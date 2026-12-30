@@ -20,7 +20,7 @@ test.describe('Platform Meta Keys E2E', () => {
   // An 'auto' tool sends OpenAI no page (the Apps SDK renders the widget from its ui:// resource),
   // so the tests that read the page call a tool whose servingMode is 'inline'
   test.describe('OpenAI Platform Meta Keys', () => {
-    test("should send no page for an 'auto' tool", async ({ server }) => {
+    test('should send the page of the call when the template needs its data', async ({ server }) => {
       const client = await server.createClient({
         transport: 'streamable-http',
         clientInfo: { name: 'ChatGPT', version: '1.0.0' },
@@ -30,7 +30,7 @@ test.describe('Platform Meta Keys E2E', () => {
         const result = await client.tools.call('html-card', { title: 'OpenAI Test', content: 'Auto mode' });
 
         expect(result).toBeSuccessful();
-        expect(result).toNotHaveMetaKey('ui/html');
+        expect(result).toHaveMetaKey('ui/html');
       } finally {
         await client.disconnect();
       }

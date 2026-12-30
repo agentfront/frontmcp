@@ -18,6 +18,7 @@ import MarkdownReportTool from './tools/markdown-report.tool';
 import MarkdownTableTool from './tools/markdown-table.tool';
 import MdxDocTool from './tools/mdx-doc.tool';
 import MdxInteractiveTool from './tools/mdx-interactive.tool';
+import OwnTextSeatsTool from './tools/own-text-seats.tool';
 import ReactChartTool from './tools/react-chart.tool';
 import ReactFormTool from './tools/react-form.tool';
 import ReactWeatherTool from './tools/react-weather.tool';
@@ -51,6 +52,7 @@ import StatusCardTool from './tools/status-card.tool';
     BundledStaticNoteTool,
     BundledDynamicNoteTool,
     DualPayloadWeatherTool,
+    OwnTextSeatsTool,
   ],
   resources: [UiTemplatesResource],
   prompts: [UiShowcasePrompt],
