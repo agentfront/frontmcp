@@ -121,6 +121,15 @@ describe('the pages of the tools in tools/list', () => {
       expect((await read(server, 'sales.report'))?.text).toContain('<p>A</p>');
     });
 
+    it('are those of the listed tool, when its name is the full name of the other one', async () => {
+      const server = await serve(
+        appOf('ops', page('A'), { name: 'sales.report', ...forClients }),
+        appOf('sales', page('B'), forJobs),
+      );
+
+      expect(await listedPages(server)).toEqual({ 'sales.report': 'A' });
+    });
+
     it('are those of the listed tool, when the other one has its full name', async () => {
       const server = await serve(
         appOf('sales', page('A'), forClients),

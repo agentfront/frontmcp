@@ -384,7 +384,7 @@ ui: {
 | `hasCapability(cap)`                                            | Probe adapter capabilities                             |
 | `onToolResponseMetadata(cb)`                                    | Get the `_meta` of the result                          |
 
-The bridge speaks the [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps) standard, which ChatGPT, Claude and other hosts support. Where ChatGPT has both, the standard comes first; `window.openai`, which OpenAI calls its legacy API, is used only when the host doesn't answer the standard's handshake within a second. **Call `window.openai.*` yourself only for what the standard has no method for** (its file library, checkout), and check that it is there: no other host has it.
+The bridge speaks the [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps) standard, which ChatGPT, Claude and other hosts support. Where ChatGPT has both, the standard comes first; `window.openai`, which OpenAI calls its legacy API, is used only when the host doesn't answer the standard's handshake within a second or doesn't know it, and for tool calls when the handshake offers none. **Call `window.openai.*` yourself only for what the standard has no method for** (its file library, checkout), and check that it is there: no other host has it.
 
 ### Telling the chat and the model
 

@@ -667,7 +667,9 @@ export default class ToolsListFlow extends FlowBase<typeof name> {
           const isExtApps = platformType === 'ext-apps';
 
           // Use custom resourceUri from config if provided, otherwise auto-generate
-          const widgetName = scope.toolUI.hasTool(finalName) ? finalName : tool.fullName;
+          const { toolUI } = scope;
+          const isOwnName = toolUI.registeredToolName(finalName) === toolUI.registeredToolName(tool.fullName);
+          const widgetName = isOwnName ? finalName : tool.fullName;
           const widgetUri = uiConfig.resourceUri || buildStaticWidgetUri(widgetName);
           // The `_meta.ui` fields the tool declares itself, such as `visibility`, are kept
           const declaredUiMeta = tool.metadata._meta?.['ui'];

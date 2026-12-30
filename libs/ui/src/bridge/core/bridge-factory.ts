@@ -86,6 +86,7 @@ export class FrontMcpBridge implements FrontMcpBridgeInterface {
   private _registry: AdapterRegistry;
   private _adapter: PlatformAdapter | undefined;
   private _initialized = false;
+  private _wasRefused = false;
   private _initPromise: Promise<void> | undefined;
 
   /**
@@ -221,7 +222,9 @@ export class FrontMcpBridge implements FrontMcpBridgeInterface {
     } catch (error) {
       adapter.dispose();
       const reason = error instanceof Error && error.cause ? error.cause : error;
-      const openAiAdapter = reason instanceof NoAnswerError ? this._findOpenAiAdapter() : undefined;
+      const isDisposed = this._adapter !== adapter;
+      if (!isDisposed && !(reason instanceof NoAnswerError)) this._wasRefused = true;
+      const openAiAdapter = this._wasRefused ? undefined : this._findOpenAiAdapter();
       if (!openAiAdapter) throw error;
       this._log('No answer to the MCP Apps handshake, using window.openai');
       this._adapter = openAiAdapter;

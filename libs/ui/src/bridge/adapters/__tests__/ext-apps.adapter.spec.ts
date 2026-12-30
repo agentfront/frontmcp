@@ -266,7 +266,10 @@ describe('ExtAppsAdapter', () => {
         Object.assign(window, { openai: { callTool } });
       });
 
-      afterEach(() => delete (window as { openai?: unknown }).openai);
+      afterEach(() => {
+        jest.useRealTimers();
+        delete (window as { openai?: unknown }).openai;
+      });
 
       function bridgeWithBoth(): FrontMcpBridge {
         const registry = new AdapterRegistry();
@@ -316,6 +319,21 @@ describe('ExtAppsAdapter', () => {
         expect(bridge.adapterId).toBe('ext-apps');
         expect(bridge.hasCapability('canCallTools')).toBe(false);
         expect(callTool).not.toHaveBeenCalled();
+      });
+
+      it('remembers the refusal when it starts again and the host stays silent', async () => {
+        const bridge = bridgeWithBoth();
+        await expect(shakeHands(bridge, { error: { code: -32600, message: 'no' } })).rejects.toThrow(
+          'handshake failed',
+        );
+
+        jest.useFakeTimers();
+        const startedAgain = expect(bridge.initialize()).rejects.toThrow('timed out');
+        await jest.advanceTimersByTimeAsync(5000);
+        await startedAgain;
+
+        expect(bridge.adapterId).toBe('ext-apps');
+        await expect(bridge.callTool('hold', {})).rejects.toThrow('not initialized');
       });
     });
   });
