@@ -499,7 +499,7 @@ function generateArgMapping(inputSchema: Record<string, unknown>, target: 'args'
 
     const enumValues = propSchema?.enum;
     if (Array.isArray(enumValues) && enumValues.some((value) => typeof value !== 'string')) {
-      return `if (${option} !== undefined) ${input} = ${JSON.stringify(enumValues)}.find(function(value) { return String(value) === ${option}; });`;
+      return `if (${option} !== undefined) ${input} = readChoice(${option}, ${JSON.stringify(enumValues)});`;
     }
 
     if (propType === 'object') {

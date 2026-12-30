@@ -6,7 +6,7 @@
 
 type OptionReader = 'readNumber' | 'readNumbers' | 'readBoolean';
 
-/** The value readers `generateOptionCode` names, for the generated CLI. */
+/** The value readers that the options and the argument mapping of the generated CLI name. */
 export const OPTION_READERS_SNIPPET = `
 function readNumber(value) {
   var number = value.trim() === '' ? NaN : Number(value);
@@ -17,6 +17,9 @@ function readNumbers(value, previous) { return (previous || []).concat(readNumbe
 function readBoolean(value) {
   if (value !== 'true' && value !== 'false') throw new InvalidArgumentError('Expected true or false.');
   return value === 'true';
+}
+function readChoice(value, choices) {
+  return choices.find(function(choice) { return String(choice) === value; });
 }
 `.trim();
 
