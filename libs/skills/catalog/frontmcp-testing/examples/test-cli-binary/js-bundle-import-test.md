@@ -21,23 +21,23 @@ Verify that the compiled JS bundle can be imported and exports the expected modu
 // src/__tests__/js-bundle.spec.ts
 import * as path from 'path';
 
-const DIST_DIR = path.resolve(__dirname, '../dist');
+const DIST_DIR = path.resolve(__dirname, '../../dist/cli');
 
 describe('JS Bundle', () => {
   it('should be importable as a CJS module', async () => {
-    const mod = await import(path.join(DIST_DIR, 'my-server.cjs.js'));
+    const mod = await import(path.join(DIST_DIR, 'my-server.bundle.js'));
     expect(mod).toBeDefined();
   });
 
   it('should export a default server module', async () => {
-    const mod = await import(path.join(DIST_DIR, 'my-server.cjs.js'));
+    const mod = await import(path.join(DIST_DIR, 'my-server.bundle.js'));
     // The default export should be the server class or factory
     expect(mod.default || mod).toBeDefined();
   });
 
   it('should not throw on require', () => {
     expect(() => {
-      require(path.join(DIST_DIR, 'my-server.cjs.js'));
+      require(path.join(DIST_DIR, 'my-server.bundle.js'));
     }).not.toThrow();
   });
 });

@@ -41,14 +41,14 @@ RUN yarn install --frozen-lockfile --production && \
     yarn cache clean
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD wget --no-verbose --tries=1 --spider http://localhost:3000/healthz || exit 1
-CMD ["node", "dist/main.js"]
+    CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:3000/healthz || exit 1
+CMD ["node", "dist/node/my-server.bundle.js"]
 ```
 
 ```bash
 # Build and run the container
 docker build -t my-frontmcp-server .
-docker run -p 3000:3000 -e NODE_ENV=production my-frontmcp-server
+docker run -p 3000:3000 -e MCP_SESSION_SECRET="$(openssl rand -hex 32)" my-frontmcp-server
 
 # Verify
 curl http://localhost:3000/healthz

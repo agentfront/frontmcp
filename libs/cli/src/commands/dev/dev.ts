@@ -11,7 +11,7 @@ import { type ParsedArgs } from '../../core/args';
 import { c } from '../../core/colors';
 import { loadDevEnv } from '../../shared/env';
 import { resolveEntry } from '../../shared/fs';
-import { projectToolCommand, spawnTool, type ToolCommand } from '../../shared/tool-command';
+import { missingTsxNotice, projectToolCommand, spawnTool, type ToolCommand } from '../../shared/tool-command';
 import { startEventsFile, turnDevEventsOff } from './dev-events-file';
 import { findNextFreePort, isPortFree, lookupPortOwner } from './port';
 
@@ -344,6 +344,8 @@ export async function runDev(opts: ParsedArgs): Promise<void> {
   // fed from ours (tsx --watch reruns on Return).
   const treeOptions = processTreeSpawnOptions();
   const { app: appCommand, checker: checkerCommand } = devWatchCommands(cwd, entry);
+  const tsxNotice = missingTsxNotice(appCommand);
+  if (tsxNotice) console.warn(`${c('yellow', '[dev]')} ${tsxNotice}`);
   const app = spawnTool(appCommand, {
     stdio: [treeOptions.detached ? 'pipe' : 'inherit', 'inherit', 'inherit'],
     env: childEnv,

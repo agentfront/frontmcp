@@ -7103,3 +7103,34 @@ await getJobStatus(runId); // interrupted: its runner is gone
 ```
 
 **Automatic fix:** no
+
+## BC2-433: A built command-line program sends only the options it is given
+
+**Package:** `frontmcp` | **Category:** change | **Severity:** medium
+
+In 1.x the program that `frontmcp build --target cli` makes sends `false` for each yes/no option the person leaves out. A tool with an optional yes/no input then gets an answer nobody gave, and there is no way to say no on purpose. In 2.0 an option that is left out is not sent, so the tool's own default applies, or its case for "not given". `--no-late` and `--late false` send `false`. The same holds for the options of a job.
+
+Values are read more strictly. A number option takes a number and nothing else: 1.x reads `--limit 10abc` as 10, and cuts `2.5` to 2 for a whole number, before the tool sees it. A list of numbers keeps all its values, where 1.x keeps the last. A wrong value is a usage error, with exit code 2.
+
+Without `--output json`, the error of a tool goes to stderr as `Error: <message>`, where 1.x writes it to stdout, so stdout has only answers. With `--output json` the result stays on stdout as one document, with `"isError": true`. The exit codes stay as they are: 0, 1 when the tool fails, 2 for a wrong input. The script that starts the program writes its own errors to stderr too.
+
+`dist/cli` and `dist/node` now have a `package.json`. It marks the bundles as CommonJS, so a project with `"type": "module"` can be built, and names the packages they load from `node_modules`. `install-<name>.sh` and `<name> install` run `npm install` with it, unless the program is a single executable. In 1.x they leave these packages out, and the installed program stops with `Cannot find module '@frontmcp/sdk'`.
+
+To change: in a script, add `--no-<option>` (or `--<option> false`) where the tool must get `false`, and read a tool's error from stderr, or use `--output json`. Where you copy a bundle out of `dist/cli` or `dist/node`, copy its `package.json` along when the target folder is in a project with `"type": "module"`. An installer needs npm and its registry.
+
+**Before:**
+
+```bash
+# 1.x: a yes/no option left out is sent as false, and a tool's error is on stdout
+orders=$(my-server find-orders)     # sends { "late": false }
+```
+
+**After:**
+
+```bash
+# 2.0: an option left out is not sent, and a tool's error is on stderr
+orders=$(my-server find-orders)     # sends {}
+my-server find-orders --no-late     # sends { "late": false }, as --late false does
+```
+
+**Automatic fix:** no

@@ -30,6 +30,9 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=3000
+      # The server binds 127.0.0.1 by default, which a published container port cannot reach.
+      - FRONTMCP_BIND_ADDRESS=all
+      - MCP_SESSION_SECRET=${MCP_SESSION_SECRET:?set it to the output of openssl rand -hex 32}
       - REDIS_URL=redis://redis:6379
       - LOG_LEVEL=info
     depends_on:
@@ -37,7 +40,7 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ['CMD', 'wget', '-qO-', 'http://localhost:3000/healthz']
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3000/healthz']
       interval: 30s
       timeout: 5s
       retries: 3
@@ -78,12 +81,13 @@ COPY --from=builder /app/yarn.lock ./
 RUN yarn install --frozen-lockfile --production && yarn cache clean
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=10s \
-  CMD wget -qO- http://localhost:3000/healthz || exit 1
+  CMD wget -qO- http://127.0.0.1:3000/healthz || exit 1
 CMD ["node", "dist/node/my-server.bundle.js"]
 ```
 
 ```bash
-# Build and start
+# Build and start; keep the secret in .env, which Compose reads
+echo "MCP_SESSION_SECRET=$(openssl rand -hex 32)" >> .env
 docker compose up -d
 
 # Verify
