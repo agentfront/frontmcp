@@ -56,9 +56,8 @@ class MyServer {}
 // Generated tools: addPet, getPetById, deletePet, etc. (`petstore.addPet` when another tool has the name `addPet`)
 ```
 
-The package is `@frontmcp/adapter-openapi`. `@frontmcp/adapters`, the meta-package, re-exports it, so an app that
-imports `OpenapiAdapter` from `@frontmcp/adapters` or `@frontmcp/adapters/openapi` gets the same class and needs no
-change.
+The package is `@frontmcp/adapter-openapi`. `@frontmcp/adapters` is deprecated: an app that imports `OpenapiAdapter`
+from `@frontmcp/adapters` or `@frontmcp/adapters/openapi` still gets the same class, and changes the import when it can.
 
 Each OpenAPI operation becomes a tool named by its `operationId`. When another tool has that name, it is listed as
 `<adapter name>.<operationId>`. A call is checked against the
@@ -766,7 +765,7 @@ for a path parameter without `required: true`.
 
 ### Configuration
 
-- [ ] `@frontmcp/adapter-openapi` (or `@frontmcp/adapters`, which re-exports it) is installed
+- [ ] `@frontmcp/adapter-openapi` is installed
 - [ ] `OpenapiAdapter.init()` is in the `adapters` array of `@App`
 - [ ] Adapter has a unique `name` for tool namespacing
 - [ ] `url` points to a valid, reachable OpenAPI JSON/YAML endpoint (or `spec` is inline)
@@ -797,7 +796,7 @@ for a path parameter without `required: true`.
 | Spec URL / $ref to internal host blocked                     | Target is loopback/private, or a DNS name resolving to one (SSRF guard)  | Use `refResolution.allowInternalIPs: true` only in trusted/local environments                             |
 | Polling never updates from an internal/localhost spec server | The poll re-fetch is SSRF-guarded and blocks internal targets by default | Set `loadOptions.refResolution.allowInternalIPs: true` (trusted/local only)                               |
 | Spec URL redirect not followed                               | `followRedirects` defaults to `false`                                    | Set `loadOptions.followRedirects: true` (each hop is re-validated on `mcp-from-openapi` ≥ 2.5.0)          |
-| TypeScript error importing adapter                           | Wrong import path                                                        | Import from `@frontmcp/adapter-openapi` or `@frontmcp/adapters`                                           |
+| TypeScript error importing adapter                           | Wrong import path                                                        | Import from `@frontmcp/adapter-openapi`                                                                   |
 
 ## Examples
 

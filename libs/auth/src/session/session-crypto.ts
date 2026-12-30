@@ -11,6 +11,7 @@
 
 import {
   isSignedData,
+  secretFromEnv,
   signData,
   verifyData,
   verifyOrParseData,
@@ -19,7 +20,6 @@ import {
 } from '@frontmcp/utils';
 
 import { SessionSecretRequiredError } from '../errors/auth-internal.errors';
-import { secretFromEnv } from '../utils/secret-env';
 import type { StoredSession } from './transport-session.types';
 
 /**

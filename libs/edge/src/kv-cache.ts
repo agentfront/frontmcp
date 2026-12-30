@@ -4,7 +4,7 @@
  * A Cloudflare Worker has no filesystem, so the SaaS bundle source's default
  * on-disk cache (the boot fallback when a fresh pull fails) can't be used.
  * `createKvBundleCache` adapts a Cloudflare **KV namespace** to the generic
- * `BundleCacheStore` contract (`@frontmcp/adapters/skills`) so the last-good
+ * `BundleCacheStore` contract (`@frontmcp/skill-bundles`) so the last-good
  * bundle survives across isolate restarts and cold starts.
  *
  * ```ts
@@ -37,7 +37,7 @@ export interface EdgeKvNamespace {
 /**
  * A last-good bundle cache. Structurally compatible with the adapters'
  * `BundleCacheStore` — kept local (bundle typed as `unknown`) so the edge
- * package doesn't depend on `@frontmcp/adapters`; the cache only round-trips
+ * package doesn't depend on `@frontmcp/skill-bundles`; the cache only round-trips
  * JSON and never inspects the bundle's shape.
  */
 export interface EdgeBundleCacheStore {

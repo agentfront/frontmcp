@@ -5,6 +5,7 @@ import {
   encryptAesGcm,
   hkdfSha256,
   randomBytes,
+  secretFromEnv,
   type EncBlob,
 } from '@frontmcp/utils';
 
@@ -48,16 +49,12 @@ type ScopeKeySource =
  * NOTE: This is async because it may need to load/generate a persisted secret.
  */
 async function getBaseSecret(): Promise<string> {
-  // Check environment variables first
-  const env: Record<string, string | undefined> = typeof process === 'undefined' ? {} : process.env;
-  const envSecret = env['REMEMBER_SECRET'] || env['MCP_MEMORY_SECRET'] || env['MCP_SESSION_SECRET'];
-
-  if (envSecret) {
-    return envSecret;
-  }
-
-  // Fall back to persisted secret (will generate if needed)
-  return getOrCreatePersistedSecret();
+  return (
+    secretFromEnv('REMEMBER_SECRET') ??
+    secretFromEnv('MCP_MEMORY_SECRET') ??
+    secretFromEnv('MCP_SESSION_SECRET') ??
+    getOrCreatePersistedSecret()
+  );
 }
 
 /** The secret a scope's keys are derived from: `encryption.customKey` when set, otherwise the server secret. */

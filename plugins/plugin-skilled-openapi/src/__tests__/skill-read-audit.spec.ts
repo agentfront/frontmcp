@@ -1,6 +1,6 @@
 /** `load_skill` audit records name the bundle version the skill was loaded from, not the bundle active now. */
-import { BundleStore, SkillAuditWriterToken } from '@frontmcp/adapters/skills';
 import type { FrontMcpLogger, ToolContext } from '@frontmcp/sdk';
+import { BundleStore, SkillAuditWriterToken } from '@frontmcp/skill-bundles';
 
 import { SkillReadAudit } from '../audit/skill-read-audit';
 

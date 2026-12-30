@@ -90,7 +90,7 @@ export const skillsConfigCacheOptionsSchema = z.object({
 
 /**
  * Audit options schema. Signer/store/metrics are typed as `unknown` because their
- * concrete types live in `@frontmcp/adapters/skills` — keeping the SDK free
+ * concrete types live in `@frontmcp/skill-bundles` — keeping the SDK free
  * of the upward dependency. Validation here just confirms shape; the helper
  * that consumes the config does the structural duck-type check.
  *

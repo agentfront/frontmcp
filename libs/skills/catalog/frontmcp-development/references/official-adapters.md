@@ -33,7 +33,7 @@ Adapters convert external definitions (OpenAPI specs, Lambda functions, etc.) in
 | ------------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
 | **OpenAPI Adapter** | `@frontmcp/adapter-openapi` | Converts OpenAPI 3.x specifications into MCP tools — one tool per operation. Supports authentication, spec polling, filtering, transforms, format resolution, and $ref security. | [`openapi-adapter`](openapi-adapter.md) |
 
-> `@frontmcp/adapters` is the meta-package: it installs the adapters and re-exports them, and `@frontmcp/adapters` and `@frontmcp/adapters/openapi` give the same `OpenapiAdapter` class. Existing imports keep working.
+> `@frontmcp/adapters` is deprecated. Import `OpenapiAdapter` from `@frontmcp/adapter-openapi`, and what came from `@frontmcp/adapters/skills` from `@frontmcp/skill-bundles`. The old imports still work in 2.0 and give the same classes.
 
 > More adapters will be added in future releases. To build a custom adapter for a non-OpenAPI source, see `create-adapter`.
 

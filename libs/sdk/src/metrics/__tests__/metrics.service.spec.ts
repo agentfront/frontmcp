@@ -31,8 +31,10 @@ describe('MetricsService (issue #397)', () => {
       expect(() => new MetricsService(config)).toThrow(/metrics\.auth is not set.*"token".*"public"/);
     });
 
-    it("throws MetricsTokenNotConfiguredError when auth='token' and env var is unset", () => {
+    it("throws MetricsTokenNotConfiguredError when auth='token' and env var is unset or blank", () => {
       delete process.env['FRONTMCP_METRICS_TOKEN'];
+      expect(() => new MetricsService({ enabled: true, auth: 'token' })).toThrow(MetricsTokenNotConfiguredError);
+      process.env['FRONTMCP_METRICS_TOKEN'] = '   ';
       expect(() => new MetricsService({ enabled: true, auth: 'token' })).toThrow(MetricsTokenNotConfiguredError);
     });
 

@@ -12,7 +12,6 @@
 //   - callable only via the SDK-internal `callTool` helper, which tags the
 //     request ctx with `internalCall: true`
 
-import { classifyOne, type ClassificationRegistry } from '@frontmcp/adapters/skills';
 import { type Token, type Type } from '@frontmcp/di';
 import {
   ToolContext,
@@ -25,6 +24,7 @@ import {
   type ToolMetadata,
   type ToolRegistry,
 } from '@frontmcp/sdk';
+import { classifyOne, type ClassificationRegistry } from '@frontmcp/skill-bundles';
 import { sha256Hex } from '@frontmcp/utils';
 
 import { confirmationSchema } from '../executor/action-confirmation';

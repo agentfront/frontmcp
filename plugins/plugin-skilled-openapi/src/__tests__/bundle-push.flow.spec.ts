@@ -1,12 +1,12 @@
 import 'reflect-metadata';
 
+import { FlowControl, httpInputSchema, HttpJsonSchema, type FlowMetadata, type ScopeEntry } from '@frontmcp/sdk';
 import {
   SaasJwksUnavailableError,
   SaasPushRefusedError,
   type BundlePushReceiver,
   type BundleTokenFailure,
-} from '@frontmcp/adapters/skills';
-import { FlowControl, httpInputSchema, HttpJsonSchema, type FlowMetadata, type ScopeEntry } from '@frontmcp/sdk';
+} from '@frontmcp/skill-bundles';
 
 import BundlePushFlow, { BUNDLE_PUSH_PATH } from '../push/bundle-push.flow';
 import { BundleSyncService } from '../sync/bundle-sync.service';

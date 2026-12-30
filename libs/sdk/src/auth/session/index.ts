@@ -1,8 +1,5 @@
 // auth/session/index.ts
 
-// Transport session manager
-export { TransportSessionManager, InMemorySessionStore } from './transport-session.manager';
-
 // Session store factory
 export {
   createSessionStore,

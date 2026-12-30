@@ -1,7 +1,6 @@
 // execute_action and the operation tools server code calls, through a real server and an API that answers with error bodies.
 import 'reflect-metadata';
 
-import { Hs256AuditSigner, MemoryAuditStore, type SkillAuditRecord } from '@frontmcp/adapters/skills';
 import {
   App,
   FlowHooksOf,
@@ -16,6 +15,7 @@ import {
   type DirectMcpServer,
   type FlowCtxOf,
 } from '@frontmcp/sdk';
+import { Hs256AuditSigner, MemoryAuditStore, type SkillAuditRecord } from '@frontmcp/skill-bundles';
 
 import { MAX_ERROR_BODY_LENGTH } from '../executor/action-outcome';
 import { SkilledOpenApiPlugin } from '../index';

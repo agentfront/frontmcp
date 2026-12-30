@@ -2,13 +2,6 @@
 
 import 'reflect-metadata';
 
-import {
-  OverlayParseError,
-  parseOverlay,
-  SaasPushRefusedError,
-  tokenFailureOf,
-  type ResolvedBundle,
-} from '@frontmcp/adapters/skills';
 import { extractBearerToken } from '@frontmcp/auth';
 import { z } from '@frontmcp/lazy-zod';
 import {
@@ -24,6 +17,13 @@ import {
   type FlowRunOptions,
   type ServerRequest,
 } from '@frontmcp/sdk';
+import {
+  OverlayParseError,
+  parseOverlay,
+  SaasPushRefusedError,
+  tokenFailureOf,
+  type ResolvedBundle,
+} from '@frontmcp/skill-bundles';
 
 import { BundleSyncService } from '../sync/bundle-sync.service';
 

@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "declaration": true,
+    "declarationMap": true,
+    "types": ["node"],
+    "paths": {
+      "@frontmcp/adapter-openapi": ["../../adapters/adapter-openapi/dist/index.d.ts"],
+      "@frontmcp/adapter-openapi/output-schema": ["../../adapters/adapter-openapi/dist/output-schema.d.ts"],
+      "@frontmcp/lazy-zod": ["../../libs/lazy-zod/dist/index.d.ts"],
+      "@frontmcp/utils": ["../../libs/utils/dist/index.d.ts"],
+      "@frontmcp/sdk": ["../../libs/sdk/dist/index.d.ts"]
+    }
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["jest.config.ts", "src/**/*.spec.ts", "src/**/__tests__/**", "src/**/__test-utils__/**"]
+}

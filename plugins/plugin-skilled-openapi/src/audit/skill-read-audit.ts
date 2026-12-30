@@ -1,5 +1,5 @@
-import { BundleStore, SkillAuditWriterToken, type SkillAuditWriter } from '@frontmcp/adapters/skills';
 import { type FrontMcpLogger, type ToolContext } from '@frontmcp/sdk';
+import { BundleStore, SkillAuditWriterToken, type SkillAuditWriter } from '@frontmcp/skill-bundles';
 
 /** Writes the audit records of `search_skill` and `load_skill` when `skillsConfig.audit` is on; detached, never failing the call. */
 export class SkillReadAudit {

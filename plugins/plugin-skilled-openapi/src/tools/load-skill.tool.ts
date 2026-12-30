@@ -1,7 +1,7 @@
 // file: plugins/plugin-skilled-openapi/src/tools/load-skill.tool.ts
 
-import { BundleStore } from '@frontmcp/adapters/skills';
 import { InternalMcpError, PublicMcpError, ScopeEntry, Tool, ToolContext } from '@frontmcp/sdk';
+import { BundleStore } from '@frontmcp/skill-bundles';
 
 import { SkillReadAudit } from '../audit/skill-read-audit';
 import { needsConfirmation } from '../executor/action-confirmation';
