@@ -4,7 +4,7 @@ import type { TaskStore } from '../store/task.store';
 import type { TaskRecord } from '../task.types';
 
 /**
- * Ends a handed-over task whose run can neither start nor end any more, unless the run started or ended meanwhile.
+ * Ends a task whose run can neither start nor end any more, unless the run started or ended meanwhile.
  * Whether the record was past its time: the store then has a newer one.
  */
 export async function endIfLost(store: TaskStore, record: TaskRecord): Promise<boolean> {
@@ -15,17 +15,20 @@ export async function endIfLost(store: TaskStore, record: TaskRecord): Promise<b
     ifHandOver: handOver,
     ifStarted: hasStarted(record),
   });
-  if (ended) await store.publishTerminal(ended);
+  if (ended) {
+    await store.publishTerminal(ended);
+    // A process that was only suspended stops the run once it goes on
+    await store.publishCancel(taskId, sessionId);
+  }
   return true;
 }
 
-/** How a handed-over task ends when its run did not end itself. It is not run again. */
+/** How a task ends when its run did not end itself. It is not run again. */
 export function endOfLostTask(record: TaskRecord): Pick<TaskRecord, 'status' | 'statusMessage' | 'outcome'> {
-  return failedTask(
-    hasStarted(record)
-      ? 'The platform ended the run before it finished. The task is not run again.'
-      : 'The task did not start.',
-  );
+  if (!hasStarted(record)) return failedTask('The task did not start.');
+  const what =
+    record.executor?.host === 'in-process' ? 'The server that ran the task stopped' : 'The platform ended the run';
+  return failedTask(`${what} before it finished. The task is not run again.`);
 }
 
 /** Whether the run of the task's last hand-over has started. */
@@ -33,7 +36,7 @@ function hasStarted({ executor }: TaskRecord): boolean {
   return executor?.endsBy !== undefined;
 }
 
-/** The end of a handed-over task that fails with `message`, outside its tool. */
+/** The end of a task that fails with `message`, outside its tool. */
 export function failedTask(message: string): Pick<TaskRecord, 'status' | 'statusMessage' | 'outcome'> {
   return {
     status: 'failed',

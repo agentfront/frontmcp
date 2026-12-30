@@ -172,7 +172,7 @@ describe.each(stores)('the cleanup an orphaned run owes, on the %s store', (_nam
     expect(taken?.runner.id).not.toBe('first');
 
     await store.updateRun('r4', {
-      cleanupPending: { runner: { ...taken!.runner, pid: deadPid() }, since: taken!.since },
+      cleanupPending: { runner: goneRunner('second'), since: taken!.since },
     });
     const third = managerOn().reconcile();
     await waitFor(

@@ -353,6 +353,22 @@ describe('a detached workflow run', () => {
     await starter.dispose();
   });
 
+  it('fails within seconds when the process of its runner ends as it starts', async () => {
+    const server = await open();
+    const scope = scopeOf(server);
+    const workflow = scope.workflows?.findByName('two_steps');
+    const jobs = scope.jobs;
+    if (!workflow || !jobs) throw new Error('the workflow is not registered');
+    const { pid } = spawnSync(process.execPath, ['-e', '']);
+    const starter = starterOn(server, { spawnDetached: () => ({ pid, once: () => undefined }) });
+
+    const { runId } = await starter.executeWorkflow(workflow, jobs, { workflowInput: { tag: 'w10' } });
+
+    await waitFor(async () => (await runOf(server, runId))?.state === 'failed', 'the run to fail', 15_000);
+    expect((await runOf(server, runId))?.error?.name).toBe('JobRunnerBootError');
+    await starter.dispose();
+  });
+
   it('is refused by an in-process server, which has no entry a runner can run again', async () => {
     const server = await open();
     const caller = { authContext: { sessionId: 'alice-session', user: { sub: 'alice' } } };

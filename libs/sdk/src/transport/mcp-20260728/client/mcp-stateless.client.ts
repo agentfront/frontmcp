@@ -233,7 +233,8 @@ export class McpStatelessClient {
       const resultType = result['resultType'];
 
       if (resultType === 'task') {
-        return this.awaitTask(result['task'] as Record<string, unknown>);
+        // FrontMCP servers before 2.0.0 nest the task
+        return this.awaitTask((result['task'] as Record<string, unknown> | undefined) ?? result);
       }
 
       if (resultType !== 'input_required') return result;

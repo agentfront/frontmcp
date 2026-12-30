@@ -8,7 +8,7 @@ features:
   - "`runner: 'detached'`: each run in a process of its own that outlives the server that started it"
   - 'A store the runner and every server share (the top-level `sqlite`), which the runs live in'
   - 'Reading and cancelling a run from a server started after it, and a `cleanup` the runner runs on a cancel'
-  - 'Runs whose runner died settled as `interrupted` when the next server boots, with their cleanup'
+  - 'Runs whose runner died settled as `interrupted` once a server reads them or boots, with their cleanup'
   - "`runner: 'worker'` for a CPU-heavy job that runs in a worker thread instead"
 ---
 
@@ -118,7 +118,7 @@ await client.callTool({ name: 'cancel_job', arguments: { runId } }); // the runn
 - `runner: 'detached'`: each run in a process of its own that outlives the server that started it
 - A store the runner and every server share (the top-level `sqlite`), which the runs live in
 - Reading and cancelling a run from a server started after it, and a `cleanup` the runner runs on a cancel
-- Runs whose runner died settled as `interrupted` when the next server boots, with their cleanup
+- Runs whose runner died settled as `interrupted` once a server reads them or boots, with their cleanup
 - `runner: 'worker'` for a CPU-heavy job that runs in a worker thread instead
 
 ## Related
