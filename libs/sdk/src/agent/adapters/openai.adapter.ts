@@ -276,7 +276,6 @@ export type OpenAIAdapterConfig =
 // ============================================================================
 
 export class OpenAIAdapter extends BaseLlmAdapter implements AgentLlmAdapter {
-  readonly needsProviderToolNames = true;
   private client: OpenAIClient | undefined;
   private readonly providedClient: OpenAIClient | undefined;
   private readonly apiMode: OpenAIApiMode;
@@ -297,6 +296,10 @@ export class OpenAIAdapter extends BaseLlmAdapter implements AgentLlmAdapter {
       super(config as BaseLlmAdapterConfig);
     }
     this.apiMode = config.api ?? 'chat';
+  }
+
+  get needsProviderToolNames(): boolean {
+    return true;
   }
 
   private async getClient(): Promise<OpenAIClient> {

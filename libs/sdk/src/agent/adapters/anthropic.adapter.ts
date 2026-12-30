@@ -183,7 +183,6 @@ function withoutTemperature(params: AnthropicCreateParams): AnthropicCreateParam
 }
 
 export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter {
-  readonly needsProviderToolNames = true;
   private client: AnthropicClient | undefined;
   private readonly providedClient: AnthropicClient | undefined;
   private readonly keepThinking: boolean;
@@ -206,6 +205,10 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
     }
     this.keepThinking = config.keepThinking === true;
     this.temperatureRefused = false;
+  }
+
+  get needsProviderToolNames(): boolean {
+    return true;
   }
 
   private async getClient(): Promise<AnthropicClient> {

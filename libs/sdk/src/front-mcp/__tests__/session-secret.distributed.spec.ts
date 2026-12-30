@@ -7,6 +7,8 @@ import { App, LogLevel, type FrontMcpConfigInput } from '../../common';
 import { FrontMcpInstance } from '../front-mcp';
 import { checkNodeSessionSecret, checkSessionSecret } from '../session-secret.check';
 
+type ServerConfig = Parameters<typeof checkSessionSecret>[0];
+
 @App({ id: 'desk', name: 'Desk' })
 class DeskApp {}
 
@@ -53,7 +55,9 @@ describe('a distributed deployment outside production, without MCP_SESSION_SECRE
   });
 
   it('starts with sessions as before, and reports that they need the secret', () => {
-    expect(checkSessionSecret({}, 'legacy')).toBe(true);
-    expect(checkNodeSessionSecret({ transport: { protocol: 'stateless-api' } })).toBe(false);
+    const withoutSessions = { transport: { protocol: 'stateless-api' } } as ServerConfig;
+
+    expect(checkSessionSecret({} as ServerConfig, 'legacy')).toBe(true);
+    expect(checkNodeSessionSecret(withoutSessions)).toBe(false);
   });
 });

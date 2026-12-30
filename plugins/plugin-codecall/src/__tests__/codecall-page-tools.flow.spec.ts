@@ -50,7 +50,7 @@ class ConfirmOrdersTool extends ToolContext {
   _meta: { ui: { visibility: ['app'] } },
 } as never)
 class RefreshOrdersTool extends ToolContext {
-  async execute() {
+  async execute(_input: Record<string, unknown>) {
     ran.push('orders:refresh');
     return { refreshed: true };
   }

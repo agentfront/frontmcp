@@ -35,7 +35,7 @@ describe('files of a skill', () => {
     class DeskApp {}
     const { handler } = await createTestFetchServer({ info: { name: 'files', version: '1.0.0' }, apps: [DeskApp] });
     read = async (uri) => (await rpc20260728(handler, 'resources/read', { uri })).message;
-    listed = (await rpc20260728(handler, 'skills/list', {})).message.result.skills;
+    listed = (await rpc20260728(handler, 'skills/list', {})).message.result?.['skills'] as typeof listed;
   });
 
   afterAll(() => rm(folder, { recursive: true, force: true }));

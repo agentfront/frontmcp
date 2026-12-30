@@ -131,7 +131,7 @@ async function send(
     }),
     env,
   );
-  if (!response) throw new Error('the router did not route the request to a Durable Object');
+  if (!(response instanceof Response)) throw new Error('the router did not route the request to a Durable Object');
   return response;
 }
 

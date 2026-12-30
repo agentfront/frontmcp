@@ -74,7 +74,7 @@ afterAll(async () => {
   await provider.shutdown();
 });
 
-type FetchingToolContext = { fetch: (url: string, init?: RequestInit) => Promise<Response> };
+type FetchingToolContext = { fetch: (url: string | URL, init?: RequestInit) => Promise<Response> };
 
 function makeFlowCtx(traceId = 'a'.repeat(32), parentId = 'b'.repeat(16)) {
   return {

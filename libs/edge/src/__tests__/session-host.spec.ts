@@ -91,7 +91,7 @@ describe('createEdgeSessionRouter', () => {
     const res = await router(request, { FRONTMCP_SESSIONS: ns.binding });
 
     expect(res).toBeInstanceOf(Response);
-    expect(res?.status).toBe(200);
+    expect((res as Response).status).toBe(200);
     // No incoming Mcp-Session-Id → mint one via randomUUID.
     expect(ns.idFromNameCalls).toEqual(['uuid-1']);
     expect(ns.lastRequest?.headers.get(SESSION_ID_HEADER)).toBe('uuid-1');

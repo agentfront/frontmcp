@@ -209,7 +209,8 @@ async function* messagesOf(
 ): AsyncGenerator<Record<string, unknown>> {
   if (!stream.body) return;
   let rest = '';
-  for await (const chunk of stream.body.pipeThrough(new TextDecoderStream())) {
+  const chunks = stream.body.pipeThrough(new TextDecoderStream()) as unknown as AsyncIterable<string>;
+  for await (const chunk of chunks) {
     const lines = (rest + chunk).split('\n');
     rest = lines.pop() ?? '';
     for (const line of lines) {

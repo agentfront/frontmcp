@@ -12,13 +12,13 @@ import { skillToolsWithoutAppOnly } from '../skill-filter.helper';
 
 @Tool({ name: 'lookup', description: 'First', inputSchema: { first: z.string() } })
 class FirstLookup extends ToolContext {
-  async execute() {
+  async execute(_input: { first: string }) {
     return 'first';
   }
 }
 @Tool({ name: 'lookup', description: 'Second', inputSchema: { second: z.string() } })
 class SecondLookup extends ToolContext {
-  async execute() {
+  async execute(_input: { second: string }) {
     return 'second';
   }
 }

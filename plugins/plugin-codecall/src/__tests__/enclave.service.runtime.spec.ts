@@ -599,7 +599,7 @@ describe('EnclaveService on the real node-vm runtime', () => {
     async () => {
       const callTool = () => new Promise((resolve) => setTimeout(() => resolve({ ok: true }), 20));
       const service = new EnclaveService(
-        new CodeCallConfig({ vm: { allowLoops: true, timeoutMs: 300, maxToolCalls: 10_000 } }),
+        new CodeCallConfig({ vm: { preset: 'secure', allowLoops: true, timeoutMs: 300, maxToolCalls: 10_000 } }),
         undefined,
         createDefaultRuntimes(),
       );
