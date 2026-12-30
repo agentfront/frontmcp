@@ -216,9 +216,9 @@ For another caller, a run or a kept value doesn't exist: the answer is the same 
   last 2 seconds of calls.
 - **Embedding model.** With `embedding.strategy: 'ml'`, CodeCall loads a local model (`Xenova/all-MiniLM-L6-v2` by
   default), downloading it into `embedding.cacheDir` if it isn't there. When the model can't be loaded or used
-  (offline with nothing cached, `@huggingface/transformers` missing, or embedding the tools fails), CodeCall logs one
-  warning and searches with TF-IDF. A tool whose metadata can't be read is skipped with a warning; the others stay
-  searchable.
+  (offline with nothing cached, `@huggingface/transformers` missing, a bundle for a browser or Cloudflare Workers, or
+  embedding the tools fails), CodeCall logs one warning and searches with TF-IDF. A tool whose metadata can't be read is
+  skipped with a warning; the others stay searchable.
 
 ## Run records
 
