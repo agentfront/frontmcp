@@ -251,7 +251,7 @@ Find the entries of an area:
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200, BC2-273, BC2-274, BC2-284, BC2-325, BC2-327, BC2-332                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257, BC2-297, BC2-298, BC2-299, BC2-355                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-272, BC2-314, BC2-315, BC2-318, BC2-319, BC2-381                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-237, BC2-244, BC2-272, BC2-295, BC2-316                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-237, BC2-244, BC2-272, BC2-295, BC2-316, BC2-383                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-232, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302, BC2-303, BC2-304, BC2-305, BC2-306, BC2-319, BC2-324, BC2-325, BC2-326, BC2-327, BC2-330, BC2-331, BC2-332, BC2-333, BC2-337, BC2-339, BC2-340, BC2-342, BC2-346, BC2-353, BC2-354, BC2-361, BC2-381                                                                                                                      |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | Jobs and workflows                                             | BC2-035, BC2-050, BC2-235, BC2-253, BC2-283, BC2-322, BC2-339, BC2-357, BC2-369                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -2428,6 +2428,8 @@ rg -n -uu -g '!node_modules' 'NODE_ENV' Dockerfile* '*.yaml' '*.yml' '*.json' '*
 `transport.defaultProtocolVersion: '2026-07-28'`; clients that name an older revision then get 500
 `SESSION_SECRET_REQUIRED`. A server that keeps no sessions needs no `MCP_SESSION_SECRET` for clients of any revision:
 `transport.protocol: 'stateless-api'`, `createFetchHandler()`, or a Cloudflare Worker without `sessions`.
+A Worker with `runs`, or in production with `notifications`, needs it also without `sessions`, and does not start
+without it.
 It stays the fallback for the secrets of stored elicitations, events, CodeCall runs and Remember. An anonymous caller
 of a server without sessions is a new one on each request, so have callers sign in where rate limits or stored values
 follow them. A browser page in development needs its bundler to define `process.env.NODE_ENV` as
@@ -4924,28 +4926,6 @@ In TypeScript, `runner.kind` of a `JobRunRecord` is now `JobRunRunner`, which is
 
 **Verify:** call `execute_job` with `background: true`, then `get_job_status` with the `runId` until the run is `completed`.
 
-#### BC2-380: @frontmcp/adapters is deprecated
-
-**Package:** `@frontmcp/adapters` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-380-frontmcpadapters-is-deprecated)
-
-**Applies when:** the project imports `@frontmcp/adapters` or lists it in a package.json. The old imports still work in
-2.0 where a package.json of the project lists it, so this can wait. `@frontmcp/plugin-skilled-openapi` no longer
-installs it:
-
-```bash
-rg -n '@frontmcp/adapters'
-```
-
-**Change:** import from the new packages, where the names are the same, and list the ones you use in place of
-`@frontmcp/adapters`:
-
-| Old import                                           | New import                  |
-| ---------------------------------------------------- | --------------------------- |
-| `@frontmcp/adapters` or `@frontmcp/adapters/openapi` | `@frontmcp/adapter-openapi` |
-| `@frontmcp/adapters/skills`                          | `@frontmcp/skill-bundles`   |
-
-**Verify:** the search finds nothing, and the type-check passes.
-
 #### BC2-370: Stored questions need a secret in production
 
 **Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-370-stored-questions-need-a-secret-in-production)
@@ -4980,6 +4960,28 @@ rg -n '^(MCP_\w*SECRET|REMEMBER_SECRET|FRONTMCP_METRICS_TOKEN)=["'"'"']?\s*["'"'
 **Change:** set a real secret, such as the output of `openssl rand -hex 32`, or remove the line.
 
 **Verify:** the server starts with `NODE_ENV=production`.
+
+#### BC2-380: @frontmcp/adapters is deprecated
+
+**Package:** `@frontmcp/adapters` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-380-frontmcpadapters-is-deprecated)
+
+**Applies when:** the project imports `@frontmcp/adapters` or lists it in a package.json. The old imports still work in
+2.0 where a package.json of the project lists it, so this can wait. `@frontmcp/plugin-skilled-openapi` no longer
+installs it:
+
+```bash
+rg -n '@frontmcp/adapters'
+```
+
+**Change:** import from the new packages, where the names are the same, and list the ones you use in place of
+`@frontmcp/adapters`:
+
+| Old import                                           | New import                  |
+| ---------------------------------------------------- | --------------------------- |
+| `@frontmcp/adapters` or `@frontmcp/adapters/openapi` | `@frontmcp/adapter-openapi` |
+| `@frontmcp/adapters/skills`                          | `@frontmcp/skill-bundles`   |
+
+**Verify:** the search finds nothing, and the type-check passes.
 
 #### BC2-381: CodeCall lists its skill tools only on a server with skills
 
@@ -5020,6 +5022,22 @@ provider no longer renews refresh tokens of the old client, so people sign in at
 
 **Verify:** open `/oauth/authorize` from a client: `redirect_uri` in the provider's address is the new one, and the
 sign-in comes back to the server.
+
+#### BC2-383: The page of a React widget is minified, and `ui.fileBundleOptions` works
+
+**Package:** `@frontmcp/uipack, @frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-383-the-page-of-a-react-widget-is-minified-and-uifilebundleoptions-works)
+
+**Applies when:** a tool sets `ui.fileBundleOptions`, or a widget reads the name of a function or class at run time:
+
+```bash
+rg -n "fileBundleOptions|FileBundleOptions|treeShake|jsxImportSource" -g '!node_modules'
+rg -n "\.name\b|displayName" -g '*.widget.tsx' -g '*.widget.jsx' -g '!node_modules'
+```
+
+**Change:** remove `treeShake`, `jsxFactory`, `jsxFragment` and `jsxImportSource`. Write a name a widget reads as a
+string, or set `fileBundleOptions: { minify: false }` on its tool.
+
+**Verify:** the widget renders and works in the host.
 
 ### Removals
 

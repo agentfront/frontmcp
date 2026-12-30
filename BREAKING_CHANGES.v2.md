@@ -3367,7 +3367,7 @@ App.remote('https://crm.example.com/mcp', { remoteAuth: { mode: 'forward', maxSe
 
 **Package:** `@frontmcp/utils`, `@frontmcp/sdk`, `@frontmcp/plugin-dashboard`, `frontmcp` | **Category:** change | **Severity:** high
 
-In 1.x every production safeguard runs only when `NODE_ENV` is exactly `production`: a server started with `NODE_ENV` unset, or set to `staging`, `prod` or `Production`, runs as in development. It needs no `JWT_SECRET` or `MCP_SESSION_SECRET`, serves without `auth`, shows probe details on `/readyz`, turns the dashboard on, puts internal messages in error answers, keeps generated secrets in files, sets cookies without `Secure`, and gets no production throttle. 1.15.9 says so in one startup warning (`NODE_ENV_NOT_PRODUCTION`) on a server bound beyond loopback. In 2.0 development is `NODE_ENV=development` or `NODE_ENV=test`, or `FRONTMCP_DEV=1` (or `true`) with any `NODE_ENV` other than `production`; everything else, unset included, is production, so each of those safeguards applies: a server that relied on them refuses to start with the error that names what is missing (`AUTH_MODE_REQUIRED`, `SESSION_SECRET_REQUIRED`, `JWT_SECRET` for token-minting modes, `VAULT_SECRET_REQUIRED`). `frontmcp dev` sets `FRONTMCP_DEV=1` for the server it starts, and test runners set `NODE_ENV=test`. A server that serves MCP 2026-07-28 to every client that names no revision (`transport.defaultProtocolVersion: '2026-07-28'`, or an entry whose fallback is 2026-07-28) still starts without `MCP_SESSION_SECRET`: only clients that name an older revision need it, and they get 500 `SESSION_SECRET_REQUIRED` on `initialize` while `/readyz` reports `session-secret` as degraded. A server that keeps no sessions needs no `MCP_SESSION_SECRET` for clients of any revision: `transport.protocol: 'stateless-api'`, `createFetchHandler()`, or a Cloudflare Worker without `sessions`. The secret stays the fallback for what a server stores: elicitations, events, CodeCall runs and Remember, each of which has a secret of its own (`MCP_ELICITATION_SECRET`, `MCP_EVENTS_SECRET`, `MCP_CODECALL_SECRET`, `REMEMBER_SECRET`). On a server without sessions an anonymous caller is a new one on each request, even when it sends a session id of another instance, so its rate limits and stored values do not carry over: have callers sign in where these matter. The dashboard is off by default outside development; an `enabled: true` dashboard without its own `auth` still starts, with the 1.15 warning. The startup warning now names development: `NODE_ENV` or `FRONTMCP_DEV`. A browser build follows the same rule: a page runs as development only when its bundler defines `process.env.NODE_ENV` as `development` or `test`, or its `process` shim sets that `NODE_ENV` or `FRONTMCP_DEV` to `1` or `true`; a page with none of these runs as production. On Node and in a browser `FRONTMCP_DEV` turns development on only with `1` or `true`: any other value (`yes`, `TRUE`, `0`) leaves it off. Unchanged: `NODE_ENV=production`, `NODE_ENV=development` and `NODE_ENV=test` behave as before, on Node and in a browser. To prepare: set `NODE_ENV=production` and the secrets your mode needs in every deployment; for local runs outside `frontmcp dev` and a test runner, set `NODE_ENV=development` or `FRONTMCP_DEV=1`. Verify: the deployed server starts, and a local run started without `NODE_ENV` stops with the error naming what production needs.
+In 1.x every production safeguard runs only when `NODE_ENV` is exactly `production`: a server started with `NODE_ENV` unset, or set to `staging`, `prod` or `Production`, runs as in development. It needs no `JWT_SECRET` or `MCP_SESSION_SECRET`, serves without `auth`, shows probe details on `/readyz`, turns the dashboard on, puts internal messages in error answers, keeps generated secrets in files, sets cookies without `Secure`, and gets no production throttle. 1.15.9 says so in one startup warning (`NODE_ENV_NOT_PRODUCTION`) on a server bound beyond loopback. In 2.0 development is `NODE_ENV=development` or `NODE_ENV=test`, or `FRONTMCP_DEV=1` (or `true`) with any `NODE_ENV` other than `production`; everything else, unset included, is production, so each of those safeguards applies: a server that relied on them refuses to start with the error that names what is missing (`AUTH_MODE_REQUIRED`, `SESSION_SECRET_REQUIRED`, `JWT_SECRET` for token-minting modes, `VAULT_SECRET_REQUIRED`). `frontmcp dev` sets `FRONTMCP_DEV=1` for the server it starts, and test runners set `NODE_ENV=test`. A server that serves MCP 2026-07-28 to every client that names no revision (`transport.defaultProtocolVersion: '2026-07-28'`, or an entry whose fallback is 2026-07-28) still starts without `MCP_SESSION_SECRET`: only clients that name an older revision need it, and they get 500 `SESSION_SECRET_REQUIRED` on `initialize` while `/readyz` reports `session-secret` as degraded. A server that keeps no sessions needs no `MCP_SESSION_SECRET` for clients of any revision: `transport.protocol: 'stateless-api'`, `createFetchHandler()`, or a Cloudflare Worker without `sessions`. A Worker with `runs`, or in production with `notifications`, needs it also without `sessions`, and does not start without it. The secret stays the fallback for what a server stores: elicitations, events, CodeCall runs and Remember, each of which has a secret of its own (`MCP_ELICITATION_SECRET`, `MCP_EVENTS_SECRET`, `MCP_CODECALL_SECRET`, `REMEMBER_SECRET`). On a server without sessions an anonymous caller is a new one on each request, even when it sends a session id of another instance, so its rate limits and stored values do not carry over: have callers sign in where these matter. The dashboard is off by default outside development; an `enabled: true` dashboard without its own `auth` still starts, with the 1.15 warning. The startup warning now names development: `NODE_ENV` or `FRONTMCP_DEV`. A browser build follows the same rule: a page runs as development only when its bundler defines `process.env.NODE_ENV` as `development` or `test`, or its `process` shim sets that `NODE_ENV` or `FRONTMCP_DEV` to `1` or `true`; a page with none of these runs as production. On Node and in a browser `FRONTMCP_DEV` turns development on only with `1` or `true`: any other value (`yes`, `TRUE`, `0`) leaves it off. Unchanged: `NODE_ENV=production`, `NODE_ENV=development` and `NODE_ENV=test` behave as before, on Node and in a browser. To prepare: set `NODE_ENV=production` and the secrets your mode needs in every deployment; for local runs outside `frontmcp dev` and a test runner, set `NODE_ENV=development` or `FRONTMCP_DEV=1`. Verify: the deployed server starts, and a local run started without `NODE_ENV` stops with the error naming what production needs.
 
 **Before:**
 
@@ -6767,30 +6767,6 @@ class DeskApp {}
 
 **Automatic fix:** no
 
-## BC2-380: @frontmcp/adapters is deprecated
-
-**Package:** `@frontmcp/adapters` | **Category:** change | **Severity:** low
-
-The two parts of `@frontmcp/adapters` are packages of their own: `@frontmcp/adapter-openapi` has what `@frontmcp/adapters` and `@frontmcp/adapters/openapi` export, and `@frontmcp/skill-bundles` has what `@frontmcp/adapters/skills` exports. `@frontmcp/adapters` still works in 2.0. It installs both and re-exports them, with the same classes and DI tokens, so a project can use both names. An editor marks `OpenapiAdapter` and the documented names of `/skills` as deprecated when they come from it. In 1.x `@frontmcp/plugin-skilled-openapi` installed `@frontmcp/adapters` along with it, and in 2.0 it installs the two new packages instead: a project that imports `@frontmcp/adapters` without a line for it in its own `package.json` no longer finds it.
-
-Install the package you use and change the import. The names stay the same.
-
-**Before:**
-
-```typescript
-import { OpenapiAdapter } from '@frontmcp/adapters';
-import { Hs256AuditSigner } from '@frontmcp/adapters/skills';
-```
-
-**After:**
-
-```typescript
-import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
-import { Hs256AuditSigner } from '@frontmcp/skill-bundles';
-```
-
-**Automatic fix:** no
-
 ## BC2-370: Stored questions need a secret in production
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
@@ -6870,6 +6846,30 @@ const token = await this.orchestration.getToken('google');
 
 **Automatic fix:** no
 
+## BC2-380: @frontmcp/adapters is deprecated
+
+**Package:** `@frontmcp/adapters` | **Category:** change | **Severity:** low
+
+The two parts of `@frontmcp/adapters` are packages of their own: `@frontmcp/adapter-openapi` has what `@frontmcp/adapters` and `@frontmcp/adapters/openapi` export, and `@frontmcp/skill-bundles` has what `@frontmcp/adapters/skills` exports. `@frontmcp/adapters` still works in 2.0. It installs both and re-exports them, with the same classes and DI tokens, so a project can use both names. An editor marks `OpenapiAdapter` and the documented names of `/skills` as deprecated when they come from it. In 1.x `@frontmcp/plugin-skilled-openapi` installed `@frontmcp/adapters` along with it, and in 2.0 it installs the two new packages instead: a project that imports `@frontmcp/adapters` without a line for it in its own `package.json` no longer finds it.
+
+Install the package you use and change the import. The names stay the same.
+
+**Before:**
+
+```typescript
+import { OpenapiAdapter } from '@frontmcp/adapters';
+import { Hs256AuditSigner } from '@frontmcp/adapters/skills';
+```
+
+**After:**
+
+```typescript
+import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
+import { Hs256AuditSigner } from '@frontmcp/skill-bundles';
+```
+
+**Automatic fix:** no
+
 ## BC2-381: CodeCall lists its skill tools only on a server with skills
 
 **Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
@@ -6920,6 +6920,32 @@ auth: { mode: 'remote', provider: 'https://login.example.com', clientId: 'desk',
 ```typescript
 // 2.0, FRONTMCP_PUBLIC_URL=https://desk.example.com: the provider gets https://desk.example.com/oauth/provider/idp/callback
 auth: { mode: 'remote', provider: 'https://login.example.com', clientId: 'desk', providerConfig: { id: 'idp' } }
+```
+
+**Automatic fix:** no
+
+## BC2-383: The page of a React widget is minified, and `ui.fileBundleOptions` works
+
+**Package:** `@frontmcp/uipack, @frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the page of a `{ file }` `.tsx` / `.jsx` widget has the code of the widget and its packages as esbuild writes it without `minify`, except on a Cloudflare Worker, and `ui.fileBundleOptions` has no effect. In 2.0 the page is minified by default everywhere. With React in the page (`resourceMode: 'inline'`, and Claude) it is about a third of the size.
+
+`ui.fileBundleOptions` now does what it says: `minify` (default `true`), `sourceMaps` (default `false`; the map is in the page and holds the widget's source code) and `target` (default `'es2020'`). Its fields `treeShake`, `jsxFactory`, `jsxFragment` and `jsxImportSource` are removed, since they had no effect: the build always leaves out unused code and uses the automatic JSX runtime of React.
+
+To change: remove the four fields. A widget or a test that reads the name of a function or class at run time (`Component.name`) gets a short name: write the name as a string, or set `fileBundleOptions: { minify: false }`.
+
+**Before:**
+
+```typescript
+// 1.x: the option has no effect, and the page is not minified
+ui: { template: { file: widgetPath }, fileBundleOptions: { minify: true, treeShake: true } }
+```
+
+**After:**
+
+```typescript
+// 2.0: minified by default; a page to debug asks for it
+ui: { template: { file: widgetPath }, fileBundleOptions: { minify: false, sourceMaps: true } }
 ```
 
 **Automatic fix:** no

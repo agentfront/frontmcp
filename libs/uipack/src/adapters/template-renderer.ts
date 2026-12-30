@@ -14,7 +14,7 @@ import { createTemplateHelpers, hasSizing } from '../shell/data-injector';
 import { sanitizeHtml } from '../shell/sanitize-html';
 import { isTrustedHtml } from '../shell/trusted-html';
 import type { ShellConfig, WidgetSizing } from '../shell/types';
-import type { UIContentSecurity } from '../types/ui-config';
+import type { FileBundleOptions, UIContentSecurity } from '../types/ui-config';
 import type { UIType } from '../types/ui-runtime';
 import { escapeHtml } from '../utils';
 import { loadCodeHighlighter, type CodeHighlighter } from './code-highlight';
@@ -102,6 +102,8 @@ export interface RenderToolTemplateOptions {
    * the server into the page, and the page hydrates it instead of rendering it from scratch.
    */
   hydrate?: boolean;
+  /** `ui.fileBundleOptions`: how a `{ file }` `.tsx`/`.jsx` widget is bundled. */
+  bundleOptions?: FileBundleOptions;
 }
 
 /** `ui.runtimeOptions.markdown`. */
@@ -355,7 +357,12 @@ export function renderToolTemplate(options: RenderToolTemplateOptions): RenderTo
     // When the user set `resourceMode: 'inline'`, propagate it as `inlineReact`
     // so the bundler inlines React (fix for #454: makes Claude render the widget).
     const result = renderComponent(
-      { source: template as FileSource, inlineReact: resourceMode === 'inline', hydrate: options.hydrate === true },
+      {
+        source: template as FileSource,
+        inlineReact: resourceMode === 'inline',
+        hydrate: options.hydrate === true,
+        bundleOptions: options.bundleOptions,
+      },
       { ...shellConfig, csp: buildCspConfig(resolver, options.csp) },
     );
     html = result.html;

@@ -56,6 +56,7 @@ export function renderComponent(config: UIConfig, shellConfig: ShellConfig): She
     inlineReact: config.inlineReact === true,
     transformOnly: config.transformOnly === true,
     hydrate: config.hydrate === true,
+    bundleOptions: config.bundleOptions,
   });
 
   const mergedShellConfig = {

@@ -10,6 +10,7 @@
 
 import type { BuildOptions, BuildResult, TransformOptions } from 'esbuild';
 
+import type { FileBundleOptions } from '../types/ui-config';
 import { isFrontmcpUiResolvable } from './ui-availability';
 
 /**
@@ -111,7 +112,7 @@ function hydrateFirstRender(componentName: string): string {
 
 /** esbuild options for a build that ships its bundle inside another one, and says which files it took in. */
 function shippedBuildOptions(resolveDir: string) {
-  return { minify: true, metafile: true, absWorkingDir: resolveDir };
+  return { metafile: true, absWorkingDir: resolveDir };
 }
 
 const SERVER_ENTRY = 'widget-server-entry.jsx';
@@ -155,8 +156,10 @@ export interface BundleFileSourceOptions {
    * it with `hydrateRoot` and the data the page carries, instead of rendering into an empty root.
    */
   hydrate?: boolean;
-  /** For a build that ships the bundle inside another one: minify it, and say in `sources` which files it is from. */
+  /** For a build that ships the bundle inside another one: say in `sources` which files it is from. */
   shipped?: boolean;
+  /** `ui.fileBundleOptions`. */
+  bundleOptions?: FileBundleOptions;
 }
 
 export function bundleFileSource(
@@ -181,6 +184,7 @@ export function bundleFileSource(
 
   const esbuild = loadEsbuild(filename);
   const hydrate = options.hydrate === true;
+  const { minify = true, sourceMaps = false, target = 'es2020' } = options.bundleOptions ?? {};
 
   const mountCode = `
 // --- Auto-generated mount ---
@@ -264,7 +268,9 @@ ${hydrate ? '' : INJECTED_DATA_RENDER}  // 3. Listen for bridge tool-result (ext
       bundle: true,
       write: false,
       format: 'esm',
-      target: 'es2020',
+      target,
+      minify,
+      sourcemap: sourceMaps ? 'inline' : false,
       jsx: 'automatic',
       // When `bundleReact` is set (resourceMode: 'inline'), React itself is
       // bundled — required for hosts that block external script execution
@@ -335,6 +341,7 @@ export function render(props) {
       target: 'node20',
       jsx: 'automatic',
       external: ['react', 'react-dom', 'react/*', 'react-dom/*'],
+      minify: shipped,
       ...(shipped ? shippedBuildOptions(resolveDir) : {}),
       define: { 'process.env.NODE_ENV': '"production"' },
       logLevel: 'silent',

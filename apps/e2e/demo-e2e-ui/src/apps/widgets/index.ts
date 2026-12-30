@@ -5,6 +5,7 @@ import UiTemplatesResource from './resources/ui-templates.resource';
 import { BundledDynamicNoteTool, BundledStaticNoteTool } from './tools/bundled-notes.tool';
 import CustomUriTool from './tools/custom-uri.tool';
 import CustomUrlForecastTool from './tools/custom-url-forecast.tool';
+import DebugWeatherTool from './tools/debug-weather.tool';
 import DirectUrlForecastTool from './tools/direct-url-forecast.tool';
 import DualPayloadWeatherTool from './tools/dual-payload-weather.tool';
 import HtmlCardTool from './tools/html-card.tool';
@@ -38,6 +39,7 @@ import StatusCardTool from './tools/status-card.tool';
     StaticBadgeTool,
     HybridStatusTool,
     ReactWeatherTool,
+    DebugWeatherTool,
     LeakyReportTool,
     CustomUriTool,
     SanitizedSummaryTool,
