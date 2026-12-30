@@ -203,7 +203,7 @@
     "undici": "^8.14.1"
   },
   "devDependencies": {
-    "croner": "11.2.0",
+    "croner": "11.2.1",
     "ioredis": "^6.2.0",
     "typescript": "^6.0.3",
     "vectoriadb": "^2.3.4"
