@@ -2,11 +2,11 @@
 name: 23-tool-with-ui-filesource-tsx
 level: advanced
 description: 'Tool with a `.tsx` widget in a separate file via the `FileSource` form — the recommended pattern for any React widget. Path anchored with `import.meta.url` so it survives any cwd.'
-tags: [ui, ui-widgets, FileSource, tsx, import.meta.url, host-detect]
+tags: [ui, ui-widgets, FileSource, tsx, import.meta.url, resourceMode]
 features:
   - 'Pointing `template` at a sibling `.tsx` file via the `FileSource` form `{ file: ... }`'
   - "Anchoring the path to the tool source with `fileURLToPath(new URL('./...widget.tsx', import.meta.url))` so `process.cwd()` doesn't matter"
-  - "Leaving `resourceMode` unset — the framework host-detects (`'inline'` for Claude, `'cdn'` for others)"
+  - 'Leaving `resourceMode` unset, so the page has React in it and shows in every MCP Apps host'
   - "Naming the widget `*.widget.tsx` so the scaffolded `tsconfig.json`'s `exclude` keeps it out of the server typecheck"
 ---
 
@@ -55,9 +55,6 @@ const widgetPath = fileURLToPath(new URL('./sales-chart.widget.tsx', import.meta
   outputSchema,
   ui: {
     template: { file: widgetPath },
-    // resourceMode is intentionally UNSET — framework host-detects: 'inline' for Claude
-    // (React bundled in, widget renders under Claude's CSP), 'cdn' for OpenAI / ChatGPT /
-    // Cursor / MCP Inspector (smaller payload from esm.sh). Issue #456.
   },
 })
 export class SalesChartTool extends ToolContext {
@@ -102,13 +99,13 @@ export default function SalesChartWidget({ output }: Props) {
 
 - Pointing `template` at a sibling `.tsx` file via the `FileSource` form `{ file: ... }`
 - Anchoring the path to the tool source with `fileURLToPath(new URL('./...widget.tsx', import.meta.url))` so `process.cwd()` doesn't matter
-- Leaving `resourceMode` unset — the framework host-detects (`'inline'` for Claude, `'cdn'` for others)
+- Leaving `resourceMode` unset, so the page has React in it and shows in every MCP Apps host
 - Naming the widget `*.widget.tsx` so the scaffolded `tsconfig.json`'s `exclude` keeps it out of the server typecheck
 
 ## Why these defaults matter
 
 - **`import.meta.url` anchoring** — relative paths in `FileSource` resolve against `process.cwd()`, not the tool file (#444). Running the server from a different directory breaks the widget at tool-call time. Anchoring fixes it once.
 - **Ship the widget** — the anchored path points next to the **compiled** file after a build, and tsc doesn't emit `*.widget.tsx`. `frontmcp build` copies widget files into the output (directly next to the bundle for the bundled `node` / `cli` / `lambda` / `vercel` targets, so keep widget file names unique), and `--target cloudflare` compiles them into the Worker; a plain `tsc` build needs its own copy step (#649).
-- **`resourceMode` unset** — leave it. The framework picks `'inline'` for Claude (React bundled into the widget — actually renders) and `'cdn'` for everyone else (smaller payload via esm.sh). Setting it explicitly only locks in one behavior across all clients.
+- **`resourceMode` unset** — leave it. The page has React in it, so it shows in hosts that block scripts of other hosts, as ChatGPT and Claude do. `'cdn'` loads React from `https://esm.sh` instead.
 - **`hydrate` unset** — the `.tsx` widget is bundled and mounted on the client by the generated entry, and `#root` is empty until its script runs. Set `hydrate: true` to also render it on the server with the call's data and hydrate it in the page: the widget shows before the script runs. Its first render must then match the server's (no `window`, time or random values in it).
 - **`*.widget.tsx` naming** — the scaffolded `tsconfig.json` excludes `**/*.widget.tsx` from the server typecheck (#445). The widget compiles via uipack/esbuild at render time with its own React-aware config.

@@ -51,7 +51,7 @@ interface OpenAISDK {
 export class OpenAIAdapter extends BaseAdapter {
   readonly id = 'openai';
   readonly name = 'OpenAI ChatGPT';
-  readonly priority = 100; // Highest priority
+  readonly priority = 100;
 
   private _openai: OpenAISDK | undefined;
   private _unsubscribeContext: (() => void) | undefined;

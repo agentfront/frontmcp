@@ -8,6 +8,7 @@
  */
 
 import { ExtAppsAdapter, ExtAppsNotSupportedError } from '../ext-apps.adapter';
+import { OpenAIAdapter } from '../openai.adapter';
 
 describe('ExtAppsAdapter', () => {
   let adapter: ExtAppsAdapter;
@@ -40,8 +41,8 @@ describe('ExtAppsAdapter', () => {
       expect(adapter.name).toBe('ext-apps (SEP-1865)');
     });
 
-    it('should have priority 80', () => {
-      expect(adapter.priority).toBe(80);
+    it('should come before window.openai', () => {
+      expect(adapter.priority).toBeGreaterThan(new OpenAIAdapter().priority);
     });
 
     it('should have default capabilities', () => {
@@ -116,15 +117,11 @@ describe('ExtAppsAdapter', () => {
         // The critical behavior (Claude markers take precedence) is tested above.
       });
 
-      describe('OpenAI exclusion', () => {
-        it('should return false when openai.canvas exists', () => {
-          (window as any).openai = { canvas: {} };
-          expect(adapter.canHandle()).toBe(false);
-        });
-
-        it('should return false when openai.callTool is a function', () => {
+      describe('ChatGPT', () => {
+        it('should return true in ChatGPT, which has window.openai as well', () => {
           (window as any).openai = { callTool: () => {} };
-          expect(adapter.canHandle()).toBe(false);
+          (window as any).__mcpAppsEnabled = true;
+          expect(adapter.canHandle()).toBe(true);
         });
       });
 

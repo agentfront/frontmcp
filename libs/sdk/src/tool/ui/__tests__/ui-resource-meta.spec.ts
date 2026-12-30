@@ -239,12 +239,12 @@ describe('ToolUIRegistry.getResourceMeta', () => {
     });
   });
 
-  it('records csp for a lean (template-less) compile so the widget resource has _meta before any call', async () => {
+  it('records csp for a widget rendered for each call, so the widget resource has _meta before any call', async () => {
     const registry = new ToolUIRegistry();
 
-    await registry.compileLeanWidgetAsync({
-      toolName: 'lean_tool',
-      uiConfig: { csp: { connectDomains: ['https://lean.example'] }, permissions: { camera: {} } },
+    await registry.compileCallPageShell('lean_tool', {
+      csp: { connectDomains: ['https://lean.example'] },
+      permissions: { camera: {} },
     });
 
     expect(registry.getResourceMeta('lean_tool')).toEqual({

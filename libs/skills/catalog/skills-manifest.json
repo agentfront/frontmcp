@@ -4,7 +4,7 @@
     {
       "name": "create-tool",
       "category": "development/create",
-      "description": "ALWAYS use this skill when the user asks to build, modify, or audit a FrontMCP tool. Covers everything inside `@Tool({...})`: class and function-style tools, Zod input/output schemas with derived `execute()` types, dependency injection (`this.get` / `this.tryGet`), error handling (`this.fail`, MCP error classes), throttling (rate-limit / concurrency / timeout), auth providers (single / multi / vault), availability constraints (`availableWhen`), elicitation (`this.elicit`), interactive UI widgets via `@Tool({ ui })` (MCP Apps / SEP-1865 — including `.tsx` FileSource, CSP, `window.FrontMcpBridge`, host-detect `resourceMode`), annotations (`readOnlyHint` / `destructiveHint` / …), `examples` metadata, registration in `@App({ tools })`, and per-tool unit testing.",
+      "description": "ALWAYS use this skill when the user asks to build, modify, or audit a FrontMCP tool. Covers everything inside `@Tool({...})`: class and function-style tools, Zod input/output schemas with derived `execute()` types, dependency injection (`this.get` / `this.tryGet`), error handling (`this.fail`, MCP error classes), throttling (rate-limit / concurrency / timeout), auth providers (single / multi / vault), availability constraints (`availableWhen`), elicitation (`this.elicit`), interactive UI widgets via `@Tool({ ui })` (MCP Apps / SEP-1865 — including `.tsx` FileSource, CSP, `window.FrontMcpBridge`, `resourceMode`), annotations (`readOnlyHint` / `destructiveHint` / …), `examples` metadata, registration in `@App({ tools })`, and per-tool unit testing.",
       "path": "create-tool",
       "targets": ["all"],
       "hasResources": true,
@@ -100,7 +100,7 @@
         { "name": "throttling", "description": "rateLimit, concurrency, timeout — semantics, interaction, defaults." },
         {
           "name": "ui-widgets",
-          "description": "@Tool({ ui }) — template formats, trusted markup (html / escapeStringResults), servingMode, host-detect resourceMode, CSP, ignored options, MCP Apps spec."
+          "description": "@Tool({ ui }) — template formats, trusted markup (html / escapeStringResults), servingMode, resourceMode, CSP, ignored options, MCP Apps spec."
         }
       ],
       "examples": [
@@ -352,11 +352,11 @@
           "name": "23-tool-with-ui-filesource-tsx",
           "description": "Tool with a `.tsx` widget in a separate file via the `FileSource` form — the recommended pattern for any React widget. Path anchored with `import.meta.url` so it survives any cwd.",
           "level": "advanced",
-          "tags": ["ui", "ui-widgets", "FileSource", "tsx", "import.meta.url", "host-detect"],
+          "tags": ["ui", "ui-widgets", "FileSource", "tsx", "import.meta.url", "resourceMode"],
           "features": [
             "Pointing `template` at a sibling `.tsx` file via the `FileSource` form `{ file: ... }`",
             "Anchoring the path to the tool source with `fileURLToPath(new URL('./...widget.tsx', import.meta.url))` so `process.cwd()` doesn't matter",
-            "Leaving `resourceMode` unset — the framework host-detects (`'inline'` for Claude, `'cdn'` for others)",
+            "Leaving `resourceMode` unset, so the page has React in it and shows in every MCP Apps host",
             "Naming the widget `*.widget.tsx` so the scaffolded `tsconfig.json`'s `exclude` keeps it out of the server typecheck"
           ]
         },
@@ -468,8 +468,8 @@
           "severity": "required"
         },
         {
-          "name": "widget-resource-mode-host-detect",
-          "constraint": "Leave `ui.resourceMode` unset — the framework host-detects (`inline` for Claude, `cdn` for others).",
+          "name": "widget-resource-mode-unset",
+          "constraint": "Leave `ui.resourceMode` unset: the page has React in it, and shows in every MCP Apps host.",
           "severity": "recommended"
         }
       ]

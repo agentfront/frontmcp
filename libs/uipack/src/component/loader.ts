@@ -269,7 +269,7 @@ function resolveFileSource(
       hydrate: build.hydrate,
       bundleOptions: build.bundleOptions,
     });
-    const component = bundledComponent(source, componentName, bundle);
+    const component = bundledComponent(source, componentName, bundle, build.inlineReact);
     const serverHtml = build.hydrate
       ? renderFileSourceOnServer(filePath, rawSource, source.exportName, widgetProps(options.input, options.output))
       : undefined;
@@ -327,14 +327,15 @@ function bundledComponent(
   source: FileSource,
   componentName: string,
   bundle: ReturnType<typeof bundleFileSource>,
+  hasReact: boolean | undefined,
 ): ResolvedComponent {
-  // Parse bundled output for remaining external imports (react/react-dom subpaths)
-  const parsed = parseImports(bundle.code);
+  // With React bundled in, nothing is left to import
+  const externalImports = hasReact ? [] : parseImports(bundle.code).externalImports;
 
   return {
     mode: 'module',
     code: bundle.code,
-    imports: [...new Set(parsed.externalImports.map((i) => i.specifier))],
+    imports: [...new Set(externalImports.map((i) => i.specifier))],
     exportName: componentName,
     meta: { mcpAware: true, renderer: 'react' },
     peerDependencies: source.peerDependencies || ['react', 'react-dom'],
@@ -367,7 +368,7 @@ export function compileFileSource(source: FileSource, build: FileSourceBuild): C
   });
   const server = hydrate ? bundleFileSourceForServer(source.file, source.exportName, true) : undefined;
   return {
-    component: bundledComponent(source, componentName, bundle),
+    component: bundledComponent(source, componentName, bundle, inlineReact),
     serverCode: server?.code,
     sources: [...new Set([...(bundle.sources ?? []), ...(server?.sources ?? [])])],
   };

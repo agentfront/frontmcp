@@ -216,10 +216,12 @@ export default class ToolsListFlow extends FlowBase<typeof name> {
     const sessionId = authInfo.sessionId;
 
     // Get platform type: first check sessionIdPayload (detected from user-agent),
+    // then what the request itself says of its client (2026-07-28),
     // then fall back to notification service (detected from MCP clientInfo),
     // finally default to 'unknown'
     const platformType: AIPlatformType =
       authInfo.sessionIdPayload?.platformType ??
+      this.tryGetContext()?.platformType ??
       (sessionId ? this.scope.notifications?.getPlatformType(sessionId, authInfo) : undefined) ??
       'unknown';
 
@@ -716,7 +718,7 @@ export default class ToolsListFlow extends FlowBase<typeof name> {
             // Additional FrontMCP extension keys (outside ui namespace)
             if (manifest) {
               meta['frontmcp/type'] = manifest.uiType;
-              meta['frontmcp/cdn'] = uiRenderer?.buildCDNInfoForUIType(uiType);
+              if (uiConfig.resourceMode === 'cdn') meta['frontmcp/cdn'] = uiRenderer?.buildCDNInfoForUIType(uiType);
               meta['frontmcp/displayMode'] = manifest.displayMode;
             }
           } else {
@@ -743,11 +745,18 @@ export default class ToolsListFlow extends FlowBase<typeof name> {
             // Additional FrontMCP extension keys (outside ui namespace)
             if (manifest) {
               meta['frontmcp/type'] = manifest.uiType;
-              meta['frontmcp/cdn'] = uiRenderer?.buildCDNInfoForUIType(uiType);
+              if (uiConfig.resourceMode === 'cdn') meta['frontmcp/cdn'] = uiRenderer?.buildCDNInfoForUIType(uiType);
               meta['frontmcp/displayMode'] = manifest.displayMode;
             } else if (uiConfig.template) {
               meta['frontmcp/type'] = uiType;
             }
+          }
+
+          // What ChatGPT says while the tool runs, and after it
+          if (isExtApps || platformType === 'openai') {
+            const { invoking, invoked } = uiConfig.invocationStatus ?? {};
+            if (invoking) meta['openai/toolInvocation/invoking'] = invoking;
+            if (invoked) meta['openai/toolInvocation/invoked'] = invoked;
           }
 
           // OpenAI Apps SDK: whether the widget may call tools itself (`window.openai.callTool`)

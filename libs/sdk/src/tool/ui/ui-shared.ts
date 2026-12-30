@@ -54,6 +54,8 @@ export interface UIResourceMeta {
   domain?: string;
   /** `ui.widgetDescription`: what the widget shows, for the model (OpenAI Apps SDK). */
   description?: string;
+  /** `ui.displayMode`: how the host should first show the widget. */
+  displayMode?: 'inline' | 'fullscreen' | 'pip';
 }
 
 /**
@@ -274,6 +276,19 @@ export class ToolUIRegistry {
     });
   }
 
+  /** `ui.csp`, with the hosts the page loads React from under `resourceMode: 'cdn'`, since a host blocks any it isn't told. */
+  private withScriptHosts(uiConfig: Record<string, unknown> | undefined): UIResourceMeta['csp'] | undefined {
+    const csp = uiConfig?.['csp'] as UIResourceMeta['csp'] | undefined;
+    const file = (uiConfig?.['template'] as { file?: unknown } | undefined)?.file;
+    const loadsScripts = uiConfig?.['resourceMode'] === 'cdn' && /\.(tsx|jsx)$/i.test(String(file));
+    if (!loadsScripts) return csp;
+    const overrides = (this.resolver as { overrides?: Record<string, string> } | undefined)?.overrides ?? {};
+    const scriptHosts = ['https://esm.sh', ...Object.values(overrides)]
+      .filter((url) => URL.canParse(url))
+      .map((url) => new URL(url).origin);
+    return { ...csp, resourceDomains: [...new Set([...(csp?.resourceDomains ?? []), ...scriptHosts])] };
+  }
+
   /**
    * Sync `resourceMeta[toolName]` to the current `uiConfig`. Called before
    * every render so the entry stays consistent with the latest decorator
@@ -283,7 +298,8 @@ export class ToolUIRegistry {
    */
   updateResourceMetaFromConfig(toolName: string, uiConfig: Record<string, unknown> | undefined): void {
     const resourceMeta: UIResourceMeta = {
-      csp: uiConfig?.['csp'] as UIResourceMeta['csp'] | undefined,
+      csp: this.withScriptHosts(uiConfig),
+      displayMode: uiConfig?.['displayMode'] as UIResourceMeta['displayMode'],
       permissions: uiConfig?.['permissions'],
       prefersBorder: uiConfig?.['prefersBorder'] as boolean | undefined,
       domain: uiConfig?.['sandboxDomain'] as string | undefined,
@@ -296,9 +312,12 @@ export class ToolUIRegistry {
     }
   }
 
-  async compileLeanWidgetAsync(options: Record<string, unknown>): Promise<void> {
-    // Lean mode uses same logic as static for now
-    await this.compileStaticWidgetAsync(options);
+  /** The page of a widget that is rendered for each call, which holds no call's data and shows the page a call brings. */
+  async compileCallPageShell(toolName: string, uiConfig: Record<string, unknown>): Promise<void> {
+    this.updateResourceMetaFromConfig(toolName, uiConfig);
+    await this.load();
+    const { pageCsp, renderCallPageShell } = this.loadedRenderer;
+    this.widgets.set(toolName, renderCallPageShell({ toolName, resolver: this.resolver, csp: pageCsp(uiConfig) }));
   }
 
   /**
@@ -314,7 +333,6 @@ export class ToolUIRegistry {
     const template = uiConfig?.['template'];
     const input = options['input'] ?? {};
     const output = options['output'] ?? {};
-    const platformType = options['platformType'] as string | undefined;
     const resourceMode = uiConfig?.['resourceMode'] as 'cdn' | 'inline' | undefined;
 
     if (!toolName || !template) {
@@ -333,7 +351,6 @@ export class ToolUIRegistry {
       input,
       output,
       template,
-      platformType,
       resolver: this.resolver,
       resourceMode,
       sizing: extractSizing(uiConfig),

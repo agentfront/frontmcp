@@ -9,6 +9,7 @@
 
 import { generateBridgeIIFE } from '../bridge-runtime';
 import { buildShell } from '../shell/builder';
+import { type CSPConfig } from '../shell/types';
 import { escapeHtml } from '../utils';
 
 /**
@@ -17,6 +18,8 @@ import { escapeHtml } from '../utils';
 export interface DefaultBaseTemplateOptions {
   /** Tool name for data injection */
   toolName: string;
+  /** What the page may load, for itself and for the page of a call it shows. */
+  csp?: CSPConfig;
 }
 
 /**
@@ -31,9 +34,12 @@ export interface DefaultBaseTemplateOptions {
  * The bridge handles:
  * - `ui/initialize` handshake with the host
  * - `ui/notifications/tool-result` data injection from host
+ *
+ * When the result brings the page of the call (`_meta['ui/html']`), that page replaces this one, in the same window
+ * and with the same host connection. Any other result is shown as JSON.
  */
 export function createDefaultBaseTemplate(options: DefaultBaseTemplateOptions): string {
-  const { toolName } = options;
+  const { toolName, csp } = options;
 
   // The name reaches here straight from a `resources/read` URI, so it is caller-controlled
   // (GHSA-xp6r-ggxc-j7q8). A template must escape what it interpolates rather than trust its
@@ -53,6 +59,16 @@ ${bridgeScript}
 <script>
 (function() {
   var bridge = window.FrontMcpBridge;
+  function showPageOfCall(metadata) {
+    var result = metadata && (metadata.mcp_tool_result || metadata.call_tool_result);
+    var page = (metadata && metadata['ui/html']) || (result && result._meta && result._meta['ui/html']);
+    if (typeof page !== 'string') return;
+    document.open();
+    document.write(page);
+    document.close();
+  }
+  window.addEventListener('tool:result', function(event) { showPageOfCall(event.detail && event.detail._meta); });
+  if (bridge && typeof bridge.onToolResponseMetadata === 'function') bridge.onToolResponseMetadata(showPageOfCall);
   if (bridge && typeof bridge.onToolResult === 'function') {
     bridge.onToolResult(function(data) {
       var root = document.getElementById('root');
@@ -74,6 +90,7 @@ ${bridgeScript}
     toolName,
     includeBridge: false, // Bridge already included via inline script above
     title: `Widget: ${toolName}`,
+    csp,
   });
 
   return result.html;

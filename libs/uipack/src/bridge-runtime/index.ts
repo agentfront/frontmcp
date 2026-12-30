@@ -15,5 +15,6 @@ export {
   WIDGET_CALL_META_KEY,
   PERSON_ANSWER_TIMEOUT_MS,
   MCP_APPS_DISPLAY_MODES,
+  MCP_APPS_PROTOCOL_VERSION,
   type IIFEGeneratorOptions,
 } from './iife-generator';

@@ -10,6 +10,7 @@
 
 import {
   MCP_APPS_DISPLAY_MODES,
+  MCP_APPS_PROTOCOL_VERSION,
   PERSON_ANSWER_TIMEOUT_MS,
   WIDGET_CALL_META_KEY,
 } from '@frontmcp/uipack/bridge-runtime';
@@ -71,7 +72,7 @@ export interface ExtAppsAdapterConfig extends AdapterConfig {
 export class ExtAppsAdapter extends BaseAdapter {
   readonly id = 'ext-apps';
   readonly name = 'ext-apps (SEP-1865)';
-  readonly priority = 80; // High priority, but below OpenAI native
+  readonly priority = 110; // Before window.openai, which ChatGPT keeps for older widgets
 
   private _config: ExtAppsAdapterConfig;
   private _messageListener: ((event: MessageEvent) => void) | undefined;
@@ -119,10 +120,6 @@ export class ExtAppsAdapter extends BaseAdapter {
     if (!inIframe) return false;
 
     const win = window as any;
-
-    // Check we're not already detected as OpenAI
-    if (win.openai?.canvas) return false;
-    if (win.openai && typeof win.openai.callTool === 'function') return false;
 
     // Explicit ext-apps marker
     if (win.__mcpPlatform === 'ext-apps') return true;
@@ -656,7 +653,7 @@ export class ExtAppsAdapter extends BaseAdapter {
         },
         availableDisplayModes: [...MCP_APPS_DISPLAY_MODES],
       },
-      protocolVersion: this._config.options?.protocolVersion || '2024-11-05',
+      protocolVersion: this._config.options?.protocolVersion || MCP_APPS_PROTOCOL_VERSION,
     };
 
     try {

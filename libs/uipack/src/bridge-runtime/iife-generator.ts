@@ -16,6 +16,9 @@ export const WIDGET_CALL_META_KEY = 'frontmcp/widgetCall';
 /** How long a widget waits for a request that the host may ask a person to allow: a tool call, a message, a link. */
 export const PERSON_ANSWER_TIMEOUT_MS = 300_000;
 
+/** The version of the MCP Apps specification a widget speaks, sent to the host in `ui/initialize`. */
+export const MCP_APPS_PROTOCOL_VERSION = '2026-01-26';
+
 /** The display modes a widget supports, declared to an MCP Apps host in `ui/initialize`. */
 export const MCP_APPS_DISPLAY_MODES = ['inline', 'fullscreen', 'pip'] as const;
 
@@ -240,8 +243,7 @@ function __initAutoResize() {
   // Idempotent: a re-injected IIFE must not stack observers.
   if (window.__mcpAutoResizeInit) return;
   window.__mcpAutoResizeInit = true;
-  var sizing = window.__mcpWidgetSizing;
-  if (!sizing || typeof sizing !== 'object') return;
+  var sizing = window.__mcpWidgetSizing || {};
 
   // Apply CSS as a runtime fallback (the static <style> may be absent on some
   // render paths). Wait for the body if it isn't ready yet.
@@ -264,6 +266,7 @@ function __initAutoResize() {
 
     var rafId = null;
     var lastReported = -1;
+    var lastBeyondFrame = 0;
     function report() {
       rafId = null;
       try {
@@ -273,6 +276,11 @@ function __initAutoResize() {
         var height = __measureHeight();
         var width = Math.ceil(document.documentElement.getBoundingClientRect().width);
         if (height === lastReported || height <= 0) return;
+        // A page as high as its frame plus a margin (100vh) would grow with each report
+        var beyondFrame = height - window.innerHeight;
+        var frameFollows = window.innerHeight === lastReported;
+        if (frameFollows && beyondFrame > 0 && beyondFrame === lastBeyondFrame) return;
+        lastBeyondFrame = beyondFrame;
         lastReported = height;
         var payload = { height: height, width: width };
         if (sizing.aspectRatio != null) payload.aspectRatio = sizing.aspectRatio;
@@ -522,20 +530,15 @@ var OpenAIAdapter = {
     return Promise.resolve();
   },
   setSize: function(context, size) {
-    // OpenAI Apps SDK measures DOM height itself; if a sizing API surfaces on
-    // window.openai, forward to it, otherwise no-op (CSS drives layout).
     try {
-      if (window.openai && typeof window.openai.requestDisplayMode === 'function' && size && size.displayMode) {
-        window.openai.requestDisplayMode(size.displayMode);
-      }
-      if (window.openai && typeof window.openai.setWidgetHeight === 'function' && size && typeof size.height === 'number') {
-        window.openai.setWidgetHeight(size.height);
+      if (typeof context.sdk.notifyIntrinsicHeight === 'function' && size && typeof size.height === 'number') {
+        context.sdk.notifyIntrinsicHeight(size.height);
       }
     } catch (e) {}
     return Promise.resolve();
   },
   requestClose: function(context) {
-    return Promise.resolve();
+    return Promise.resolve(typeof context.sdk.requestClose === 'function' ? context.sdk.requestClose() : undefined);
   }
 };
 `.trim();
@@ -551,7 +554,8 @@ function generateExtAppsAdapter(trustedOrigins: string[]): string {
 var ExtAppsAdapter = {
   id: 'ext-apps',
   name: 'ext-apps (SEP-1865)',
-  priority: 80,
+  // Before window.openai: ChatGPT has both, and calls this one the standard
+  priority: 110,
   capabilities: Object.assign({}, DEFAULT_CAPABILITIES, { canPersistState: true, hasNetworkAccess: true }),
   trustedOrigins: ${originsArray},
   trustedOrigin: null,
@@ -559,16 +563,13 @@ var ExtAppsAdapter = {
   pendingRequests: {},
   requestId: 0,
   hostCapabilities: {},
+  hostAnswered: false,
   handshakeSettled: false,
   pendingSize: null,
   modelContext: null,
   canHandle: function() {
     if (typeof window === 'undefined') return false;
     if (window.parent === window) return false;
-
-    // Check for OpenAI SDK - defer to OpenAIAdapter
-    if (window.openai && window.openai.canvas) return false;
-    if (window.openai && typeof window.openai.callTool === 'function') return false;
 
     // Explicit ext-apps marker
     if (window.__mcpPlatform === 'ext-apps') return true;
@@ -600,9 +601,10 @@ var ExtAppsAdapter = {
     var self = this;
     context.extApps = this;
 
-    window.addEventListener('message', function(event) {
+    this.listener = function(event) {
       self.handleMessage(context, event);
-    });
+    };
+    window.addEventListener('message', this.listener);
 
     // Defer handshake until after the document is fully loaded.
     // During document.write() (used by the sandbox proxy), postMessage
@@ -670,6 +672,7 @@ var ExtAppsAdapter = {
         var resultOutput = extractToolOutput(params);
         context.toolOutput = resultOutput;
         context.structuredContent = params.structuredContent;
+        window.__mcpToolResponseMetadata = params._meta;
         context.notifyToolResult(resultOutput);
         window.dispatchEvent(new CustomEvent('tool:result', { detail: params }));
         break;
@@ -739,11 +742,19 @@ var ExtAppsAdapter = {
     // been established yet. The response from the host will establish
     // TOFU trust via handleMessage → isOriginTrusted.
     var self = this;
+    // A page a call's result brought replaces the one that shook hands, in the same window
+    var earlier = window.__frontmcpHandshake;
+    if (earlier && this.isOriginTrusted(earlier.origin)) {
+      this.acceptHost(context, earlier.result);
+      return Promise.resolve();
+    }
     var id = ++this.requestId;
+    // A host with window.openai that knows MCP Apps answers at once; an old one never does
+    var patience = findOpenAiAdapter() ? 1000 : 10000;
     var params = {
       appInfo: { name: 'FrontMCP Widget', version: '1.0.0' },
       appCapabilities: { tools: { listChanged: false }, availableDisplayModes: ${JSON.stringify(MCP_APPS_DISPLAY_MODES)} },
-      protocolVersion: '2024-11-05'
+      protocolVersion: '${MCP_APPS_PROTOCOL_VERSION}'
     };
 
     return new Promise(function(resolve, reject) {
@@ -752,22 +763,12 @@ var ExtAppsAdapter = {
         // Handshake timeout is non-fatal — notifications may still arrive
         self.settleHandshake();
         resolve();
-      }, 10000);
+      }, patience);
 
       self.pendingRequests[id] = {
         resolve: function(result) {
-          self.hostCapabilities = result.hostCapabilities || {};
-          self.capabilities = Object.assign({}, self.capabilities, {
-            canCallTools: Boolean(self.hostCapabilities.serverTools || self.hostCapabilities.serverToolProxy),
-            canSendMessages: true,
-            canOpenLinks: Boolean(self.hostCapabilities.openLinks || self.hostCapabilities.openLink),
-            supportsDisplayModes: true
-          });
-          if (result.hostContext) {
-            // Notify (not a silent merge) so onContextChange listeners and the
-            // host theme see the handshake's context.
-            context.notifyContextChange(result.hostContext);
-          }
+          window.__frontmcpHandshake = { origin: self.trustedOrigin, result: result };
+          self.acceptHost(context, result);
           // Send ui/notifications/initialized to tell the host the view is ready.
           // Per MCP Apps spec, the host waits for this before sending tool-result.
           var targetOrigin = self.trustedOrigin || '*';
@@ -776,7 +777,6 @@ var ExtAppsAdapter = {
             method: 'ui/notifications/initialized',
             params: {}
           }, targetOrigin);
-          self.settleHandshake();
           resolve();
         },
         reject: function(err) { self.settleHandshake(); resolve(); }, // Non-fatal
@@ -792,6 +792,22 @@ var ExtAppsAdapter = {
   },
   performHandshake: function(context) {
     return this.sendHandshake(context);
+  },
+  acceptHost: function(context, result) {
+    this.hostAnswered = true;
+    this.hostCapabilities = result.hostCapabilities || {};
+    this.capabilities = Object.assign({}, this.capabilities, {
+      canCallTools: Boolean(this.hostCapabilities.serverTools || this.hostCapabilities.serverToolProxy),
+      canSendMessages: true,
+      canOpenLinks: Boolean(this.hostCapabilities.openLinks || this.hostCapabilities.openLink),
+      supportsDisplayModes: true
+    });
+    // Notify (not a silent merge) so onContextChange listeners and the host theme see the handshake's context.
+    if (result.hostContext) context.notifyContextChange(result.hostContext);
+    this.settleHandshake();
+  },
+  leave: function() {
+    window.removeEventListener('message', this.listener);
   },
   settleHandshake: function() {
     // Deliver the latest size requested while no host origin was trusted.
@@ -1093,6 +1109,10 @@ function generatePlatformDetection(adapters: string[]): string {
   return `
 var ADAPTERS = [${adapterVars.join(', ')}].sort(function(a, b) { return b.priority - a.priority; });
 
+function findOpenAiAdapter() {
+  return ADAPTERS.filter(function(adapter) { return adapter.id === 'openai' && adapter.canHandle(); })[0];
+}
+
 function detectPlatform() {
   for (var i = 0; i < ADAPTERS.length; i++) {
     if (ADAPTERS[i].canHandle()) {
@@ -1172,6 +1192,14 @@ FrontMcpBridge.prototype.initialize = function() {
   var self = this;
   this._adapter = detectPlatform();
   return this._adapter.initialize(this._context).then(function() {
+    // An older ChatGPT has only window.openai, and leaves the handshake without an answer
+    var unanswered = self._adapter.id === 'ext-apps' && !self._adapter.hostAnswered;
+    var openAiAdapter = unanswered && findOpenAiAdapter();
+    if (!openAiAdapter) return;
+    self._adapter.leave();
+    self._adapter = openAiAdapter;
+    return openAiAdapter.initialize(self._context);
+  }).then(function() {
     self._initialized = true;
     // Set up the data-tool-call click handler after initialization
     self._setupDataToolCallHandler();
@@ -1268,17 +1296,15 @@ FrontMcpBridge.prototype.onToolResponseMetadata = function(callback) {
 };
 
 FrontMcpBridge.prototype.callTool = function(name, args) {
-  // Priority 1: Direct OpenAI SDK call (most reliable in OpenAI iframe)
-  // This bypasses adapter abstraction for maximum compatibility
-  if (typeof window !== 'undefined' && window.openai && typeof window.openai.callTool === 'function') {
-    log('callTool: Using OpenAI SDK directly');
-    return window.openai.callTool(name, args);
-  }
-
-  // Priority 2: Use adapter (if initialized and supports tool calls)
   if (this._adapter && this._adapter.capabilities && this._adapter.capabilities.canCallTools) {
     log('callTool: Using adapter ' + this._adapter.id);
     return this._adapter.callTool(this._context, name, args);
+  }
+
+  // Before the handshake, and in a ChatGPT whose handshake offers no tool calls
+  if (typeof window !== 'undefined' && window.openai && typeof window.openai.callTool === 'function') {
+    log('callTool: Using window.openai');
+    return window.openai.callTool(name, args);
   }
 
   // Not initialized or no tool support
@@ -1427,14 +1453,8 @@ FrontMcpBridge.prototype._setupDataToolCallHandler = function() {
         // Determine how to call the tool
         var toolCallPromise;
 
-        // Priority 1: Direct OpenAI SDK call (bypasses adapter abstraction)
-        if (typeof window !== 'undefined' && window.openai && typeof window.openai.callTool === 'function') {
-          log('Using OpenAI SDK directly for tool call');
-          toolCallPromise = window.openai.callTool(toolName, args);
-        }
-        // Priority 2: Use adapter (if it supports tool calls)
-        else if (self.hasCapability('canCallTools')) {
-          log('Using adapter for tool call');
+        var hasOpenAiCall = window.openai && typeof window.openai.callTool === 'function';
+        if (self.hasCapability('canCallTools') || hasOpenAiCall) {
           toolCallPromise = self.callTool(toolName, args);
         }
         // No tool call capability

@@ -119,6 +119,7 @@ describe.each([
       },
     });
     await frame.settle();
+    await frame.fail('ui/initialize');
     const received: unknown[] = [];
     frame.win.addEventListener('tool:input', (e) => received.push((e as CustomEvent).detail.arguments));
 

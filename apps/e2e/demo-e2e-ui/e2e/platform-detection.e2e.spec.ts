@@ -20,7 +20,7 @@ test.describe('Platform Detection E2E', () => {
 
   // The OpenAI Apps SDK renders a widget from its ui:// resource, so an 'auto' tool sends it no page
   test.describe('OpenAI Platform', () => {
-    test('should return the data without a page for ChatGPT client', async ({ server }) => {
+    test('should return the data and the page of the call for ChatGPT client', async ({ server }) => {
       const client = await server.createClient({
         transport: 'streamable-http',
         clientInfo: { name: 'ChatGPT', version: '1.0.0' },
@@ -33,15 +33,15 @@ test.describe('Platform Detection E2E', () => {
       });
 
       expect(result).toBeSuccessful();
-      // The widget comes from its ui:// resource (hasToolUI reads it from tools/list); no page in the result
+      // A template that needs the call's data: its ui:// resource shows the page this result brings
       expect(result.hasToolUI()).toBe(true);
-      expect(result).toNotHaveMetaKey('ui/html');
+      expect(result).toHaveMetaKey('ui/html');
       expect(result.raw.structuredContent).toBeDefined();
 
       await client.disconnect();
     });
 
-    test('should return the data without a page for OpenAI client variant', async ({ server }) => {
+    test('should return the data and the page of the call for OpenAI client variant', async ({ server }) => {
       const client = await server.createClient({
         transport: 'streamable-http',
         clientInfo: { name: 'OpenAI', version: '2.0.0' },
@@ -53,9 +53,9 @@ test.describe('Platform Detection E2E', () => {
       });
 
       expect(result).toBeSuccessful();
-      // The widget comes from its ui:// resource (hasToolUI reads it from tools/list); no page in the result
+      // A template that needs the call's data: its ui:// resource shows the page this result brings
       expect(result.hasToolUI()).toBe(true);
-      expect(result).toNotHaveMetaKey('ui/html');
+      expect(result).toHaveMetaKey('ui/html');
       expect(result.raw.structuredContent).toBeDefined();
 
       await client.disconnect();
@@ -75,7 +75,7 @@ test.describe('Platform Detection E2E', () => {
 
       results.forEach((result) => {
         expect(result).toBeSuccessful();
-        expect(result).toNotHaveMetaKey('ui/html');
+        expect(result).toHaveMetaKey('ui/html');
       });
 
       await client.disconnect();
@@ -529,9 +529,9 @@ test.describe('Platform Detection E2E', () => {
       expect(result1).toBeSuccessful();
       expect(result2).toBeSuccessful();
 
-      // Each gets its own platform's answer: no page for ChatGPT under 'auto', the page for Claude
-      expect(result1).toNotHaveMetaKey('ui/html');
-      expect(result2).toHaveMetaKey('ui/html');
+      // Each gets the page of its own call
+      expect(result1.raw._meta?.['ui/html']).toContain('Client 1 Table');
+      expect(result2.raw._meta?.['ui/html']).toContain('Client 2 Table');
 
       await client1.disconnect();
       await client2.disconnect();
