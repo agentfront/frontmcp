@@ -1,6 +1,7 @@
 import { normalizeIssuer } from '@frontmcp/auth';
 import { getHostname, randomUUID, runRequestExclusive } from '@frontmcp/utils';
 
+import { LatestValueFlusher } from '../../background-run/latest-value-flusher';
 import { type ScopeEntry } from '../../common';
 import { type JobEntry } from '../../common/entries/job.entry';
 import { type WorkflowEntry } from '../../common/entries/workflow.entry';
@@ -73,7 +74,7 @@ import { type JobRegistryInterface } from '../job.registry';
 import { STARTED_RUNNER_SECONDS, startedRunnerOf, waitingRunnerOf } from '../runner/handed-over-runner';
 import { type JobRunHandOver } from '../runner/job-run-hand-over';
 import { runnerOf, spawnDetachedRunner, type DetachedRunnerProcess } from '../runner/job-runner';
-import { LatestValueFlusher, RUNNER_HEARTBEAT_TTL_SECONDS, RunnerHeartbeat } from '../runner/run-flusher';
+import { RUNNER_HEARTBEAT_TTL_SECONDS, RunnerHeartbeat } from '../runner/run-flusher';
 import { isCleanupPending } from '../store/cleanup-pending';
 import {
   FINISHED_JOB_STATES,

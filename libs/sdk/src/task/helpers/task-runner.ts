@@ -21,10 +21,10 @@
 import type { CallToolResult } from '@frontmcp/protocol';
 import { runRequestExclusive } from '@frontmcp/utils';
 
+import { LatestValueFlusher } from '../../background-run/latest-value-flusher';
 import type { FrontMcpLogger } from '../../common';
 import { runningMrtrExchange } from '../../context/frontmcp-context-storage';
 import { failureOf, isInputRequired } from '../../errors/mcp-answer';
-import { LatestValueFlusher } from '../../job/runner/run-flusher';
 import { carriedValuesIn } from '../../transport/mcp-20260728/request-state';
 import type { TaskStore } from '../store';
 import type { TaskRegistry } from '../task.registry';
