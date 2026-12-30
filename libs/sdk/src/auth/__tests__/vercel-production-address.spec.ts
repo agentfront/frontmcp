@@ -345,4 +345,10 @@ describe('a link to connect an account, made without a request on Vercel', () =>
     const issuer = 'https://mcp.example.com/mcp';
     expect(await linkOrigin({ ...LOCAL_AUTH, local: { issuer } } as AuthConfig)).toBe('https://mcp.example.com');
   });
+
+  it('does not lead to the address of Vercel with FRONTMCP_PUBLIC_HOST', async () => {
+    process.env['FRONTMCP_PUBLIC_HOST'] = 'mcp.example.com';
+
+    expect(new URL(await linkOrigin(LOCAL_AUTH)).hostname).toBe('localhost');
+  });
 });

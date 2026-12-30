@@ -411,9 +411,10 @@ function connectSiteOf(
   const { auth } = scope.metadata;
   const issuer = auth && isOrchestratedMode(auth) ? auth.local?.issuer : undefined;
   const configuredOrigin = getPinnedPublicUrl() ?? URL.parse(issuer ?? '')?.origin;
+  const vercelUrl = getEnv('FRONTMCP_PUBLIC_HOST')?.trim() ? undefined : getVercelProductionUrl();
   return {
     scopePath: oauthBasePath(scope),
-    fallbackOrigin: configuredOrigin ?? getVercelProductionUrl() ?? `http://localhost:${port}`,
+    fallbackOrigin: configuredOrigin ?? vercelUrl ?? `http://localhost:${port}`,
     // A key of its own, so a connect link is never a token anything else signed with the same secret accepts
     signingSecret: bytesToHex(hkdfSha256(keyMaterial, new Uint8Array(0), CONNECT_LINK_KEY_INFO, 32)),
     ...(options.confirmationCode !== undefined && { confirmationCode: options.confirmationCode }),
