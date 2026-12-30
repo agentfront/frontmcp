@@ -6900,9 +6900,11 @@ await client.listTools();
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-In remote mode, and in local mode with `auth.providers`, FrontMCP tells the provider where to send people back to after the sign-in. In 1.x that address starts with `local.issuer`, else `http://<FRONTMCP_PUBLIC_HOST or localhost>:<port>`. It ignores `FRONTMCP_PUBLIC_URL`, and has the entry path in it (`http: { entryPath: '/mcp' }`), where the server answers 404. In 2.0 `FRONTMCP_PUBLIC_URL` counts after `local.issuer`, as it does for the issuer, and the entry path is not in the address: `<public address>/oauth/provider/<id>/callback`. The path of an app with its own sign-in stays in it. In production a server warns at startup when none of `local.issuer`, `FRONTMCP_PUBLIC_URL` and `FRONTMCP_PUBLIC_HOST` names its address.
+In remote mode, and in local mode with `auth.providers`, FrontMCP tells the provider where to send people back to after the sign-in. In 1.x that address starts with `local.issuer`, else `http://<FRONTMCP_PUBLIC_HOST or localhost>:<port>`. It ignores `FRONTMCP_PUBLIC_URL`, and has the entry path in it (`http: { entryPath: '/mcp' }`), where the server answers 404. In 2.0 `FRONTMCP_PUBLIC_URL` counts after `local.issuer`, as it does for the issuer, and the entry path is not in the address: `<public address>/oauth/provider/<id>/callback`. The path of an app with its own sign-in stays in it. In production a server warns at startup when neither `FRONTMCP_PUBLIC_URL` nor `local.issuer` is set.
 
-To change: allow the new address at the provider. A server that names its address with `local.issuer` and has no entry path in it keeps its address. If a proxy rewrites `/mcp/oauth/...` to `/oauth/...` for this, remove that rule. With `providerConfig.dcrEnabled` the server registers itself again with the new address.
+To change: set `FRONTMCP_PUBLIC_URL` to the server's public address. Allow the new address at the provider beside the old one, then update all instances of the server, then remove the old address and a proxy rule that rewrites `/mcp/oauth/...` to `/oauth/...`. In this order people can sign in at any time. A server that names its address with `local.issuer` and has no entry path in it keeps its address.
+
+With `providerConfig.dcrEnabled` the server registers itself again with the new address, so it gets a new client at the provider. The provider no longer renews refresh tokens of the old client, and people sign in at the provider again.
 
 The links to the page where a user connects an account (`/oauth/connect`), and the form of that page, follow the same rule. On a server with an entry path they led to `/mcp/oauth/connect`, which answers 404.
 

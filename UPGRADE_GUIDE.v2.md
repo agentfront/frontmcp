@@ -5007,9 +5007,15 @@ path and no `local.issuer`, or has its entry path in `local.issuer`:
 rg -n "mode: 'remote'|providers: \[|FRONTMCP_PUBLIC_URL|entryPath|issuer:" -g '!node_modules'
 ```
 
-**Change:** allow `<public address>/oauth/provider/<id>/callback` at the provider, without the entry path. The public
-address is `local.issuer`, else `FRONTMCP_PUBLIC_URL`. Set one of them in production. Remove a proxy rule that rewrites
-`/mcp/oauth/...` to `/oauth/...`.
+**Change:** set `FRONTMCP_PUBLIC_URL` to the server's public address. `local.issuer`, where it is set, counts before it.
+In this order people can sign in at any time:
+
+1. Allow `<public address>/oauth/provider/<id>/callback` at the provider, without the entry path, beside the old address.
+2. Update all instances of the server.
+3. Remove the old address at the provider, and a proxy rule that rewrites `/mcp/oauth/...` to `/oauth/...`.
+
+With `providerConfig.dcrEnabled` the server registers the new address itself and gets a new client at the provider. The
+provider no longer renews refresh tokens of the old client, so people sign in at the provider again.
 
 **Verify:** open `/oauth/authorize` from a client: `redirect_uri` in the provider's address is the new one, and the
 sign-in comes back to the server.

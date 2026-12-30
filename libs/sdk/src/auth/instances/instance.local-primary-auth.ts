@@ -3207,7 +3207,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /** Where a provider sends people back to. A provider must know this address beforehand, so no request changes it. */
   private providerCallbackUrl(providerId: string): string {
     const callbackUrl = `${this.oauthAddress()}/oauth/provider/${providerId}/callback`;
-    if (isProduction() && !this.isIssuerPinned() && !this.isStartedToBeRead()) {
+    const namesPublicUrl = this.configuredIssuer(this.options) !== undefined || getPinnedPublicUrl() !== undefined;
+    if (isProduction() && !namesPublicUrl && !this.isStartedToBeRead()) {
       this.logger.warn(
         `The provider "${providerId}" sends people back to ${callbackUrl}. Set FRONTMCP_PUBLIC_URL to the public ` +
           `address of this server, and allow it at the provider with the path ${new URL(callbackUrl).pathname}`,

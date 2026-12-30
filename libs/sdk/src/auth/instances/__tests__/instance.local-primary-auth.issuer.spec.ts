@@ -141,6 +141,7 @@ describe('the address a provider sends people back to', () => {
 
   it.each([
     [1, {}, {}],
+    [1, { FRONTMCP_PUBLIC_HOST: 'desk.example.com' }, {}],
     [0, { FRONTMCP_PUBLIC_URL: 'https://desk.example.com' }, {}],
     [0, {}, { local: { issuer: 'https://desk.example.com' } }],
   ])('gives %i warnings in production with %j and %j', async (warnings, env, options) => {
