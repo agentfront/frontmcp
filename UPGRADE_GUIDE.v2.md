@@ -2428,6 +2428,8 @@ rg -n -uu -g '!node_modules' 'NODE_ENV' Dockerfile* '*.yaml' '*.yml' '*.json' '*
 `transport.defaultProtocolVersion: '2026-07-28'`; clients that name an older revision then get 500
 `SESSION_SECRET_REQUIRED`. A server that keeps no sessions needs no `MCP_SESSION_SECRET` for clients of any revision:
 `transport.protocol: 'stateless-api'`, `createFetchHandler()`, or a Cloudflare Worker without `sessions`.
+A Worker with `runs`, or in production with `notifications`, needs it also without `sessions`, and does not start
+without it.
 It stays the fallback for the secrets of stored elicitations, events, CodeCall runs and Remember. An anonymous caller
 of a server without sessions is a new one on each request, so have callers sign in where rate limits or stored values
 follow them. A browser page in development needs its bundler to define `process.env.NODE_ENV` as
@@ -4926,28 +4928,6 @@ In TypeScript, `runner.kind` of a `JobRunRecord` is now `JobRunRunner`, which is
 
 **Verify:** call `execute_job` with `background: true`, then `get_job_status` with the `runId` until the run is `completed`.
 
-#### BC2-380: @frontmcp/adapters is deprecated
-
-**Package:** `@frontmcp/adapters` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-380-frontmcpadapters-is-deprecated)
-
-**Applies when:** the project imports `@frontmcp/adapters` or lists it in a package.json. The old imports still work in
-2.0 where a package.json of the project lists it, so this can wait. `@frontmcp/plugin-skilled-openapi` no longer
-installs it:
-
-```bash
-rg -n '@frontmcp/adapters'
-```
-
-**Change:** import from the new packages, where the names are the same, and list the ones you use in place of
-`@frontmcp/adapters`:
-
-| Old import                                           | New import                  |
-| ---------------------------------------------------- | --------------------------- |
-| `@frontmcp/adapters` or `@frontmcp/adapters/openapi` | `@frontmcp/adapter-openapi` |
-| `@frontmcp/adapters/skills`                          | `@frontmcp/skill-bundles`   |
-
-**Verify:** the search finds nothing, and the type-check passes.
-
 #### BC2-370: Stored questions need a secret in production
 
 **Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-370-stored-questions-need-a-secret-in-production)
@@ -4982,6 +4962,28 @@ rg -n '^(MCP_\w*SECRET|REMEMBER_SECRET|FRONTMCP_METRICS_TOKEN)=["'"'"']?\s*["'"'
 **Change:** set a real secret, such as the output of `openssl rand -hex 32`, or remove the line.
 
 **Verify:** the server starts with `NODE_ENV=production`.
+
+#### BC2-380: @frontmcp/adapters is deprecated
+
+**Package:** `@frontmcp/adapters` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-380-frontmcpadapters-is-deprecated)
+
+**Applies when:** the project imports `@frontmcp/adapters` or lists it in a package.json. The old imports still work in
+2.0 where a package.json of the project lists it, so this can wait. `@frontmcp/plugin-skilled-openapi` no longer
+installs it:
+
+```bash
+rg -n '@frontmcp/adapters'
+```
+
+**Change:** import from the new packages, where the names are the same, and list the ones you use in place of
+`@frontmcp/adapters`:
+
+| Old import                                           | New import                  |
+| ---------------------------------------------------- | --------------------------- |
+| `@frontmcp/adapters` or `@frontmcp/adapters/openapi` | `@frontmcp/adapter-openapi` |
+| `@frontmcp/adapters/skills`                          | `@frontmcp/skill-bundles`   |
+
+**Verify:** the search finds nothing, and the type-check passes.
 
 #### BC2-381: CodeCall lists its skill tools only on a server with skills
 

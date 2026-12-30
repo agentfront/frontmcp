@@ -1,3 +1,5 @@
+import { getRuntimeContext } from '@frontmcp/utils';
+
 import { isCloudflareStorage } from '../../storage/cloudflare-storage';
 
 /** How to set the secret a store encrypts its records with. */
@@ -9,7 +11,10 @@ function secretRemedy(storeType: string): string {
 
 /** Why this SQLite file needs a secret: one that only the server's own user can reach needs none. */
 function whoReachesIt(storeType: string): string {
-  return storeType === 'sqlite' ? ', as other users can read or replace its file, or write in its folder' : '';
+  if (storeType !== 'sqlite') return '';
+  return getRuntimeContext().os === 'win32'
+    ? ', as on Windows the server cannot tell whether other users can read or replace its file'
+    : ', as other users can read or replace its file, or write in its folder';
 }
 
 /** Why production refuses a store without a secret. */
