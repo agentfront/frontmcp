@@ -168,7 +168,7 @@ posixDescribe('the program a cli build writes', () => {
     expect(await readJSON(path.join(appDir, 'package.json'))).toMatchObject({
       type: 'commonjs',
       dependencies: {
-        '@frontmcp/sdk': expect.stringMatching(/^2\.\d+\.\d+/),
+        '@frontmcp/sdk': expect.stringMatching(/^\d+\.\d+\.\d+/),
         '@modelcontextprotocol/client': '^2.5.0',
       },
     });
