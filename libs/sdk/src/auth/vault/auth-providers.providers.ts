@@ -46,6 +46,7 @@ import {
 import { defaultHttpPort, FrontMcpLogger, getPinnedPublicUrl, type ProviderType } from '../../common';
 import type { FrontMcpContext } from '../../context/frontmcp-context';
 import { FRONTMCP_CONTEXT } from '../../context/frontmcp-context.provider';
+import { oauthBasePath } from '../../flows/flow.http-path';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { credentialUserOf } from '../credential-principal.utils';
 import { sessionScopeIdentity } from '../session-scope-identity';
@@ -406,7 +407,7 @@ function connectSiteOf(
     );
   }
   return {
-    scopePath: scope.fullPath,
+    scopePath: oauthBasePath(scope),
     fallbackOrigin: getPinnedPublicUrl() ?? `http://localhost:${port}`,
     // A key of its own, so a connect link is never a token anything else signed with the same secret accepts
     signingSecret: bytesToHex(hkdfSha256(keyMaterial, new Uint8Array(0), CONNECT_LINK_KEY_INFO, 32)),
