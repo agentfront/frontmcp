@@ -226,9 +226,12 @@ describe('ExtAppsAdapter', () => {
     afterEach(() => jest.restoreAllMocks());
 
     /** Starts `started`, and answers its `ui/initialize` as the host. */
-    async function shakeHands(started: ExtAppsAdapter, answer: Record<string, unknown>): Promise<void> {
+    async function shakeHands(
+      started: ExtAppsAdapter | FrontMcpBridge,
+      answer: Record<string, unknown>,
+    ): Promise<void> {
       const initialized = started.initialize();
-      await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve));
       const { id } = posted.mock.calls[0][0] as { id: number };
       window.dispatchEvent(
         new MessageEvent('message', { data: { jsonrpc: '2.0', id, ...answer }, origin: HOST, source: window.parent }),
@@ -253,6 +256,33 @@ describe('ExtAppsAdapter', () => {
 
       await expect(refused).rejects.toThrow('handshake failed');
       expect(sentAfterwards()).toEqual([]);
+    });
+
+    describe('in a page with window.openai', () => {
+      function bridgeWithBoth(): FrontMcpBridge {
+        const registry = new AdapterRegistry();
+        registry.register('ext-apps', () => Object.assign(new ExtAppsAdapter(), { canHandle: () => true }));
+        registry.register('openai', () =>
+          Object.assign(new OpenAIAdapter(), { canHandle: () => true, initialize: async () => undefined }),
+        );
+        return new FrontMcpBridge({}, registry);
+      }
+
+      it('goes on through window.openai when the host does not know the method', async () => {
+        const bridge = bridgeWithBoth();
+
+        await shakeHands(bridge, { error: { code: -32601, message: 'Method not found' } });
+
+        expect(bridge.adapterId).toBe('openai');
+      });
+
+      it('fails when the host refuses', async () => {
+        const bridge = bridgeWithBoth();
+        const refused = shakeHands(bridge, { error: { code: -32600, message: 'no' } });
+
+        await expect(refused).rejects.toThrow('handshake failed');
+        expect(bridge.adapterId).toBe('ext-apps');
+      });
     });
   });
 

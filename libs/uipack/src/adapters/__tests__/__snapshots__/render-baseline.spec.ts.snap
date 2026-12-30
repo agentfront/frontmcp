@@ -16,7 +16,7 @@ exports[`pages of widgets without rendering options feeds esbuild the same widge
 console.log("bundled widget");
 </script>
 ",
-    "digest": "25d1c3bf",
+    "digest": "6284cce0",
     "length": 41217,
   },
   "platform": "browser",
@@ -81,7 +81,7 @@ exports[`pages of widgets without rendering options feeds esbuild the same widge
 console.log("bundled widget");
 </script>
 ",
-    "digest": "25d1c3bf",
+    "digest": "6284cce0",
     "length": 41217,
   },
   "platform": "browser",
@@ -145,7 +145,7 @@ exports[`pages of widgets without rendering options renders a JSON result as bef
   ]
 }</pre>
 ",
-  "digest": "5b230e82",
+  "digest": "9bea53ad",
   "length": 41185,
 }
 `;
@@ -157,7 +157,7 @@ exports[`pages of widgets without rendering options renders a Markdown string as
 <p>Today is <strong>sunny</strong>, see <a href="https://example.com" rel="noopener noreferrer">the forecast</a> and <code>code</code>.</p>
 <ul><li>one</li><li>two</li></ul>
 ",
-  "digest": "67967212",
+  "digest": "f49713cb",
   "length": 41322,
 }
 `;
@@ -169,7 +169,7 @@ exports[`pages of widgets without rendering options renders a Markdown string wi
 <p>~~old~~ www.example.com</p>
 <ul><li>[x] done</li></ul>
 ",
-  "digest": "795b7fa2",
+  "digest": "d9f038db",
   "length": 41226,
 }
 `;
@@ -180,7 +180,7 @@ exports[`pages of widgets without rendering options renders a Markdown string wi
 <pre><code>const x = 1 &lt; 2;
 </code></pre>
 ",
-  "digest": "616e086c",
+  "digest": "dbe85155",
   "length": 41176,
 }
 `;
@@ -190,7 +190,7 @@ exports[`pages of widgets without rendering options renders a capitalized HTML b
   "body": "
 &lt;div&gt;card&lt;/div&gt;
 ",
-  "digest": "4507001e",
+  "digest": "50b9a639",
   "length": 41159,
 }
 `;
@@ -200,7 +200,7 @@ exports[`pages of widgets without rendering options renders a component referenc
   "body": "
 <pre>null</pre>
 ",
-  "digest": "8dd9a465",
+  "digest": "26a4f0a6",
   "length": 41147,
 }
 `;
@@ -210,7 +210,7 @@ exports[`pages of widgets without rendering options renders a plain string resul
   "body": "
 &lt;em&gt;markup&lt;/em&gt;
 ",
-  "digest": "11f48658",
+  "digest": "fb41489b",
   "length": 41159,
 }
 `;
@@ -220,7 +220,7 @@ exports[`pages of widgets without rendering options renders a plain string resul
   "body": "
 <em>markup</em>
 ",
-  "digest": "fd35a83a",
+  "digest": "7a33e49d",
   "length": 41147,
 }
 `;
@@ -230,7 +230,7 @@ exports[`pages of widgets without rendering options renders a template function 
   "body": "
 <h2>Oslo</h2><p onclick="x()">&lt;b&gt;warm&lt;/b&gt;</p><a href="javascript:void(0)">x</a>
 ",
-  "digest": "fc141aa2",
+  "digest": "6477fbc9",
   "length": 41223,
 }
 `;
@@ -240,7 +240,7 @@ exports[`pages of widgets without rendering options renders an HTML string as be
   "body": "
 <div class="card"><h2>Weather</h2><button onclick="go()">Go</button><script>init()</script></div>
 ",
-  "digest": "e2a25f9e",
+  "digest": "1b7d9595",
   "length": 41229,
 }
 `;
@@ -250,7 +250,7 @@ exports[`pages of widgets without rendering options renders trusted markup with 
   "body": "
 <div onmouseover="hover()"><script>document.title = "x"</script></div>
 ",
-  "digest": "b26ab965",
+  "digest": "905b5e60",
   "length": 41202,
 }
 `;

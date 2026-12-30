@@ -32,6 +32,8 @@ import type {
 } from '../types';
 import { BaseAdapter, DEFAULT_CAPABILITIES } from './base-adapter';
 
+const METHOD_NOT_FOUND = -32601;
+
 /**
  * Configuration options for ext-apps adapter.
  */
@@ -427,7 +429,8 @@ export class ExtAppsAdapter extends BaseAdapter {
     this._pendingRequests.delete(response.id);
 
     if (response.error) {
-      pending.reject(new Error(`${response.error.message} (code: ${response.error.code})`));
+      const ErrorType = response.error.code === METHOD_NOT_FOUND ? NoAnswerError : Error;
+      pending.reject(new ErrorType(`${response.error.message} (code: ${response.error.code})`));
     } else {
       pending.resolve(response.result);
     }

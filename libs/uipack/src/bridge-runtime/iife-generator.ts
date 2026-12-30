@@ -522,8 +522,9 @@ var OpenAIAdapter = {
     var last = this.modelContext === undefined ? (context.sdk.widgetState || {}).modelContent : this.modelContext;
     var modelContent = isObject(data) && merge !== false ? Object.assign({}, isObject(last) && last, data) : data;
     this.modelContext = isObject(data) ? modelContent : null;
-    context.sdk.setWidgetState(Object.assign({}, context.sdk.widgetState, { modelContent: modelContent }));
-    return Promise.resolve();
+    return Promise.resolve(
+      context.sdk.setWidgetState(Object.assign({}, context.sdk.widgetState, { modelContent: modelContent }))
+    );
   },
   openLink: function(context, url) {
     window.open(url, '_blank', 'noopener,noreferrer');
