@@ -7,7 +7,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { cp, mkdir, mkdtemp, readdir, readJSON, rm, symlink, writeFile } from '@frontmcp/utils';
+import { cp, fileExists, mkdir, mkdtemp, readdir, readJSON, rm, symlink, writeFile } from '@frontmcp/utils';
 
 import {
   createScratchProject,
@@ -284,6 +284,28 @@ posixDescribe('a cli build into the folder of the project', () => {
     }
   });
 });
+
+it(
+  'a build with --no-clean writes the package.json of its output, after one that failed once it had compiled',
+  async () => {
+    const project = await createScratchProject('failed-late', PROJECT);
+    try {
+      const main = path.join(project, 'src', 'main.ts');
+      await writeFile(main, `${PROJECT['src/main.ts']}throw new Error('not ready');\n`);
+      expect(() => buildTarget(project, 'cli', '--js', '--no-clean')).toThrow('not ready');
+
+      await writeFile(main, PROJECT['src/main.ts']);
+      buildTarget(project, 'cli', '--js', '--no-clean');
+
+      const output = path.join(project, 'dist', 'cli');
+      expect(await readJSON(path.join(output, 'package.json'))).toMatchObject({ type: 'commonjs', private: true });
+      expect(await fileExists(path.join(output, `${APP_NAME}.package.json`))).toBe(false);
+    } finally {
+      await removeScratchProject(project);
+    }
+  },
+  TIMEOUT,
+);
 
 posixDescribe('the builds of a project with "type": "module"', () => {
   let project: string;
