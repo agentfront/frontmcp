@@ -6,7 +6,7 @@ model sees four tools: `search_skill` finds a skill, `load_skill` reads its inst
 `execute_action` runs one of those operations, and `run_workflow` runs a short script that chains several. Each call is
 checked, authorized and sent with credentials the model never sees. Use it for an API with too many operations to list as tools. For a small API, where
 the model should see every operation, use the OpenAPI adapter in
-[`@frontmcp/adapters`](https://www.npmjs.com/package/@frontmcp/adapters); the two work side by side.
+[`@frontmcp/adapter-openapi`](https://www.npmjs.com/package/@frontmcp/adapter-openapi); the two work side by side.
 
 [![npm](https://img.shields.io/npm/v/@frontmcp/plugin-skilled-openapi.svg)](https://www.npmjs.com/package/@frontmcp/plugin-skilled-openapi) [![License](https://img.shields.io/npm/l/@frontmcp/plugin-skilled-openapi.svg)](https://github.com/agentfront/frontmcp/blob/main/LICENSE)
 
@@ -565,10 +565,10 @@ another channel.
   warning. Set `requirePushBodyDigest: true` on the `saas` source to refuse such a token (`401`, logged as
   `missing_claim`).
 
-The sender hashes the string it sends, with the helpers `@frontmcp/adapters/skills` exports:
+The sender hashes the string it sends, with the helpers `@frontmcp/skill-bundles` exports:
 
 ```ts
-import { PUSH_BODY_DIGEST_CLAIM, pushBodyDigest } from '@frontmcp/adapters/skills';
+import { PUSH_BODY_DIGEST_CLAIM, pushBodyDigest } from '@frontmcp/skill-bundles';
 
 const body = JSON.stringify(signedBundle);
 const pushToken = await new SignJWT({ jti: randomUUID(), [PUSH_BODY_DIGEST_CLAIM]: pushBodyDigest(body) })
@@ -686,7 +686,7 @@ would: an unquoted timestamp such as `generatedAt: 2026-05-04T12:00:00.000Z`, as
 the string that was signed, and merge keys (`<<`) and tags such as `!!binary` aren't supported. A bundle can also be
 wrapped in an OpenAPI Overlay document, under `info["x-frontmcp-bundle"]`, so it can live next to the spec it
 describes. `compileSkilledBundleFromOpenApi()` from
-`@frontmcp/adapters/skills` builds the services and operations from an OpenAPI spec, and the same entry point exports
+`@frontmcp/skill-bundles` builds the services and operations from an OpenAPI spec, and the same entry point exports
 `canonicalize()`, `bundleDigest()` and `verifyBundleSignature()` for signing in CI. See
 [The bundle](https://frontmcp.dev/reference/plugins/skilled-openapi#the-bundle) for every field.
 
@@ -853,8 +853,10 @@ for the full model.
 ## Related packages
 
 - [`@frontmcp/sdk`](https://www.npmjs.com/package/@frontmcp/sdk): the FrontMCP framework this plugin runs in.
-- [`@frontmcp/adapters`](https://www.npmjs.com/package/@frontmcp/adapters): the OpenAPI adapter, one tool per
-  operation, and the `@frontmcp/adapters/skills` bundle tools.
+- [`@frontmcp/adapter-openapi`](https://www.npmjs.com/package/@frontmcp/adapter-openapi): the OpenAPI adapter, one tool
+  per operation.
+- [`@frontmcp/skill-bundles`](https://www.npmjs.com/package/@frontmcp/skill-bundles): the bundle tools this plugin uses,
+  to compile and sign bundles in CI.
 - [`@frontmcp/plugin-codecall`](https://www.npmjs.com/package/@frontmcp/plugin-codecall): lets the model write scripts
   that call your server's own tools.
 

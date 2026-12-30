@@ -1,6 +1,6 @@
 // file: plugins/plugin-skilled-openapi/src/registry/hidden-op.registry.ts
 
-import type { AuthBinding, AuthoritiesPolicy, OperationDescriptor, ServiceDescriptor } from '@frontmcp/adapters/skills';
+import type { AuthBinding, AuthoritiesPolicy, OperationDescriptor, ServiceDescriptor } from '@frontmcp/skill-bundles';
 
 /**
  * Plugin-private map of `(skillId, actionId) -> OperationDescriptor`.

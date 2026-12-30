@@ -9,10 +9,10 @@
 // returned as `{ ok:false, error }` envelopes, except a caller credential that
 // isn't connected, which throws `ToolCredentialsRequiredError`.
 
-import { checkValue, withRequiredDefaults, type McpOpenAPITool, type SchemaProblem } from '@frontmcp/adapters/openapi';
-import { type SkillAuditWriteContext, type SkillAuditWriter } from '@frontmcp/adapters/skills';
+import { checkValue, withRequiredDefaults, type McpOpenAPITool, type SchemaProblem } from '@frontmcp/adapter-openapi';
 import { redactCredentialText, type AuthoritiesResult } from '@frontmcp/auth';
 import { InternalMcpError, type FrontMcpLogger } from '@frontmcp/sdk';
+import { type SkillAuditWriteContext, type SkillAuditWriter } from '@frontmcp/skill-bundles';
 import { escapeControlCharacters, isProduction, redactSecrets } from '@frontmcp/utils';
 
 import { type HiddenOpEntry, type OperationListings } from '../registry/hidden-op.registry';

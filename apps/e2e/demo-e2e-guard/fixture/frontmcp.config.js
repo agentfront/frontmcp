@@ -12,6 +12,7 @@ module.exports = {
       '@frontmcp/storage-sqlite',
       '@frontmcp/adapters',
       '@frontmcp/adapters/*',
+      '@frontmcp/skill-bundles',
       'reflect-metadata',
       'zod',
       '@modelcontextprotocol/client',

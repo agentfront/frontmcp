@@ -1,7 +1,7 @@
 /** An OpenAPI 3.2 document with no security of its own, given the Bearer scheme by `forceJwtSecurity`. */
 import type { OAS32 } from 'openapi-spec';
 
-import { forceJwtSecurity, OpenapiAdapter } from '@frontmcp/adapters';
+import { forceJwtSecurity, OpenapiAdapter } from '@frontmcp/adapter-openapi';
 import { App, FrontMcp, LogLevel } from '@frontmcp/sdk';
 
 const port = parseInt(process.env['PORT'] ?? '3126', 10);

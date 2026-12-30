@@ -2,8 +2,8 @@
 // bound to its body (body_sha256) carries no other body.
 import 'reflect-metadata';
 
-import { BundleStore, StorageReplayNonceStore, type ReplayNonceStore } from '@frontmcp/adapters/skills';
 import { createWebFetchHandler, FrontMcpInstance, LogLevel, type WebFetchHandler } from '@frontmcp/sdk';
+import { BundleStore, StorageReplayNonceStore, type ReplayNonceStore } from '@frontmcp/skill-bundles';
 import { createMemoryStorage } from '@frontmcp/utils';
 
 import { SkilledOpenApiPlugin } from '../index';

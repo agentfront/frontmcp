@@ -1,6 +1,6 @@
 // file: libs/sdk/src/skill/skill-audit.helper.ts
 //
-// Wires the SkillAuditWriter from `@frontmcp/adapters/skills` into the scope
+// Wires the SkillAuditWriter from `@frontmcp/skill-bundles` into the scope
 // DI container based on `skillsConfig.audit`. Kept in its own file so the
 // scope.instance + skill-scope.helper stay lean.
 //
@@ -20,7 +20,7 @@ import type ProviderRegistry from '../provider/provider.registry';
 
 /**
  * Minimal structural shape we need from the audit module. Defined locally so
- * the SDK doesn't take a hard dependency on `@frontmcp/adapters/skills`.
+ * the SDK doesn't take a hard dependency on `@frontmcp/skill-bundles`.
  *
  * Hosts that don't have the adapters package installed will hit a clear
  * runtime error if they enable audit without injecting a factory — we do NOT
@@ -29,7 +29,7 @@ import type ProviderRegistry from '../provider/provider.registry';
  */
 /**
  * Loosely-typed options bag forwarded to `new SkillAuditWriter(...)`. Mirrors
- * `SkillAuditWriterOptions` in `@frontmcp/adapters/skills` but kept structural
+ * `SkillAuditWriterOptions` in `@frontmcp/skill-bundles` but kept structural
  * here so the SDK doesn't take an upward dependency.
  */
 export interface AuditWriterOptionsShape {
@@ -39,7 +39,7 @@ export interface AuditWriterOptionsShape {
 }
 
 /**
- * The writer's parameters are typed `never` so `@frontmcp/adapters/skills`,
+ * The writer's parameters are typed `never` so `@frontmcp/skill-bundles`,
  * whose constructor takes its concrete store, signer and metrics types, is
  * assignable as-is. The SDK forwards `skillsConfig.audit` values unchanged.
  */
@@ -68,7 +68,7 @@ type AuditWriterConstructor = new (
  * @example
  * ```ts
  * import { setSkillAuditFactory } from '@frontmcp/sdk';
- * import * as auditModule from '@frontmcp/adapters/skills';
+ * import * as auditModule from '@frontmcp/skill-bundles';
  *
  * setSkillAuditFactory(() => auditModule);
  * ```
@@ -164,7 +164,7 @@ export function registerSkillAuditWriter(options: {
     const msg =
       '[skill-audit] audit.enabled is true but no audit module is registered. @frontmcp/plugin-skilled-openapi ' +
       'registers it when the plugin is installed; otherwise call ' +
-      "setSkillAuditFactory(() => auditModule) at boot, with `import * as auditModule from '@frontmcp/adapters/skills'`.";
+      "setSkillAuditFactory(() => auditModule) at boot, with `import * as auditModule from '@frontmcp/skill-bundles'`.";
     if (isProductionRuntime()) {
       throw new Error(msg);
     }
@@ -175,7 +175,7 @@ export function registerSkillAuditWriter(options: {
   if (audit.metrics !== undefined && !isAuditMetricsSink(audit.metrics)) {
     throw new ScopeConfigurationError(
       '[skill-audit] skillsConfig.audit.metrics must have an incrementWriteFailure() method; ' +
-        'build it with createSkillAuditMetrics({ createCounter }) from @frontmcp/adapters/skills.',
+        'build it with createSkillAuditMetrics({ createCounter }) from @frontmcp/skill-bundles.',
     );
   }
 
@@ -246,7 +246,7 @@ function createDefaultStore(mod: AuditModuleShape, logger: FrontMcpLogger): unkn
       '[skill-audit] refusing to use the in-memory audit store in production. Configure ' +
         'skillsConfig.audit.store with a persistent store, e.g. ' +
         'new StorageAdapterAuditStore(await createStorage({ type: "redis", redis: { config: { host, port } } })) ' +
-        'from @frontmcp/adapters/skills and @frontmcp/utils.',
+        'from @frontmcp/skill-bundles and @frontmcp/utils.',
     );
   }
   logger.warn(
