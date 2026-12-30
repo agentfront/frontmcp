@@ -5,11 +5,12 @@
  *
  * Each batch is signed for its one session, as that object takes the requests of clients too.
  */
-import { type LoggingLevel } from '@frontmcp/protocol';
+import { type LoggingLevel, type TaskStatus } from '@frontmcp/protocol';
 import { sha256Hex } from '@frontmcp/utils';
 
 import { type FrontMcpLogger } from '../common';
 import { outlasts } from '../provider/provider.lifecycle';
+import { isTerminal } from '../task/task.types';
 import { deriveChannelKey, signChannelMessage, SignedChannelReader } from '../transport/channel-signature';
 import { isHostedSessionId } from '../transport/hosted-session';
 
@@ -49,6 +50,8 @@ export class SessionMessageSender {
   private sessionId?: string;
   private logger?: Pick<FrontMcpLogger, 'warn'>;
   private waiting: SessionMessage[] = [];
+  /** Whether the session was told how the run ended: a client hears nothing of a task after that. */
+  private hasEnded = false;
   private lastSentAt = 0;
   private timer?: ReturnType<typeof setTimeout>;
   private sending?: Promise<void>;
@@ -64,6 +67,7 @@ export class SessionMessageSender {
   /** Takes a message for a session; false for one that is not the run's. */
   send(sessionId: string, message: SessionMessage): boolean {
     if (this.sessionId === undefined || sessionId !== this.sessionId) return false;
+    if (this.hasEnded) return true;
     const copy = copyOf(message);
     if (!copy) {
       this.logger?.warn(`A ${message.kind} message of a background run is not passed on: it is too long, or no JSON`);
@@ -72,8 +76,15 @@ export class SessionMessageSender {
     this.waiting = [...this.waiting.filter((earlier) => !replaces(copy, earlier)), copy];
     const firstLog = this.waiting.findIndex(({ kind }) => kind === 'log');
     if (this.waiting.length > MAX_WAITING) this.waiting.splice(Math.max(firstLog, 0), 1);
+    this.hasEnded = copy.kind === 'status' && isTerminal(copy.params['status'] as TaskStatus);
     this.sendInTime(sessionId);
     return true;
+  }
+
+  /** Drop what waits and take nothing more: somebody else ended the run, and told the session so. */
+  endAtOnce(): void {
+    this.hasEnded = true;
+    this.waiting = [];
   }
 
   /** Sends what still waits, and resolves once it arrived, or after a while: a run does not hang on its messages. */

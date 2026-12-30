@@ -10,8 +10,8 @@
  */
 import 'reflect-metadata';
 
-import { compileSkilledBundleFromOpenApi } from '@frontmcp/adapters/skills';
 import { FrontMcpInstance, LogLevel, type DirectMcpServer } from '@frontmcp/sdk';
+import { compileSkilledBundleFromOpenApi } from '@frontmcp/skill-bundles';
 
 import { SkilledOpenApiPlugin } from '../index';
 

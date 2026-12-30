@@ -440,19 +440,23 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       (body['params'] as { _meta?: Record<string, unknown> } | undefined)?._meta,
     );
     const listener = resolvePartitionKey('caller', buildPartitionContext(this.tryGetContext()));
-    const stopCounting = countListenStream(this.scope, listener);
-    if (!stopCounting) {
+    const refuse = () => {
       const failure = new QuotaExceededError('subscriptions/listen stream');
       this.respond(mcpRefusal(failure, { id: subscriptionId.data, logger: this.log }));
+    };
+    const stopCounting = countListenStream(this.scope, listener);
+    if (!stopCounting) {
+      refuse();
       return;
     }
 
-    const { acknowledged, stream } = createSubscriptionStream({
+    const { acknowledged, stream, opened } = createSubscriptionStream({
       scope: this.scope as unknown as Scope,
       subscriptionId: subscriptionId.data,
       requested,
       channels,
       caller: listeningCaller,
+      holder: listener,
       signal: controller.signal,
       // Not once its credentials expired; an update of a URI no resource names is checked as the URI it sits under
       mayReceiveUpdate: (uri, watchedUri) =>
@@ -465,6 +469,11 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       endsAt: listenerExpiresAt === undefined ? undefined : listenerExpiresAt * 1000,
       onEnd: stopCounting,
     });
+    if (!(await opened)) {
+      abort();
+      refuse();
+      return;
+    }
 
     this.log.info('handleSubscriptions: stream opened', {
       subscriptionId: body['id'],

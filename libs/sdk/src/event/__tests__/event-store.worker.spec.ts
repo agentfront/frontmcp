@@ -34,8 +34,10 @@ import {
 import { type Scope } from '../../scope/scope.instance';
 import { TASKS_CLIENT_CAPABILITY } from '../../transport/mcp-20260728';
 import { signWorkflowWebhook } from '../../workflow/trigger/workflow-webhook.signature';
+import { EventOutbox } from '../delivery/event-outbox';
 import { ScopeEventPublisher } from '../event-publisher';
 import { EventPublishIdempotency } from '../publish-endpoint/event-publish-idempotency';
+import { EventReplays, READING_IN_TICK_MS } from '../replay/event-replays';
 import { SUBSCRIPTION_SWEEP_INTERVAL_MS } from '../subscription/event-subscriptions';
 
 jest.mock('@frontmcp/utils', () => {
@@ -68,6 +70,23 @@ class ImportOrderTool extends ToolContext {
 
 @App({ id: 'shop', name: 'Shop', tools: [PlaceOrderTool, ImportOrderTool], events: [orderCreated] })
 class ShopApp {}
+
+const shipped: string[] = [];
+let shipping: () => Promise<void> = async () => undefined;
+const orderShipped = event({
+  name: 'order.shipped',
+  payloadSchema: { orderId: z.string() },
+  async check(_args, cursor) {
+    await shipping();
+    const events = shipped
+      .slice(cursor === null ? shipped.length : Number(cursor))
+      .map((orderId) => ({ data: { orderId } }));
+    return { events, cursor: String(shipped.length) };
+  },
+});
+
+@App({ id: 'shipping', name: 'Shipping', events: [orderShipped] })
+class ShippingApp {}
 
 /** A Worker's `ctx` for one request: what it was asked to wait for. */
 class WorkerContext {
@@ -175,9 +194,9 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('events o
     return message.result as Record<string, unknown>;
   }
 
-  const subscribe = (server: TestFetchServer, ctx = new WorkerContext(), ttlMs?: number) =>
+  const subscribe = (server: TestFetchServer, ctx = new WorkerContext(), ttlMs?: number, name = 'order.created') =>
     call(server, ctx, 'events/subscribe', {
-      name: 'order.created',
+      name,
       arguments: {},
       delivery: { mode: 'webhook', url: callback, secret: generateStandardWebhookSecret() },
       ttlMs,
@@ -303,7 +322,10 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('events o
       clock = new ServerClock({ store: { type } });
     });
 
-    afterEach(() => jest.restoreAllMocks());
+    afterEach(() => {
+      jest.restoreAllMocks();
+      shipping = async () => undefined;
+    });
 
     it('delivers all that is due again at one tick, also more than fit into one look, and no request comes', async () => {
       const delivery = { backoffMs: 1, concurrency: 2 };
@@ -360,6 +382,85 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('events o
       await startIsolate(events, { logging }, { clock });
 
       expect(warnings).toHaveLength(expected);
+    });
+
+    it('reads an event with check() for its subscriptions, and delivers what it finds in the same tick', async () => {
+      const other = new ServerClock({ store: { type } });
+      const apps = { apps: [ShippingApp] };
+      const server = await startIsolate({}, apps, { clock });
+      await startIsolate({}, apps, { clock: other });
+      await subscribe(server, new WorkerContext(), undefined, 'order.shipped');
+      let now = Date.now();
+      jest.spyOn(Date, 'now').mockImplementation(() => now);
+
+      shipped.push('s-1', 's-2');
+      now += 60_000;
+      await Promise.all([clock.tick({}), other.tick({})]);
+      expect([...received].sort()).toEqual(['s-1', 's-2']);
+
+      shipped.push('s-3');
+      now += 60_000;
+      await other.tick({});
+      now += 60_000;
+      await clock.tick({});
+      expect([...received].sort()).toEqual(['s-1', 's-2', 's-3']);
+    });
+
+    /** Subscribes to an event whose check() takes longer than a tick waits before it delivers, a minute ago. */
+    async function subscribeToSlowCheck(onRead: () => void = () => undefined): Promise<void> {
+      const server = await startIsolate({}, { apps: [ShippingApp] }, { clock });
+      await subscribe(server, new WorkerContext(), undefined, 'order.shipped');
+      const { setTimeout: later } = globalThis;
+      const sooner = (run: () => void, ms?: number) => later(run, ms === READING_IN_TICK_MS ? 10 : ms);
+      jest.spyOn(globalThis, 'setTimeout').mockImplementation(sooner as typeof setTimeout);
+      shipping = async () => {
+        await new Promise((resolve) => later(resolve, 300));
+        onRead();
+      };
+      const minuteLater = Date.now() + 60_000;
+      jest.spyOn(Date, 'now').mockReturnValue(minuteLater);
+    }
+
+    it('delivers what a slow check() finds in the same tick too', async () => {
+      await subscribeToSlowCheck();
+      shipped.push('s-slow');
+
+      await clock.tick({});
+
+      expect(received).toEqual(['s-slow']);
+    });
+
+    it('delivers what a slow check() finds also when another event could not be read, and fails the tick', async () => {
+      await subscribeToSlowCheck();
+      shipped.push('s-slow');
+      const { readInTick } = EventReplays.prototype;
+      jest.spyOn(EventReplays.prototype, 'readInTick').mockImplementationOnce(async function (this: EventReplays, all) {
+        await readInTick.call(this, all);
+        throw new Error('the database is locked');
+      });
+
+      await expect(clock.tick({})).rejects.toThrow('The delivery of events by webhook');
+
+      expect(received).toEqual(['s-slow']);
+    });
+
+    it('waits for a slow check() also when the deliveries failed, and fails the tick then', async () => {
+      const onRead = jest.fn();
+      await subscribeToSlowCheck(onRead);
+      jest.spyOn(EventOutbox.prototype, 'sweepInTick').mockRejectedValueOnce(new Error('the database is locked'));
+
+      await expect(clock.tick({})).rejects.toThrow('The delivery of events by webhook');
+
+      expect(onRead).toHaveBeenCalledTimes(1);
+    });
+
+    it('is what an event with check() needs to be offered by webhook', async () => {
+      const server = await startIsolate({}, { apps: [ShippingApp] });
+
+      await expect(subscribe(server, new WorkerContext(), undefined, 'order.shipped')).rejects.toThrow('nsupported');
+      // Kept in memory, a subscription is one that a tick on another isolate does not find
+      const alone = await startIsolate({ store: undefined }, { apps: [ShippingApp] }, { clock });
+      await expect(subscribe(alone, new WorkerContext(), undefined, 'order.shipped')).rejects.toThrow('nsupported');
     });
 
     it('ends the subscriptions whose time is over, a hundred at a tick', async () => {

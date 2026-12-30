@@ -123,7 +123,9 @@ function filesNamedBy(input: string, resolveDir: string): string[] {
   const withoutSuffix = [...input.matchAll(/[?#]/g)].map(({ index }) => input.slice(0, index));
   const paths = [input, ...withoutSuffix].map((name) => path.resolve(resolveDir, name));
   const files = paths.filter((file) => fs.statSync(file, { throwIfNoEntry: false })?.isFile());
-  return files.length > 0 ? files : [paths[0]];
+  if (files.length > 0) return files;
+  // The module that a data URL holds, as esbuild names it
+  return input.startsWith('<data:') ? [] : [paths[0]];
 }
 
 /** The absolute paths of the files such a build took in. */

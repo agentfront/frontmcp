@@ -50,8 +50,9 @@
     }
   },
   "dependencies": {
-    "@frontmcp/adapters": "1.15.13",
+    "@frontmcp/adapter-openapi": "1.15.13",
     "@frontmcp/auth": "1.15.13",
+    "@frontmcp/skill-bundles": "1.15.13",
     "@frontmcp/utils": "1.15.13"
   },
   "peerDependencies": {

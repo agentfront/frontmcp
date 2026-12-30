@@ -67,6 +67,11 @@ function warnNoDistributedStorage(): void {
   );
 }
 
+/** For a server told that memory is fine: from now on this process does not warn that auto-detection found none. */
+export function acknowledgeMemoryStorage(): void {
+  noDistributedStorageWarned = true;
+}
+
 /** Whether this process already said that the Vercel KV variables are no longer read. */
 let vercelKvVariablesWarned = false;
 

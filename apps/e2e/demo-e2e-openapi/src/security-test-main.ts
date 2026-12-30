@@ -4,7 +4,7 @@
  * This server is configured with staticAuth to test that Authorization headers
  * are correctly sent to backend APIs.
  */
-import { OpenapiAdapter } from '@frontmcp/adapters';
+import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
 import { App, FrontMcp, LogLevel } from '@frontmcp/sdk';
 
 const port = parseInt(process.env['PORT'] ?? '3122', 10);

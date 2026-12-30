@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 
 import { exportJWK, generateKeyPair, SignJWT, type JWK, type JWTPayload } from 'jose';
 
-import type { ResolvedBundle } from '@frontmcp/adapters/skills';
+import type { ResolvedBundle } from '@frontmcp/skill-bundles';
 
 import type { TlsMaterial } from './production-environment';
 

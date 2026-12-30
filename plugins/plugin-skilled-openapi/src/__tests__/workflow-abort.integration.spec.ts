@@ -4,8 +4,8 @@
  */
 import 'reflect-metadata';
 
-import { Hs256AuditSigner, MemoryAuditStore, type SkillAuditRecord } from '@frontmcp/adapters/skills';
 import { FrontMcpInstance, LogLevel, type DirectAuthContext, type DirectMcpServer } from '@frontmcp/sdk';
+import { Hs256AuditSigner, MemoryAuditStore, type SkillAuditRecord } from '@frontmcp/skill-bundles';
 
 import { SkilledOpenApiPlugin } from '../index';
 

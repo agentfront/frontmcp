@@ -76,6 +76,13 @@ describe('CodeCall on Cloudflare Workers (workerd)', () => {
       expect(names).toEqual(expect.arrayContaining(['codecall.search', 'codecall.describe', 'codecall.execute']));
     });
 
+    it('searches the tools', async () => {
+      const result = await worker.callTool<{ tools?: Array<{ name: string }> }>('codecall.search', {
+        queries: ['get a user'],
+      });
+      expect(result.tools?.map((tool) => tool.name)).toContain('users.get');
+    });
+
     it('describes a tool', async () => {
       const result = await worker.callTool<{ tools?: Array<{ name: string }> }>('codecall.describe', {
         toolNames: ['users.get'],

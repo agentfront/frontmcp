@@ -43,6 +43,7 @@ import type { HealthService } from '../health';
 import type { FileLogTransportInstance } from '../logger/instances/instance.file-logger';
 import LoggerRegistry from '../logger/logger.registry';
 import type { MetricsService } from '../metrics';
+import type { ChangeHubHost } from '../notification/change-hub';
 import type { SessionMessageSender } from '../notification/session-messages';
 import { serverProvidersOn } from '../provider/borrow-providers';
 import { containerHandleOf, type ContainerHandle } from '../provider/container-handle';
@@ -60,12 +61,18 @@ import { newInProcessSessionId } from '../transport/in-process-session-id';
 import { createMcpServer } from '../transport/mcp-server.factory';
 import type { FetchHandlerCtx, WebFetchHandler, WebFetchSessionRouter } from '../transport/web-fetch-handler';
 import { setBackgroundRunHost } from './background-run-host.flag';
+import { setChangeHubHost } from './change-hub.flag';
 import { detachedJobRunId, markEntryServer } from './detached-job.flag';
 import { markDirectOnly } from './direct-only.flag';
 import { createMcpGlobalProviders } from './front-mcp.providers';
 import { markManifestMode } from './manifest-mode.flag';
 import { setSessionMessageSender } from './session-message-sender.flag';
-import { checkSessionSecret, MISSING_SESSION_SECRET_WARNING, missingSessionSecretProbe } from './session-secret.check';
+import {
+  checkNodeSessionSecret,
+  checkSessionSecret,
+  MISSING_SESSION_SECRET_WARNING,
+  missingSessionSecretProbe,
+} from './session-secret.check';
 import {
   DEFAULT_SHUTDOWN_DEADLINE_MS,
   exitOnShutdownSignals,
@@ -86,11 +93,12 @@ export interface FetchHandlerHostOptions {
   sessionRouter?: WebFetchSessionRouter;
   clock?: ServerClock;
   backgroundRuns?: BackgroundRunHost;
+  changeHub?: ChangeHubHost;
   notice?: string;
 }
 
 /** What a host adds to a server it builds with {@link FrontMcpInstance.createForGraph} and serves itself. */
-export interface GraphHostOptions extends Pick<FetchHandlerHostOptions, 'clock' | 'backgroundRuns'> {
+export interface GraphHostOptions extends Pick<FetchHandlerHostOptions, 'clock' | 'backgroundRuns' | 'changeHub'> {
   sessionMessages?: SessionMessageSender;
 }
 
@@ -603,7 +611,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     }
 
     markEntryServer(parsedConfig);
-    const sessionSecretMissing = parsedConfig.serve !== false && checkSessionSecret(parsedConfig, 'legacy');
+    const sessionSecretMissing = parsedConfig.serve !== false && checkNodeSessionSecret(parsedConfig);
     if (parsedConfig.serve !== false) {
       (await import('./explicit-auth.check.js')).assertExplicitAuth(parsedConfig);
       (await import('./production-throttle.js')).applyProductionThrottle(parsedConfig);
@@ -687,7 +695,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     entry: string,
   ): Promise<{ instance: FrontMcpInstance; server: FrontMcpServer }> {
     const parsedConfig = parseSetConfigKeys(options);
-    const sessionSecretMissing = checkSessionSecret(parsedConfig, 'legacy');
+    const sessionSecretMissing = checkNodeSessionSecret(parsedConfig);
     (await import('./explicit-auth.check.js')).assertExplicitAuth(parsedConfig);
     (await import('./production-throttle.js')).applyProductionThrottle(parsedConfig);
     // `serve: false` only keeps a server from listening on a port, which a handler never does: build its HTTP host
@@ -747,6 +755,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
    * @param handlerOptions.clock - Does the server's work that no request starts, when the host calls its `tick()`.
    * @param handlerOptions.backgroundRuns - Runs the server's background tasks, as `@frontmcp/edge`'s
    *   Durable Objects do: nothing goes on in an edge isolate after its answer.
+   * @param handlerOptions.changeHub - Tells the streams that are open in other isolates and Durable Objects what changes
    * @param handlerOptions.notice - What the server logs of its host's settings once it serves
    */
   public static createFetchHandler(
@@ -759,7 +768,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
   ): Promise<WebFetchHandler>;
   public static async createFetchHandler(
     optionsOrClass: FrontMcpConfigInput | FrontMcpConfigType | ServerClass,
-    { clock, backgroundRuns, notice, ...handlerOptions }: FetchHandlerHostOptions = {},
+    { clock, backgroundRuns, changeHub, notice, ...handlerOptions }: FetchHandlerHostOptions = {},
   ): Promise<WebFetchHandler> {
     const options = resolveConfigInput<FrontMcpConfigInput | FrontMcpConfigType>(
       optionsOrClass,
@@ -773,11 +782,14 @@ export class FrontMcpInstance implements FrontMcpInterface {
       try {
         // A fetch handler never listens, so it gets no HTTP host (a browser or worker build has no Express)
         const parsedConfig = parseSetConfigKeys({ ...options, serve: false });
-        sessionSecretMissing = checkSessionSecret(parsedConfig, '2026-07-28');
+        // Only a session's host sends session ids; the handler itself keeps no sessions
+        sessionSecretMissing =
+          handlerOptions?.sessionRouter !== undefined && checkSessionSecret(parsedConfig, '2026-07-28');
         (await import('./explicit-auth.check.js')).assertExplicitAuth(parsedConfig);
         (await import('./production-throttle.js')).applyProductionThrottle(parsedConfig);
         if (clock) setServerClock(parsedConfig, clock);
         if (backgroundRuns) setBackgroundRunHost(parsedConfig, backgroundRuns);
+        if (changeHub) setChangeHubHost(parsedConfig, changeHub);
         frontMcp = new FrontMcpInstance(parsedConfig);
         await frontMcp.ready;
         await frontMcp.reportInMemoryState('serverless');
@@ -870,6 +882,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
    * @param host.clock - As for {@link createFetchHandler}, for a host that serves the instance itself: the ticks do the
    *   work of this server from its {@link emitProvidersReady} on.
    * @param host.backgroundRuns - As for {@link createFetchHandler}, for a host that serves the instance itself
+   * @param host.changeHub - As for {@link createFetchHandler}
    * @param host.sessionMessages - Takes the status, progress and log lines of the background tasks this server runs to
    *   the clients of sessions that another place holds
    */
@@ -877,13 +890,14 @@ export class FrontMcpInstance implements FrontMcpInterface {
   public static createForGraph(options: FrontMcpConfigInput, host?: GraphHostOptions): Promise<FrontMcpInstance>;
   public static async createForGraph(
     optionsOrClass: ConfigOrServerClass,
-    { clock, backgroundRuns, sessionMessages }: GraphHostOptions = {},
+    { clock, backgroundRuns, changeHub, sessionMessages }: GraphHostOptions = {},
   ): Promise<FrontMcpInstance> {
     const options = resolveConfigInput(optionsOrClass, 'createForGraph()');
     // Never listens, so no HTTP host: a browser build has no Express
     const parsedConfig = parseSetConfigKeys({ ...options, serve: false });
     if (clock) setServerClock(parsedConfig, clock);
     if (backgroundRuns) setBackgroundRunHost(parsedConfig, backgroundRuns);
+    if (changeHub) setChangeHubHost(parsedConfig, changeHub);
     if (sessionMessages) setSessionMessageSender(parsedConfig, sessionMessages);
     const frontMcp = new FrontMcpInstance(parsedConfig);
     await frontMcp.ready;
@@ -1069,7 +1083,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     });
 
     markEntryServer(parsedConfig);
-    const sessionSecretMissing = checkSessionSecret(parsedConfig, 'legacy');
+    const sessionSecretMissing = checkNodeSessionSecret(parsedConfig);
     const frontMcp = new FrontMcpInstance(parsedConfig);
     await frontMcp.ready;
     if (sessionSecretMissing) frontMcp.reportMissingSessionSecret();

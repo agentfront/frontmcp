@@ -4,8 +4,9 @@
 
 import { countUnclosedBrackets, isComment, isSectionHeader, parseTomlStringArray } from './wrangler-toml';
 
-/** A key in quotes that needs none: `["limits"]` names the same table as `[limits]`. */
-const QUOTED_BARE_KEY = /(["'])([A-Za-z0-9_-]+)\1/g;
+/** What a header has besides its bare keys and dots: keys in quotes, and spaces that mean nothing. */
+const QUOTED_KEY_OR_SPACES = /"([^"]*)"|'([^']*)'|\s+/g;
+const BARE_KEY = /^[A-Za-z0-9_-]+$/;
 
 const LINE_TERMINATORS = ['\n', '\r', '\u2028', '\u2029'];
 
@@ -67,8 +68,12 @@ function headerOf(line: string): { name: string; arrayOfTables: boolean } {
   const name = header
     .replace(/^\[\[?/, '')
     .replace(/\]\]?$/, '')
-    .replace(/\s+/g, '')
-    .replace(QUOTED_BARE_KEY, '$2');
+    .replace(QUOTED_KEY_OR_SPACES, (found: string, inDouble?: string, inSingle?: string) => {
+      const key = inDouble ?? inSingle;
+      if (key === undefined) return '';
+      // `["limits"]` names the same table as `[limits]`, and `["lim its"]` another one
+      return BARE_KEY.test(key) ? key : found;
+    });
   return { name, arrayOfTables };
 }
 

@@ -1277,6 +1277,7 @@
   "handedOverWork": "function",
   "isSealedRun": "function",
   "JobBackgroundLimitError": "class",
+  "NotificationHubUnavailableError": "class",
   "SessionMessageReader": "class",
   "SessionMessageSender": "class"
 }

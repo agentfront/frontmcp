@@ -631,6 +631,19 @@ describe('the state kept of a persistent session', () => {
     expect(opened.error?.message).toBe('The session could not be stored. Try again.');
   });
 
+  it('is not open after an initialize that could not be stored, and opens under its id once it can', async () => {
+    const kept: Kept = { maxStateLength: 0 };
+    const instance = await startInstance(kept);
+    await instance.call('nour', 'initialize', initialize.params);
+    expect((await instance.send('POST', 'nour', toolsList)).status).toBe(404);
+    delete kept.maxStateLength;
+
+    const opened = await instance.call('nour', 'initialize', initialize.params);
+
+    expect(opened).toMatchObject({ status: 200, result: { serverInfo: { name: 'persistent-restart' } } });
+    expect((await instance.call('nour', 'tools/list')).status).toBe(200);
+  });
+
   it('stays as the client was told when the storage takes nothing any more', async () => {
     const kept = await openedSession();
     const { state } = kept;

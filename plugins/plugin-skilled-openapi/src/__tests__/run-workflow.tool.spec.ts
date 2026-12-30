@@ -8,8 +8,8 @@
  */
 import 'reflect-metadata';
 
-import { SkillAuditWriterToken } from '@frontmcp/adapters/skills';
 import { ScopeEntry, type CallToolResult } from '@frontmcp/sdk';
+import { SkillAuditWriterToken } from '@frontmcp/skill-bundles';
 
 import { HiddenOpRegistry, type HiddenOpEntry } from '../registry/hidden-op.registry';
 import { AuthorityGuard } from '../security/authority-guard';

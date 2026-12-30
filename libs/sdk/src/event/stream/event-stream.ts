@@ -66,7 +66,7 @@ export interface EventStreamOptions {
 /** The longest delay a timer keeps. */
 const MAX_TIMER_MS = 2_147_483_647;
 
-/** Notifications waiting for a slow client; past it the stream reports a gap instead of growing. */
+/** Notifications waiting for a slow client, and events of other places for their turn; past it the stream reports a gap. */
 export const MAX_QUEUED_NOTIFICATIONS = 1000;
 
 /**
@@ -94,6 +94,10 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   /** Offers are delivered one after the other, in the order they came; behind the replay while the stream opens. */
   private delivering: Promise<void>;
   private releaseDelivery: () => void = () => undefined;
+  /** How many events of other places wait for their turn. */
+  private waitingFromElsewhere = 0;
+  /** Too many of them waited: more pass by until the client is told of the gap, or another event waits behind it. */
+  private isPassedBy = false;
   /** The buffer sequence of the last occurrence taken: one replayed and offered live too is delivered once. */
   private lastSequence = 0;
 
@@ -157,11 +161,35 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
    * `match()` and `transform()` run in the reader's request, whoever publishes.
    */
   offer(buffered: BufferedEvent): Promise<void> {
+    this.isPassedBy = false;
     this.delivering = this.delivering
       .then(() => this.deliverOffered(buffered))
       .catch((error: unknown) =>
         this.options.logger.warn(`An event was not delivered on stream ${this.subscription.id}`, error),
       );
+    return this.delivering;
+  }
+
+  /** `offer()` for what another place published. Nobody there waits until the stream took it, so only so many may wait. */
+  offerFromElsewhere(buffered: BufferedEvent): Promise<void> {
+    if (this.isPassedBy) return this.delivering;
+    if (this.waitingFromElsewhere >= MAX_QUEUED_NOTIFICATIONS) {
+      this.isPassedBy = true;
+      this.delivering = this.delivering.then(() => {
+        this.isPassedBy = false;
+        this.pushActive(true);
+      });
+      return this.delivering;
+    }
+    this.waitingFromElsewhere += 1;
+    return this.offer(buffered).then(() => void (this.waitingFromElsewhere -= 1));
+  }
+
+  /** Tell the client that published events may have passed the stream by, after those offered before. */
+  reportGap(): Promise<void> {
+    this.delivering = this.delivering.then(() => {
+      if (!this.closed && this.options.buffer) this.pushActive(true);
+    });
     return this.delivering;
   }
 

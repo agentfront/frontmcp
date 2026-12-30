@@ -19,10 +19,12 @@ import { MCP_20260728_META, SUBSCRIPTIONS_ACKNOWLEDGED_METHOD, type Subscription
 
 import { CHANNEL_NOTIFICATION_METHOD } from '../../channel/channel.utils';
 import type { ListChangedKind } from '../../common/interfaces/flow.interface';
+import type { ChangeListener } from '../../notification/change-hub';
 import type { SessionCaller } from '../../notification/notification.service';
 import { type Scope } from '../../scope';
 import { announcesListChangeNow } from '../../surface/list-change-batch';
 import { DEFAULT_STREAM_HEARTBEAT_MS } from '../stream-keep-alive';
+import { MAX_LISTEN_STREAMS } from './listen-streams';
 
 /** Whether a listener may be told of an update: its credentials unexpired both before and after the async check. */
 export async function listenerMayReceive(isExpired: () => boolean, mayRead: () => Promise<boolean>): Promise<boolean> {
@@ -52,6 +54,8 @@ export interface SubscriptionStreamOptions {
   mayReceiveUpdate?: (uri: string, watchedUri: string) => Promise<boolean>;
   /** Asked before each notification is sent, for a caller whose access can end early; the stream ends once it says no. */
   mayGoOn?: () => Promise<boolean>;
+  /** Whose share of the hub's connections the stream uses, where streams are open in many places. */
+  holder?: string;
   /** How long the stream stays quiet before it sends a bare SSE comment (`transport.sse.heartbeatMs`); `0` sends none. */
   keepAliveMs?: number;
   /** When the caller's credentials expire, in epoch milliseconds: the stream sends nothing after it and ends then. */
@@ -118,6 +122,8 @@ interface QueuedNotification {
 export function createSubscriptionStream(options: SubscriptionStreamOptions): {
   acknowledged: SubscriptionFilter;
   stream: AsyncIterable<Uint8Array>;
+  /** False when the caller has as many streams open, in all places together, as it may. */
+  opened: Promise<boolean>;
 } {
   const { scope, subscriptionId, requested, channels, caller, signal, mayReceiveUpdate, mayGoOn, endsAt } = options;
   const keepAliveMs = options.keepAliveMs ?? DEFAULT_STREAM_HEARTBEAT_MS;
@@ -162,22 +168,24 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
     throw error;
   }
   unsubscribes.push(unwatchCounted);
+  const pushUpdated = (uri: string): void => {
+    // A subscription is on a URI prefix, so a sub-resource update counts once the caller may receive it.
+    const watchedUri = [...watchedUris]
+      .filter((watched) => uri.startsWith(watched))
+      .sort((longer, shorter) => shorter.length - longer.length)[0];
+    if (watchedUri === undefined) return;
+    void (mayReceiveUpdate?.(uri, watchedUri) ?? Promise.resolve(true)).then(
+      (allowed) => allowed && push('notifications/resources/updated', { uri }),
+      () => undefined,
+    );
+  };
+  let elsewhere: ChangeListener | undefined;
   if (acknowledged.resourcesListChanged || watchedUris.size > 0) {
     unsubscribes.push(
       scope.resources.subscribe({}, (event) => {
         const updatedUri = (event as { updatedUri?: unknown }).updatedUri;
-        const uri = typeof updatedUri === 'string' ? updatedUri : undefined;
         if (event.kind === 'updated') {
-          if (!uri) return;
-          // A subscription is on a URI prefix, so a sub-resource update counts once the caller may receive it.
-          const watchedUri = [...watchedUris]
-            .filter((watched) => uri.startsWith(watched))
-            .sort((longer, shorter) => shorter.length - longer.length)[0];
-          if (watchedUri === undefined) return;
-          void (mayReceiveUpdate?.(uri, watchedUri) ?? Promise.resolve(true)).then(
-            (allowed) => allowed && push('notifications/resources/updated', { uri }),
-            () => undefined,
-          );
+          if (typeof updatedUri === 'string') pushUpdated(updatedUri);
           return;
         }
         if (acknowledged.resourcesListChanged) {
@@ -185,6 +193,14 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
         }
       }),
     );
+    const share = { holder: options.holder ?? '', max: MAX_LISTEN_STREAMS };
+    elsewhere = scope.notifications.changes?.listen(share, (change, isOwn) => {
+      if (change.kind === 'resource' && !isOwn) pushUpdated(change.uri);
+      if (change.kind === 'resource-list' && acknowledged.resourcesListChanged) {
+        push('notifications/resources/list_changed');
+      }
+    });
+    if (elsewhere) unsubscribes.push(elsewhere.stop);
   }
 
   if (channels && channels.length > 0 && scope.channelNotifications) {
@@ -291,5 +307,5 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
       return this;
     },
   };
-  return { acknowledged, stream };
+  return { acknowledged, stream, opened: elsewhere?.connected ?? Promise.resolve(true) };
 }

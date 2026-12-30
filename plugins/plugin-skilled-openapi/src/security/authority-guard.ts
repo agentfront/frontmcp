@@ -9,7 +9,6 @@
 // `@Tool({ authorities })`. Without server authorities, the plugin's own default engine
 // applies (roles from the `roles` claim, permissions from `permissions`).
 
-import type { AuthoritiesPolicy } from '@frontmcp/adapters/skills';
 import {
   AuthoritiesContextBuilder,
   AuthoritiesEngine,
@@ -20,6 +19,7 @@ import {
   type AuthoritiesResult,
 } from '@frontmcp/auth';
 import type { FrontMcpLogger } from '@frontmcp/sdk';
+import type { AuthoritiesPolicy } from '@frontmcp/skill-bundles';
 
 /** How an op with NO authorities policy at all is treated by {@link AuthorityGuard}. */
 export type UnprotectedOpsPolicy = 'allow' | 'deny';

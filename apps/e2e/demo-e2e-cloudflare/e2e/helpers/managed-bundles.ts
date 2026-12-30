@@ -8,7 +8,7 @@ import {
   type OperationDescriptor,
   type ResolvedBundle,
   type SignatureKey,
-} from '@frontmcp/adapters/skills';
+} from '@frontmcp/skill-bundles';
 import { generateRsaKeyPair, randomUUID, rsaSignBase64Url } from '@frontmcp/utils';
 
 export const BUNDLE_ISSUER = 'https://bundles.example';

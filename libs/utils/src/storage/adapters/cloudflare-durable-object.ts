@@ -49,6 +49,9 @@ const SWEEP_INTERVAL_MS = 60_000;
 /** How many entries one alarm reads: a sweep holds back the calls that arrive, and has their values in memory. */
 const ENTRIES_PER_ALARM = 100;
 
+/** How far ahead a sweep sets the next alarm at least: one set to the time of the alarm that runs is dropped with it. */
+const NEXT_ALARM_MS = 10;
+
 /** The instance a Durable Object store addresses when its options name none. */
 export const DEFAULT_DURABLE_OBJECT_STORE_NAME = 'frontmcp-store';
 
@@ -174,12 +177,12 @@ export class DurableObjectStorageAdapter extends BaseStorageAdapter {
     const lastKey = [...entries.keys()].at(-1);
     if (lastKey !== undefined && entries.size >= ENTRIES_PER_ALARM) {
       this.unfinishedSweep = { after: lastKey, nextExpiry };
-      // Not the current millisecond: an alarm set to the time of the one that runs is dropped with it
-      await this.scheduleSweep(Date.now() + 1, true);
+      await this.scheduleSweep(Date.now() + NEXT_ALARM_MS, true);
       return;
     }
     this.unfinishedSweep = undefined;
-    if (nextExpiry !== undefined) await this.scheduleSweep(sweepTimeFor(nextExpiry), true);
+    if (nextExpiry === undefined) return;
+    await this.scheduleSweep(sweepTimeFor(Math.max(nextExpiry, Date.now() + NEXT_ALARM_MS)), true);
   }
 
   private async liveEntry(key: string): Promise<StoredEntry | undefined> {

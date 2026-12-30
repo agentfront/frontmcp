@@ -27,24 +27,7 @@
           "outExtension": {
             ".js": ".js"
           },
-          "external": [
-            "@frontmcp/adapter-openapi",
-            "@frontmcp/adapter-openapi/*",
-            "@frontmcp/auth",
-            "@frontmcp/lazy-zod",
-            "@frontmcp/utils",
-            "@frontmcp/sdk",
-            "@frontmcp/sdk/*",
-            "@modelcontextprotocol/client",
-            "@modelcontextprotocol/client/*",
-            "@modelcontextprotocol/core",
-            "@modelcontextprotocol/node",
-            "@modelcontextprotocol/server",
-            "@modelcontextprotocol/server/*",
-            "mcp-from-openapi",
-            "jose",
-            "zod"
-          ]
+          "external": ["@frontmcp/adapter-openapi", "@frontmcp/skill-bundles"]
         }
       }
     },
@@ -68,24 +51,7 @@
           "outExtension": {
             ".js": ".mjs"
           },
-          "external": [
-            "@frontmcp/adapter-openapi",
-            "@frontmcp/adapter-openapi/*",
-            "@frontmcp/auth",
-            "@frontmcp/lazy-zod",
-            "@frontmcp/utils",
-            "@frontmcp/sdk",
-            "@frontmcp/sdk/*",
-            "@modelcontextprotocol/client",
-            "@modelcontextprotocol/client/*",
-            "@modelcontextprotocol/core",
-            "@modelcontextprotocol/node",
-            "@modelcontextprotocol/server",
-            "@modelcontextprotocol/server/*",
-            "mcp-from-openapi",
-            "jose",
-            "zod"
-          ]
+          "external": ["@frontmcp/adapter-openapi", "@frontmcp/skill-bundles"]
         }
       }
     },

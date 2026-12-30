@@ -1224,6 +1224,31 @@ describe('TransportService', () => {
       }
     });
 
+    describe('on a server that can open no session', () => {
+      const environment = { ...process.env };
+
+      afterEach(() => {
+        process.env = { ...environment };
+      });
+
+      it.each([
+        ['its protocol keeps none', { protocol: 'stateless-api' }, {}],
+        ['production has no MCP_SESSION_SECRET', undefined, { NODE_ENV: 'production', MCP_SESSION_SECRET: '' }],
+      ])('does not listen, and warns of nothing: %s', async (_case, transport, env) => {
+        Object.assign(process.env, env);
+        const subscribe = jest.fn().mockResolvedValue(jest.fn());
+        Object.assign(mockRedisSessionStore, { publish: jest.fn(), subscribe });
+        const scope = { ...mockScope, metadata: { transport } };
+        service = createServiceWithEnabledFlag(scope, { enabled: true, redis: { host: 'localhost' } });
+        await service.ready;
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(subscribe).not.toHaveBeenCalled();
+        expect(mockScope.logger.warn).not.toHaveBeenCalled();
+        await expect(service.endSessionOnOtherInstances('unknown')).resolves.toBeUndefined();
+      });
+    });
+
     it('waits for a subscription still being made before it asks the others', async () => {
       let subscribed: (stop: () => Promise<void>) => void = () => undefined;
       const publish = jest.fn().mockResolvedValue(1);

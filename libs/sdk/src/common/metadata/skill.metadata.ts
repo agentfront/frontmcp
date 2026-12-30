@@ -90,7 +90,7 @@ export interface SkillToolRefWithClass {
 /**
  * A reference to an OpenAPI operation that a skill is allowed to call from
  * its agentscript. Populated by the deploy pipeline's markdown harvester
- * (see `@frontmcp/adapters/skills` → `extractOpReferences`), which scans
+ * (see `@frontmcp/skill-bundles` → `extractOpReferences`), which scans
  * `op://` and `[[op:...]]` mentions across SKILL.md / references/ / examples/
  * and produces the deduplicated set per skill.
  *

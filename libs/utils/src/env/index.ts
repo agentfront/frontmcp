@@ -11,6 +11,7 @@ export {
   isServerless,
   supportsAnsi,
 } from '#env';
+export { secretFromEnv } from './secret-env';
 
 // Runtime context detection and entry availability matching
 export {

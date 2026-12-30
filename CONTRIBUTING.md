@@ -32,9 +32,9 @@ yarn install
 ## Workspace Layout
 
 This is an Nx monorepo. Each folder under `libs/*`, `plugins/*` and `adapters/*` is an independently built
-package (for example `libs/sdk`, `plugins/plugin-cache`, `adapters/adapter-openapi`). `libs/plugins` and `libs/adapters`
-are meta-packages that re-export them. The demo and any showcase apps live under `apps/*`. Project-specific tasks are
-declared in each `project.json`.
+package (for example `libs/sdk`, `plugins/plugin-cache`, `adapters/adapter-openapi`). `libs/plugins` is a meta-package
+that re-exports some of the plugins, and `libs/adapters` is a deprecated one. The demo and any showcase apps live under
+`apps/*`. Project-specific tasks are declared in each `project.json`.
 
 Helpful references:
 

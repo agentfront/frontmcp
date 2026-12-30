@@ -15,8 +15,8 @@ import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { BundleStore, type BundleStoreTelemetry } from '@frontmcp/adapters/skills';
 import { ZodError } from '@frontmcp/lazy-zod';
+import { BundleStore, type BundleStoreTelemetry } from '@frontmcp/skill-bundles';
 
 import { MemoryCredentialResolver } from '../executor/credential-resolver';
 import { HiddenOpRegistry } from '../registry/hidden-op.registry';

@@ -77,6 +77,22 @@ describe('compiled widgets', () => {
     expect(sources?.filter((source) => !existsSync(source))).toEqual([]);
   });
 
+  it('names no file for a module that a data URL holds, and names a file that is called like one', () => {
+    const file = join(dir, 'inline-module.tsx');
+    writeFileSync(join(dir, 'data:notes.ts'), 'export default 2;');
+    writeFileSync(
+      file,
+      `import one from 'data:text/javascript,export default 1';
+import two from './data:notes.ts';
+export default function Sum() { return <p>{one + two}</p>; }`,
+    );
+
+    const { sources } = compileFileSource({ file }, { inlineReact: false, hydrate: false, transformOnly: false });
+
+    expect(sources).toContain(join(dir, 'data:notes.ts'));
+    expect(sources?.filter((source) => !existsSync(source))).toEqual([]);
+  });
+
   it('names no folder of the machine in the page or in the server code', () => {
     const { component, serverCode } = compileFileSource(
       { file },

@@ -65,8 +65,7 @@ frontmcp build --target cloudflare
 # Preview locally
 wrangler dev
 
-# Deploy to production; clients on a protocol version before 2026-07-28 need the secret
-wrangler secret put MCP_SESSION_SECRET
+# Deploy to production
 wrangler deploy
 
 # Verify (FrontMCP serves /healthz by default)

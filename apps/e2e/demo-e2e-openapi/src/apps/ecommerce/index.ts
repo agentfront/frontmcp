@@ -1,4 +1,4 @@
-import { OpenapiAdapter } from '@frontmcp/adapters';
+import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
 import { App } from '@frontmcp/sdk';
 
 import ProductRecommendationPrompt from './prompts/product-recommendation.prompt';

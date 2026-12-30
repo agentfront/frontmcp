@@ -3,8 +3,8 @@
 // nothing to the cache. Its refresh is the one a Worker's Cron run calls.
 import 'reflect-metadata';
 
-import { BundleStore, type BundleCacheStore, type ResolvedBundle } from '@frontmcp/adapters/skills';
 import { FrontMcpInstance, LogLevel, type HealthProbeResult, type Scope } from '@frontmcp/sdk';
+import { BundleStore, type BundleCacheStore, type ResolvedBundle } from '@frontmcp/skill-bundles';
 
 import { SkilledOpenApiPlugin, type BundleSyncOutcome } from '../index';
 import { SKILLED_OPENAPI_RUNTIME_DEPS_TOKEN, type SkilledOpenApiRuntimeDeps } from '../skilled-openapi.plugin';

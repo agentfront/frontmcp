@@ -1,6 +1,6 @@
 // file: plugins/plugin-skilled-openapi/src/executor/openapi-runtime.ts
 //
-// Thin runtime wrapper around `@frontmcp/adapters/openapi`'s `buildRequest`
+// Thin runtime wrapper around `@frontmcp/adapter-openapi`'s `buildRequest`
 // and `parseResponse`. We DO NOT reinvent path interpolation, header injection
 // defenses, body building, or response parsing — those exist in the adapter
 // and in `mcp-from-openapi`, whose request builder it uses.
@@ -24,9 +24,9 @@ import {
   type SecurityResolver as McpSecurityResolver,
   type ParameterMapper,
   type SecurityContext,
-} from '@frontmcp/adapters/openapi';
-import type { AuthBinding } from '@frontmcp/adapters/skills';
+} from '@frontmcp/adapter-openapi';
 import { PublicMcpError, toMcpError, ToolCredentialsRequiredError, type FrontMcpLogger } from '@frontmcp/sdk';
+import type { AuthBinding } from '@frontmcp/skill-bundles';
 import {
   classifyIpAddress,
   isEdgeRuntime,
