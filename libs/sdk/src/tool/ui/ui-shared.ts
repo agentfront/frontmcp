@@ -7,6 +7,10 @@
 import type { RenderToolTemplateOptions } from '@frontmcp/uipack/adapters';
 import type { ImportResolver } from '@frontmcp/uipack/resolver';
 
+import { isOfferedOnSurface } from '../../common/availability/availability.utils';
+import type { ScopeEntry } from '../../common/entries/scope.entry';
+import type { ToolEntry } from '../../common/entries/tool.entry';
+import { resolveToolVisibility, type ToolVisibility } from '../../common/metadata/tool.metadata';
 import { InternalMcpError } from '../../errors/mcp.error';
 import { ToolUiConfigurationError } from '../../errors/tool-ui.errors';
 import { detectUIType, warnIfComponentReference } from './template-detection';
@@ -20,6 +24,25 @@ export function hasUIConfig(tool: unknown): boolean {
   const metadata = (tool as Record<string, unknown>)['ui'];
   return metadata !== undefined && metadata !== null;
 }
+
+/** The tools a page is looked up among. */
+type WidgetTools = Pick<ScopeEntry['tools'], 'getTools'>;
+
+/**
+ * The tool that the page kept under `name` belongs to. Versions of a tool for different surfaces share a full name, and
+ * with it a page: that of the version clients can call, and of those the most visible one.
+ */
+export function widgetToolOf(tools: WidgetTools, name: string): ToolEntry | undefined {
+  const toolsWithUI = tools.getTools(true).filter((tool) => hasUIConfig(tool.metadata));
+  const byFullName = toolsWithUI.filter((tool) => tool.fullName === name);
+  const versions = byFullName.length > 0 ? byFullName : toolsWithUI.filter((tool) => tool.name === name);
+  const rankOf = ({ metadata }: ToolEntry): number =>
+    (isOfferedOnSurface(metadata.availableWhen, 'mcp') ? 0 : VISIBILITIES.length) +
+    VISIBILITIES.indexOf(resolveToolVisibility(metadata));
+  return versions.sort((first, second) => rankOf(first) - rankOf(second))[0];
+}
+
+const VISIBILITIES: readonly ToolVisibility[] = ['public', 'hidden', 'internal'];
 
 type UIRenderer = typeof import('./ui-render.js');
 

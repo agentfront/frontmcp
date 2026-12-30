@@ -253,6 +253,27 @@ describe('bridge requests to an MCP Apps host', () => {
 
       expect(setWidgetState).toHaveBeenLastCalledWith({ modelContent: { unit: 'C' } });
     });
+
+    const sameContext = { city: 'Bergen' };
+    it.each([
+      ['texts', 'Oslo', 'Bergen', { unit: 'C' }],
+      ['one object given twice', sameContext, sameContext, { city: 'Bergen', unit: 'C' }],
+    ])('keeps a newer update when an older one is refused late, with %s', async (_case, older, newer, after) => {
+      let refuse: (error: Error) => void = () => undefined;
+      const late = new Promise<void>((_resolve, reject) => (refuse = reject));
+      const setWidgetState = jest.fn();
+      frame = await connectToChatGpt({ setWidgetState });
+      await frame.bridge.updateModelContext({ zoom: 2 });
+
+      setWidgetState.mockReturnValueOnce(late);
+      const refused = expect(frame.bridge.updateModelContext(older, false)).rejects.toThrow('Too late');
+      await frame.bridge.updateModelContext(newer, false);
+      refuse(new Error('Too late'));
+      await refused;
+      await frame.bridge.updateModelContext({ unit: 'C' });
+
+      expect(setWidgetState).toHaveBeenLastCalledWith({ modelContent: after });
+    });
   });
 
   it('sends none of the earlier method names', async () => {

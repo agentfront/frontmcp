@@ -9,7 +9,7 @@ import {
   rpc20260728,
   type TestFetchServer,
 } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
-import { App, Tool, ToolContext } from '../../../common';
+import { App, Tool, ToolContext, type ToolType } from '../../../common';
 
 const HOST = { capabilities: { extensions: { 'io.modelcontextprotocol/ui': {} } } };
 
@@ -30,7 +30,7 @@ function reportOf(id: string, ui: ReportUi, options: Record<string, unknown> = {
   return ReportTool;
 }
 
-function appWith(id: string, ...tools: ReturnType<typeof reportOf>[]) {
+function appWith(id: string, ...tools: ToolType[]) {
   @App({ id, name: id, tools })
   class ReportApp {}
   return ReportApp;
@@ -118,6 +118,31 @@ describe('the pages of the tools in tools/list', () => {
       );
 
       expect(await listedPages(server)).toEqual({ report: 'A' });
+      expect((await read(server, 'sales.report'))?.text).toContain('<p>A</p>');
+    });
+
+    it('are those of a hidden tool, when the listed one of its name has none', async () => {
+      @Tool({ name: 'report', inputSchema: {}, availableWhen: { surface: ['cli'] } })
+      class PlainReportTool extends ToolContext {
+        async execute() {
+          return { from: 'cli' };
+        }
+      }
+      const hidden = reportOf('sales', page('B'), { ...forClients, visibility: 'hidden' });
+      const server = await serve(appWith('sales', PlainReportTool, hidden));
+
+      expect(await listedPages(server)).toEqual({});
+      expect((await read(server, 'sales.report'))?.text).toContain('<p>B</p>');
+    });
+
+    it.each([
+      ['listed', forClients, forJobs],
+      ['hidden', { ...forClients, visibility: 'hidden' }, { availableWhen: { surface: ['job'] } }],
+    ])('are those of the %s tool for clients, declared after the one for jobs', async (_label, clients, jobs) => {
+      const server = await serve(
+        appWith('sales', reportOf('sales', page('B'), jobs), reportOf('sales', page('A'), clients)),
+      );
+
       expect((await read(server, 'sales.report'))?.text).toContain('<p>A</p>');
     });
 
