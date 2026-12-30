@@ -1,4 +1,4 @@
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -263,6 +263,40 @@ describe('runner-script', () => {
       }
     });
   });
+  it.each([
+    ['server', false],
+    ['CLI', true],
+  ])('the %s runner finds its bundle when it is called through symlinks', (_kind, cliMode) => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'runner-link-')));
+    try {
+      for (const folder of ['app', 'bin', 'other']) fs.mkdirSync(path.join(dir, folder));
+      fs.writeFileSync(path.join(dir, 'app', `demo${cliMode ? '-cli' : ''}.bundle.js`), 'console.log("started");');
+      fs.writeFileSync(path.join(dir, 'app', 'demo'), generateRunnerScript({ name: 'demo' }, cliMode), { mode: 0o755 });
+      fs.symlinkSync('../app/demo', path.join(dir, 'bin', 'demo'));
+      fs.symlinkSync(path.join(dir, 'bin', 'demo'), path.join(dir, 'other', 'demo'));
+
+      const run = execFileSync(path.join(dir, 'other', 'demo'), [], { cwd: os.tmpdir(), env: { ...process.env, HOME: dir } });
+
+      expect(run.toString()).toBe('started\n');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('says on stderr, not stdout, that its bundle is missing', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-missing-'));
+    try {
+      const runner = path.join(dir, 'demo');
+      fs.writeFileSync(runner, generateRunnerScript({ name: 'demo' }, true), { mode: 0o755 });
+
+      const run = spawnSync(runner, [], { env: { ...process.env, HOME: dir }, encoding: 'utf-8' });
+
+      expect(run).toMatchObject({ status: 1, stdout: '', stderr: expect.stringContaining('Bundle not found') });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   describe('values from the config', () => {
     it('writes the app name into the runner as a plain word', () => {
       for (const [cliMode, seaMode] of [[false, false], [true, false], [false, true], [true, true]]) {

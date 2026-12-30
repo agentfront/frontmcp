@@ -255,7 +255,7 @@ Find the entries of an area:
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-232, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302, BC2-303, BC2-304, BC2-305, BC2-306, BC2-319, BC2-324, BC2-325, BC2-326, BC2-327, BC2-330, BC2-331, BC2-332, BC2-333, BC2-337, BC2-339, BC2-340, BC2-342, BC2-346, BC2-353, BC2-354, BC2-361, BC2-381                                                                                                                      |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | Jobs and workflows                                             | BC2-035, BC2-050, BC2-235, BC2-253, BC2-283, BC2-322, BC2-339, BC2-357, BC2-369                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313, BC2-317, BC2-366, BC2-367                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313, BC2-317, BC2-366, BC2-367, BC2-433                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Servers in the browser                                         | BC2-076, BC2-185, BC2-321, BC2-326, BC2-342                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Channels                                                       | BC2-220, BC2-221, BC2-222, BC2-259, BC2-320, BC2-321, BC2-361                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189, BC2-372                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -5040,6 +5040,28 @@ rg -n "\.name\b|displayName" -g '*.tsx' -g '*.jsx' -g '!node_modules'
 string, or set `fileBundleOptions: { minify: false }` on its tool.
 
 **Verify:** the widget renders and works in the host.
+
+#### BC2-433: A built command-line program sends only the options it is given
+
+**Package:** `frontmcp` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-433-a-built-command-line-program-sends-only-the-options-it-is-given)
+
+**Applies when:** the project is built with `frontmcp build --target cli` and a script calls the program, or something
+copies files out of `dist/cli` or `dist/node`:
+
+```bash
+rg -n "target cli|target: 'cli'|dist/cli|dist/node|install-[a-z-]+\.sh" -g '!node_modules'
+```
+
+**Change:** in each call of the program, add `--no-<option>` where the tool must get `false` for a yes/no option: one that
+is left out is no longer sent. Read a tool's error from stderr, or use `--output json` and look at `isError`. Where a
+bundle is copied into a project with `"type": "module"`, copy the `package.json` next to it too.
+
+```bash
+my-server find-orders --no-late
+```
+
+**Verify:** `<name> <command> --help` lists `--no-<option>` for each yes/no option, a call without options gives the
+tool's default answer, and `<name> <command> 2>/dev/null` prints nothing when the tool fails.
 
 ### Removals
 

@@ -74,9 +74,10 @@ EXPOSE 3000
 # FrontMCP exposes /healthz by default; /health is a legacy alias kept for
 # backwards compatibility unless you set `health.healthzPath` to '/health'.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD wget --no-verbose --tries=1 --spider http://localhost:3000/healthz || exit 1
+    CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:3000/healthz || exit 1
 
-CMD ["node", "dist/main.js"]
+# <name> is the `name` in frontmcp.config, or the unscoped one in package.json
+CMD ["node", "dist/node/my-server.bundle.js"]
 ```
 
 ## Build and Run
@@ -86,7 +87,8 @@ CMD ["node", "dist/main.js"]
 docker build -t my-frontmcp-server .
 
 # Run the container
-docker run -p 3000:3000 -e NODE_ENV=production my-frontmcp-server
+# In production, the session ids of clients before MCP 2026-07-28 are encrypted with this secret: keep it across restarts
+docker run -p 3000:3000 -e MCP_SESSION_SECRET="$(openssl rand -hex 32)" my-frontmcp-server
 
 # Verify
 curl http://localhost:3000/healthz
@@ -96,7 +98,10 @@ curl http://localhost:3000/healthz
 
 - The build stage installs all dependencies (including dev) so `frontmcp build --target node` can run; the production stage installs only `--production` deps.
 - The non-root `frontmcp` user prevents container escape from running as `root`.
-- For `dist/main.js` to exist, `frontmcp build --target node` must complete without errors. If your entry file is not `src/main.ts`, pass `-e ./path/to/entry.ts`.
+- `frontmcp build --target node` writes `dist/node/<name>.bundle.js`. If your entry file is not `src/main.ts`, pass `-e ./path/to/entry.ts`.
+- The bundle holds your code and most of its dependencies, not `@frontmcp/*`, `reflect-metadata` and native addons: the production stage needs `node_modules`, and the lock file to install the versions you built with.
+- Without `FRONTMCP_BIND_ADDRESS=all`, the server answers only inside the container.
+- `FRONTMCP_ALLOWED_HOSTS=mcp.example.com` makes the server refuse every other `Host` with `403 Invalid Host header`, the health check's too: list that one as well, `mcp.example.com,127.0.0.1:3000`.
 
 ## Examples
 

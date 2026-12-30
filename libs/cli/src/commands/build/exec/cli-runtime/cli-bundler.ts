@@ -5,12 +5,15 @@
 
 import * as path from 'path';
 import { type FrontmcpExecConfig } from '../config';
-import { enclaveCoreExactExternalPlugin, optionalPeersPlugin } from '../esbuild-bundler';
+import {
+  enclaveCoreExactExternalPlugin,
+  externalImportsOf,
+  mcpSdkDependenciesPlugin,
+  optionalPeersPlugin,
+  type BundleResult,
+} from '../esbuild-bundler';
 
-export interface CliBundleResult {
-  bundlePath: string;
-  bundleSize: number;
-}
+export type CliBundleResult = BundleResult;
 
 /**
  * Bundle the generated CLI entry with esbuild.
@@ -63,7 +66,7 @@ export async function bundleCliWithEsbuild(
         ...(config.esbuild?.external || []),
       ];
 
-  await esbuild.build({
+  const result = await esbuild.build({
     entryPoints: [cliEntryPath],
     bundle: true,
     platform: 'node',
@@ -71,7 +74,11 @@ export async function bundleCliWithEsbuild(
     target: config.esbuild?.target || 'node22',
     outfile: bundlePath,
     external,
-    plugins: [enclaveCoreExactExternalPlugin(), optionalPeersPlugin()],
+    plugins: [
+      enclaveCoreExactExternalPlugin(),
+      optionalPeersPlugin(),
+      ...(selfContained ? [mcpSdkDependenciesPlugin()] : []),
+    ],
     keepNames: true,
     treeShaking: true,
     minify: config.esbuild?.minify ?? false,
@@ -80,6 +87,7 @@ export async function bundleCliWithEsbuild(
     },
     define: config.esbuild?.define,
     sourcemap: false,
+    metafile: true,
     logLevel: 'warning',
   });
 
@@ -89,5 +97,6 @@ export async function bundleCliWithEsbuild(
   return {
     bundlePath,
     bundleSize: stat.size,
+    externalImports: externalImportsOf(result),
   };
 }

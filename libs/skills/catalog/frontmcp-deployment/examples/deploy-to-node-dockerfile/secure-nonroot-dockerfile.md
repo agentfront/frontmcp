@@ -57,9 +57,9 @@ ENV PORT=3000
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD wget --no-verbose --tries=1 --spider http://localhost:3000/healthz || exit 1
+    CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:3000/healthz || exit 1
 
-CMD ["node", "dist/main.js"]
+CMD ["node", "dist/node/my-server.bundle.js"]
 ```
 
 ```bash
@@ -70,7 +70,7 @@ docker build -t my-frontmcp-server:secure .
 docker run -p 3000:3000 \
   --memory=512m \
   --cpus=1.0 \
-  -e NODE_ENV=production \
+  -e MCP_SESSION_SECRET="$(openssl rand -hex 32)" \
   -e REDIS_URL=redis://redis:6379 \
   my-frontmcp-server:secure
 

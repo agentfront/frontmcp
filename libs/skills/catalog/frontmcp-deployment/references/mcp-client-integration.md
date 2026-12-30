@@ -162,7 +162,7 @@ The most common transport. The MCP client spawns your server as a child process 
   process exits, the server runs its graceful shutdown (providers' `onShutdown()`
   included) and exits 0, as on `SIGTERM`. The parent is checked once a second.
   When stdin ends, the requests still in flight are answered first (for up to
-  2 seconds), so `cat requests.jsonl | node dist/main.js` gets every reply.
+  2 seconds), so `cat requests.jsonl | dist/node/my-server --stdio` gets every reply.
   `lifecycle: { exitWhenOrphaned: false }` turns this off
 - **Caller identity** — callers are anonymous unless `auth.stdio` names one
   (from 2.0): `identity: 'env'` verifies the token in `FRONTMCP_STDIO_TOKEN`
@@ -209,7 +209,7 @@ itself before any framework initialization:
   "mcpServers": {
     "my-server": {
       "command": "node",
-      "args": ["/path/to/my-server-cli.bundle.js", "--stdio"]
+      "args": ["/path/to/dist/cli/my-server-cli.bundle.js", "--stdio"]
     }
   }
 }
@@ -290,8 +290,10 @@ The `url` hostname is ignored for Unix sockets; only the path is used for HTTP r
 1. Build: `frontmcp build --target cli --js`
 2. Set `bin` in `package.json`:
    ```json
-   { "bin": { "my-server": "./dist/my-server-cli.bundle.js" } }
+   { "bin": { "my-server": "./dist/cli/my-server-cli.bundle.js" }, "files": ["dist/cli"] }
    ```
+   The bundle loads `@frontmcp/sdk`, `reflect-metadata` and `@modelcontextprotocol/client` from `node_modules`: list the
+   three in `dependencies`, where a user's npm installs them, not in `devDependencies`.
 3. Publish: `npm publish`
 4. Users configure: `{ "command": "npx", "args": ["-y", "my-server", "--stdio"] }`
 

@@ -41,6 +41,7 @@ import {
 
 import type { FrontMcpConfigParsed } from '../../../config/frontmcp-config.schema';
 import type { ParsedArgs } from '../../../core/args';
+import { missingTsxNotice } from '../../../shared/tool-command';
 import { resolveDevLaunch } from '../dev';
 import { createDevEventsWriter, startEventsFile, turnDevEventsOff, type DevEventsWriter } from '../dev-events-file';
 import {
@@ -118,7 +119,9 @@ export async function runDevBridge(opts: ParsedArgs): Promise<void> {
       : runtime.logFile;
   // Fail fast (on stderr, before taking over stdio) when the entry cannot run
   // in this mode — e.g. `--serve` without tsx.
-  resolveChildCommand(launch.entry, runtime.mode, () => resolveProjectTsxLoader(launch.cwd));
+  const childCommand = resolveChildCommand(launch.entry, runtime.mode, () => resolveProjectTsxLoader(launch.cwd));
+  const tsxNotice = missingTsxNotice(childCommand);
+  if (tsxNotice) process.stderr.write(`[dev] ${tsxNotice}\n`);
 
   // A new file in a discovered folder must be in the generated imports before the child (re)starts.
   const discovery = await bridgeDiscovery(launch.cwd, launch.resolved.config);

@@ -4,6 +4,9 @@
  */
 
 import * as path from 'path';
+
+import { readFile } from '@frontmcp/utils';
+
 import { OPTIONAL_RUNTIME_PEERS } from '../../package/runtime-packages';
 import { type FrontmcpExecConfig } from './config';
 
@@ -87,9 +90,58 @@ export function optionalPeersPlugin(): import('esbuild').Plugin {
   };
 }
 
+/** An MCP SDK bundle of `@frontmcp/protocol`, which loads what its SDK package depends on at run time. */
+const MCP_SDK_BUNDLE = /[\\/]protocol[\\/](?:dist[\\/])?mcp[\\/](?:client|server)\.js$/;
+const SDK_DEPENDENCY_LOAD =
+  /require\("node:module"\)\s*\.createRequire\(\s*require\("node:module"\)\s*\.createRequire\(\s*__filename\s*\)\s*\.resolve\(\s*"([^"]+)"\s*\)\s*\)\s*\(\s*"([^"]+)"\s*\)/g;
+const SDK_DEPENDENCY = 'mcp-sdk-dependency:';
+
+/** `source` with each such load as a plain `require()` that {@link mcpSdkDependenciesPlugin} resolves. */
+export function withBundledSdkDependencies(source: string): string {
+  // The bundle wraps its long lines, inside a string with a backslash
+  return source
+    .replaceAll('\\\n', '')
+    .replace(SDK_DEPENDENCY_LOAD, (_load, owner: string, name: string) => {
+      return `require(${JSON.stringify(`${SDK_DEPENDENCY}${owner}:${name}`)})`;
+    });
+}
+
+/**
+ * esbuild plugin for an output that runs with no node_modules next to it: the MCP client and server in
+ * `@frontmcp/protocol` look their dependencies up from the SDK package on disk, so those are bundled from there.
+ */
+export function mcpSdkDependenciesPlugin(): import('esbuild').Plugin {
+  return {
+    name: 'frontmcp-mcp-sdk-dependencies',
+    setup(build) {
+      build.onLoad({ filter: MCP_SDK_BUNDLE }, async (args) => ({
+        contents: withBundledSdkDependencies(await readFile(args.path)),
+        loader: 'js',
+      }));
+      build.onResolve({ filter: new RegExp(`^${SDK_DEPENDENCY}`) }, async (args) => {
+        const [owner, name] = args.path.slice(SDK_DEPENDENCY.length).split(':');
+        const { resolveDir, kind } = args;
+        const sdkPackage = await build.resolve(owner, { resolveDir, kind });
+        const dependency = await build.resolve(name, { resolveDir: path.dirname(sdkPackage.path), kind });
+        return dependency.errors.length > 0 ? { path: name, external: true } : dependency;
+      });
+    },
+  };
+}
+
 export interface BundleResult {
   bundlePath: string;
   bundleSize: number;
+  /** What the bundle imports at run time instead of containing it. */
+  externalImports: string[];
+}
+
+/** The external imports esbuild left in the output files of a build. */
+export function externalImportsOf(result: { metafile?: import('esbuild').Metafile }): string[] {
+  return Object.values(result.metafile?.outputs ?? {})
+    .flatMap((output) => output.imports)
+    .filter((imported) => imported.external)
+    .map((imported) => imported.path);
 }
 
 /**
@@ -151,7 +203,7 @@ export async function bundleWithEsbuild(
     ? [...baseExternals, ...(config.dependencies?.nativeAddons || [])]
     : [...baseExternals, ...(config.dependencies?.nativeAddons || []), ...(config.esbuild?.external || [])];
 
-  await esbuild.build({
+  const result = await esbuild.build({
     entryPoints: [entryPath],
     bundle: true,
     platform: 'node',
@@ -159,7 +211,11 @@ export async function bundleWithEsbuild(
     target: config.esbuild?.target || 'node22',
     outfile: bundlePath,
     external,
-    plugins: [enclaveCoreExactExternalPlugin(), optionalPeersPlugin()],
+    plugins: [
+      enclaveCoreExactExternalPlugin(),
+      optionalPeersPlugin(),
+      ...(options?.selfContained ? [mcpSdkDependenciesPlugin()] : []),
+    ],
     keepNames: true, // preserve class names for decorator metadata
     treeShaking: true,
     minify: config.esbuild?.minify ?? false,
@@ -177,6 +233,7 @@ export async function bundleWithEsbuild(
   return {
     bundlePath,
     bundleSize: stat.size,
+    externalImports: externalImportsOf(result),
   };
 }
 

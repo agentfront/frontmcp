@@ -13,9 +13,8 @@ Checklist for publishing FrontMCP as a one-shot CLI binary — runs a command, p
 
 - [ ] `frontmcp build --target cli` produces a working binary
 - [ ] Binary starts and responds to `--help` within 500ms
-- [ ] `package.json` has correct `bin` field pointing to the built output
-- [ ] Shebang line is correct: `#!/usr/bin/env node`
-- [ ] Binary file has execute permissions (`chmod +x`)
+- [ ] For npm, built with `--js`: the `bin` field of `package.json` names `dist/cli/<name>-cli.bundle.js`, which has the shebang
+- [ ] For npm: `@frontmcp/sdk`, `reflect-metadata` and `@modelcontextprotocol/client` are in `dependencies`
 
 ## Startup Performance
 
@@ -34,8 +33,8 @@ Checklist for publishing FrontMCP as a one-shot CLI binary — runs a command, p
 ## Exit Behavior
 
 - [ ] Exit code 0 on success
-- [ ] Exit code 1 on user error (bad input, missing args)
-- [ ] Exit code 2 on internal error
+- [ ] Exit code 2 on a usage error (an unknown command or option, bad input, missing args): built into the program
+- [ ] Exit code 1 when a tool or the server fails, with `Error: <message>` on stderr: built in too
 - [ ] No hanging — process exits promptly after work is done
 - [ ] All async operations complete before exit (no dangling promises)
 
@@ -63,9 +62,9 @@ Checklist for publishing FrontMCP as a one-shot CLI binary — runs a command, p
 
 ## Examples
 
-| Example                                                                                                 | Level        | Description                                                                                                                                  |
-| ------------------------------------------------------------------------------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`binary-build-config`](../examples/production-cli-binary/binary-build-config.md)                       | Basic        | Shows how to configure a FrontMCP CLI binary with correct package.json `bin` field, shebang, stdio transport, and npm distribution settings. |
-| [`stdio-transport-error-handling`](../examples/production-cli-binary/stdio-transport-error-handling.md) | Intermediate | Shows how to handle stdin/stdout transport correctly, implement proper exit codes, and handle edge cases like EOF and broken pipes.          |
+| Example                                                                                                 | Level        | Description                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`binary-build-config`](../examples/production-cli-binary/binary-build-config.md)                       | Basic        | Shows how to publish a FrontMCP CLI to npm: the package.json `bin` field, the packages it loads, stdio transport, and what the package holds. |
+| [`stdio-transport-error-handling`](../examples/production-cli-binary/stdio-transport-error-handling.md) | Intermediate | Shows how to handle stdin/stdout transport correctly, implement proper exit codes, and handle edge cases like EOF and broken pipes.           |
 
 > See all examples in [`examples/production-cli-binary/`](../examples/production-cli-binary/)

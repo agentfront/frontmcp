@@ -26,7 +26,7 @@ describe('schemaToCommander', () => {
     expect(result.skipped).toEqual([]);
   });
 
-  it('should convert number property with parseFloat coercion', () => {
+  it('reads a number as a number', () => {
     const result = schemaToCommander({
       type: 'object',
       properties: {
@@ -36,12 +36,12 @@ describe('schemaToCommander', () => {
 
     expect(result.options[0]).toMatchObject({
       flags: '--price <number>',
-      coercion: 'parseFloat',
+      coercion: 'readNumber',
       required: false,
     });
   });
 
-  it('should convert integer property with parseInt coercion', () => {
+  it('reads an integer as a number', () => {
     const result = schemaToCommander({
       type: 'object',
       properties: {
@@ -52,12 +52,12 @@ describe('schemaToCommander', () => {
 
     expect(result.options[0]).toMatchObject({
       flags: '--count <number>',
-      coercion: 'parseInt',
+      coercion: 'readNumber',
       required: true,
     });
   });
 
-  it('should convert boolean property to flag (no value)', () => {
+  it('gives a yes/no property a --name and a --no-name form, and no default', () => {
     const result = schemaToCommander({
       type: 'object',
       properties: {
@@ -65,11 +65,11 @@ describe('schemaToCommander', () => {
       },
     });
 
-    expect(result.options[0]).toMatchObject({
-      flags: '--verbose',
-      required: false, // booleans are never required
-      defaultValue: false,
-    });
+    expect(result.options).toEqual([
+      expect.objectContaining({ flags: '--verbose [boolean]', required: false, coercion: 'readBoolean' }),
+      expect.objectContaining({ flags: '--no-verbose', negates: true }),
+    ]);
+    expect(result.options[0].defaultValue).toBeUndefined();
   });
 
   it('should convert boolean with explicit default true', () => {
@@ -119,7 +119,7 @@ describe('schemaToCommander', () => {
     });
   });
 
-  it('should convert array of numbers with coercion', () => {
+  it('reads each item of an integer list as a number', () => {
     const result = schemaToCommander({
       type: 'object',
       properties: {
@@ -132,11 +132,11 @@ describe('schemaToCommander', () => {
 
     expect(result.options[0]).toMatchObject({
       variadic: true,
-      coercion: 'parseInt',
+      coercion: 'readNumbers',
     });
   });
 
-  it('should convert array of floats with parseFloat coercion', () => {
+  it('reads each item of a number list as a number', () => {
     const result = schemaToCommander({
       type: 'object',
       properties: {
@@ -151,7 +151,7 @@ describe('schemaToCommander', () => {
     expect(result.options[0]).toMatchObject({
       flags: '--values <items...>',
       variadic: true,
-      coercion: 'parseFloat',
+      coercion: 'readNumbers',
     });
   });
 
@@ -397,44 +397,17 @@ describe('generateOptionCode', () => {
     expect(code).toBe(`.option(${JSON.stringify(opt.flags)}, ${JSON.stringify(opt.description)})`);
   });
 
-  it('should generate optional option code', () => {
+  it('shows a default value in the help and does not give it to commander', () => {
     const opt: CommanderOption = {
-      flags: '--verbose',
-      description: 'Verbose mode',
+      flags: '--limit <number>',
+      description: 'How many',
       required: false,
-      defaultValue: false,
+      defaultValue: 20,
+      coercion: 'readNumber',
       variadic: false,
     };
 
-    const code = generateOptionCode(opt);
-    expect(code).toContain('.option("--verbose"');
-    expect(code).toContain(', false)');
-  });
-
-  it('should generate parseInt coercion', () => {
-    const opt: CommanderOption = {
-      flags: '--count <number>',
-      description: 'Count',
-      required: false,
-      coercion: 'parseInt',
-      variadic: false,
-    };
-
-    const code = generateOptionCode(opt);
-    expect(code).toContain('parseInt(v, 10)');
-  });
-
-  it('should generate parseFloat coercion', () => {
-    const opt: CommanderOption = {
-      flags: '--price <number>',
-      description: 'Price',
-      required: false,
-      coercion: 'parseFloat',
-      variadic: false,
-    };
-
-    const code = generateOptionCode(opt);
-    expect(code).toContain('parseFloat(v)');
+    expect(generateOptionCode(opt)).toBe('.option("--limit <number>", "How many (default: 20)", readNumber)');
   });
 
   it('should generate choices', () => {

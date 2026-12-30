@@ -10,6 +10,7 @@ import * as path from 'path';
 
 import { mkdtemp, rm } from '@frontmcp/utils';
 
+import { missingTsxNotice } from '../../../shared/tool-command';
 import { devWatchCommands } from '../dev';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../../..');
@@ -21,6 +22,8 @@ describe('devWatchCommands', () => {
     expect(app.command).toBe(process.execPath);
     expect(app.args[0]).toMatch(/tsx[\\/]dist[\\/]cli\.mjs$/);
     expect(app.args.slice(1)).toEqual(['--conditions', 'node', '--watch', '/proj/src/main.ts']);
+
+    expect(missingTsxNotice(app)).toBeUndefined();
 
     expect(checker.command).toBe(process.execPath);
     expect(checker.args[0]).toMatch(/typescript[\\/]bin[\\/]tsc$/);
@@ -51,5 +54,10 @@ describe('devWatchCommands', () => {
         '--watch',
       ]);
     });
+  });
+
+  it('names tsx, and how to install it, when npx has to run it', () => {
+    const command = { label: 'npx', command: 'npx', args: ['-y', 'tsx', 'src/main.ts'] };
+    expect(missingTsxNotice(command)).toContain('npm install -D tsx');
   });
 });

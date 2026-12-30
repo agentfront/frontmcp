@@ -2,17 +2,21 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { ensureBuild, runCli } from './helpers/exec-cli';
+import { ensureBuild, npmStandIn, runCli } from './helpers/exec-cli';
 
 describe('CLI Exec Install/Uninstall Commands', () => {
   let prefixDir: string;
   let binDir: string;
+  let npmDir: string;
+  let npmEnv: { PATH: string };
   const appName = 'cli-exec-demo';
 
   beforeAll(async () => {
     await ensureBuild();
     prefixDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frontmcp-install-test-'));
     binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frontmcp-bin-test-'));
+    npmDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frontmcp-npm-test-'));
+    npmEnv = await npmStandIn(npmDir);
   });
 
   afterAll(() => {
@@ -22,6 +26,7 @@ describe('CLI Exec Install/Uninstall Commands', () => {
     } catch (_) {
       /* ok */
     }
+    fs.rmSync(npmDir, { recursive: true, force: true });
     try {
       fs.rmSync(prefixDir, { recursive: true, force: true });
     } catch (_) {
@@ -35,7 +40,7 @@ describe('CLI Exec Install/Uninstall Commands', () => {
   });
 
   it('install --prefix --bin-dir should copy files', () => {
-    const { stdout, exitCode } = runCli(['install', '--prefix', prefixDir, '--bin-dir', binDir]);
+    const { stdout, exitCode } = runCli(['install', '--prefix', prefixDir, '--bin-dir', binDir], npmEnv);
     expect(exitCode).toBe(0);
     expect(stdout).toContain('Copied');
     expect(stdout).toContain('Installed');
