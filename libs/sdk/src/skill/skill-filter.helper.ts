@@ -19,6 +19,7 @@ import { getCallSurface } from '../context/call-surface';
 import type { FrontMcpContext } from '../context/frontmcp-context';
 import { isListedByAuthorities } from '../surface/entry-authorized';
 import { isEntryEnabled, switchesOf, type SwitchedEntry, type SwitchesScope } from '../surface/entry-enabled';
+import { isAppOnlyTool, rendersAppPages } from '../tool/ui/app-only-tools';
 import { filterSkillsByAuthorities, normalizeAuthInfoForAuthorities } from './skill-authorities.helper';
 import { createSkillEntryResolver, skillResultId, type SkillEntryLookup } from './skill-entry.resolver';
 
@@ -131,7 +132,10 @@ export async function filterDiscoverableSkillResults<T extends { metadata: { id?
 
 /** The part of a tool registry a skill load needs to judge its tools' `availableWhen.surface`. */
 export interface SkillToolLookup {
-  getTools(includeHidden?: boolean): ReadonlyArray<{ name: string; metadata?: { availableWhen?: EntryAvailability } }>;
+  getTools(includeHidden?: boolean): ReadonlyArray<{
+    name: string;
+    metadata?: { availableWhen?: EntryAvailability; _meta?: Record<string, unknown> };
+  }>;
 }
 
 /** The tool fields of a skill load result. */
@@ -144,7 +148,7 @@ interface LoadedSkillTools {
 }
 
 /** Each name's first tool, the one a call by that name reaches. */
-function firstToolsByName<T extends { name: string }>(tools: readonly T[]): Map<string, T> {
+export function firstToolsByName<T extends { name: string }>(tools: readonly T[]): Map<string, T> {
   const byName = new Map<string, T>();
   for (const tool of tools) if (!byName.has(tool.name)) byName.set(tool.name, tool);
   return byName;
@@ -199,6 +203,24 @@ export async function skillToolsListedFor<T extends LoadedSkillTools>(
   return withToolsMissing(
     loaded,
     loaded.availableTools.filter((_, index) => !listed[index]),
+  );
+}
+
+/**
+ * A loaded skill's tools less those for the MCP Apps page only, as `tools/list` gives them to a client on the platform:
+ * reported as missing, without schema. A client that renders the pages gets them all.
+ */
+export function skillToolsWithoutAppOnly<T extends LoadedSkillTools>(
+  loaded: T,
+  tools: SkillToolLookup | null | undefined,
+  callerPlatform?: string,
+  authInfo?: object,
+): T {
+  if (!tools || loaded.availableTools.length === 0 || rendersAppPages(callerPlatform, authInfo)) return loaded;
+  const toolsByName = firstToolsByName(tools.getTools(true));
+  return withToolsMissing(
+    loaded,
+    loaded.availableTools.filter((name) => isAppOnlyTool(toolsByName.get(name)?.metadata ?? {})),
   );
 }
 

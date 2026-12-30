@@ -21,6 +21,7 @@ import {
 } from '../../errors';
 import { outlasts } from '../../provider/provider.lifecycle';
 import { isAlive } from '../../task/helpers/process-liveness';
+import { sessionIdOfRun } from '../../task/task-owner';
 import { WorkflowEngine, type WorkflowStepRunResult } from '../../workflow/engine/workflow.engine';
 import { parseWorkflowInput } from '../../workflow/workflow.utils';
 import { type JobAdmissionGate } from '../job-admission';
@@ -37,7 +38,7 @@ import {
 } from '../job-attempt';
 import { detachedRunContext, jobContextProviders } from '../job-context-providers';
 import { JobPermissionGuard } from '../job-permission.guard';
-import { callerSessionOf, jobRunUri, runOwnerOf } from '../job-run-access';
+import { callerSessionOf, isEntryOfCaller, jobRunUri, runOwnerOf } from '../job-run-access';
 import { type JobRegistryInterface } from '../job.registry';
 import { runnerOf, spawnDetachedRunner, type DetachedRunnerProcess } from '../runner/job-runner';
 import { LatestValueFlusher, RunnerHeartbeat } from '../runner/run-flusher';
@@ -229,7 +230,7 @@ export class JobExecutionManager {
     // escape hatch. Each attempt's `jobs:execute-job` flow checks the execute
     // permissions again in its `checkJobAuthorization` stage, which is also
     // where workflow STEPS are checked (#700); `create` is checked here only.
-    await this.assertMaySubmit(job.metadata.permissions, job.name, opts);
+    await this.assertMaySubmit(job, opts);
 
     const runId = randomUUID();
     const retryConfig = job.metadata.retry ?? {};
@@ -366,7 +367,7 @@ export class JobExecutionManager {
     runId: string,
     opts: ExecuteWorkflowOptions,
   ): Promise<PreparedWorkflowRun> {
-    await this.assertMaySubmit(workflow.metadata.permissions, workflow.name, opts);
+    await this.assertMaySubmit(workflow, opts);
     // Checked before the run exists, so bad input leaves no run behind
     const workflowInput = parseWorkflowInput(workflow, opts.workflowInput);
     // A detached run's runner parses the input itself, once, as a detached job's attempt does: it gets the caller's
@@ -427,13 +428,16 @@ export class JobExecutionManager {
    * so a caller cannot enumerate which restricted jobs exist by comparing
    * responses.
    */
-  private async assertMaySubmit(
-    permissions: JobPermission[] | undefined,
-    name: string,
-    opts: ExecuteJobOptions,
-  ): Promise<void> {
+  private async assertMaySubmit(entry: JobEntry | WorkflowEntry, opts: ExecuteJobOptions): Promise<void> {
+    const { name } = entry;
+    const { authInfo, authoritiesContextBuilder } = opts;
+    if (!isEntryOfCaller(this.scope, entry, authInfo, authoritiesContextBuilder)) {
+      this.logger.warn(`Execution of "${name}" denied: another caller registered it`);
+      throw new JobNotAuthorizedError(name);
+    }
+    const permissions: JobPermission[] | undefined = entry.metadata.permissions;
     for (const action of ['create', 'execute'] as const) {
-      if (!(await JobPermissionGuard.check(permissions, action, opts.authInfo, opts.authoritiesContextBuilder))) {
+      if (!(await JobPermissionGuard.check(permissions, action, authInfo, authoritiesContextBuilder))) {
         this.logger.warn(`Execution of "${name}" denied: caller does not satisfy its ${action} permissions`);
         throw new JobNotAuthorizedError(name);
       }
@@ -947,7 +951,8 @@ export class JobExecutionManager {
         });
       } catch (err) {
         const error = toJobError(err);
-        const retry = willRetryJobAttempt(error, attempt, maxAttempts);
+        // A hook that fails once the job completed does not make it run again
+        const retry = !run.isCompleted && willRetryJobAttempt(error, attempt, maxAttempts);
         // The flow records a failed attempt, unless it failed before it could
         await run.ensureRecorded({ state: retry ? 'retrying' : 'failed', attempt, error });
         if (!retry) throw error;
@@ -1260,7 +1265,7 @@ function withBackgroundContext<Options extends ExecuteJobOptions>(opts: Options,
   const sessionId =
     opts.sessionId ?? (typeof sessionFromAuth === 'string' && sessionFromAuth ? sessionFromAuth : undefined);
   const context = new FrontMcpContext({
-    sessionId: sessionId ?? `anon:${randomUUID()}`,
+    sessionId: sessionIdOfRun(sessionId) ?? `anon:${randomUUID()}`,
     scopeId,
     // The caller's auth as it handed it to the job execution manager
     authInfo: opts.authInfo as ConstructorParameters<typeof FrontMcpContext>[0]['authInfo'],
@@ -1277,6 +1282,8 @@ function withBackgroundContext<Options extends ExecuteJobOptions>(opts: Options,
 class RunRecorder implements JobRunRecorder {
   private readonly recorded = new Set<number>();
   private finished = false;
+  /** Whether an attempt completed the job, whatever a hook did after it. */
+  isCompleted = false;
   /** The lines of the attempts that ended, as the run record keeps them. */
   private ended: string[] = [];
   /** The lines the running attempt logged so far. */
@@ -1308,6 +1315,7 @@ class RunRecorder implements JobRunRecorder {
 
   async recordAttempt(outcome: JobAttemptOutcome): Promise<void> {
     if (outcome.state !== 'retrying') this.finished = true;
+    if (outcome.state === 'completed') this.isCompleted = true;
     // A completed attempt's answer carries its lines (a hook may have answered for it)
     this.ended = [...this.ended, ...(outcome.state === 'completed' ? outcome.logs : this.current)];
     this.current = [];
@@ -1326,8 +1334,11 @@ function currentPid(): number {
 }
 
 /** The caller a detached run counts for: its owner, or the session of a caller without a subject; none for a trigger. */
-function callerKeyOf(record: Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'sessionId'>): string | undefined {
-  if (record.ownerSub) return `owner:${JSON.stringify([record.ownerIss, record.ownerSub])}`;
+function callerKeyOf(
+  record: Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'ownerTenant' | 'sessionId'>,
+): string | undefined {
+  const { ownerIss, ownerTenant, ownerSub } = record;
+  if (ownerSub) return `owner:${JSON.stringify([ownerIss, ownerTenant, ownerSub])}`;
   const sessionId = callerSessionOf(record.sessionId);
   return sessionId ? `session:${sessionId}` : undefined;
 }

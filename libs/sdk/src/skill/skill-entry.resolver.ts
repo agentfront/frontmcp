@@ -10,6 +10,7 @@
  */
 
 import type { SkillEntry } from '../common';
+import type { SkillLoadResult } from '../common/entries/skill.entry';
 import type { SkillRegistryInterface } from './skill.registry';
 
 /** The registry lookups the resolver needs. */
@@ -59,4 +60,12 @@ export function createSkillEntryResolver(registry: SkillEntryLookup): SkillEntry
     }
     return undefined;
   };
+}
+
+/** Load the skill that was found, and not another one with its id. */
+export async function loadRegisteredSkill(
+  registry: SkillRegistryInterface,
+  entry: SkillEntry,
+): Promise<SkillLoadResult | undefined> {
+  return registry.loadEntry ? registry.loadEntry(entry) : registry.loadSkill(entry.metadata.id ?? entry.name);
 }

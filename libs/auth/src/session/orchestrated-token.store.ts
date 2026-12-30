@@ -15,6 +15,7 @@ import { decryptAesGcm, encryptAesGcm, hkdfSha256, randomBytes } from '@frontmcp
 
 import type { TokenStore } from '../authorization/orchestrated.authorization';
 import { EncryptionKeyNotConfiguredError } from '../errors/auth-internal.errors';
+import { REFRESH_TOKEN_TTL_MS } from './authorization.store';
 import { hasLiveAccessToken, recordDropAt } from './orchestrated-token.crypto';
 
 /**
@@ -26,6 +27,16 @@ interface ProviderTokenRecord {
   expiresAt?: number;
   createdAt: number;
   updatedAt: number;
+}
+
+/** When a record is dropped; one without an expiry and a refresh token, 30 days after it was last written. */
+function dropAtOf(record: ProviderTokenRecord): number {
+  return recordDropAt(record) || record.updatedAt + REFRESH_TOKEN_TTL_MS;
+}
+
+/** A copy counts as written now where nothing else says how long it is kept. */
+function copyOf(record: ProviderTokenRecord): ProviderTokenRecord {
+  return recordDropAt(record) ? record : { ...record, updatedAt: Date.now() };
 }
 
 /**
@@ -40,8 +51,8 @@ export interface InMemoryOrchestratedTokenStoreOptions {
 
   /**
    * Default TTL in milliseconds for token records.
-   * If not set and token has no expiresAt, records persist until explicitly deleted.
-   * @default undefined (no automatic expiration)
+   * If not set and token has no expiresAt, a record is kept for 30 days after it was last stored, copied or migrated.
+   * @default undefined
    */
   defaultTtlMs?: number;
 
@@ -221,8 +232,7 @@ export class InMemoryOrchestratedTokenStore implements TokenStore {
       record = stored as ProviderTokenRecord;
     }
 
-    const dropAt = recordDropAt(record);
-    if (dropAt && dropAt < Date.now()) {
+    if (dropAtOf(record) < Date.now()) {
       this.tokens.delete(key);
       return null;
     }
@@ -355,8 +365,7 @@ export class InMemoryOrchestratedTokenStore implements TokenStore {
         record = stored as ProviderTokenRecord;
       }
 
-      const dropAt = record ? recordDropAt(record) : undefined;
-      if (dropAt && dropAt < now) {
+      if (record && dropAtOf(record) < now) {
         keysToDelete.push(key);
       }
     }
@@ -429,12 +438,12 @@ export class InMemoryOrchestratedTokenStore implements TokenStore {
       if (this.encryptionKey) {
         try {
           const record = await this.decryptRecord(oldKey, stored as string);
-          this.tokens.set(newKey, await this.encryptRecord(newKey, record));
+          this.tokens.set(newKey, await this.encryptRecord(newKey, copyOf(record)));
         } catch {
           continue;
         }
       } else {
-        this.tokens.set(newKey, stored);
+        this.tokens.set(newKey, copyOf(stored as ProviderTokenRecord));
       }
       copiedKeys.push(oldKey);
     }

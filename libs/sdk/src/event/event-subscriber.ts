@@ -1,6 +1,7 @@
 import type { AuthoritiesContextBuilder } from '@frontmcp/auth';
 import { type AuthInfo } from '@frontmcp/protocol';
 
+import { principalIssuerOf } from '../auth/caller-identity';
 import { type EventSubscriber } from '../common';
 import { resolvePrincipal } from '../common/utils/principal.utils';
 import { principalKeyOf } from '../elicitation/questions/question-subject';
@@ -31,12 +32,14 @@ export function eventSubscriberOf(
   const principal = contextBuilder ? resolvePrincipal(plainAuthInfo, contextBuilder) : tokenPrincipal;
   const tenantId = contextBuilder?.build(plainAuthInfo as never).user.tenantId;
   const issuer = stringClaim(tokenPrincipal.claims, 'iss');
+  const principalIssuer = principalIssuerOf(authInfo);
 
   return {
     principalKey,
     subscriber: {
       sub: principal.sub || tokenPrincipal.sub,
       ...(issuer && { iss: issuer }),
+      ...(principalIssuer !== undefined && { principalIssuer }),
       ...(tenantId && { tenantId }),
       roles: principal.roles,
       permissions: principal.permissions,

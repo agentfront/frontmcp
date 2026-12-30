@@ -420,6 +420,15 @@ describe('CimdService', () => {
   });
 
   describe('validateRedirectUri', () => {
+    it('reads a long run of slashes in linear time', () => {
+      const started = performance.now();
+
+      expect(() =>
+        service.validateRedirectUri(`https://example.com${'/'.repeat(200_000)}x`, validCimdDocument),
+      ).toThrow();
+      expect(performance.now() - started).toBeLessThan(1_000);
+    });
+
     it('should pass for registered redirect URI', () => {
       expect(() => service.validateRedirectUri('https://example.com/callback', validCimdDocument)).not.toThrow();
     });

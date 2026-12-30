@@ -2,7 +2,7 @@
  * Content Detector Tests (runtime/content-detector.ts)
  */
 
-import { detectContentType } from '../../runtime/content-detector';
+import { detectContentType, hasMarkdownLink } from '../../runtime/content-detector';
 
 describe('detectContentType (runtime)', () => {
   // Structured JSON types
@@ -135,5 +135,21 @@ describe('detectContentType (runtime)', () => {
       expect(detectContentType(null as unknown as string)).toBe('html');
       expect(detectContentType(undefined as unknown as string)).toBe('html');
     });
+  });
+});
+
+describe('hasMarkdownLink', () => {
+  it.each([
+    ['[Docs](https://example.com)', true],
+    ['a [b [c](d)', true],
+    ['[] (x) [y](z)', true],
+    ['[](x)', false],
+    ['[x]()', false],
+    ['[x] (y)', false],
+    ['[x](y', false],
+    ['[[[[', false],
+  ])('%s: %s', (content, expected) => {
+    expect(hasMarkdownLink(content)).toBe(expected);
+    expect(/\[[^\]]+\]\([^)]+\)/.test(content)).toBe(expected);
   });
 });

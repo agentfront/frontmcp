@@ -64,7 +64,7 @@ import {
   withUnfinishedCalls,
 } from '../review/review-result';
 import CodeCallReviewService from '../review/review.service';
-import { reviewOutcomeOf, type PendingApproval, type RunReview } from '../review/run-review';
+import { becameDestructiveError, reviewOutcomeOf, type PendingApproval, type RunReview } from '../review/run-review';
 import { withCallIdempotencyKey, type ScriptToolCall } from '../runs/call-idempotency-key';
 import { markRefusedBeforeTool, markToolReached, trackCallStage } from '../runs/call-stage';
 import { journalMetadataOf, jsonBytes, RunJournal } from '../runs/run-journal';
@@ -607,6 +607,10 @@ export abstract class CodeCallScriptTool extends ToolContext {
               // The call flow calls this right before the tool's execute(): from here on the tool may have acted.
               beforeExecute: async () => {
                 if (review?.refusedAtReview(call?.callIndex)) throw new ToolNotFoundError(name);
+                const toolNow = this.checkToolPolicy(name, callerSurface);
+                if (toolNow.allowed && review?.becameDestructive(toolNow.entry.metadata, call?.callIndex)) {
+                  throw becameDestructiveError(name);
+                }
                 if (journal.isCalledOff(call?.callIndex)) throw new ExecutionEndedError(`tool "${name}"`);
                 await budgetedCall?.dispatch.beforeExecute();
                 // The run may have ended while the call waited for its budget

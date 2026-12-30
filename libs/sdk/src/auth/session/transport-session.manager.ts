@@ -13,11 +13,11 @@ import {
 import {
   decryptValue,
   encryptValue,
-  getEnv,
   getMachineId,
   hkdfSha256,
   isProduction,
   randomUUID,
+  secretFromEnv,
   type EncryptedBlob,
 } from '@frontmcp/utils';
 
@@ -144,7 +144,7 @@ export class TransportSessionManager {
     }
 
     // Derive encryption key from secret or generate one
-    const secret = config.encryptionSecret || getEnv('MCP_SESSION_SECRET');
+    const secret = config.encryptionSecret || secretFromEnv('MCP_SESSION_SECRET');
     if (!secret) {
       if (isProduction()) {
         throw new SessionSecretRequiredError('TransportSessionManager');

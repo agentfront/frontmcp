@@ -34,6 +34,8 @@ async function load(
   };
 }
 
+const WAY_OUT = '. Correct the document, or change it with loadOptions.overlays';
+
 describe('mistakes in the schemas of a spec', () => {
   it.each([
     ['a type that does not exist', { type: 'secret-word' }, '/type'],
@@ -47,7 +49,7 @@ describe('mistakes in the schemas of a spec', () => {
     expect(tools).toEqual(['listOrders']);
     expect(warnings).toEqual([
       '[OpenAPI Adapter: shop] The spec has mistakes in its schemas, so a tool can take a value that only the API ' +
-        `refuses (/paths/~1orders/get/parameters/0/schema${keyword})`,
+        `refuses (/paths/~1orders/get/parameters/0/schema${keyword})${WAY_OUT}`,
     ]);
   });
 
@@ -58,7 +60,7 @@ describe('mistakes in the schemas of a spec', () => {
     });
 
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatch(/\/parameters\/9\/schema\/type, and 2 more\)$/);
+    expect(warnings[0]).toMatch(/\/parameters\/9\/schema\/type, and 2 more\)\. Correct/);
   });
 
   it('cannot forge a line of the log with the key of a path', async () => {
@@ -129,8 +131,53 @@ describe('an operation of a spec that makes no tool', () => {
     const { tools, warnings } = await load({ ...orders, ...carts }, { validate: false }, { components });
 
     expect(tools).toEqual(['listOrders']);
-    expect(warnings).toEqual([`[OpenAPI Adapter: shop] ${warning}`]);
+    expect(warnings).toEqual([`[OpenAPI Adapter: shop] ${warning}${WAY_OUT}`]);
     expect(printed.mock.calls).toEqual([['Failed to generate tool for GET /carts:', expect.any(String)]]);
     printed.mockRestore();
+  });
+});
+
+describe('what a spec says and no tool can follow', () => {
+  it('is named once by its place, however often the document is read', async () => {
+    const logger = createMockLogger();
+    const adapter = new OpenapiAdapter({
+      name: 'shop',
+      baseUrl: 'https://api.example.com',
+      logger,
+      staticAuth: { jwt: 'token' },
+      spec: {
+        openapi: '3.0.3',
+        info: { title: 'Shop', version: '1.0.0' },
+        paths: {
+          '/orders#top': { get: { operationId: 'listOrders', security: [{ Missing: [] }], responses } },
+          '/items': { get: { operationId: 'listItems', summary: { text: 'secret-word' }, responses } },
+        },
+      },
+      loadOptions: { validate: false },
+    } as unknown as OpenApiAdapterOptions);
+    await adapter.fetch();
+    const lines = logger.warn.mock.calls.map(([message]) => String(message));
+    await adapter.fetch();
+
+    expect(lines).toEqual([
+      expect.stringMatching(/paths with a fragment \('#'\), which a request never sends \(\/paths\/~1orders#top/),
+      expect.stringMatching(/fields of another type than OpenAPI gives them.* \(\/paths\/~1items\/get\/summary\)/),
+      expect.stringMatching(/requires the security scheme 'Missing' and does not define it.* \(GET \/orders#top\)/),
+    ]);
+    expect(lines.join()).not.toContain('secret-word');
+    expect(lines[0].endsWith(WAY_OUT)).toBe(true);
+    expect(logger.warn).toHaveBeenCalledTimes(lines.length);
+  });
+
+  it('is no external $ref when an example or a property has that name', async () => {
+    const properties = { $ref: { type: 'string' }, example: { $ref: 'other.json#/Order' } };
+    const schema = { type: 'object', example: { $ref: 'shown-as-text' }, properties };
+    const content = { 'application/json': { schema, examples: { one: { value: { $ref: 'also-text' } } } } };
+    const { warnings } = await load({
+      '/orders': { post: { operationId: 'addOrder', requestBody: { content }, responses } },
+    });
+
+    const [line] = warnings.filter((warning) => warning.includes('external $refs'));
+    expect(line).toContain('stay unresolved (other.json#/Order)');
   });
 });

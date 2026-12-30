@@ -1,5 +1,6 @@
 import { buildTargetStatement } from '../../../config/deployment-env';
 import { securityHeadersEnvSetupLines } from '../../../config/security-headers-env';
+import { serverManifestStatement } from '../server-manifest';
 import type { AdapterBuildContext, AdapterTemplate, AdapterName } from '../types';
 import { nodeAdapter } from './node';
 import { vercelAdapter } from './vercel';
@@ -34,6 +35,7 @@ export function composeAdapterSetup(adapter: AdapterName, context?: AdapterBuild
   return (
     template.getSetupTemplate(context) +
     securityHeadersEnvSetupLines(context?.runtimeEnv ?? {}) +
-    buildTargetStatement(adapter)
+    buildTargetStatement(adapter) +
+    serverManifestStatement(context?.serverManifest)
   );
 }

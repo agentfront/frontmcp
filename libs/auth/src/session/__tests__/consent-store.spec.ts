@@ -10,6 +10,7 @@ import { createNamespacedStorage, MemoryStorageAdapter } from '@frontmcp/utils';
 
 import { credentialUserOwner } from '../../vault/auth-providers.vault';
 import {
+  consentDestinationOf,
   consentRecordKey,
   consentRecordUser,
   InMemoryConsentStore,
@@ -183,6 +184,34 @@ describe('rememberedConsentUser', () => {
     expect(rememberedConsentUser({ sub: 'user-1', subjectIssuer: PARTNER })).toEqual(
       credentialUserOwner({ sub: 'user-1', principalIssuer: PARTNER }),
     );
+  });
+});
+
+describe('where a remembered consent holds', () => {
+  const record = { userSub: 'user-1', clientId: 'client-1', selectedToolIds: ['a'], seenToolIds: ['a'], updatedAt: 1 };
+
+  it('is the scheme and host of the redirect URI, and one place for every loopback address', () => {
+    expect(consentDestinationOf('https://app.example.com/cb?x=1')).toBe('https://app.example.com');
+    expect(consentDestinationOf('com.example.app://cb')).toBe('com.example.app://cb');
+    for (const host of ['localhost:1', '127.0.0.1:2', '[::1]:3']) {
+      expect(consentDestinationOf(`http://${host}/cb`)).toBe('loopback');
+    }
+  });
+
+  it('is told apart by a store, and from a record without a place', async () => {
+    const store = new InMemoryConsentStore();
+    await store.set({ ...record, destination: 'https://app.example.com' });
+
+    expect(await store.get('user-1', 'client-1', 'https://app.example.com')).toMatchObject(record);
+    expect(await store.get('user-1', 'client-1', 'https://beta.example.com')).toBeNull();
+    expect(await store.get('user-1', 'client-1')).toBeNull();
+  });
+
+  it('is one tenant for a user who has one', () => {
+    const [acme, globex] = ['acme', 'globex'].map((tenantId) => rememberedConsentUser({ sub: 'user-1', tenantId }));
+
+    expect(consentRecordKey(acme, 'client-1')).not.toBe(consentRecordKey(globex, 'client-1'));
+    expect(consentRecordKey(acme, 'client-1')).not.toBe(consentRecordKey('user-1', 'client-1'));
   });
 });
 

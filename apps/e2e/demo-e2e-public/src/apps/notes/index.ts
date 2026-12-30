@@ -1,6 +1,7 @@
 import { App } from '@frontmcp/sdk';
 
 import { FlowAccessPlugin } from '../flow-access/flow-access.plugin';
+import { SummaryFormatCompletionPlugin } from './plugins/summary-format-completion.plugin';
 import SummarizeNotesPrompt from './prompts/summarize-notes.prompt';
 import NotesListResource from './resources/notes-list.resource';
 import CreateNoteTool from './tools/create-note.tool';
@@ -14,6 +15,6 @@ import WhoamiTool from './tools/whoami.tool';
   tools: [CreateNoteTool, ListNotesTool, NotesResetTool, WhoamiTool],
   resources: [NotesListResource],
   prompts: [SummarizeNotesPrompt],
-  plugins: [FlowAccessPlugin],
+  plugins: [SummaryFormatCompletionPlugin, FlowAccessPlugin],
 })
 export class NotesApp {}

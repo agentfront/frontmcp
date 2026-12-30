@@ -7,6 +7,10 @@
 import type { RenderToolTemplateOptions } from '@frontmcp/uipack/adapters';
 import type { ImportResolver } from '@frontmcp/uipack/resolver';
 
+import { isOfferedOnSurface } from '../../common/availability/availability.utils';
+import type { ScopeEntry } from '../../common/entries/scope.entry';
+import type { ToolEntry } from '../../common/entries/tool.entry';
+import { resolveToolVisibility, type ToolVisibility } from '../../common/metadata/tool.metadata';
 import { InternalMcpError } from '../../errors/mcp.error';
 import { ToolUiConfigurationError } from '../../errors/tool-ui.errors';
 import { detectUIType, warnIfComponentReference } from './template-detection';
@@ -21,6 +25,20 @@ export function hasUIConfig(tool: unknown): boolean {
   return metadata !== undefined && metadata !== null;
 }
 
+const VISIBILITIES: readonly ToolVisibility[] = ['internal', 'hidden', 'public'];
+
+/** Which of two tools a name or an address they share stands for: the one clients can call, then the more visible one. */
+export function widgetRankOf({ metadata }: ToolEntry): number {
+  const rank = VISIBILITIES.indexOf(resolveToolVisibility(metadata));
+  return isOfferedOnSurface(metadata.availableWhen, 'mcp') ? rank + VISIBILITIES.length : rank;
+}
+
+/** The tool with a UI that has `fullName`. Versions of a tool for different surfaces share one, and with it a page. */
+export function widgetToolOf(tools: Pick<ScopeEntry['tools'], 'getTools'>, fullName: string): ToolEntry | undefined {
+  const versions = tools.getTools(true).filter((tool) => tool.fullName === fullName && hasUIConfig(tool.metadata));
+  return versions.sort((first, second) => widgetRankOf(second) - widgetRankOf(first))[0];
+}
+
 type UIRenderer = typeof import('./ui-render.js');
 
 // ============================================
@@ -33,6 +51,10 @@ export interface ToolUIRegistryOptions {
   escapeStringResults?: boolean;
   /** Receives the one-time string-result notice. Defaults to `console`. */
   logger?: RenderToolTemplateOptions['logger'];
+  /** The server's `info.name`, with which a widget keeps its saved state apart from that of other servers. */
+  serverName?: string;
+  /** `future.sandboxedWidgetPages`: a `'direct-url'` page has an origin of its own. */
+  sandboxedPages?: boolean;
 }
 
 /** Per-tool resource metadata attached to `ui://widget/{tool}.html` content reads. */
@@ -67,8 +89,11 @@ export class ToolUIRegistry {
   private widgets = new Map<string, string>();
   private manifests = new Map<string, Record<string, unknown>>();
   private resourceMeta = new Map<string, UIResourceMeta>();
-  private uiTools = new Set<string>();
   private customUris = new Map<string, string>();
+  /** The name of the tool that each page made at startup belongs to; the page is kept under the full name of the tool */
+  private toolNames = new Map<string, string>();
+  /** The pages that a name may stand for, the one to answer first ahead */
+  private pagesByName = new Map<string, string[]>();
   private widgetUrls = new Map<string, WidgetUrlSource>();
   private resolver?: ImportResolver;
   private readonly options: ToolUIRegistryOptions;
@@ -79,25 +104,57 @@ export class ToolUIRegistry {
     this.options = options;
   }
 
+  get sandboxedPages(): boolean {
+    return this.options.sandboxedPages === true;
+  }
+
+  get serverName(): string | undefined {
+    return this.options.serverName;
+  }
+
   /** Tool-level `ui.escapeStringResults` wins over the server-wide default. */
   private stringResultOptions(
     uiConfig: Record<string, unknown> | undefined,
-  ): Pick<RenderToolTemplateOptions, 'escapeStringResults' | 'logger'> {
+  ): Pick<RenderToolTemplateOptions, 'escapeStringResults' | 'logger' | 'serverName'> {
     const toolSetting = uiConfig?.['escapeStringResults'];
     return {
       escapeStringResults: typeof toolSetting === 'boolean' ? toolSetting : this.options.escapeStringResults,
       logger: this.options.logger,
+      serverName: this.options.serverName,
     };
   }
 
   /**
    * Record that `toolName` has a UI, and the custom `ui.resourceUri` it advertises (if any).
    * `tools/list` advertises that URI verbatim, so `resources/read` must resolve it back to the
-   * tool; and only registered tools may be served a placeholder widget.
+   * tool; and only registered tools may be served a placeholder widget. Its page is kept under `pageName`.
    */
-  registerTool(toolName: string, resourceUri?: string): void {
-    this.uiTools.add(toolName);
-    if (resourceUri) this.customUris.set(resourceUri, toolName);
+  registerTool(toolName: string, resourceUri?: string, pageName = toolName): void {
+    this.toolNames.set(pageName, toolName);
+    if (resourceUri) this.customUris.set(resourceUri, pageName);
+  }
+
+  /** Let `name` stand for a page too, after the pages it stands for already. */
+  addPageName(name: string, pageName: string): void {
+    const pages = this.pagesByName.get(name) ?? [];
+    if (!pages.includes(pageName)) this.pagesByName.set(name, [...pages, pageName]);
+  }
+
+  /** The pages made at startup that `name` stands for: the one kept under it, then those of the tools of that name. */
+  pagesOf(name: string): readonly string[] {
+    const pages = this.pagesByName.get(name) ?? [];
+    return this.toolNames.has(name) ? [name, ...pages.filter((page) => page !== name)] : pages;
+  }
+
+  /** The name of the tool that the page kept under `pageName` belongs to. */
+  toolNameOf(pageName: string): string {
+    return this.toolNames.get(pageName) ?? pageName;
+  }
+
+  /** The page of a called tool, or `undefined` when the page of its name belongs to another tool. */
+  private pageOfCall({ toolName, pageName }: { toolName?: string; pageName?: string }): string | undefined {
+    if (toolName === undefined || pageName === undefined || this.toolNames.has(pageName)) return pageName ?? toolName;
+    return this.pagesOf(toolName).length === 0 ? toolName : undefined;
   }
 
   /** Loads the rendering machinery (`@frontmcp/uipack`) once a tool with a UI needs it; only rendering needs it. */
@@ -142,24 +199,24 @@ export class ToolUIRegistry {
     }
   }
 
-  /** Record that `toolName`'s widget page loads from a URL, which its `ui://` resource frames. */
-  registerWidgetUrl(toolName: string, source: WidgetUrlSource): void {
-    this.widgetUrls.set(toolName, source);
+  /** Record that a widget page loads from a URL, which its `ui://` resource frames. */
+  registerWidgetUrl(pageName: string, source: WidgetUrlSource): void {
+    this.widgetUrls.set(pageName, source);
   }
 
-  /** Where `toolName`'s widget page loads from, when it is served from a URL. */
-  getWidgetUrl(toolName: string): WidgetUrlSource | undefined {
-    return this.widgetUrls.get(toolName);
+  /** Where a widget page loads from, when it is served from a URL. */
+  getWidgetUrl(pageName: string): WidgetUrlSource | undefined {
+    return this.widgetUrls.get(pageName);
   }
 
-  /** The `'direct-url'` widgets: each tool and the server route its page is served on. */
-  widgetRoutes(): Array<{ toolName: string; path: string }> {
-    return [...this.widgetUrls].flatMap(([toolName, source]) =>
-      source.servingMode === 'direct-url' ? [{ toolName, path: source.path }] : [],
+  /** The `'direct-url'` widgets: each tool, its page and the server route the page is served on. */
+  widgetRoutes(): Array<{ toolName: string; pageName: string; path: string }> {
+    return [...this.widgetUrls].flatMap(([pageName, source]) =>
+      source.servingMode === 'direct-url' ? [{ toolName: this.toolNameOf(pageName), pageName, path: source.path }] : [],
     );
   }
 
-  /** The tool that advertised `uri` as its custom `ui.resourceUri`. */
+  /** The page of the tool that advertised `uri` as its custom `ui.resourceUri`. */
   resolveCustomUri(uri: string): string | undefined {
     return this.customUris.get(uri);
   }
@@ -181,13 +238,10 @@ export class ToolUIRegistry {
   }
 
   /**
-   * Whether `name` (or its app-qualified form `app:name`) is a tool with a UI.
+   * Whether `name`, or a name the tool is listed or called by, is a tool with a UI.
    */
   hasTool(name: string): boolean {
-    const known = (n: string) => this.uiTools.has(n) || this.widgets.has(n) || this.resourceMeta.has(n);
-    if (known(name)) return true;
-    const sep = name.indexOf(':');
-    return sep > 0 && known(name.slice(sep + 1));
+    return this.pagesOf(name).length > 0 || this.widgets.has(name) || this.resourceMeta.has(name);
   }
 
   getStaticWidget(name: string): string | undefined {
@@ -199,7 +253,7 @@ export class ToolUIRegistry {
   }
 
   getManifest(toolName: string): Record<string, unknown> | undefined {
-    return this.manifests.get(toolName);
+    return this.manifests.get(this.pagesOf(toolName)[0] ?? toolName);
   }
 
   /**
@@ -221,6 +275,7 @@ export class ToolUIRegistry {
 
   async compileStaticWidgetAsync(options: Record<string, unknown>): Promise<void> {
     const toolName = options['toolName'] as string;
+    const pageName = (options['pageName'] as string | undefined) ?? toolName;
     const template = options['template'];
     // A widget compiled at startup has no call's data: the page injects none (the globals are
     // null), so the bridge waits for the host's (e.g. `window.openai.toolOutput`) instead of
@@ -242,7 +297,7 @@ export class ToolUIRegistry {
     // declared on the resource, not on the tool — #455. It also runs when
     // there is no template to render yet (inline tools compile their shell
     // without one), so the widget resource carries its `_meta` from startup.
-    this.updateResourceMetaFromConfig(toolName, uiConfig);
+    this.updateResourceMetaFromConfig(pageName, uiConfig);
 
     if (!template) return;
 
@@ -262,8 +317,8 @@ export class ToolUIRegistry {
       ...renderOptions(uiConfig),
     });
 
-    this.widgets.set(toolName, result.html);
-    this.manifests.set(toolName, {
+    this.widgets.set(pageName, result.html);
+    this.manifests.set(pageName, {
       uiType: result.uiType,
       hash: result.hash,
       size: result.size,
@@ -271,13 +326,13 @@ export class ToolUIRegistry {
   }
 
   /**
-   * Sync `resourceMeta[toolName]` to the current `uiConfig`. Called before
+   * Sync `resourceMeta[pageName]` to the current `uiConfig`. Called before
    * every render so the entry stays consistent with the latest decorator
    * state, including the case where a user removes a previously-set
    * `ui.csp` / `ui.permissions` field on re-compile, and at startup for a
    * `'custom-url'` widget, which FrontMCP doesn't render.
    */
-  updateResourceMetaFromConfig(toolName: string, uiConfig: Record<string, unknown> | undefined): void {
+  updateResourceMetaFromConfig(pageName: string, uiConfig: Record<string, unknown> | undefined): void {
     const resourceMeta: UIResourceMeta = {
       csp: uiConfig?.['csp'] as UIResourceMeta['csp'] | undefined,
       permissions: uiConfig?.['permissions'],
@@ -286,9 +341,9 @@ export class ToolUIRegistry {
       description: uiConfig?.['widgetDescription'] as string | undefined,
     };
     if (Object.values(resourceMeta).some((value) => value !== undefined)) {
-      this.resourceMeta.set(toolName, resourceMeta);
+      this.resourceMeta.set(pageName, resourceMeta);
     } else {
-      this.resourceMeta.delete(toolName);
+      this.resourceMeta.delete(pageName);
     }
   }
 
@@ -309,7 +364,7 @@ export class ToolUIRegistry {
       const template = options['template'];
       if (toolName && template) {
         const uiType = this.detectUIType(template, options['uiConfig'] as Record<string, unknown> | undefined);
-        this.manifests.set(toolName, { uiType, hash: '', size: 0 });
+        this.manifests.set((options['pageName'] as string | undefined) ?? toolName, { uiType, hash: '', size: 0 });
       }
     }
   }
@@ -318,7 +373,7 @@ export class ToolUIRegistry {
     const toolName = options['toolName'] as string;
     if (!toolName) return undefined;
 
-    const manifest = this.manifests.get(toolName);
+    const manifest = this.manifests.get(this.pageOfCall(options) ?? '');
     if (!manifest) return undefined;
 
     return {
@@ -350,8 +405,10 @@ export class ToolUIRegistry {
 
     // Sync resource meta BEFORE render so a render-time failure (graceful
     // degradation) still leaves `_meta.ui.csp` consistent with the current
-    // config — same reasoning as compileStaticWidgetAsync.
-    this.updateResourceMetaFromConfig(toolName, uiConfig);
+    // config — same reasoning as compileStaticWidgetAsync. A tool that shares
+    // the page of another one leaves the meta of that page alone.
+    const pageName = options['ownsPage'] === false ? undefined : this.pageOfCall(options);
+    if (pageName !== undefined) this.updateResourceMetaFromConfig(pageName, uiConfig);
 
     await this.load();
     const { renderToolTemplate, extractSizing, pageCsp } = this.loadedRenderer;
@@ -377,7 +434,10 @@ export class ToolUIRegistry {
 /** A tool's `ui` rendering options, as `renderToolTemplate` takes them. */
 function renderOptions(
   uiConfig: Record<string, unknown> | undefined,
-): Pick<RenderToolTemplateOptions, 'contentSecurity' | 'markdown' | 'mdxComponents' | 'uiType' | 'hydrate'> {
+): Pick<
+  RenderToolTemplateOptions,
+  'contentSecurity' | 'markdown' | 'mdxComponents' | 'uiType' | 'hydrate' | 'bundleOptions'
+> {
   const runtimeOptions = uiConfig?.['runtimeOptions'] as
     | { markdown?: RenderToolTemplateOptions['markdown']; hydrate?: boolean }
     | undefined;
@@ -387,6 +447,7 @@ function renderOptions(
     mdxComponents: uiConfig?.['mdxComponents'] as RenderToolTemplateOptions['mdxComponents'],
     uiType: uiConfig?.['uiType'] as RenderToolTemplateOptions['uiType'],
     hydrate: (uiConfig?.['hydrate'] as boolean | undefined) ?? runtimeOptions?.hydrate,
+    bundleOptions: uiConfig?.['fileBundleOptions'] as RenderToolTemplateOptions['bundleOptions'],
   };
 }
 

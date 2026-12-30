@@ -90,7 +90,9 @@ its cache keys) when you turn it off. A target with an `input` needs the named t
 validate the input as the calls that cached entries did; a tool named alone does not.
 
 A write tool's `invalidates` targets are worked out from its input before it runs. If the store does not take the
-invalidation after the write, the write still answers, and that instance skips those entries until it can renew them.
+invalidation after the write, the write still answers, and that instance skips those entries until it can renew them: a
+later lookup tries once, and after a failed try the next one waits 5 seconds. A restart of the instance meanwhile forgets
+the invalidation. `this.cache.invalidate()` rejects when the store does not take it.
 Until something is invalidated the key is the one 1.15.0 built.
 
 ```ts
@@ -141,6 +143,9 @@ The default key doesn't hold the caller's granted scopes or authorities, or the 
 holds the tenant and the grants (#1644). A server that sets none of `singleFlight`, `keyBy` and `partition` logs one
 info-level notice at startup naming both 2.0 changes.
 
+- **Arguments count by their value,** as the input schema returned them: plain JSON, bigints, `Date`, `URL`, `Map`, `Set`
+  and typed arrays. A call with anything else in them, such as an instance of your own class, runs uncached, and the
+  plugin warns once per tool.
 - **A caller with no identity skips the cache.** A caller without a token subject, a client id or a session the server
   verified, such as an MCP 2026-07-28 client without authentication, runs the tool on every call, and the plugin
   neither reads nor stores an entry for it. An anonymous id (`anon:…`) counts as no identity. There's no error or
@@ -191,7 +196,7 @@ with none, as a new token does.
 | `bypassHeader`  | `'x-frontmcp-disable-cache'` | A request header that skips the cache for that call when its value is `true` or `1`. It must start with `x-frontmcp-`, or `init()` throws a `CachePluginConfigurationError`.                                                                                                                                                                                                                                                                                                                                                                                               |
 | `maxEntries`    | `10000`                      | With `type: 'memory'`: the most entries kept. Past it, the least recently used entry is removed. `0` keeps any number.                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `maxBytes`      | `67108864` (64 MiB)          | With `type: 'memory'`: the most bytes of keys and values kept, as UTF-8. Past it, the least recently used entries are removed. `0` keeps any size.                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `config`        |                              | With `type: 'redis'`: `{ host, port, password?, db?, tls?, keyPrefix?, cluster? }`. `cluster: true` makes the host a Redis Cluster endpoint.                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `config`        |                              | With `type: 'redis'`: `{ host, port, password?, db?, tls?, keyPrefix?, cluster?, commandTimeout? }`. `cluster: true` makes the host a Redis Cluster endpoint.                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `client`        |                              | With `type: 'redis-client'`: a client you created: ioredis `Redis` or `Cluster`, or a node-redis client or cluster. The plugin never closes it.                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `keyPrefix`     |                              | With `type: 'redis-client'`: put on every cache key, so servers that share one Redis keep their entries apart. `'global-store'` takes the server's `redis.keyPrefix` in every form.                                                                                                                                                                                                                                                                                                                                                                                        |
 
@@ -248,6 +253,18 @@ export default class Server {}
 A browser build (`create()` in a web page, WebMCP) has no TCP socket for Redis: there `'redis'` and `'redis-client'`
 throw `BrowserStoreUnavailableError` from `init()`, and `'global-store'` on a Redis `redis` throws it when the server
 starts, before anything connects. The message names `type: 'memory'`. Vercel KV, over HTTPS, is allowed.
+
+### A store that does not answer
+
+A store that fails costs a call its cache, never its answer. When a lookup fails, the tool runs and its result isn't
+stored. When the store doesn't take a result, the call keeps it. An outage gives one warning for each thing the store no
+longer does (lookups, writes, locks, invalidations), once a minute at most.
+
+In an outage identical calls each run the tool, so the cache is no guard against a repeated effect.
+
+A call waits until the store's client gives up. Set `commandTimeout`, in milliseconds, to limit that for a Redis host or
+cluster: `CachePlugin.init({ type: 'redis', config: { host, port, commandTimeout: 2000 } })`, or beside
+`type: 'global-store'`. A client you made keeps the limit you gave it. 2.0 waits 2 seconds by default.
 
 ## Docs
 

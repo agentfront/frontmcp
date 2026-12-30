@@ -15,6 +15,7 @@ import {
   type FrontMcpConfigInput,
 } from '../../common';
 import { connect } from '../../direct/connect';
+import { PublicMcpError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { type Scope } from '../../scope/scope.instance';
 
@@ -34,6 +35,21 @@ function twoWayChannel(name: string) {
   return TwoWayChannel;
 }
 
+/** A two-way channel whose `onReply()` fails with that error. */
+function failingChannel(name: string, failure: Error) {
+  @Channel({ name, source: { type: 'manual' }, twoWay: true })
+  class FailingChannel extends ChannelContext {
+    async onEvent(payload: unknown): Promise<ChannelNotification> {
+      return { content: String(payload) };
+    }
+
+    override async onReply(): Promise<void> {
+      throw failure;
+    }
+  }
+  return FailingChannel;
+}
+
 @Channel({ name: 'status', source: { type: 'manual' } })
 class StatusChannel extends ChannelContext {
   async onEvent(payload: unknown): Promise<ChannelNotification> {
@@ -41,7 +57,17 @@ class StatusChannel extends ChannelContext {
   }
 }
 
-@App({ id: 'chat', name: 'Chat', channels: [twoWayChannel('support-chat'), twoWayChannel('ops-chat'), StatusChannel] })
+@App({
+  id: 'chat',
+  name: 'Chat',
+  channels: [
+    twoWayChannel('support-chat'),
+    twoWayChannel('ops-chat'),
+    failingChannel('broken-chat', new Error('connect ECONNREFUSED 10.0.0.7')),
+    failingChannel('muted-chat', new PublicMcpError('This chat is muted until noon', 'CHAT_MUTED', 409)),
+    StatusChannel,
+  ],
+})
 class ChatApp {}
 
 const config: FrontMcpConfigInput = {
@@ -138,6 +164,40 @@ describe('channel-reply', () => {
     } finally {
       await client.close();
     }
+  });
+});
+
+describe('channel-reply after an error of onReply()', () => {
+  const NODE_ENV = process.env['NODE_ENV'];
+
+  afterEach(() => {
+    process.env['NODE_ENV'] = NODE_ENV;
+  });
+
+  async function replyTo(channelName: string, nodeEnv: string): Promise<{ text: string; isError?: boolean }> {
+    const client = await connect(config, { capabilities: CHANNEL_CAPABLE });
+    try {
+      process.env['NODE_ENV'] = nodeEnv;
+      const result = await client.callTool('channel-reply', { channel_name: channelName, text: 'hello' });
+      return { text: textOf(result), isError: (result as { isError?: boolean }).isError };
+    } finally {
+      process.env['NODE_ENV'] = NODE_ENV;
+      await client.close();
+    }
+  }
+
+  it('gives an error id in place of the text of an internal error in production', async () => {
+    const { text, isError } = await replyTo('broken-chat', 'production');
+
+    expect(isError).toBe(true);
+    expect(text).toContain('Failed to send reply to channel "broken-chat"');
+    expect(text).toMatch(/error ID: err_[0-9a-f]+/);
+    expect(text).not.toContain('10.0.0.7');
+  });
+
+  it('gives the text in development, and that of a public error in production too', async () => {
+    expect((await replyTo('broken-chat', 'development')).text).toContain('connect ECONNREFUSED 10.0.0.7');
+    expect((await replyTo('muted-chat', 'production')).text).toContain('This chat is muted until noon');
   });
 });
 

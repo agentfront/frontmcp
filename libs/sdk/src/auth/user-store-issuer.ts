@@ -1,7 +1,7 @@
 import { userStoreIssuerOf as layoutUserStoreIssuerOf, type ServerSignInLayout } from '@frontmcp/auth/schemas';
 
 import { normalizeApp } from '../app/app.utils';
-import { type AppType, type AuthOptionsInput } from '../common';
+import { ScopeKind, type AppType, type AuthOptionsInput, type ScopeRecord } from '../common';
 
 /** The parts of the server's configuration that say which scopes sign users in, and how. */
 export interface ServerAuthLayout {
@@ -20,6 +20,11 @@ function signInLayoutOf(server: ServerAuthLayout): ServerSignInLayout {
   }
   if (server.splitByApp !== true) scopes.set('root', undefined);
   return { auth: server.auth, scopes };
+}
+
+/** The id of the app a scope is the own endpoint of, or undefined for the server's own scope. */
+export function layoutScopeOf(scope: { id: string; record?: Pick<ScopeRecord, 'kind'> }): string | undefined {
+  return scope.record?.kind === ScopeKind.MULTI_APP ? undefined : scope.id;
 }
 
 /** The issuer the per-user stores keep this scope's own users under, by the server's apps (see `@frontmcp/auth`). */

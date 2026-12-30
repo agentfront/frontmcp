@@ -277,6 +277,8 @@ export class AppEsmInstance extends AppEntry<RemoteAppMetadata> {
       owner: this.appOwner,
       namespace: this.metadata.namespace ?? this.metadata.name,
       filter: this.metadata.filter,
+      packageName: this.specifier.fullName,
+      applyDeclaredFields: this.metadata.packageConfig?.applyDeclaredFields,
       logger: this.scopeProviders.getActiveScope().logger,
     };
   }

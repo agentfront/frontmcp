@@ -32,6 +32,7 @@ import { FRONTMCP_CONTEXT, FrontMcpContextStorage, type FrontMcpContext } from '
 import { runAsFlow } from '../context/running-flow';
 import { InternalMcpError, PublicMcpError, RequestContextNotAvailableError, UnauthorizedError } from '../errors';
 import { findMisconfiguration, misconfigurationBody } from '../errors/misconfiguration';
+import { shortenZodMessage } from '../errors/validation-issues';
 import { entryContextStageOf } from '../hooks/entry-class-hooks';
 import {
   observersOf,
@@ -45,6 +46,7 @@ import { hookOwnerName } from '../hooks/hook-order';
 import type HookRegistry from '../hooks/hook.registry';
 import { bindContextHookTargets, sourceMetadataOf, staticHooksFor } from '../hooks/hooks.utils';
 import type ProviderRegistry from '../provider/provider.registry';
+import { errorTextForLog } from '../scope/flows/log-text';
 import { sdkHttpHandler } from '../server/sdk-http-handler';
 import { writeHttpResponse } from '../server/server.validation';
 import { flowErrorToHttpOutput } from '../transport/flow-error-output';
@@ -319,7 +321,7 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
             this.logger.error('Unhandled error in flow', {
               flow: this.name,
               name: e instanceof Error ? e.name : 'UnknownError',
-              message: e instanceof Error ? e.message : String(e),
+              message: errorTextForLog(e instanceof Error ? e.message : String(e)),
             });
             return writeHttpResponse(response, {
               kind: 'text',
@@ -709,6 +711,7 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
         }
         return { outcome: e.type, control: e };
       }
+      shortenZodMessage(e);
       return { outcome: 'unknown_error', control: e as Error };
     };
 

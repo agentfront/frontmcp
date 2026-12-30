@@ -78,22 +78,36 @@ export function getRegisteredRenderers(): readonly ContentRenderer[] {
   return rendererRegistry;
 }
 
+let runsContentWarned = false;
+
+function warnAboutRunningContent(type: string): void {
+  if (runsContentWarned) return;
+  runsContentWarned = true;
+  console.warn(
+    `[@frontmcp/ui] ContentView chose the "${type}" renderer, which runs the content as code. To show such content as ` +
+      'text, call registerAllRenderers({ jsx: false }), and render a component you wrote with reactJsxRenderer.render(source).',
+  );
+}
+
 /**
- * Render content by auto-detecting type and finding a matching renderer.
+ * Render content by auto-detecting type and finding a matching renderer. Without a renderer for the
+ * source of a React component, the source is shown like any other text.
  */
 export function renderContent(content: string, options?: RenderOptions): React.ReactElement {
-  const type = detectContentType(content);
-
   // First pass: use canHandle (respects priority order)
   for (const renderer of rendererRegistry) {
     if (renderer.canHandle(content)) {
+      if (renderer.runsContent) warnAboutRunningContent(renderer.type);
       return renderer.render(content, options);
     }
   }
 
   // Second pass: exact type match
+  const detected = detectContentType(content);
+  const type = detected === 'jsx' && !rendererByType.has('jsx') ? 'html' : detected;
   const exact = rendererByType.get(type);
   if (exact) {
+    if (exact.runsContent) warnAboutRunningContent(type);
     return exact.render(content, options);
   }
 

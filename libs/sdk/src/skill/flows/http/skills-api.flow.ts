@@ -16,6 +16,7 @@ import {
   httpInputSchema,
   HttpJsonSchema,
   httpRespond,
+  NO_STORE_HEADERS,
   normalizeEntryPrefix,
   normalizeScopeBase,
   type FlowPlan,
@@ -37,6 +38,7 @@ import {
   SKILLS_HTTP_SURFACE,
   skillToolsEnabledFor,
   skillToolsForCaller,
+  skillToolsWithoutAppOnly,
 } from '../../skill-filter.helper';
 import { formatSkillForLLMWithSchemas, skillToApiResponse } from '../../skill-http.utils';
 import type { SkillRegistryInterface } from '../../skill.registry';
@@ -96,6 +98,8 @@ const { Stage } = FlowHooksOf<'skills-http:api'>(name);
   access: 'public', // Will use endpoint-specific auth if configured
   middleware: {
     method: 'GET',
+    // Made for one caller, whose authorities and session decide what it holds
+    responseHeaders: NO_STORE_HEADERS,
   },
 })
 export default class SkillsApiFlow extends FlowBase<typeof name> {
@@ -327,7 +331,10 @@ export default class SkillsApiFlow extends FlowBase<typeof name> {
     // The endpoints serve the MCP surface: a tool it doesn't offer is reported as missing, without its schema.
     const { skill, availableTools, missingTools, isComplete, warning } = await skillToolsEnabledFor(
       this.scope,
-      skillToolsForCaller(loadResult, toolRegistry, undefined, SKILLS_HTTP_SURFACE),
+      skillToolsWithoutAppOnly(
+        skillToolsForCaller(loadResult, toolRegistry, undefined, SKILLS_HTTP_SURFACE),
+        toolRegistry,
+      ),
       this.tryGetContext(),
     );
 
@@ -356,7 +363,7 @@ export default class SkillsApiFlow extends FlowBase<typeof name> {
     // Authority-gated skills are evaluated against the caller the server's auth verified
     // (`auth: 'inherit'`); the api-key / bearer / public gates surface no claims, so there they
     // are refused. A refused skill gets the nonexistent-skill answer, like one the listing hides.
-    if (this.scope.authoritiesEngine && getSkillAuthorities(skillEntry)) {
+    if (getSkillAuthorities(skillEntry)) {
       const [admitted] = await filterSkillsByAuthorities(this.scope, [skillEntry], this.httpAuthInfo());
       if (!admitted) {
         respondNotFound();
@@ -583,7 +590,7 @@ export default class SkillsApiFlow extends FlowBase<typeof name> {
     const allSkills = skillRegistry.getSkills({ includeHidden: false, visibility: 'http' });
 
     // Hide authority-gated skills from HTTP discovery (fail-closed — see
-    // handleGetSkill). No-op when no authorities engine is configured.
+    // handleGetSkill).
     let filteredSkills = await filterServableSkills(
       this.scope,
       await filterSkillsByAuthorities(this.scope, allSkills, this.httpAuthInfo()),

@@ -1,3 +1,4 @@
+import { textForLog } from '../../scope/flows/log-text';
 import { toSdkMcpError } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
@@ -22,7 +23,7 @@ export default function skillsSearchRequestHandler({
     requestSchema: SkillsSearchRequestSchema,
     responseSchema: SkillsSearchResultSchema,
     handler: async (request: SkillsSearchRequest, ctx) => {
-      logger.verbose(`skills/search: "${request.params.query}"`);
+      logger.verbose(`skills/search: "${textForLog(request.params.query)}"`);
       try {
         return await scope.runFlowForOutput('skills:search', { request, ctx: withMcpSurface(scope, ctx) });
       } catch (error) {

@@ -9,6 +9,12 @@
 // Naming utilities
 export { splitWords, toCase, sepFor, shortHash, ensureMaxLen, idFromString } from './naming';
 export type { NameCase } from './naming';
+export {
+  isProviderToolName,
+  mapProviderToolNames,
+  PROVIDER_TOOL_NAME_MAX_LENGTH,
+  type ProviderToolNames,
+} from './naming';
 
 // URI utilities
 export {
@@ -28,6 +34,8 @@ export type { ParsedUriTemplate, PathParameterOptions } from './uri';
 export {
   trimSlashes,
   joinPath,
+  isHiddenBelow,
+  isHiddenTarget,
   pathResolve,
   pathJoin,
   basename,
@@ -44,6 +52,11 @@ export { sanitizeToJson, inferMimeType, findNonFiniteNumber, findDroppedKeys } f
 // HTTP utilities
 export {
   validateBaseUrl,
+  shownAddress,
+  withShownAddress,
+  withShownAddresses,
+  withoutAddress,
+  withoutPathOf,
   buildSetCookie,
   parseCookies,
   getCookie,
@@ -53,16 +66,20 @@ export {
   readTextWithLimit,
   ReceivedBytes,
   ResponseTooLargeError,
+  parseBearerToken,
+  parseAuthorizationCredentials,
 } from './http';
 export type { CookieOptions, SecureDetectionRequest, LimitedBodySource } from './http';
 
 // Network utilities (IP-literal classification for SSRF guards, redirect detection, SSRF-hardened outbound requests)
 export {
   classifyIpAddress,
+  clientAddressKey,
   expandIpv6,
   extractEmbeddedIpv4,
   isGloballyRoutableIp,
   parseIpv4,
+  fetchWithoutRedirect,
   isRedirectResponse,
   pinnedFetch,
   validateOutboundUrl,
@@ -326,6 +343,8 @@ export {
   isAsymmetricKeyData,
   KeyPersistence,
   PlaintextKeyStorageError,
+  IndexedDBKeyMigrationError,
+  IndexedDBKeyRequiredError,
   createKeyPersistence,
   createKeyPersistenceWithStorage,
   LocalStorageKeyLostError,
@@ -349,10 +368,15 @@ export {
   runOutsideRequest,
   runRequestExclusive,
   runSharedWork,
+  runWithPlatformContext,
+  SharedRun,
+  SharedTurns,
+  SharedWork,
   startOutsideRequest,
   startSharedWork,
   type AsyncContextMode,
   type ObjectRequestStore,
+  type PlatformContext,
   type RequestEntry,
 } from './async-context';
 
@@ -362,6 +386,7 @@ export { EventEmitter } from './event-emitter';
 // Environment utilities (cross-platform)
 export {
   getEnv,
+  secretFromEnv,
   getNodeEnv,
   getCwd,
   isProduction,
@@ -481,6 +506,7 @@ export {
   normalizeTTL,
   attachRedisErrorListener,
   DEFAULT_REDIS_ERROR_LOG_INTERVAL_MS,
+  hidingCommandsInErrors,
   mergeRedisUrlFields,
   describeRedisUrlConflicts,
   createRedisConnection,

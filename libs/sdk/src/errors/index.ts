@@ -150,6 +150,7 @@ export {
   RemoteTimeoutError,
   // Not found errors
   RemoteToolNotFoundError,
+  RemoteUnfinishedResultError,
   RemoteResourceNotFoundError,
   RemotePromptNotFoundError,
   // Auth errors
@@ -376,6 +377,7 @@ export {
   AgentMethodNotAvailableError,
   VercelKvNotSupportedError,
   VercelKvAsyncInitRequiredError,
+  EgressDeniedError,
   RequiredConfigUndefinedError,
   RegistryNotInitializedError,
   EnclaveExecutionError,

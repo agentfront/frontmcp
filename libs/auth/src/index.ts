@@ -100,10 +100,17 @@ export {
   RedisAuthorizationStore,
   StorageAuthorizationStore,
   sealPendingLogin,
+  openPendingItems,
   openPendingLogin,
+  sealPendingItems,
   SIGNIN_BINDING_COOKIE_PREFIX,
   SIGNIN_BINDING_SECURE_COOKIE_PREFIX,
   SIGNIN_BINDING_MAX_AGE_SECONDS,
+  BROWSER_SIGNIN_MAX_AGE_SECONDS,
+  browserSigninCookieName,
+  browserSigninCookieValue,
+  connectPageOpensIn,
+  readBrowserSignins,
   createSigninBinding,
   signinBindingCookieName,
   signinBindingMatches,
@@ -228,6 +235,7 @@ export {
   // Remembered Consent Store
   InMemoryConsentStore,
   StorageConsentStore,
+  consentDestinationOf,
   consentRecordKey,
   consentRecordOwner,
   consentRecordUser,
@@ -269,6 +277,10 @@ export {
   buildCredentialResumeUrl,
   DEFAULT_RESUME_TTL_MS,
   // Incremental-authorization ticket signing (GHSA-2c4g-9c8x-6m8g)
+  GRANT_START_CLAIM,
+  grantEndsAt,
+  grantStartOf,
+  grantStartOfClaims,
   signIncrementalAuthTicket,
   verifyIncrementalAuthTicket,
   openIncrementalAuthTicketProfile,
@@ -597,6 +609,12 @@ export {
   ISSUING_SERVER_CLAIM,
   issuingServerClaim,
   type IssuingServerCheck,
+  // Users of another issuer
+  mayIssuerNameTenant,
+  qualifiedSubject,
+  UNLISTED_TENANT_MESSAGE,
+  type IssuerTenants,
+  type SubjectNaming,
   // Authorization ID
   deriveAuthorizationId,
   // Scope grants
@@ -627,6 +645,7 @@ export {
   userStoreKeyPart,
   // Sign-in policy
   isReservedJwtClaim,
+  isUnverifiedEmail,
   signInClaimsOf,
   subjectFromProvider,
   type SubjectFromOptions,
@@ -775,6 +794,7 @@ export {
   type CacheableHeaders,
   // Service
   CimdService,
+  fetchHasOwnDispatcher,
 } from './cimd';
 
 // ============================================

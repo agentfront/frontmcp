@@ -12,12 +12,16 @@ import {
 } from '../common';
 import { InvalidRegistryKindError, RegistryDependencyNotRegisteredError } from '../errors';
 import { FrontMcpConfig } from '../front-mcp/front-mcp.tokens';
+import { outlasts } from '../provider/provider.lifecycle';
 import type ProviderRegistry from '../provider/provider.registry';
 import { RegistryAbstract, type RegistryBuildMapResult } from '../regsitry';
 import { ConsoleLogTransportInstance } from './instances/instance.console-logger';
 import { LoggerInstance, type GetTransports } from './instances/instance.logger';
 import { LoggerKind, type LoggerRecord } from './logger.types';
 import { loggerDiscoveryDeps, normalizeLogger } from './logger.utils';
+
+/** How long a stopping server waits for its log lines to be written, within the 10 seconds of a shutdown signal. */
+const TRANSPORT_CLOSE_TIMEOUT_MS = 3_000;
 
 export default class LoggerRegistry extends RegistryAbstract<LogTransportInterface, LoggerRecord, LogTransportType[]> {
   config: LoggingConfigType;
@@ -92,6 +96,8 @@ export default class LoggerRegistry extends RegistryAbstract<LogTransportInterfa
     this.bindLogger();
   }
 
+  private readonly closers: Array<() => Promise<void>> = [];
+
   /** The mutable transports array — shared by all loggers via getTransports closure. */
   private _transports: LogTransportInterface[] = [];
 
@@ -147,9 +153,18 @@ export default class LoggerRegistry extends RegistryAbstract<LogTransportInterfa
    *
    * Used by the observability system to inject StructuredLogTransport
    * after plugin initialization.
+   *
+   * @param close - Writes out what the transport holds; it runs once, when the server has stopped
    */
-  addTransport(transport: LogTransportInterface): void {
+  addTransport(transport: LogTransportInterface, close?: () => Promise<void>): void {
     this._transports.push(transport);
+    if (close) this.closers.push(close);
+  }
+
+  /** Let the added transports write out what they hold, for at most {@link TRANSPORT_CLOSE_TIMEOUT_MS}. */
+  async close(): Promise<void> {
+    const closers = this.closers.splice(0);
+    await outlasts(() => Promise.allSettled(closers.map((close) => close())), TRANSPORT_CLOSE_TIMEOUT_MS);
   }
 
   /**

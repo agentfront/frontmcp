@@ -1,5 +1,6 @@
 import { type ServerResponse } from '../common';
 import { MethodNotImplementedError, UnsupportedTransportTypeError } from '../errors/transport.errors';
+import { onConnection, requestConnectionOf } from '../notification/request-connection';
 import { type Scope } from '../scope';
 import { type AuthenticatedServerRequest } from '../server/server.types';
 import { type LocalTransportAdapter, type SupportedTransport } from './adapters/transport.local.adapter';
@@ -55,6 +56,11 @@ export class LocalTransporter implements Transporter {
       console.error('MCP POST error:', err instanceof Error ? err.message : 'Unknown error');
       res.status(500).json(rpcError('Internal error'));
     }
+  }
+
+  connectionTransport(): object | undefined {
+    const connection = requestConnectionOf({ transport: this.adapter });
+    return connection && onConnection({}, connection);
   }
 
   async ready(): Promise<void> {

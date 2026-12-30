@@ -15,6 +15,15 @@ function escapeForJs(str: string): string {
     .replace(/\r/g, '\\r');
 }
 
+/** Takes `?token=` out of the address bar and the history entry, before anything else loads. */
+const HIDE_TOKEN_SCRIPT = `<script>
+    const address = new URL(location.href);
+    if (address.searchParams.has('token')) {
+      address.searchParams.delete('token');
+      history.replaceState(history.state, '', address);
+    }
+  </script>`;
+
 /**
  * Generate the dashboard HTML page that loads UI from CDN and connects via MCP.
  *
@@ -68,6 +77,7 @@ function generateExternalEntrypointHtml(options: DashboardPluginOptions, mcpPath
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FrontMCP Dashboard</title>
+  ${HIDE_TOKEN_SCRIPT}
   <script type="importmap">
   {
     "imports": {
@@ -136,6 +146,7 @@ function generateInlineDashboardHtml(options: DashboardPluginOptions, mcpPath: s
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FrontMCP Dashboard</title>
+  ${HIDE_TOKEN_SCRIPT}
 
   <script type="importmap">
   {

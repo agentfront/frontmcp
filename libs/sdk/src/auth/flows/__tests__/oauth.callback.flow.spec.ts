@@ -367,6 +367,22 @@ describe('OAuth Callback Flow — custom authenticate() (Checkpoint 3a)', () => 
     expect(subB).not.toBe(subA);
   });
 
+  it.each([
+    ['one account by default, as before', undefined, true],
+    ['one account with ignoreCase: true', true, true],
+    ['two accounts with ignoreCase: false', false, false],
+  ])('makes values that differ in letter case only %s', async (_label, ignoreCase, isOneAccount) => {
+    const authenticate = jest.fn().mockResolvedValue({ ok: true });
+    const login = { subject: { fromField: 'account', strategy: 'per-account', ignoreCase } };
+
+    const subA = await subjectOfLogin({ authenticate, login }, { account: 'Dana' });
+    const subB = await subjectOfLogin({ authenticate, login }, { account: 'dana' });
+    const subAgain = await subjectOfLogin({ authenticate, login }, { account: 'Dana' });
+
+    expect(subB === subA).toBe(isOneAccount);
+    expect(subAgain).toBe(subA);
+  });
+
   it('captures credentials returned by authenticate() into flow state (Checkpoint 3b)', async () => {
     const authenticate = jest.fn().mockResolvedValue({
       ok: true,

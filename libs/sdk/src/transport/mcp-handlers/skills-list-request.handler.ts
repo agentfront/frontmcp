@@ -1,6 +1,7 @@
 import { type ScopeEntry } from '../../common';
 import { type SkillMetadata } from '../../common/metadata';
 import { PublicMcpError } from '../../errors';
+import { textForLog } from '../../scope/flows/log-text';
 import { servesSkillResources } from '../../skill/sep-2640/sep-2640.serving';
 import type { SkillsExtensionEntry } from '../../skill/sep-2640/sep-2640.skill-entry';
 import { assertSkillCatalogLoaded } from '../../skill/skill-catalog-source';
@@ -106,7 +107,7 @@ export default function skillsListRequestHandler({
     handler: async (request: SkillsListRequest, ctx) => {
       const params = request.params ?? {};
       const { offset, limit, tags, sortBy, sortOrder, includeHidden, cursor } = params;
-      logger.verbose(`skills/list: offset=${offset}, limit=${limit}, cursor=${cursor}`);
+      logger.verbose(`skills/list: offset=${offset}, limit=${limit}, cursor=${textForLog(cursor)}`);
       if ([offset, limit, tags, sortBy, sortOrder, includeHidden].some((param) => param !== undefined)) {
         const { warnSkillsDeprecation } = await import('../../skill/sep-2640/sep-2640.deprecations.js');
         warnSkillsDeprecation(scope.logger, 'skillsListParams');

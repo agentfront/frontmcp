@@ -9,6 +9,7 @@ export const FrontMcpChannelTokens = {
   source: tokenFactory.meta('source'),
   twoWay: tokenFactory.meta('twoWay'),
   meta: tokenFactory.meta('meta'),
+  audience: tokenFactory.meta('audience'),
   replay: tokenFactory.meta('replay'),
   tools: tokenFactory.meta('tools'),
   tags: tokenFactory.meta('tags'),

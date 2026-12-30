@@ -118,6 +118,21 @@ test.describe("a JWT the public server does not verify with foreignTokens: 'anon
     }
   });
 
+  test('does not cover an expired token of the server itself: 401, so the client gets a new one', async ({
+    server,
+  }) => {
+    const expired = await new SignJWT({ sub: 'anon:1' })
+      .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+      .setIssuer(server.info.baseUrl)
+      .setAudience(server.info.baseUrl)
+      .setExpirationTime(Math.floor(Date.now() / 1000) - 3600)
+      .sign(new TextEncoder().encode(JWT_SECRET));
+
+    const response = await post(server.info.baseUrl, INITIALIZE, { authorization: `Bearer ${expired}` });
+
+    expect(response.status).toBe(401);
+  });
+
   test('stays refused a tool publicAccess keeps from anonymous callers', async ({ server }) => {
     const client = await server.createClient({ token: await foreignJwt() });
     try {

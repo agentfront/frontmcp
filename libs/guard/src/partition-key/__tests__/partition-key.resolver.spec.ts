@@ -22,6 +22,13 @@ describe('resolvePartitionKey', () => {
   });
 
   describe('ip strategy', () => {
+    it('counts one client once, however its address is written', () => {
+      const keyOf = (clientIp: string) => resolvePartitionKey('ip', { sessionId: 'sess-1', clientIp });
+
+      expect(keyOf('::ffff:10.0.0.1')).toBe(keyOf('10.0.0.1'));
+      expect(keyOf('2001:0DB8:0:0::1')).toBe(keyOf('2001:db8::1'));
+    });
+
     it('should return clientIp when available', () => {
       expect(resolvePartitionKey('ip', fullContext)).toBe('10.0.0.1');
     });

@@ -1,6 +1,7 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { entryAvailabilitySchema, type EntryAvailability } from '@frontmcp/utils';
 
+import { type EventAudience } from '../interfaces/event.interface';
 import { type ToolType } from '../interfaces/tool.interface';
 import { type RawZodShape } from '../types';
 
@@ -185,6 +186,12 @@ export type ChannelSourceConfig =
 // ============================================
 
 /**
+ * Who a channel message is for: the signed-in callers an `EventAudience` names (a subject, a tenant, roles), or
+ * `'everyone'`, every subscribed session.
+ */
+export type ChannelAudience = EventAudience | 'everyone';
+
+/**
  * The notification payload sent to Claude Code sessions.
  * Maps to `notifications/claude/channel` params.
  */
@@ -196,6 +203,8 @@ export interface ChannelNotification {
    * `null` is left out, an object is sent as its JSON, and any other value as a string.
    */
   meta?: Record<string, unknown>;
+  /** Who this message is for, in place of the channel's `audience`. */
+  audience?: ChannelAudience;
 }
 
 // ============================================
@@ -253,6 +262,18 @@ export interface ChannelMetadata extends ExtendFrontMcpChannelMetadata {
    * Keys must be valid identifiers (letters, digits, underscores).
    */
   meta?: Record<string, string>;
+
+  /**
+   * Who this channel's messages are for, unless a notification names its own `audience`. Unset, a message goes to
+   * every subscribed session, also on a server with `auth.tenant`, which names such a channel in a startup warning.
+   *
+   * @example
+   * ```typescript
+   * audience: { tenantId: 'acme' }
+   * audience: 'everyone'
+   * ```
+   */
+  audience?: ChannelAudience;
 
   /**
    * Event replay configuration.
@@ -381,6 +402,33 @@ const channelMetaSchema = z.record(
   z.string(),
 );
 
+const audienceNamesSchema = z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]);
+
+/** A channel audience: `'everyone'`, or one that names a subject, a tenant or roles. */
+const channelAudienceSchema = z.union([
+  z.literal('everyone'),
+  z
+    .object({
+      sub: audienceNamesSchema.optional(),
+      tenantId: audienceNamesSchema.optional(),
+      roles: z
+        .object({
+          any: z.array(z.string().min(1)).min(1).optional(),
+          all: z.array(z.string().min(1)).min(1).optional(),
+        })
+        .optional(),
+    })
+    .strict()
+    .refine(
+      (audience) =>
+        audience.sub !== undefined ||
+        audience.tenantId !== undefined ||
+        audience.roles?.any !== undefined ||
+        audience.roles?.all !== undefined,
+      "An audience names a sub, a tenantId or roles; use 'everyone' for every subscribed session",
+    ),
+]);
+
 export const frontMcpChannelMetadataSchema = z
   .object({
     name: z.string().min(1),
@@ -388,6 +436,7 @@ export const frontMcpChannelMetadataSchema = z
     source: channelSourceConfigSchema,
     twoWay: z.boolean().optional().default(false),
     meta: channelMetaSchema.optional(),
+    audience: channelAudienceSchema.optional(),
     replay: z
       .object({
         enabled: z.boolean(),
@@ -406,6 +455,7 @@ export const frontMcpChannelMetadataSchema = z
 export const channelNotificationSchema = z.object({
   content: z.string().min(1),
   meta: channelMetaSchema.optional(),
+  audience: channelAudienceSchema.optional(),
 });
 
 // ============================================

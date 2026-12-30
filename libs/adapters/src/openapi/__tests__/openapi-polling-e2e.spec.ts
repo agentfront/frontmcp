@@ -57,7 +57,9 @@ function makeSpec(operations: { method: string; path: string; operationId: strin
 /** Create a mutable HTTP server that serves the current spec as JSON */
 function createSpecServer() {
   let currentSpec = JSON.stringify(makeSpec([]));
+  let requestCount = 0;
   const server = http.createServer((_req, res) => {
+    requestCount++;
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(currentSpec);
   });
@@ -66,6 +68,7 @@ function createSpecServer() {
     setSpec(spec: object) {
       currentSpec = JSON.stringify(spec);
     },
+    requestCount: () => requestCount,
     start(): Promise<string> {
       return new Promise((resolve) => {
         server.listen(0, () => {
@@ -194,6 +197,78 @@ describe('OpenAPI Adapter — Polling E2E', () => {
             logger: createMockLogger(),
           }),
       ).toThrow(/Polling requires URL-based options/);
+    });
+  });
+
+  // ---------- Edge runtime ----------
+
+  describe('On an edge runtime', () => {
+    const globals = globalThis as Record<string, unknown>;
+
+    beforeEach(() => {
+      globals['EdgeRuntime'] = 'test';
+    });
+
+    afterEach(() => {
+      delete globals['EdgeRuntime'];
+      delete globals['Deno'];
+      delete globals['Bun'];
+    });
+
+    it('does not read the document again, and warns once how a change gets in', async () => {
+      const specServer = createSpecServer();
+      const url = await specServer.start();
+      const logger = createMockLogger();
+      const adapter = new OpenapiAdapter({
+        name: 'test-api',
+        baseUrl: url,
+        url: `${url}/openapi.json`,
+        polling: { enabled: true, intervalMs: 20 },
+        loadOptions: { refResolution: { allowInternalIPs: true } },
+        logger,
+      });
+
+      try {
+        adapter.startPolling();
+        await delay(200);
+
+        expect(specServer.requestCount()).toBe(0);
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringMatching(/`polling` does not run.*a new deploy reads it/),
+        );
+        expect(logger.info).not.toHaveBeenCalled();
+      } finally {
+        adapter.stopPolling();
+        await specServer.stop();
+      }
+    });
+
+    it.each(['Deno', 'Bun'])('polls on %s, which runs between requests', async (platform) => {
+      globals[platform] = {};
+      const specServer = createSpecServer();
+      const url = await specServer.start();
+      configureMockGenerator([]);
+      const logger = createMockLogger();
+      const adapter = new OpenapiAdapter({
+        name: 'test-api',
+        baseUrl: url,
+        url: `${url}/openapi.json`,
+        polling: { enabled: true, intervalMs: 20 },
+        loadOptions: { refResolution: { allowInternalIPs: true } },
+        logger,
+      });
+
+      try {
+        adapter.startPolling();
+        await delay(200);
+
+        expect(specServer.requestCount()).toBeGreaterThan(1);
+        expect(logger.warn).not.toHaveBeenCalled();
+      } finally {
+        adapter.stopPolling();
+        await specServer.stop();
+      }
     });
   });
 

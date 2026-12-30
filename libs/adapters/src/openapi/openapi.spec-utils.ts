@@ -53,6 +53,25 @@ function deepClone<T>(obj: T): T {
   return JSON.parse(JSON.stringify(obj));
 }
 
+/** The methods an OpenAPI 3.0 or 3.1 document can describe. */
+export const DOCUMENT_METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace'] as const;
+
+/** The operations of a document, those that OpenAPI 3.2 adds included; with `operationIds`, only the ones they name. */
+function selectedOperations(document: OpenAPIDocument, operationIds?: string[]): OpenAPIV3.OperationObject[] {
+  const isLaterVersion = !/^3\.[01](\.|$)/.test(document.openapi);
+  const wanted = operationIds && new Set(operationIds);
+  const found: unknown[] = [];
+  for (const pathItem of Object.values(document.paths ?? {})) {
+    if (!pathItem) continue;
+    const fields = pathItem as Record<string, unknown>;
+    found.push(...DOCUMENT_METHODS.map((method) => fields[method]));
+    if (isLaterVersion) found.push(fields['query'], ...Object.values(fields['additionalOperations'] ?? {}));
+  }
+  return (found.filter(Boolean) as OpenAPIV3.OperationObject[]).filter(
+    ({ operationId }) => !wanted || (operationId !== undefined && wanted.has(operationId)),
+  );
+}
+
 /**
  * Modify OpenAPI spec to force JWT/Bearer security on operations.
  * Returns a new spec object (does not mutate input).
@@ -155,41 +174,11 @@ export function forceJwtSecurity(spec: OpenAPIDocument, options: ForceSecurityOp
     [schemeName]: [],
   };
 
-  // Apply security to operations
-  if (!result.paths) {
-    return result;
-  }
-
-  const operationSet = operations ? new Set(operations) : null;
-
-  for (const [, pathItem] of Object.entries(result.paths)) {
-    if (!pathItem) continue;
-
-    // HTTP methods that can have operations
-    const methods = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as const;
-
-    for (const method of methods) {
-      const operation = (pathItem as Record<string, unknown>)[method] as OpenAPIV3.OperationObject | undefined;
-      if (!operation) continue;
-
-      // If operations filter is specified, only apply to matching operationIds
-      if (operationSet) {
-        if (!operation.operationId || !operationSet.has(operation.operationId)) {
-          continue;
-        }
-      }
-
-      // Add the requirement as one more alternative; existing alternatives stay
-      if (!operation.security) {
-        operation.security = [];
-      }
-
-      // Check if security requirement already exists
-      const hasSecurityRequirement = operation.security.some((req) => Object.keys(req).includes(schemeName));
-
-      if (!hasSecurityRequirement) {
-        operation.security.push(securityRequirement);
-      }
+  for (const operation of selectedOperations(result, operations)) {
+    // Add the requirement as one more alternative; existing alternatives stay
+    operation.security ??= [];
+    if (!operation.security.some((requirement) => Object.keys(requirement).includes(schemeName))) {
+      operation.security.push(securityRequirement);
     }
   }
 
@@ -208,32 +197,6 @@ export function removeSecurityFromOperations(spec: OpenAPIDocument, operations?:
   // Clone spec to avoid mutation
   const result = deepClone(spec);
 
-  if (!result.paths) {
-    return result;
-  }
-
-  const operationSet = operations ? new Set(operations) : null;
-
-  for (const [, pathItem] of Object.entries(result.paths)) {
-    if (!pathItem) continue;
-
-    const methods = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as const;
-
-    for (const method of methods) {
-      const operation = (pathItem as Record<string, unknown>)[method] as OpenAPIV3.OperationObject | undefined;
-      if (!operation) continue;
-
-      // If operations filter is specified, only apply to matching operationIds
-      if (operationSet) {
-        if (!operation.operationId || !operationSet.has(operation.operationId)) {
-          continue;
-        }
-      }
-
-      // Remove security from operation
-      operation.security = [];
-    }
-  }
-
+  for (const operation of selectedOperations(result, operations)) operation.security = [];
   return result;
 }

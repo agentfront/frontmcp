@@ -24,6 +24,7 @@ import {
   escapeHtml,
   grantScopes,
   incrementalAuthRequiresSignIn,
+  isAnonymousSubject,
   isLoopbackRedirectUri,
   openIncrementalAuthTicketProfile,
   renderLocalLoginPage,
@@ -70,7 +71,10 @@ import {
   type ServerRequest,
 } from '../../common';
 import { oauthBasePath } from '../../flows/flow.http-path';
+import { signInIdHash } from '../../logger/session-id-hash';
+import { errorTextForLog, textForLog } from '../../scope/flows/log-text';
 import {
+  authErrorResponse,
   authUiExtraPath,
   buildAuthUiPage,
   buildFederatedState,
@@ -442,7 +446,9 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     });
 
     if (isIncrementalAuth) {
-      this.logger.info(`Incremental authorization requested for app: ${targetAppId}, tool: ${targetToolId}`);
+      this.logger.info(
+        `Incremental authorization requested for app: ${textForLog(targetAppId)}, tool: ${textForLog(targetToolId)}`,
+      );
     }
 
     if (requiresFederatedLogin) {
@@ -468,8 +474,8 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
 
       if (!result.success) {
         const errors = this.formatZodErrors(result.error);
-        this.logger.warn(`Anonymous authorization request validation failed: ${errors.join(', ')}`);
-        this.respond(this.htmlPage(this.renderErrorPage('invalid_request', errors.join('; ')), 400));
+        this.logger.warn(`Anonymous authorization request validation failed: ${errorTextForLog(errors.join(', '))}`);
+        this.respond(this.errorPage('invalid_request', errors.join('; '), 400));
         return;
       }
 
@@ -480,11 +486,9 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       if (!isLoopbackRedirectUri(result.data.redirect_uri)) {
         this.logger.warn('Anonymous authorization request with a non-loopback redirect_uri refused');
         this.respond(
-          this.htmlPage(
-            this.renderErrorPage(
-              'invalid_request',
-              'This server has no authorization configured; only a loopback redirect_uri is accepted',
-            ),
+          this.errorPage(
+            'invalid_request',
+            'This server has no authorization configured; only a loopback redirect_uri is accepted',
             400,
           ),
         );
@@ -514,11 +518,9 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       const mode = authConfig?.mode ?? 'public';
       this.logger.warn(`Authorization request refused: auth mode ${mode} does not sign users in`);
       this.respond(
-        this.htmlPage(
-          this.renderErrorPage(
-            'unsupported_response_type',
-            `This server does not sign users in (auth mode: ${mode}). Present its access token instead.`,
-          ),
+        this.errorPage(
+          'unsupported_response_type',
+          `This server does not sign users in (auth mode: ${mode}). Present its access token instead.`,
           400,
         ),
       );
@@ -539,7 +541,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
 
     if (!result.success) {
       const errors = this.formatZodErrors(result.error);
-      this.logger.warn(`Authorization request validation failed: ${errors.join(', ')}`);
+      this.logger.warn(`Authorization request validation failed: ${errorTextForLog(errors.join(', '))}`);
       // SECURITY: the request failed schema validation, so `redirect_uri` has
       // NOT been validated against any client — do NOT 302 the OAuth error to it
       // (that is an open redirect with `state` reflection). Show an error page.
@@ -557,10 +559,9 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     const requestedScopes = result.data.scope ? result.data.scope.split(' ').filter(Boolean) : [];
     const grantedScopes = grantScopes(requestedScopes, authOptions?.allowedScopes);
     if (grantedScopes.length < requestedScopes.length) {
+      const refusedScopes = requestedScopes.filter((scope) => !grantedScopes.includes(scope));
       this.logger.info(
-        `OAuth authorize: not granting scope(s) outside allowedScopes: ${requestedScopes
-          .filter((s) => !grantedScopes.includes(s))
-          .join(' ')}`,
+        `OAuth authorize: not granting scope(s) outside allowedScopes: ${textForLog(refusedScopes.join(' '))}`,
       );
     }
     let validatedRequest: OAuthAuthorizeRequest = {
@@ -591,7 +592,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     const isCimdClientId = !!cimdService?.enabled && cimdService.isCimdClientId(client_id);
     const redirectError = this.checkDcrRedirectAllowlist(redirect_uri);
     if (redirectError) {
-      this.logger.warn(`OAuth authorize: DCR allowlist rejection — ${redirectError}`);
+      this.logger.warn(`OAuth authorize: DCR allowlist rejection — ${errorTextForLog(redirectError)}`);
       this.respondWithError([redirectError], undefined, rawState);
       return;
     }
@@ -605,14 +606,14 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     // registration either: refuse it (CimdDisabledError) rather than treat the URL as a plain id.
     if (cimdService && !cimdService.enabled && cimdService.isCimdClientId(client_id) && !loaded) {
       const disabled = new CimdDisabledError();
-      this.logger.warn(`OAuth authorize: CIMD client_id refused, CIMD is disabled: ${client_id}`);
+      this.logger.warn(`OAuth authorize: CIMD client_id refused, CIMD is disabled: ${textForLog(client_id)}`);
       this.respondWithError([disabled.message], undefined, rawState);
       return;
     }
 
     if (isCimdClientId) {
       try {
-        this.logger.debug(`Processing CIMD client_id: ${client_id}`);
+        this.logger.debug(`Processing CIMD client_id: ${textForLog(client_id)}`);
         const resolution = await cimdService.resolveClientMetadata(client_id);
 
         if (resolution.isCimdClient && resolution.metadata) {
@@ -636,7 +637,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
         // Per OAuth 2.1 spec, do NOT redirect to unvalidated redirect_uri - show error page instead
         // This prevents open-redirect attacks when CIMD validation fails
         const detail = error instanceof Error ? error.message : String(error);
-        this.logger.warn(`CIMD validation failed for ${client_id}: ${detail}`);
+        this.logger.warn(`CIMD validation failed for ${textForLog(client_id)}: ${errorTextForLog(detail)}`);
         const publicMessage = error instanceof CimdError ? error.getPublicMessage() : 'CIMD validation failed';
         this.respondWithError([publicMessage], undefined, rawState);
         return;
@@ -654,7 +655,9 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     const registered = loaded;
     if (registered) {
       if (!registered.redirect_uris.includes(redirect_uri)) {
-        this.logger.warn(`OAuth authorize: redirect_uri "${redirect_uri}" not registered for client "${client_id}"`);
+        this.logger.warn(
+          `OAuth authorize: redirect_uri "${textForLog(redirect_uri)}" not registered for client "${textForLog(client_id)}"`,
+        );
         this.respondWithError(['redirect_uri is not registered for this client'], undefined, rawState);
         return;
       }
@@ -678,7 +681,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     // layer and exempt.
     const clientIdError = isCimdClientId ? undefined : this.checkDcrClientIdAllowlist(client_id);
     if (clientIdError) {
-      this.logger.warn(`OAuth authorize: DCR allowlist rejection — ${clientIdError}`);
+      this.logger.warn(`OAuth authorize: DCR allowlist rejection — ${errorTextForLog(clientIdError)}`);
       this.respondWithError(
         [clientIdError],
         redirectVerified ? redirect_uri : undefined,
@@ -696,7 +699,9 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       // `requireRegisteredClients: false` (the default is true). A
       // `dcr.allowedRedirectUris` match does NOT register a client. Show an
       // error PAGE — never redirect an unvalidated redirect_uri.
-      this.logger.warn(`OAuth authorize: rejecting unregistered client_id "${client_id}" (requireRegisteredClients)`);
+      this.logger.warn(
+        `OAuth authorize: rejecting unregistered client_id "${textForLog(client_id)}" (requireRegisteredClients)`,
+      );
       this.respondWithError(
         ['Unknown client_id: register the client (DCR / pre-registered) or use a CIMD client-id URL'],
         undefined,
@@ -726,7 +731,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       this.state.set('validatedRequest', { ...validatedRequest, resource: canonicalResource });
     } else if (!resourceUriMatches(validatedRequest.resource, canonicalResource)) {
       this.logger.warn(
-        `OAuth authorize: resource mismatch. Provided: ${validatedRequest.resource}, canonical: ${canonicalResource}`,
+        `OAuth authorize: resource mismatch. Provided: ${textForLog(validatedRequest.resource)}, canonical: ${canonicalResource}`,
       );
       this.respondWithError(
         ['Invalid resource parameter: does not match server resource URI'],
@@ -762,7 +767,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       this.logger.warn('Incremental auth ticket failed verification — treating as an ordinary login');
       return undefined;
     }
-    if (payload.aud !== undefined && payload.aud !== incrementalTicketAudience(this.scope)) {
+    if (payload.aud !== incrementalTicketAudience(this.scope)) {
       this.logger.warn(
         'Incremental auth ticket was minted for another server or endpoint — treating as an ordinary login',
       );
@@ -779,6 +784,9 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       this.logger.warn('Incremental auth ticket does not name who named its user — treating as an ordinary login');
       return undefined;
     }
+    // An anonymous caller never signed in at the provider, so their link asks for an ordinary sign-in there
+    const { auth: authOptions } = this.scope.metadata;
+    if (authOptions && isRemoteMode(authOptions) && isAnonymousSubject(payload.sub)) return undefined;
     return payload;
   }
 
@@ -814,22 +822,23 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     // Store pending authorization request
     const auth = this.scope.auth;
     if (!auth || !('authorizationStore' in auth)) {
-      this.respond(this.htmlPage(this.renderErrorPage('server_error', 'Authorization not configured'), 500));
+      this.respond(this.errorPage('server_error', 'Authorization not configured', 500));
       return;
     }
     const localAuth = auth as LocalPrimaryAuth;
     const store = localAuth.authorizationStore;
 
     // With `requireSignIn`, local mode's sign-in page names only its own users, not one a provider named
-    const signsIn = incrementalAuthRequiresSignIn(this.scope.auth?.options);
+    // A ticket always asks for a sign-in once the grant it expands has ended
+    const signsIn =
+      incrementalAuthRequiresSignIn(this.scope.auth?.options) ||
+      localAuth.hasGrantEnded(incrementalTicket?.grantStartedAt);
     if (signsIn && incrementalTicket && !signInCanNameTicketUser(metadata.auth, incrementalTicket)) {
       this.logger.warn('Incremental auth ticket names a user the sign-in page cannot sign in; refused');
       this.respond(
-        this.htmlPage(
-          this.renderErrorPage(
-            'access_denied',
-            'This link adds an app for an account this sign-in cannot sign in. Sign in again from your client.',
-          ),
+        this.errorPage(
+          'access_denied',
+          'This link adds an app for an account this sign-in cannot sign in. Sign in again from your client.',
           400,
         ),
       );
@@ -939,6 +948,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       incrementalSub: effectiveIncremental ? incrementalTicket?.sub : undefined,
       incrementalSubjectIssuer: effectiveIncremental ? incrementalTicket?.subjectIssuer : undefined,
       incrementalSubjectOrigin: effectiveIncremental ? incrementalTicket?.subjectOrigin : undefined,
+      incrementalGrantStartedAt: effectiveIncremental ? incrementalTicket?.grantStartedAt : undefined,
       targetAppId: effectiveIncremental ? targetAppId : undefined,
       targetToolId: effectiveIncremental ? targetToolId : undefined,
       existingSessionId,
@@ -986,7 +996,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
 
     await localAuth.authorizationStore.storePendingAuthorization(pendingRecord);
     this.logger.info(
-      `Pending authorization created: ${pendingRecord.id}${
+      `Pending authorization created: ${signInIdHash(pendingRecord.id)}${
         effectiveIncremental ? ` (incremental for app: ${targetAppId})` : ''
       }${requiresFederatedLogin ? ' (federated)' : ''}${requiresConsent ? ' (consent enabled)' : ''}`,
     );
@@ -1014,11 +1024,9 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     // Remote mode (`mode: 'remote'`): a single MANDATORY upstream provider.
     // Skip BOTH the in-tree login page and the provider-selection page — start
     // the federated session for that one provider and redirect straight to the
-    // upstream IdP. Incremental auth still renders its own page (handled below).
+    // upstream IdP. An "authorize this app" ticket gets the same sign-in.
     const { metadata } = this.scope;
-    // With `incrementalAuth.requireSignIn`, a ticket gets the same sign-in as an ordinary request.
-    const signsIn = !isIncrementalAuth || incrementalAuthRequiresSignIn(this.scope.auth?.options);
-    if (metadata.auth && isRemoteMode(metadata.auth) && signsIn) {
+    if (metadata.auth && isRemoteMode(metadata.auth)) {
       await this.startRemoteFederation(pendingAuthId, validatedRequest);
       return;
     }
@@ -1026,8 +1034,8 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     // The CIMD or registered client_name, else the client_id (#1505).
     const clientName = this.clientNameOf(validatedRequest.client_id);
 
-    // For incremental auth, render a single-app authorization page
-    if (isIncrementalAuth && targetAppId && !signsIn) {
+    // Without `incrementalAuth.requireSignIn`, a ticket gets a single-app authorization page
+    if (isIncrementalAuth && targetAppId && !incrementalAuthRequiresSignIn(this.scope.auth?.options)) {
       const apps = this.scope.apps.getApps();
       const app = apps.find((a) => a.metadata.id === targetAppId);
       const appName = app?.metadata?.name || targetAppId;
@@ -1238,7 +1246,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
   private async startRemoteFederation(pendingAuthId: string, validatedRequest: OAuthAuthorizeRequest): Promise<void> {
     const auth = this.scope.auth;
     if (!auth || !('federatedSessionStore' in auth)) {
-      this.respond(this.htmlPage(this.renderErrorPage('server_error', 'Authorization not configured'), 500));
+      this.respond(this.errorPage('server_error', 'Authorization not configured', 500));
       return;
     }
     const localAuth = auth as LocalPrimaryAuth;
@@ -1250,9 +1258,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       // Drop the pending authorization stored just before this call so it does
       // not linger until TTL expiry after we abort the flow.
       await localAuth.authorizationStore.deletePendingAuthorization(pendingAuthId);
-      this.respond(
-        this.htmlPage(this.renderErrorPage('server_error', 'Upstream identity provider is not configured'), 500),
-      );
+      this.respond(this.errorPage('server_error', 'Upstream identity provider is not configured', 500));
       return;
     }
 
@@ -1303,10 +1309,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       await localAuth.federatedSessionStore.delete(session.id);
       await localAuth.authorizationStore.deletePendingAuthorization(pendingAuthId);
       this.respond(
-        this.htmlPage(
-          this.renderErrorPage('server_error', `Failed to initiate authentication with provider: ${providerId}`),
-          500,
-        ),
+        this.errorPage('server_error', `Failed to initiate authentication with provider: ${providerId}`, 500),
       );
       return;
     }
@@ -1318,6 +1321,11 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
   @Stage('validateOutput')
   async validateOutput() {
     // Output validation is handled by schema
+  }
+
+  /** The page of a sign-in that cannot go on: the server's own (`auth.ui.error`) or the built-in one. */
+  private errorPage(error: string, description: string, status: number): ReturnType<typeof httpRespond.html> {
+    return authErrorResponse(this.scope, description, () => this.renderErrorPage(error, description), status);
   }
 
   /** An HTML response with the built-in auth pages' security headers (#263). */
@@ -1394,7 +1402,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       // Unsafe redirect_uri (javascript:, data:, etc.), fall through to error page
     }
 
-    this.respond(this.htmlPage(this.renderErrorPage(error, errorDescription), 400));
+    this.respond(this.errorPage(error, errorDescription, 400));
   }
 
   /**

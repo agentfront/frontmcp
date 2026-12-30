@@ -10,6 +10,7 @@ import { resolveSecurityHeaders } from '../middleware/csp.middleware';
 import { HostServerAdapter } from './base.host.adapter';
 import {
   answerRequestError,
+  corsOriginInTime,
   DEFAULT_EXPRESS_BODY_LIMIT,
   HttpListener,
   isJson,
@@ -25,6 +26,7 @@ import {
 } from './host-adapter.shared';
 import { joinSmallPieces } from './node-http/joined-pieces';
 import { optionalPackage } from './optional-package';
+import { pendingBodiesOf } from './pending-bodies';
 import { keepBodyBytes, utf8JsonParser } from './utf8-json.parser';
 
 export {
@@ -42,10 +44,12 @@ export class ExpressHostAdapter extends HostServerAdapter {
   private readonly listener = new HttpListener(() => this.createHttpServer(), 'Express');
   /** Active host-validation middleware, or undefined while nothing is enforced. */
   private hostValidation?: HostValidation;
+  /** The rules of a request another server hands to `getRequestListener()`, until this host listens itself. */
+  private embeddedHostValidation?: HostValidation;
   /** Builds the derived allow-list, once this process commits to listening. */
   private deriveHostValidation?: DeriveHostValidation;
 
-  constructor(options?: ExpressHostAdapterOptions) {
+  constructor(options?: ExpressHostAdapterOptions, pendingBodies = pendingBodiesOf(options)) {
     super();
     this.timeouts = requestTimeouts(options);
 
@@ -76,7 +80,7 @@ export class ExpressHostAdapter extends HostServerAdapter {
       const cors = optionalPackage(() => require('cors') as typeof import('cors'));
       if (!cors) throw new HttpHostFeatureError('http.cors', 'install the cors package (npm i cors)');
       const configuredCors = cors({
-        origin: corsOptions.origin,
+        origin: corsOriginInTime(corsOptions.origin),
         credentials: corsOptions.credentials ?? false,
         maxAge: corsOptions.maxAge ?? 300,
       });
@@ -94,6 +98,7 @@ export class ExpressHostAdapter extends HostServerAdapter {
 
     const jsonLimit = options?.bodyLimit ?? DEFAULT_EXPRESS_BODY_LIMIT;
     const formLimit = options?.urlencodedLimit ?? jsonLimit;
+    if (pendingBodies) this.app.use(pendingBodies.begin);
     this.app.use((req, _res, next) => {
       if (isUrlencoded(req) || isJson(req)) joinSmallPieces(req);
       next();
@@ -101,6 +106,7 @@ export class ExpressHostAdapter extends HostServerAdapter {
     this.app.use(express.urlencoded({ extended: true, limit: formLimit, type: isUrlencoded, verify: keepBodyBytes }));
     this.app.use(utf8JsonParser(jsonLimit));
     this.app.use(express.json({ limit: jsonLimit, type: isJson, verify: keepBodyBytes }));
+    if (pendingBodies) this.app.use(pendingBodies.end);
     // A body the parsers refuse is answered by `answerRequestError`, which `prepare()` adds after the routes.
 
     // When creating the HTTP(S) server that hosts /mcp:
@@ -132,12 +138,13 @@ export class ExpressHostAdapter extends HostServerAdapter {
     const plan = planHostValidation(options);
     if (!plan) return;
     this.hostValidation = plan.initial;
+    this.embeddedHostValidation = plan.embedded;
     this.deriveHostValidation = plan.derive;
 
     // Installed unconditionally so it keeps its place ahead of the body parsers;
     // it is inert until a rule set exists.
     this.app.use(((req, res, next) => {
-      const validate = this.hostValidation;
+      const validate = this.embeddedHostValidation ?? this.hostValidation;
       if (!validate) return next();
       return validate(req as never, res as never, next);
     }) as express.RequestHandler);
@@ -152,6 +159,7 @@ export class ExpressHostAdapter extends HostServerAdapter {
     bindAddress?: string,
     loopbackNames?: readonly string[],
   ): void {
+    this.embeddedHostValidation = undefined;
     if (!this.deriveHostValidation) return;
     this.hostValidation =
       this.deriveHostValidation(portOrSocketPath, bindAddress, loopbackNames) ?? this.hostValidation;
@@ -163,6 +171,7 @@ export class ExpressHostAdapter extends HostServerAdapter {
    */
   adoptHostValidation(validate: HostValidation | undefined): void {
     this.hostValidation = validate;
+    this.embeddedHostValidation = undefined;
     this.deriveHostValidation = undefined;
   }
 

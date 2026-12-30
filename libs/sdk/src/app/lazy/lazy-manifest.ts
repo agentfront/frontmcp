@@ -34,10 +34,17 @@ export interface ListedApp {
 /** The entries of each list, as the manifest records them. */
 export type RecordedLists = Record<ListChangedKind, readonly object[]>;
 
+/** Where the setup file of a Vercel, Lambda or Cloudflare build puts the manifest. */
+const BUNDLED_MANIFEST = Symbol.for('frontmcp:server-manifest');
+const BUNDLED_WHERE = `the ${SERVER_MANIFEST_FILE} in the bundle`;
+
 const lookups = new WeakMap<ScopeEntry, Promise<ManifestLookup>>();
 const notedEagerLoading = new WeakSet<ScopeEntry>();
 
-/** The manifest the scope's lazy apps are listed from: `@FrontMcp({ manifest })`, else the one next to the entry script. */
+/**
+ * The manifest the scope's lazy apps are listed from: `@FrontMcp({ manifest })`, else the one a serverless build put into
+ * its bundle, else the one next to the entry script.
+ */
 export function serverManifestOf(scope: ScopeEntry): Promise<ManifestLookup> {
   let lookup = lookups.get(scope);
   if (!lookup) {
@@ -54,6 +61,8 @@ async function readServerManifest(
 ): Promise<ManifestLookup> {
   if (typeof option === 'object')
     return { manifest: parsedManifest(option, '@FrontMcp({ manifest })'), where: '@FrontMcp({ manifest })' };
+  const bundled = option === undefined ? (globalThis as Record<symbol, unknown>)[BUNDLED_MANIFEST] : undefined;
+  if (bundled) return { manifest: parsedManifest(bundled, BUNDLED_WHERE), where: BUNDLED_WHERE };
   const path = option === undefined ? manifestNextToEntry() : pathResolve(sourceDir ?? process.cwd(), option);
   if (!path) return { where: `${SERVER_MANIFEST_FILE} next to the entry script, which this runtime does not name` };
   if (!(await fileExists(path))) return { where: path };

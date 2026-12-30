@@ -6,6 +6,7 @@ import ConfirmationResource from './resources/confirmation.resource';
 import ErrorCodesResource from './resources/error-codes.resource';
 import ConfirmDeleteTool from './tools/confirm-delete.tool';
 import GetTicketTool from './tools/get-ticket.tool';
+import ImportTreeTool from './tools/import-tree.tool';
 import LookupOrdersTool from './tools/lookup-orders.tool';
 import SuccessfulTool from './tools/successful.tool';
 import SummarizeTicketTool from './tools/summarize-ticket.tool';
@@ -26,6 +27,7 @@ import ThrowValidationErrorTool from './tools/throw-validation-error.tool';
     SummarizeTicketTool,
     ConfirmDeleteTool,
     LookupOrdersTool,
+    ImportTreeTool,
   ],
   resources: [ErrorCodesResource, ConfirmationResource],
   prompts: [ErrorExplanationPrompt, ConfirmActionPrompt],

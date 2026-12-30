@@ -39,6 +39,20 @@ test.describe('Error Handling E2E', () => {
     });
   });
 
+  test.describe("A tool's own schema errors", () => {
+    test('are answered with their first issues, however deep the value is', async ({ mcp }) => {
+      let tree: object = { kind: 'wrong' };
+      for (let level = 0; level < 60; level++) tree = { kind: 'branch', next: tree };
+
+      const refused = await mcp.tools.call('import-tree', { json: JSON.stringify(tree) });
+      const taken = await mcp.tools.call('import-tree', { json: JSON.stringify({ kind: 'leaf' }) });
+
+      expect(refused).toBeError();
+      expect(JSON.stringify(refused).length).toBeLessThan(400_000);
+      expect(taken).toBeSuccessful();
+    });
+  });
+
   test.describe('Not Found Errors', () => {
     test('should throw not found error for missing resource', async ({ mcp }) => {
       const result = await mcp.tools.call('throw-not-found', {

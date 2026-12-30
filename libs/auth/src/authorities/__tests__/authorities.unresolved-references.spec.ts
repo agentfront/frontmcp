@@ -373,3 +373,29 @@ describe('a check the server is not configured to run', () => {
     ]);
   });
 });
+
+describe('an empty text from the input or a claim', () => {
+  const callerWithEmptyTexts: AuthoritiesEvaluationContext = {
+    ...caller,
+    user: { ...caller.user, claims: { ...caller.user.claims, prefix: '' } },
+    input: { prefix: '' },
+  };
+  const operators: AbacOperator[] = ['contains', 'startsWith', 'endsWith', 'matches'];
+  const references: DynamicValueRef[] = [{ fromInput: 'prefix' }, { fromClaims: 'prefix' }];
+  const cases = operators.flatMap((operator) => references.map((reference) => ({ operator, reference })));
+
+  it.each(cases)('is missing for $operator with $reference, under not too', async ({ operator, reference }) => {
+    const rule = condition('claims.org', operator, reference);
+
+    expect((await evaluate(rule, callerWithEmptyTexts)).granted).toBe(false);
+    expect((await evaluate({ not: rule }, callerWithEmptyTexts)).granted).toBe(false);
+  });
+
+  it('is compared as before when the rule itself holds it, by eq, and with the items of a list', async () => {
+    const lists = { ...callerWithEmptyTexts, input: { prefix: '', tags: [''] } };
+
+    expect((await evaluate(condition('claims.org', 'startsWith', ''), lists)).granted).toBe(true);
+    expect((await evaluate(condition('claims.prefix', 'eq', { fromInput: 'prefix' }), lists)).granted).toBe(true);
+    expect((await evaluate(condition('input.tags', 'contains', { fromInput: 'prefix' }), lists)).granted).toBe(true);
+  });
+});

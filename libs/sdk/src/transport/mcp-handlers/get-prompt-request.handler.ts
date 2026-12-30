@@ -1,6 +1,7 @@
 import { GetPromptRequestSchema, type GetPromptRequest, type GetPromptResult } from '@frontmcp/protocol';
 
 import { ErrorHandler, isMrtrSignal } from '../../errors';
+import { textForLog } from '../../scope/flows/log-text';
 import { errorBehindFlowControl, toReportedError, toSdkMcpError } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
@@ -14,7 +15,7 @@ export default function getPromptRequestHandler({
   return {
     requestSchema: GetPromptRequestSchema,
     handler: async (request: GetPromptRequest, ctx) => {
-      const promptName = request.params?.name || 'unknown';
+      const promptName = textForLog(request.params?.name) || 'unknown';
       logger.info(`prompts/get: ${promptName}`);
       const start = Date.now();
       try {

@@ -153,6 +153,10 @@ OpenapiAdapter.init({
 
 With no `authProviderMapper`, `securityResolver` or `staticAuth`, the adapter sends **no** credentials: operations that require auth fail with `Authentication required for tool '…'` and a `SECURITY WARNING` is logged at startup. The caller's MCP token (`ctx.authInfo.token`) is never forwarded implicitly — not by default, and not when an `authProviderMapper` function returns `undefined` — because passing it to another API is token passthrough, which the MCP specification forbids. `passthroughCallerToken: true` is the explicit opt-in, used only after every other credential source came up empty.
 
+For an API whose operations need several credentials at once (a user token and an app key), set `requireAllCredentials: true` (since 1.15.14): a call goes out only with every credential of one alternative of its `security`. Without it a request with a part of them is sent too, and startup warns where the document has such operations.
+
+A cookie credential is sent percent-encoded. For an API that compares it as it arrives, set `rawCookieCredentials: true` (since 1.15.14).
+
 | Risk Level | Strategy                                                                            | Description                                          |
 | ---------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------- |
 | LOW        | `authProviderMapper` or `securityResolver`                                          | Auth from user context, not exposed to clients       |

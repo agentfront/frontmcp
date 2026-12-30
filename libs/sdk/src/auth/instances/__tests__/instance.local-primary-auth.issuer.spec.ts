@@ -80,6 +80,103 @@ afterEach(() => {
   }
 });
 
+/** Where the OAuth endpoints are, `/oauth/...`, is not where the issuer is when the server has an entry path. */
+describe('the address a provider sends people back to with future.publicReturnAddress', () => {
+  const remote = {
+    mode: 'remote',
+    provider: 'https://idp.example.com',
+    clientId: 'desk',
+    providerConfig: { id: 'idp', discoveryEnabled: false },
+  };
+  const CALLBACK = '/oauth/provider/idp/callback';
+  const PUBLIC_RETURN = { http: { port: 3001 }, future: { publicReturnAddress: true } };
+
+  it.each([
+    ['the public URL', { FRONTMCP_PUBLIC_URL: 'https://desk.example.com' }, {}, 'https://desk.example.com'],
+    ['a public URL with a path', { FRONTMCP_PUBLIC_URL: 'https://example.com/desk/' }, {}, 'https://example.com/desk'],
+    ['the public host', { FRONTMCP_PUBLIC_HOST: 'desk.example.com' }, {}, 'http://desk.example.com:3001'],
+    ['nothing', {}, {}, 'http://localhost:3001'],
+    ['local.issuer', {}, { local: { issuer: 'https://desk.example.com' } }, 'https://desk.example.com'],
+    [
+      'a local.issuer with the entry path',
+      {},
+      { local: { issuer: 'https://desk.example.com/mcp/' } },
+      'https://desk.example.com',
+    ],
+    ['a local.issuer whose host is named like the entry path', {}, { local: { issuer: 'http://mcp' } }, 'http://mcp'],
+    [
+      'a local.issuer behind a proxy path',
+      {},
+      { local: { issuer: 'https://example.com/desk' } },
+      'https://example.com/desk',
+    ],
+    [
+      'local.issuer before the public URL',
+      { FRONTMCP_PUBLIC_URL: 'https://other.example.com' },
+      { local: { issuer: 'https://desk.example.com' } },
+      'https://desk.example.com',
+    ],
+  ])('follows %s', async (_label, env, options, origin) => {
+    Object.assign(process.env, env);
+    const auth = await makeAuth({ ...remote, ...options }, PUBLIC_RETURN);
+
+    expect(auth.getProviderConfig('idp')?.callbackUrl).toBe(`${origin}${CALLBACK}`);
+  });
+
+  it("is the same for local mode's own providers", async () => {
+    process.env['FRONTMCP_PUBLIC_URL'] = 'https://desk.example.com';
+    const auth = await makeAuth(
+      {
+        mode: 'local',
+        providers: [
+          {
+            id: 'idp',
+            authorizeUrl: 'https://idp.example.com/a',
+            tokenUrl: 'https://idp.example.com/t',
+            clientId: 'desk',
+          },
+        ],
+      },
+      PUBLIC_RETURN,
+    );
+
+    expect(auth.getProviderConfig('idp')?.callbackUrl).toBe(`https://desk.example.com${CALLBACK}`);
+  });
+
+  it('stays as it was without future.publicReturnAddress, and a warning names both addresses', async () => {
+    process.env['FRONTMCP_PUBLIC_URL'] = 'https://desk.example.com';
+    const providers = createProviders();
+    const auth = new LocalPrimaryAuth(scope, providers, remote as never);
+    await auth.ready;
+
+    const { warn } = (providers as { getActiveScope: () => { logger: { warn: jest.Mock } } }).getActiveScope().logger;
+    const messages = warn.mock.calls.map(([message]) => String(message));
+    const [note, ...others] = messages.filter((message) => message.includes('future: { publicReturnAddress: true }'));
+    expect(auth.getProviderConfig('idp')?.callbackUrl).toBe(`http://localhost:3001/mcp${CALLBACK}`);
+    expect(note).toContain(`sends people back to http://localhost:3001/mcp${CALLBACK}`);
+    expect(note).toContain(`Allow https://desk.example.com${CALLBACK} at the provider`);
+    expect(others).toEqual([]);
+  });
+
+  it('gives no warning where the public address is the one it was', async () => {
+    const providers = createProviders();
+    await new LocalPrimaryAuth(scope, providers, { ...remote, local: { issuer: 'https://desk.example.com' } } as never)
+      .ready;
+
+    const { warn } = (providers as { getActiveScope: () => { logger: { warn: jest.Mock } } }).getActiveScope().logger;
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('sends people back'));
+  });
+
+  it('is under the path of an app that signs in by itself', async () => {
+    process.env['FRONTMCP_PUBLIC_URL'] = 'https://desk.example.com';
+    const appScope = { fullPath: '/mcp/crm', entryPath: '/mcp', routeBase: '/crm', metadata: {}, onDispose: jest.fn() };
+    const auth = new LocalPrimaryAuth(appScope as never, createProviders(PUBLIC_RETURN), remote as never);
+    await auth.ready;
+
+    expect(auth.getProviderConfig('idp')?.callbackUrl).toBe(`https://desk.example.com/mcp/crm${CALLBACK}`);
+  });
+});
+
 describe('LocalPrimaryAuth.issuerFor', () => {
   it('is the boot-time issuer without a request', async () => {
     const auth = await makeAuth({ mode: 'local' });

@@ -3177,14 +3177,14 @@
           "examples": [
             {
               "name": "binary-build-config",
-              "description": "Shows how to configure a FrontMCP CLI binary with correct package.json `bin` field, shebang, stdio transport, and npm distribution settings.",
+              "description": "Shows how to publish a FrontMCP CLI to npm: the package.json `bin` field, the packages it loads, stdio transport, and what the package holds.",
               "level": "basic",
               "tags": ["production", "cli", "transport", "node", "binary", "config"],
               "features": [
                 "Correct `bin` field in package.json pointing to the built output",
-                "Shebang line (`#!/usr/bin/env node`) for direct execution",
-                "Handling `--version` and `--help` flags before server initialization",
-                "Using stderr for logging (stdout is the MCP channel)",
+                "The packages the program loads in `dependencies`",
+                "`--help`, `--version` and a command per tool, which the build generates",
+                "Serving MCP over stdio with `serve --stdio`, where stdout is the MCP channel",
                 "`files` field excluding source, tests, and config from the published package"
               ]
             },
@@ -4042,8 +4042,8 @@
               "tags": ["testing", "cli", "binary", "startup"],
               "features": [
                 "Using `execSync` to test that `--help` flag exits with code 0 and prints usage info",
-                "Spawning the binary as a child process with `PORT=0` for dynamic port assignment",
-                "Waiting for the \"listening\" log message before sending requests",
+                "Starting the server with the `serve` command and its `--port` option",
+                "Waiting for the \"MCP HTTP\" log line before sending requests",
                 "Testing the `/health` endpoint for server readiness",
                 "Cleaning up the child process with `child.kill()`"
               ]

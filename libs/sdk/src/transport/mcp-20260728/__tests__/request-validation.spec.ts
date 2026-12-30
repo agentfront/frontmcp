@@ -169,6 +169,20 @@ describe('validate20260728Request', () => {
     ).toMatchObject({ ok: true });
   });
 
+  it.each(['tasks/get', 'tasks/update', 'tasks/cancel'])(
+    'validates an Mcp-Name against params.taskId for %s',
+    (method) => {
+      const validate = (name?: string) =>
+        validate20260728Request({
+          headers: headers({ 'mcp-method': method, ...(name && { 'mcp-name': name }) }),
+          body: request(method, { taskId: 'task-1' }),
+        });
+
+      expect([validate('task-1').ok, validate().ok]).toEqual([true, true]);
+      expect(validate('task-2')).toMatchObject({ ok: false, status: 400 });
+    },
+  );
+
   it('decodes a sentinel-encoded Mcp-Name before comparing', () => {
     const body = request('tools/call', { name: 'Hello, 世界', arguments: {} });
     expect(

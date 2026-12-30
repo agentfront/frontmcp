@@ -36,6 +36,55 @@ export class DynamicJobRegistrationDisabledError extends PublicMcpError {
   }
 }
 
+/** `register_job` was given a script, which FrontMCP has no executor for: nothing was registered. */
+export class ScriptJobNotSupportedError extends PublicMcpError {
+  constructor(jobName: string) {
+    super(
+      `Job "${jobName}" can't be a script: FrontMCP runs only jobs declared in code`,
+      'SCRIPT_JOB_NOT_SUPPORTED',
+      501,
+      undefined,
+      { say: 'Declare the job as a class with @Job, or run scripts with the CodeCall plugin' },
+    );
+  }
+}
+
+/** A job or workflow tool was called on a server whose jobs system is off (`jobs.enabled` is not set). */
+export class JobsDisabledError extends PublicMcpError {
+  constructor(kind: 'job' | 'workflow' = 'job') {
+    super(`${kind === 'job' ? 'Jobs' : 'Workflows'} system is not enabled`, 'JOBS_DISABLED', 501, undefined, {
+      say: "Ask the server's operator to enable jobs with jobs: { enabled: true }",
+    });
+  }
+}
+
+/** `register_workflow` named a workflow that already exists; nothing was registered. */
+export class WorkflowAlreadyExistsError extends PublicMcpError {
+  constructor(name: string) {
+    super(`Workflow "${name}" already exists`, 'WORKFLOW_ALREADY_EXISTS', 409, undefined, {
+      say: 'Register the workflow under another name',
+    });
+  }
+}
+
+/**
+ * `register_workflow` by a caller who keeps as many registered as one caller may, or by an anonymous one when all of
+ * them together do (`isShared`); nothing was registered.
+ */
+export class WorkflowRegistrationLimitError extends PublicMcpError {
+  constructor(limit: number, isShared: boolean) {
+    super(
+      `${isShared ? 'Anonymous callers together keep' : 'A caller keeps'} at most ${limit} workflows registered at runtime`,
+      'WORKFLOW_REGISTRATION_LIMIT',
+      429,
+      undefined,
+      isShared
+        ? { say: 'Sign in to register the workflow, or register it later: the oldest one makes room after an hour' }
+        : { say: 'Remove a workflow you no longer need, then register this one', tool: 'remove_workflow' },
+    );
+  }
+}
+
 /** An attempt of a job ran past its `timeout` (or `jobs.defaultTimeoutMs`); a run whose last attempt did is `timed_out`. */
 export class JobTimeoutError extends PublicMcpError {
   constructor(jobName: string, timeoutMs: number) {
@@ -125,9 +174,9 @@ export class JobAdmissionLostError extends PublicMcpError {
 
 /** No run with this id, or one the caller may not see: both read the same, so run ids cannot be probed. */
 export class JobRunNotFoundError extends PublicMcpError {
-  constructor(runId: string) {
+  constructor(runId: string, startedWith: 'execute_job' | 'execute_workflow' = 'execute_job') {
     super(`Run "${runId}" not found`, 'JOB_RUN_NOT_FOUND', 404, undefined, {
-      say: 'Use a runId that execute_job returned to you',
+      say: `Use a runId that ${startedWith} returned to you`,
     });
   }
 }

@@ -52,10 +52,34 @@ const JSX_PATTERNS = [
   /export\s+default\s+function\s+[A-Z]/,
 ];
 
+/** A test for a pattern in the content: a regular expression, or a function that reads the content once. */
+interface ContentPattern {
+  test(content: string): boolean;
+}
+
+/**
+ * Whether `content` holds a `[label](href)` link: what `/\[[^\]]+\]\([^)]+\)/.test(content)` gives, read once.
+ * A label runs to the first `]` and an href to the first `)`; brackets that share a `]` share its search.
+ */
+export function hasMarkdownLink(content: string): boolean {
+  let labelEnd = -1;
+  let hrefEnd = -1;
+  for (let start = content.indexOf('['); start !== -1; start = content.indexOf('[', start + 1)) {
+    if (labelEnd <= start) labelEnd = content.indexOf(']', start + 1);
+    if (labelEnd === -1) return false;
+    if (labelEnd === start + 1 || content[labelEnd + 1] !== '(') continue;
+    const hrefStart = labelEnd + 2;
+    if (hrefEnd < hrefStart) hrefEnd = content.indexOf(')', hrefStart);
+    if (hrefEnd === -1) return false;
+    if (hrefEnd > hrefStart) return true;
+  }
+  return false;
+}
+
 /**
  * Patterns that indicate MDX/Markdown content.
  */
-const MDX_PATTERNS = [
+const MDX_PATTERNS: ContentPattern[] = [
   // MDX frontmatter
   /^---\s*\n/,
   // Markdown headings
@@ -64,10 +88,10 @@ const MDX_PATTERNS = [
   /^import\s[^\n]*\n+#/m,
   // MDX export default (layout pattern)
   /^export\s+default\s+/m,
-  // Markdown bullet lists
-  /^\s*[-*+]\s+\S/m,
+  // Markdown bullet lists (spaces before the bullet stay on its line, so no two line starts scan the same spaces)
+  /^[^\S\n\r\u2028\u2029]*[-*+]\s+\S/m,
   // Markdown links
-  /\[[^\]]+\]\([^)]+\)/,
+  { test: hasMarkdownLink },
   // Markdown code blocks
   /^```\w*/m,
   // Markdown emphasis
@@ -219,7 +243,7 @@ export function detectContentType(content: string): RuntimeContentType {
 /**
  * Count how many patterns match the content.
  */
-function countMatches(content: string, patterns: RegExp[]): number {
+function countMatches(content: string, patterns: readonly ContentPattern[]): number {
   let count = 0;
   for (const pattern of patterns) {
     if (pattern.test(content)) {

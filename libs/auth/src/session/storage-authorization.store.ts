@@ -41,6 +41,10 @@ import {
   type PendingAuthorizationRecord,
   type RefreshTokenRecord,
 } from './authorization.store';
+import { namedRecord, ownRecord, type RecordServer } from './record-server';
+
+/** Whether a record without a server's name is accepted. A code lives for a minute. */
+const UNNAMED_RECORDS = { pending: 'accepted', code: 'refused', refresh: 'accepted' } as const;
 
 export interface StorageAuthorizationStoreOptions {
   /**
@@ -57,6 +61,12 @@ export interface StorageAuthorizationStoreOptions {
    * names are hashed under a fixed key: they hold no value, and stay the same across restarts.
    */
   keyHashSecret?: AuthorizationKeyHashSecret;
+
+  /**
+   * The server these records belong to: its `info.name`, the same on all its instances. The store writes it into each
+   * record, and a record that another server wrote is not found. Without it every record is found.
+   */
+  serverName?: string;
 }
 
 export class StorageAuthorizationStore implements AuthorizationStore {
@@ -64,11 +74,13 @@ export class StorageAuthorizationStore implements AuthorizationStore {
   private readonly storageIsNamespaced: boolean;
   private readonly base: StorageAdapter | NamespacedStorage;
   private readonly rowNames: AuthorizationRowNames;
+  private readonly serverName: string | undefined;
 
   constructor(storage: StorageAdapter | NamespacedStorage, options: StorageAuthorizationStoreOptions = {}) {
     this.namespace = options.namespace ?? 'oauth';
     this.storageIsNamespaced = this.isNamespacedStorage(storage);
     this.rowNames = new AuthorizationRowNames(options.keyHashSecret);
+    this.serverName = options.serverName;
     this.base = this.storageIsNamespaced ? (storage as NamespacedStorage).namespace(this.namespace) : storage;
   }
 
@@ -169,7 +181,11 @@ export class StorageAuthorizationStore implements AuthorizationStore {
   }
 
   async revokeReusedRefreshToken(token: string): Promise<void> {
-    const familyId = reusedRefreshTokenFamily(await this.read<RefreshTokenRecord>('refresh', token), token);
+    const stored = await this.readStored<RefreshTokenRecord>('refresh', token);
+    const record = this.own('refresh', stored);
+    // The family of another server's token is not this server's to end
+    if (stored && !record) return;
+    const familyId = reusedRefreshTokenFamily(record, token);
     if (familyId) await this.revokeRefreshTokenFamily(familyId);
   }
 
@@ -202,8 +218,20 @@ export class StorageAuthorizationStore implements AuthorizationStore {
   // Internals
   // ============================================
 
-  private async read<T>(type: AuthorizationRowType, id: string): Promise<T | null> {
-    return authorizationRecordOf<T>(type, await this.base.get(this.key(type, id)), id);
+  private async read<T extends object>(type: AuthorizationRowType, id: string): Promise<T | null> {
+    return this.own(type, await this.readStored<T>(type, id));
+  }
+
+  private async readStored<T extends object>(
+    type: AuthorizationRowType,
+    id: string,
+  ): Promise<(T & RecordServer) | null> {
+    return authorizationRecordOf<T & RecordServer>(type, await this.base.get(this.key(type, id)), id);
+  }
+
+  /** `stored` without its server's name; null when there is no record, or another server wrote it. */
+  private own<T extends object>(type: AuthorizationRowType, stored: (T & RecordServer) | null): T | null {
+    return stored && ownRecord<T>(stored, this.serverName, UNNAMED_RECORDS[type]);
   }
 
   /** {@link read}, deleting an expired record and answering null for it. */
@@ -222,7 +250,8 @@ export class StorageAuthorizationStore implements AuthorizationStore {
     id: string,
     record: T,
   ): Promise<void> {
-    await this.base.set(this.key(type, id), authorizationRowValue(type, record), this.ttl(record.expiresAt));
+    const row = authorizationRowValue(type, namedRecord(record, this.serverName));
+    await this.base.set(this.key(type, id), row, this.ttl(record.expiresAt));
   }
 
   private async isFamilyRevoked(familyId: string | undefined): Promise<boolean> {
@@ -251,7 +280,7 @@ export class StorageAuthorizationStore implements AuthorizationStore {
   ): Promise<T | null> {
     const key = this.key(type, id);
     const row = await this.base.get(key);
-    const record = authorizationRecordOf<T>(type, row, id);
+    const record = this.own(type, authorizationRecordOf<T & RecordServer>(type, row, id));
     if (row === null || !record || !isLive(record) || !(await this.deleteIfEquals(key, row))) return null;
     await this.write(type, id, update(record));
     return record;

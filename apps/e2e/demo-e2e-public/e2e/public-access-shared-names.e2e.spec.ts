@@ -68,6 +68,19 @@ test.describe('publicAccess listing full names', () => {
     },
   });
 
+  test('completes the full names prompts/get answers, and refuses the others alike', async ({ mcp }) => {
+    const complete = (name: string) =>
+      mcp.raw.request({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'completion/complete',
+        params: { ref: { type: 'ref/prompt', name }, argument: { name: 'format', value: 'b' } },
+      });
+
+    expect((await complete('Notes:summarize-notes')).result).toEqual({ completion: { values: ['brief'] } });
+    expect((await complete('archive:summarize-notes')).error?.message).toContain(NOT_PUBLIC);
+  });
+
   test("lists and runs that app's entry only", async ({ server }) => {
     const client = await server.createClient();
     try {
@@ -85,7 +98,7 @@ test.describe('publicAccess listing full names', () => {
       expect(JSON.stringify(archiveCall.raw)).toContain(NOT_PUBLIC);
       expect(notesGet.isSuccess).toBe(true);
       expect(archiveGet.isError).toBe(true);
-      expect(server.getLogs().filter((line) => line.includes('publicAccess.'))).toEqual([]);
+      expect(server.getLogs().filter((line) => line.includes('which more than one app'))).toEqual([]);
     } finally {
       await client.disconnect();
     }

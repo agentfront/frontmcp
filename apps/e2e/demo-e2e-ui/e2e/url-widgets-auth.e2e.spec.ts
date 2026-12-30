@@ -53,6 +53,38 @@ describe("'direct-url' widget route under local auth (no anonymous access)", () 
   it('still requires a token for the MCP endpoint', async () => {
     await expectProtectedMcpEndpoint(server);
   });
+
+  it('warns once at startup that the page runs on the origin of the sign-in pages', () => {
+    const warnings = server.getLogs().filter((line) => line.includes('future: { sandboxedWidgetPages: true }'));
+    expect(warnings).toHaveLength(1);
+  });
+});
+
+describe("'direct-url' widget route with future.sandboxedWidgetPages", () => {
+  let server: TestServer;
+
+  beforeAll(async () => {
+    server = await TestServer.start({
+      command: SERVER_COMMAND,
+      project: 'demo-e2e-ui',
+      env: { AUTH_MODE: 'local', SANDBOXED_WIDGET_PAGES: 'true' },
+      startupTimeout: 60000,
+    });
+  }, 90000);
+
+  afterAll(async () => {
+    await server?.stop();
+  });
+
+  it('gives the page an origin of its own, and starts without the warning', async () => {
+    const response = await fetch(`${server.info.baseUrl}/widgets/forecast`);
+
+    expect(response.headers.get('content-security-policy')).toMatch(
+      /^sandbox (?!.*allow-same-origin).*; frame-ancestors \*$/,
+    );
+    expect(await response.text()).toContain('forecast-widget');
+    expect(server.getLogs().join('\n')).not.toContain('sandboxedWidgetPages');
+  });
 });
 
 describe("'direct-url' widget route under transparent auth", () => {

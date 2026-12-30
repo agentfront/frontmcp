@@ -106,6 +106,11 @@ function skillRootOf(uri: string): string | undefined {
   return root.endsWith('/') || root.endsWith(':') ? undefined : root;
 }
 
+/** Whether a canonical URI is in the skill's directory; `%2F` in a segment could lead a server out of it. */
+function isInsideSkill(canonical: string, root: string): boolean {
+  return canonical.startsWith(`${root}/`) && !/%2f/i.test(canonical.slice(root.length));
+}
+
 function lastSegmentOf(root: string): string {
   const segment = root.slice(root.lastIndexOf('/') + 1);
   try {
@@ -184,7 +189,7 @@ export function skillEntryProblems(value: unknown): string[] {
     }
     if (seen.has(canonical)) problems.push(`resource "${resource.uri}" is listed more than once`);
     seen.add(canonical);
-    if (canonical !== canonicalUri(uri) && !canonical.startsWith(`${root}/`)) {
+    if (canonical !== canonicalUri(uri) && !isInsideSkill(canonical, root)) {
       problems.push(`resource "${resource.uri}" is outside the skill directory ${root}`);
     }
   }
@@ -302,7 +307,7 @@ export class SkillsExtensionClient {
       skill.resources === 'dynamic'
         ? undefined
         : skill.resources.find((file) => canonicalUri(file.uri) === resolved.href);
-    if (skill.resources !== 'dynamic' && !listed) {
+    if ((skill.resources !== 'dynamic' && !listed) || !isInsideSkill(resolved.href, root)) {
       throw new SkillVerificationError(
         'unlisted',
         resolved.href,

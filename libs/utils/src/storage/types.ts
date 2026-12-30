@@ -22,7 +22,7 @@ export interface SetOptions {
   ttlSeconds?: number;
 
   /**
-   * Only set if key doesn't exist (NX in Redis).
+   * Only set if key doesn't exist (NX in Redis). Of several callers, in any process on the store, one sets the key.
    * Mutually exclusive with `ifExists`.
    */
   ifNotExists?: boolean;
@@ -301,15 +301,17 @@ export interface StorageAdapter {
 
   /**
    * Atomically replace a key's value only while it still holds `expectedValue` (compare-and-set).
-   * Like a plain `set(key, value)`, the key has no TTL afterwards.
+   * Like a plain `set(key, value)`, the key has no TTL afterwards, unless the adapter takes `options.ttlSeconds` (Redis):
+   * for any other one, follow with `expireIfEquals`.
    *
    * @param key - Storage key
    * @param expectedValue - The exact value the key must hold
    * @param value - The value to store
+   * @param options - `ttlSeconds`: the time to live, stored in the same step where the adapter can
    * @returns true if this call stored `value`, false if the key was missing or held another value
    * @throws StorageNotSupportedError if the backend has no atomic compare-and-set
    */
-  setIfEquals?(key: string, expectedValue: string, value: string): Promise<boolean>;
+  setIfEquals?(key: string, expectedValue: string, value: string, options?: { ttlSeconds?: number }): Promise<boolean>;
 
   /**
    * A number that changes whenever another connection commits a write (SQLite's `PRAGMA data_version`),
@@ -410,7 +412,7 @@ export interface NamespacedStorage extends StorageAdapter {
   extendTtl(key: string, ttlSeconds: number): Promise<boolean>;
 
   /** {@link StorageAdapter.setIfEquals}; throws StorageNotSupportedError when the adapter has none. */
-  setIfEquals(key: string, expectedValue: string, value: string): Promise<boolean>;
+  setIfEquals(key: string, expectedValue: string, value: string, options?: { ttlSeconds?: number }): Promise<boolean>;
 
   /**
    * Get the underlying root adapter (for advanced use).

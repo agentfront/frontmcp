@@ -13,10 +13,13 @@ import type { SkillContent, SkillEntry, ToolEntry } from '../common';
 import type { SkillResources, SkillVisibility } from '../common/metadata/skill.metadata';
 import type { FrontMcpContext } from '../context/frontmcp-context';
 import type ToolRegistry from '../tool/tool.registry';
+import { loadRegisteredSkill } from './skill-entry.resolver';
 import {
+  firstToolsByName,
   SKILLS_HTTP_SURFACE,
   skillToolsEnabledFor,
   skillToolsForCaller,
+  skillToolsWithoutAppOnly,
   type SkillToolSwitchesScope,
 } from './skill-filter.helper';
 import type { SkillRegistryInterface as SkillRegistryInterfaceType } from './skill.registry';
@@ -116,10 +119,11 @@ export async function formatSkillsForLlmFull(
       if (visibility === 'mcp' && skillVis === 'http') continue;
     }
 
-    const loaded = await registry.loadSkill(skill.name);
+    const loaded = await loadRegisteredSkill(registry, skill);
     if (loaded) {
       // The document serves the MCP surface: a tool it doesn't offer is listed as missing, without its schema.
-      const forCaller = skillToolsForCaller(loaded, toolRegistry, undefined, SKILLS_HTTP_SURFACE);
+      const onSurface = skillToolsForCaller(loaded, toolRegistry, undefined, SKILLS_HTTP_SURFACE);
+      const forCaller = skillToolsWithoutAppOnly(onSurface, toolRegistry);
       const { availableTools, missingTools } = switches
         ? await skillToolsEnabledFor(switches.scope, forCaller, switches.context)
         : forCaller;
@@ -172,7 +176,7 @@ export function formatSkillForLLMWithSchemas(
   }
 
   // Pre-index tool entries for O(1) lookup instead of O(n) per tool
-  const toolEntryByName = new Map(toolRegistry.getTools(true).map((te) => [te.name, te]));
+  const toolEntryByName = firstToolsByName(toolRegistry.getTools(true));
 
   // Tools section WITH FULL SCHEMAS
   if (skill.tools.length > 0) {

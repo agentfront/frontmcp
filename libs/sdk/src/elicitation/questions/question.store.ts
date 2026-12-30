@@ -10,6 +10,7 @@ import {
 import { type HttpRouteTopicSource } from '../../common/metadata/http-route.metadata';
 import { InvalidInputError } from '../../errors';
 import { type ElicitResult } from '../elicitation.types';
+import { unmatchedAnswerText } from '../helpers/unmatched-answer-text';
 import { validateElicitationContent } from '../helpers/validate-elicitation-content';
 import { deserializeAndDecrypt, encryptAndSerialize } from '../store/elicitation-encryption';
 import { QuestionAlreadyAnsweredError, QuestionNotFoundError, QuestionStoreBusyError } from './question.errors';
@@ -90,6 +91,12 @@ function ttlSecondsUntil(expiresAt: number): number {
   return Math.max(1, Math.ceil((expiresAt - Date.now()) / 1000));
 }
 
+function isSameQuestion(left: QuestionRequest | QuestionRecord, right: QuestionRequest): boolean {
+  return (
+    left.message === right.message && JSON.stringify(left.requestedSchema) === JSON.stringify(right.requestedSchema)
+  );
+}
+
 function normalized(answer: ElicitResult): ElicitResult {
   return answer.status === 'accept' ? { status: 'accept', content: answer.content } : { status: answer.status };
 }
@@ -147,14 +154,16 @@ export class QuestionStore implements HttpRouteTopicSource {
   /**
    * Put back an answer a call took but could not hand on, so the next call that asks gets it. `expiresAt`, the expiry of
    * the question it was taken from, is kept: an answer put back never outlives its question, and one past it is dropped.
+   * So is one whose key has another question by now.
    */
   async restore(request: QuestionRequest, answer: ElicitResult, expiresAt?: number): Promise<void> {
     if (expiresAt !== undefined && expiresAt <= Date.now()) return;
     const storageKey = this.recordKey(request.subject, request.key);
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const current = await this.read(storageKey, request.subject);
-      if (current?.record.answer) return;
       if (current) {
+        // Another question asked under the key since then keeps waiting for an answer of its own
+        if (current.record.answer || !isSameQuestion(current.record, request)) return;
         if (await this.replace(storageKey, current.raw, { ...current.record, answer })) return;
         continue;
       }
@@ -181,10 +190,11 @@ export class QuestionStore implements HttpRouteTopicSource {
       const { record, raw, storageKey } = found;
       if (record.answer) throw new QuestionAlreadyAnsweredError();
       if (result.status === 'accept') {
+        const mismatch = 'The answer does not match the schema of the question';
+        const unmatched = await unmatchedAnswerText(result.content, record.requestedSchema);
+        if (unmatched) throw new InvalidInputError(mismatch, [unmatched]);
         const validation = validateElicitationContent(result.content, record.requestedSchema);
-        if (!validation.success) {
-          throw new InvalidInputError('The answer does not match the schema of the question', validation.errors);
-        }
+        if (!validation.success) throw new InvalidInputError(mismatch, validation.errors);
       }
       if (await this.replace(storageKey, raw, { ...record, answer: result })) return;
     }

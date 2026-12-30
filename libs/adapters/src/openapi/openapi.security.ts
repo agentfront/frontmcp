@@ -229,6 +229,46 @@ export function extractSecuritySchemes(tools: McpOpenAPITool[]): Set<string> {
   return schemes;
 }
 
+/**
+ * The operations the document requires a credential for that are called without one, by the name of each security scheme
+ * they require. The generator leaves out a requirement whose scheme is not defined. When the document defines none at
+ * all, the operation still makes a tool, with no place for a credential: `staticAuth`, `authProviderMapper` and
+ * `securityResolver` only fill the schemes a tool has.
+ */
+export function operationsWithoutScheme(tools: McpOpenAPITool[], document: unknown): Map<string, string[]> {
+  const { paths = {}, security: ofDocument } = (document ?? {}) as SecuredDocument;
+  const operations = new Map<string, string[]>();
+  for (const { metadata } of tools) {
+    // An empty list: the operation has requirements, or says it has none, and no scheme is left of them
+    if (metadata.security?.length !== 0) continue;
+    const { path, method } = metadata;
+    const own = (paths[path]?.[method] ?? paths[path]?.['additionalOperations']?.[method])?.security;
+    // Without validation the document's can be one requirement that is in no list (`security: { login: [] }`)
+    const requirements = Array.isArray(own) ? own : [ofDocument].flat();
+    const schemes = requirements.filter(isRequirement).map((requirement) => Object.keys(requirement));
+    // `{}` is a call without a credential, which the API takes
+    if (schemes.some((names) => names.length === 0)) continue;
+    for (const scheme of new Set(schemes.flat())) {
+      operations.set(scheme, [...(operations.get(scheme) ?? []), `${method.toUpperCase()} ${path}`]);
+    }
+  }
+  return operations;
+}
+
+function isRequirement(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** The parts of an OpenAPI document that hold security requirements. */
+interface SecuredDocument {
+  security?: unknown;
+  paths?: Record<string, Record<string, SecuredOperation & Record<string, SecuredOperation>>>;
+}
+
+interface SecuredOperation {
+  security?: unknown;
+}
+
 /** The security schemes a set of tools uses, by name, as their mapper entries describe them. */
 function describeSecuritySchemes(tools: McpOpenAPITool[]): Map<string, SecurityParameterInfo> {
   const schemes = new Map<string, SecurityParameterInfo>();
@@ -297,7 +337,18 @@ function credentialFieldOf(security: Pick<SecurityParameterInfo, 'type' | 'httpS
   if (security?.type === 'apiKey') return 'apiKey';
   if (security?.type === 'oauth2' || security?.type === 'openIdConnect') return 'oauth2Token';
   if (security?.type === 'http' && security.httpScheme?.toLowerCase() === 'basic') return 'basic';
+  if (security?.type === 'http' && !isBearerScheme(security)) return 'customResolver';
   return 'jwt';
+}
+
+/**
+ * The entry of a `SecurityContext` for a scheme, for examples in messages: an API key by its header or parameter, and a
+ * function for digest and other schemes whose header is made for each request.
+ */
+function credentialExampleOf(security: SecurityParameterInfo | undefined, value: string): string {
+  if (security?.type === 'apiKey' && security.apiKeyName) return `apiKeys: { '${security.apiKeyName}': ${value} }`;
+  const field = credentialFieldOf(security);
+  return field === 'customResolver' ? `${field}: () => authorizationHeader()` : `${field}: ${value}`;
 }
 
 /**
@@ -312,7 +363,7 @@ export function formatMissingSecurityMappingsError(
 ): string {
   const schemes = describeSecuritySchemes(tools);
   const fieldOf = (scheme: string) => credentialFieldOf(schemes.get(scheme));
-  const firstField = fieldOf(missingMappings[0] ?? '');
+  const exampleOf = (value: string) => credentialExampleOf(schemes.get(missingMappings[0] ?? ''), value);
   const bearerSchemes = missingMappings.filter((scheme) => isBearerScheme(schemes.get(scheme)));
   const lines = [
     `[OpenAPI Adapter: ${adapterName}] Invalid security configuration.`,
@@ -324,14 +375,18 @@ export function formatMissingSecurityMappingsError(
     '',
     '1. authProviderMapper (recommended): a function per scheme that returns the credential issued for the API:',
     '   authProviderMapper: {',
-    ...missingMappings.map((scheme) => `     '${scheme}': (ctx) => getApiCredential(ctx), // the ${fieldOf(scheme)}`),
+    ...missingMappings.map((scheme) =>
+      fieldOf(scheme) === 'customResolver'
+        ? `     // '${scheme}' takes no such function: use securityResolver`
+        : `     '${scheme}': (ctx) => getApiCredential(ctx), // the ${fieldOf(scheme)}`,
+    ),
     '   }',
     '',
     '2. securityResolver:',
-    `   securityResolver: async (tool, ctx) => ({ ${firstField}: await getApiCredential(ctx) })`,
+    `   securityResolver: async (tool, ctx) => ({ ${exampleOf('await getApiCredential(ctx)')} })`,
     '',
     '3. staticAuth (one credential for every caller):',
-    `   staticAuth: { ${firstField}: process.env.API_CREDENTIAL }`,
+    `   staticAuth: { ${exampleOf('process.env.API_CREDENTIAL')} }`,
   ];
   if (bearerSchemes.length > 0) {
     lines.push(
@@ -354,9 +409,11 @@ function authenticationRequiredError(tool: McpOpenAPITool, missing = requiredEnt
   const field = credentialFieldOf(first);
   const bearerSchemes = schemes.filter(isBearerScheme).map((security) => security.scheme);
   const solutions = [
-    `  1. Add authProviderMapper: { '${firstScheme}': (ctx) => getApiCredential(ctx) }, returning the ${field} issued for the API`,
-    `  2. Add securityResolver: async (tool, ctx) => ({ ${field}: await getApiCredential(ctx) })`,
-    `  3. Add staticAuth: { ${field}: process.env.API_CREDENTIAL }`,
+    field === 'customResolver'
+      ? `  1. '${firstScheme}' takes no authProviderMapper function: use one of the next two`
+      : `  1. Add authProviderMapper: { '${firstScheme}': (ctx) => getApiCredential(ctx) }, returning the ${field} issued for the API`,
+    `  2. Add securityResolver: async (tool, ctx) => ({ ${credentialExampleOf(first, 'await getApiCredential(ctx)')} })`,
+    `  3. Add staticAuth: { ${credentialExampleOf(first, 'process.env.API_CREDENTIAL')} }`,
   ];
   if (bearerSchemes.length > 0) {
     solutions.push(
@@ -379,14 +436,26 @@ function requiredEntriesOf(tool: McpOpenAPITool): CredentialEntry[] {
   );
 }
 
+/** The names of the tools whose operation needs several credentials for one call. */
+export function toolsWithSeveralCredentials(tools: McpOpenAPITool[]): string[] {
+  const needsSeveral = (needed: CredentialEntry[]) => new Set(needed.map(({ security }) => security.scheme)).size > 1;
+  return tools
+    .filter((tool) => alternativesOf(requiredEntriesOf(tool), true).some(needsSeveral))
+    .map(({ name }) => name);
+}
+
 /** Whether one alternative of an operation has all its credentials. `{}` and a client certificate alone need none. */
-function isComplete(tool: McpOpenAPITool, hasCredential: (entry: CredentialEntry) => boolean): boolean {
+function isComplete(
+  tool: McpOpenAPITool,
+  hasCredential: (entry: CredentialEntry) => boolean,
+  hasCertificate = true,
+): boolean {
   const entries = requiredEntriesOf(tool);
   const certificates = entries.flatMap(({ security }) => security.clientCertificates ?? []);
   const isAlone = (index: number) => entries.every(({ security }) => security.alternatives?.includes(index) === false);
-  if (certificates.some(({ alternatives }) => alternatives.some(isAlone))) return true;
+  if (hasCertificate && certificates.some(({ alternatives }) => alternatives.some(isAlone))) return true;
   if (entries.some(({ security }) => security.optional)) return true;
-  return alternativesOf(entries, true).some((needed) => needed.every(hasCredential));
+  return alternativesOf(entries, hasCertificate).some((needed) => needed.every(hasCredential));
 }
 
 /**
@@ -451,13 +520,23 @@ export function assertRequestHasCredential(
   if (required.length > 0 && !required.some((mapper) => carriesSchemeParameter(mapper, parsedUrl, headers))) {
     throw authenticationRequiredError(tool);
   }
+  if (sources?.options.requireAllCredentials) {
+    const { staticAuth, securityResolver } = sources.options;
+    const isSent = (entry: CredentialEntry) => carriesSchemeParameter(entry, parsedUrl, headers);
+    const hasCertificate = staticAuth?.clientCertificate !== undefined || securityResolver !== undefined;
+    if (isComplete(tool, isSent, hasCertificate)) return;
+    throw authenticationRequiredError(
+      tool,
+      requiredEntriesOf(tool).filter((entry) => !isSent(entry)),
+    );
+  }
   const missing = sources ? missingOfCaller(tool, parsedUrl, headers, sources) : [];
   if (missing.length > 0) throw authenticationRequiredError(tool, missing);
 }
 
 /** What tells the caller's credentials in a request from the server's. */
 export interface CredentialSources {
-  options: Parameters<typeof resolveToolSecurity>[2];
+  options: Parameters<typeof resolveToolSecurity>[2] & Pick<OpenApiAdapterOptions, 'requireAllCredentials'>;
   /** The schemes that the caller gave a credential for (`ResolveToolSecurityRequest.given`). */
   given: ReadonlySet<string>;
   /** The headers of the request before `headersMapper`. */

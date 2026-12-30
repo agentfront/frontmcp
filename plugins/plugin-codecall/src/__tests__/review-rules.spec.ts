@@ -202,7 +202,7 @@ describe('ReviewRules on a call', () => {
 });
 
 describe('ReviewRules within what Enclave accepts', () => {
-  it('keeps at most 100 findings, a reason of 4096 characters and tool names of 128', () => {
+  it('keeps at most 100 findings, a reason of 4096 characters and tool names of 256', () => {
     const longName = 'x'.repeat(5000);
     const manyCalls = Array.from({ length: 150 }, (_, index) => `await callTool('admin.${index}', {});`).join('\n');
 
@@ -214,7 +214,7 @@ describe('ReviewRules within what Enclave accepts', () => {
 
     expect(denied?.findings).toHaveLength(100);
     expect(denied?.decision === 'denied' && denied.reason.length).toBeLessThanOrEqual(4096);
-    expect(named?.findings[0]?.toolName).toHaveLength(128);
+    expect(named?.findings[0]?.toolName).toHaveLength(256);
     expect(changes?.findings).toHaveLength(100);
   });
 });

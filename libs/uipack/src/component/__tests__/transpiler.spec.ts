@@ -137,6 +137,23 @@ describe('bundleFileSource', () => {
     jest.restoreAllMocks();
   });
 
+  it('does not minify the page by default', () => {
+    const { bundleFileSource: bundle } = require('../transpiler');
+
+    bundle('const x = 1;', 'widget.tsx', '/app/src', 'Widget');
+
+    expect(mockBuildSync.mock.calls[0][0]).toMatchObject({ minify: false, sourcemap: false, target: 'es2020' });
+  });
+
+  it('builds the page as `ui.fileBundleOptions` says', () => {
+    const { bundleFileSource: bundle } = require('../transpiler');
+
+    const bundleOptions = { minify: true, sourceMaps: true, target: 'es2022' };
+    bundle('const x = 1;', 'widget.tsx', '/app/src', 'Widget', { bundleOptions });
+
+    expect(mockBuildSync.mock.calls[0][0]).toMatchObject({ minify: true, sourcemap: 'inline', target: 'es2022' });
+  });
+
   it('should call esbuild.buildSync with bundle: true', () => {
     // Re-import to pick up mocked esbuild
     const { bundleFileSource: bundle } = require('../transpiler');

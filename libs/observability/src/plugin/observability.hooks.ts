@@ -22,7 +22,6 @@
 import {
   context as otelContext,
   SpanKind,
-  SpanStatusCode,
   trace,
   type Context as OTelContext,
   type Span,
@@ -41,13 +40,13 @@ import { sha256Hex } from '@frontmcp/utils';
 
 import { FrontMcpAttributes, McpAttributes, type TracingOptions } from '../otel/otel.types';
 import { setAuthResult, startAuthSpan } from '../otel/spans/auth.span';
-import { setFetchResponseStatus, startFetchSpan } from '../otel/spans/fetch.span';
+import { redactedPartsOf, setFetchResponseStatus, startFetchSpan } from '../otel/spans/fetch.span';
 import { startHookSpan } from '../otel/spans/hook.span';
 import { setHttpResponseStatus, startHttpServerSpan } from '../otel/spans/http-server.span';
 import { startPromptSpan } from '../otel/spans/prompt.span';
 import { startResourceSpan } from '../otel/spans/resource.span';
 import { startRpcSpan } from '../otel/spans/rpc.span';
-import { endSpanError, endSpanOk, startSpan } from '../otel/spans/span.utils';
+import { endSpanError, endSpanOk, failSpan, startSpan } from '../otel/spans/span.utils';
 import { emitStartupReport, type StartupTelemetryData } from '../otel/spans/startup.span';
 import { startToolSpan } from '../otel/spans/tool.span';
 import { setTransportRequestType, startTransportSpan } from '../otel/spans/transport.span';
@@ -71,6 +70,8 @@ export const ACTIVE_OTEL_CTX_KEY = Symbol.for('frontmcp:otel:active-otel-ctx');
 export const STAGE_TS_KEY = Symbol.for('frontmcp:otel:stage-ts');
 /** Whether the flow's spans get `stage.*` events (`tracing.flowStageEvents`) */
 const STAGE_EVENTS_KEY = Symbol.for('frontmcp:otel:stage-events');
+/** What the span of each request of the tool left out of its URL */
+const FETCH_REDACTED_KEY = Symbol.for('frontmcp:otel:fetch-redacted');
 /** OTel context of the request's HTTP span, on the FrontMcpContext: the parent of the spans of the flows it runs */
 export const HTTP_SPAN_CTX_KEY = Symbol.for('frontmcp:otel:http-span-ctx');
 
@@ -205,16 +206,10 @@ export function flowFailureOf(flowError: unknown): FlowFailure {
   };
 }
 
-/** Ends a span of a failed flow with status ERROR and an `exception` event of the failure. */
-function endFailedSpan(span: Span, flowError: unknown): void {
-  const failure = flowFailureOf(flowError);
-  span.setStatus({ code: SpanStatusCode.ERROR, message: failure.message });
-  span.recordException({
-    name: failure.type,
-    message: failure.message,
-    code: failure.code,
-    stack: failure.error.stack,
-  });
+/** Ends a span of a failed flow with status ERROR and an `exception` event of the failure, `leftOut` missing in both. */
+function endFailedSpan(span: Span, flowError: unknown, leftOut?: readonly string[]): void {
+  const { type, message, code, error } = flowFailureOf(flowError);
+  failSpan(span, { name: type, message, code, stack: error.stack }, leftOut);
   span.end();
 }
 
@@ -427,8 +422,10 @@ export function onToolDidFinalize(flowCtx: any): void {
   const error = flowCtx.state?.flowError;
 
   if (error) {
-    if (toolSpan) endFailedSpan(toolSpan, error);
-    if (rpcSpan) endFailedSpan(rpcSpan, error);
+    // The tool can throw the error of a request on, or quote it
+    const fetched: string[] | undefined = flowCtx.state[FETCH_REDACTED_KEY];
+    if (toolSpan) endFailedSpan(toolSpan, error, fetched);
+    if (rpcSpan) endFailedSpan(rpcSpan, error, fetched);
   } else if (rpcSpan) {
     recordStageEvent(rpcSpan, 'finalize', flowCtx.state);
     endSpanOk(rpcSpan);
@@ -801,12 +798,16 @@ export function wrapContextFetch(options: TracingOptions, flowCtx: any): void {
   const injectsTracingHeaders = extractContext(flowCtx)?.config?.autoInjectTracingHeaders !== false;
 
   toolCtx.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const { url: requestUrl } = Object(input) as { url?: unknown };
+    const url = typeof requestUrl === 'string' ? requestUrl : String(input);
+    const redacted = redactedPartsOf(url);
+    if (redacted.length > 0) (flowCtx.state[FETCH_REDACTED_KEY] ??= []).push(...redacted);
     const fetchSpan =
       options.fetchSpans === false
         ? undefined
         : startFetchSpan(getTracer(), {
             method: init?.method ?? (input instanceof Request ? input.method : 'GET'),
-            url: typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url,
+            url,
             parentContext: parentOTelCtx,
           }).span;
     // The service called joins the trace as a child of the span that called it
@@ -824,7 +825,7 @@ export function wrapContextFetch(options: TracingOptions, flowCtx: any): void {
       }
       return response;
     } catch (err) {
-      if (fetchSpan) endSpanError(fetchSpan, err instanceof Error ? err : String(err));
+      if (fetchSpan) endSpanError(fetchSpan, err instanceof Error ? err : String(err), redacted);
       throw err;
     }
   };

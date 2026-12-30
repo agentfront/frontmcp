@@ -129,7 +129,7 @@ function resolveManagedFields(main: string, deployment?: CloudflareDeployment): 
  * Express, no Node `req`/`res` shim.
  *
  * NOTE: this decorator-build path emits no KV / R2 / D1 bindings or `[triggers]
- * crontabs`, and since #535 it no longer deletes ones you add by hand. It writes
+ * crons`, and since #535 it no longer deletes ones you add by hand. It writes
  * Durable Object bindings and a migration only for `deployments[].sessions` and
  * `deployments[].authStore` (#1620).
  * Workers needing the managed auto-update Cron (`scheduled`) should use
@@ -224,11 +224,12 @@ function bridgeEnvToProcess(env) {
       : 'getServerlessHandlerAsync';
 
     const sessions = sessionsDurableObject(deployment);
+    const admitFirst = (deployment as CloudflareDeployment | undefined)?.sessions?.admitFirst;
     const authStore = authStoreDurableObject(deployment);
     if (sessions || authStore) {
       const sdkImport = optionalPeers.length ? "import { registerOptionalModule } from '@frontmcp/sdk';\n" : '';
       const workerOptions = [
-        sessions && `sessions: { binding: '${sessions.binding}' }`,
+        sessions && `sessions: { binding: '${sessions.binding}'${admitFirst ? ', admitFirst: true' : ''} }`,
         authStore && `authStore: { binding: '${authStore.binding}' }`,
         bridgeEnv && 'bridgeEnv: bridgeEnvToProcess',
       ].filter(Boolean);

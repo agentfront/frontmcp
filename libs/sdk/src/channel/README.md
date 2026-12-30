@@ -347,7 +347,10 @@ sequenceDiagram
 
 When an event arrives:
 
-1. Source triggers `ChannelInstance.handleEvent(payload)`
+1. A source of the server (`app-event`, `agent-completion`, `job-completion`) calls
+   `ChannelInstance.handleRaisedEvent(payload)`. Where requests take turns (a browser build), the event is handled in a
+   turn of its own, so that the call that raised it does not wait for the channel. The other sources call
+   `ChannelInstance.handleEvent(payload)`, a webhook within its own request. Both then handle the event as follows
 2. Instance creates a `ChannelContext` and calls `onEvent(payload)` in a request context of its own: a copy of the
    request the event was raised in, or a new anonymous one. The context keeps it for what `onEvent()` leaves for later
 3. The returned `ChannelNotification` is merged with static metadata

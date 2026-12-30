@@ -4,6 +4,8 @@
  * Resolves a partition key string from a PartitionKey config and context.
  */
 
+import { clientAddressKey } from '@frontmcp/utils';
+
 import type { PartitionKey, PartitionKeyContext } from './types';
 
 /**
@@ -51,7 +53,8 @@ export function resolvePartitionKey(
       // caps nothing. It only applies where no peer address exists at all — the web-fetch
       // adapter supplies one on Cloudflare Workers, Deno and Bun, and behind a proxy
       // FRONTMCP_TRUST_PROXY makes the forwarded client IP available.
-      return ctx.clientIp ?? (ctx.userId ? `user:${ctx.userId}` : UNRESOLVED_IP_PARTITION);
+      if (ctx.clientIp !== undefined) return clientAddressKey(ctx.clientIp);
+      return ctx.userId ? userPartition(ctx) : UNRESOLVED_IP_PARTITION;
     case 'session':
       return ctx.sessionId;
     case 'userId':
@@ -64,6 +67,11 @@ export function resolvePartitionKey(
     default:
       return 'global';
   }
+}
+
+/** The bucket of a signed-in user. One in a tenant is marked, so no user id without one, whatever its form, shares it. */
+function userPartition({ tenant, userId }: PartitionKeyContext): string {
+  return tenant === undefined ? `user:${userId}` : `${TENANT_USER_MARK}user:${JSON.stringify([tenant, userId])}`;
 }
 
 /**

@@ -12,6 +12,8 @@ import { escapeControlCharacters, isDevelopment } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../common';
 import { toMcpError } from '../errors';
+import { sessionIdHash } from '../logger/session-id-hash';
+import { errorTextForLog, textForLog } from '../scope/flows/log-text';
 import {
   EXT_APPS_ERROR_CODES,
   type ExtAppsCallServerToolParams,
@@ -33,6 +35,10 @@ import {
   type ExtAppsUnregisterToolParams,
   type ExtAppsUpdateModelContextParams,
 } from './ext-apps.types';
+
+/** A text of the widget on one line of the log. */
+const shown = (text: unknown) => textForLog(escapeControlCharacters(text));
+const shownError = (text: unknown) => errorTextForLog(escapeControlCharacters(text));
 
 /** The server log level each MCP logging level of `notifications/message` is written at. */
 const MCP_LOG_LEVELS: Record<ExtAppsMcpLogLevel, ExtAppsLogLevel> = {
@@ -146,7 +152,7 @@ export class ExtAppsMessageHandler {
   async handleRequest(request: ExtAppsJsonRpcRequest): Promise<ExtAppsJsonRpcResponse> {
     const { id, method, params } = request;
 
-    this.logger.verbose(`handleRequest: method=${escapeControlCharacters(method)}, id=${escapeControlCharacters(id)}`);
+    this.logger.verbose(`handleRequest: method=${shown(method)}, id=${shown(id)}`);
 
     try {
       const result = await this.routeMethod(method, params);
@@ -162,9 +168,7 @@ export class ExtAppsMessageHandler {
       const errorMessage = error instanceof Error ? error.message : String(error);
       const errorCode = this.getErrorCode(error);
 
-      this.logger.warn(
-        `handleRequest: method=${escapeControlCharacters(method)} failed: ${escapeControlCharacters(errorMessage)}`,
-      );
+      this.logger.warn(`handleRequest: method=${shown(method)} failed: ${shownError(errorMessage)}`);
 
       return {
         jsonrpc: '2.0',
@@ -191,7 +195,7 @@ export class ExtAppsMessageHandler {
     const { method, params } = notification;
 
     if (method !== 'notifications/message' && method !== 'ui/notifications/request-teardown') {
-      this.logger.verbose(`handleNotification: ignoring method=${escapeControlCharacters(method)}`);
+      this.logger.verbose(`handleNotification: ignoring method=${shown(method)}`);
       return;
     }
 
@@ -205,9 +209,7 @@ export class ExtAppsMessageHandler {
       await this.routeMethod(method, params);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      this.logger.warn(
-        `handleNotification: method=${escapeControlCharacters(method)} failed: ${escapeControlCharacters(errorMessage)}`,
-      );
+      this.logger.warn(`handleNotification: method=${shown(method)} failed: ${shownError(errorMessage)}`);
     }
   }
 
@@ -278,7 +280,7 @@ export class ExtAppsMessageHandler {
     const { appInfo, protocolVersion } = params;
 
     this.logger.verbose(
-      `handleInitialize: app=${escapeControlCharacters(appInfo?.name || 'unknown')} v${escapeControlCharacters(appInfo?.version || 'unknown')}, protocol=${escapeControlCharacters(protocolVersion)}`,
+      `handleInitialize: app=${shown(appInfo?.name || 'unknown')} v${shown(appInfo?.version || 'unknown')}, protocol=${shown(protocolVersion)}`,
     );
 
     // Return host capabilities and protocol acknowledgment
@@ -302,7 +304,7 @@ export class ExtAppsMessageHandler {
       throw new ExtAppsInvalidParamsError('Tool name is required');
     }
 
-    this.logger.verbose(`handleCallServerTool: tool=${escapeControlCharacters(name)}`);
+    this.logger.verbose(`handleCallServerTool: tool=${shown(name)}`);
 
     return this.context.callTool(name, args);
   }
@@ -382,7 +384,7 @@ export class ExtAppsMessageHandler {
       );
     }
 
-    this.logger.verbose(`handleOpenLink: url=${escapeControlCharacters(url)}`);
+    this.logger.verbose(`handleOpenLink: url=${shown(url)}`);
 
     await this.context.openLink(url);
   }
@@ -407,7 +409,7 @@ export class ExtAppsMessageHandler {
       throw new ExtAppsNotSupportedError('Display mode change not supported by host');
     }
 
-    this.logger.verbose(`handleSetDisplayMode: mode=${escapeControlCharacters(mode)}`);
+    this.logger.verbose(`handleSetDisplayMode: mode=${shown(mode)}`);
 
     await this.context.setDisplayMode(mode);
     return { mode };
@@ -424,7 +426,7 @@ export class ExtAppsMessageHandler {
 
     const { reason } = params;
 
-    this.logger.verbose(`handleClose: reason=${escapeControlCharacters(reason || 'none')}`);
+    this.logger.verbose(`handleClose: reason=${shown(reason || 'none')}`);
 
     await this.context.close(reason);
   }
@@ -478,9 +480,12 @@ export class ExtAppsMessageHandler {
   }
 
   /** Write a widget's log message to the server log, on one line whatever it holds. */
-  private writeWidgetLog(level: ExtAppsLogLevel, text: string, data: unknown): void {
-    const widgetLogger = this.logger.child(`Widget:${this.context.sessionId}`);
-    const message = escapeControlCharacters(text);
+  private writeWidgetLog(level: ExtAppsLogLevel, text: string, sentData: unknown): void {
+    const widgetLogger = this.logger.child(`Widget:${sessionIdHash(this.context.sessionId)}`);
+    const message = shownError(text) ?? '';
+    const json = JSON.stringify(sentData) ?? '';
+    const shownData = errorTextForLog(json);
+    const data = shownData === json ? sentData : { data: shownData };
 
     switch (level) {
       case 'debug':
@@ -525,7 +530,7 @@ export class ExtAppsMessageHandler {
       throw new ExtAppsInvalidParamsError('Tool input schema must be a non-null object');
     }
 
-    this.logger.verbose(`handleRegisterTool: name=${escapeControlCharacters(name)}`);
+    this.logger.verbose(`handleRegisterTool: name=${shown(name)}`);
 
     await this.context.registerTool(name, description, inputSchema);
   }
@@ -547,7 +552,7 @@ export class ExtAppsMessageHandler {
       throw new ExtAppsInvalidParamsError('Tool name is required');
     }
 
-    this.logger.verbose(`handleUnregisterTool: name=${escapeControlCharacters(name)}`);
+    this.logger.verbose(`handleUnregisterTool: name=${shown(name)}`);
 
     await this.context.unregisterTool(name);
   }

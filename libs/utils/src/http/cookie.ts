@@ -183,8 +183,19 @@ export function parseCookies(cookieHeader: string): Record<string, string> {
   return cookies;
 }
 
+/** Removes the spaces and tabs allowed around a name and a value; any other character is part of them. */
+function trimCookieSpace(text: string): string {
+  const isSpace = (index: number) => text[index] === ' ' || text[index] === '\t';
+  let start = 0;
+  let end = text.length;
+  while (start < end && isSpace(start)) start++;
+  while (end > start && isSpace(end - 1)) end--;
+  return text.slice(start, end);
+}
+
 /**
- * Extract a specific cookie value from a Cookie header string.
+ * Extract a specific cookie value from a Cookie header string. The cookie counts only when its name is sent as `name`,
+ * or as {@link buildSetCookie} writes it; of two with that name the first one, whose `Path` is the closest.
  *
  * @param cookieHeader - The Cookie header value
  * @param name - Cookie name to find
@@ -192,5 +203,17 @@ export function parseCookies(cookieHeader: string): Record<string, string> {
  */
 export function getCookie(cookieHeader: string | undefined, name: string): string | undefined {
   if (!cookieHeader) return undefined;
-  return parseCookies(cookieHeader)[name];
+  const writtenName = encodeURIComponent(name);
+  for (const pair of cookieHeader.split(';')) {
+    const separator = pair.indexOf('=');
+    if (separator < 0) continue;
+    const sentName = trimCookieSpace(pair.slice(0, separator));
+    if (sentName !== name && sentName !== writtenName) continue;
+    try {
+      return decodeURIComponent(trimCookieSpace(pair.slice(separator + 1)));
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
 }

@@ -32,19 +32,33 @@ export interface PendingLoginState {
 
 const SALT = new TextEncoder().encode('frontmcp-pending-login');
 
-function keyFor(secret: Uint8Array, pendingAuthId: string): Uint8Array {
-  return hkdfSha256(secret, SALT, new TextEncoder().encode(`pending-login:${pendingAuthId}`), 32);
+type SealedPart = 'pending-login' | 'pending-items';
+
+function keyFor(secret: Uint8Array, pendingAuthId: string, part: SealedPart): Uint8Array {
+  return hkdfSha256(secret, SALT, new TextEncoder().encode(`${part}:${pendingAuthId}`), 32);
+}
+
+function seal(secret: Uint8Array, pendingAuthId: string, part: SealedPart, value: unknown): string {
+  const iv = randomBytes(12);
+  const plaintext = new TextEncoder().encode(JSON.stringify(value));
+  const { ciphertext, tag } = encryptAesGcm(keyFor(secret, pendingAuthId, part), plaintext, iv);
+  return [iv, tag, ciphertext].map((bytes) => base64urlEncode(bytes)).join('.');
+}
+
+function open(secret: Uint8Array, pendingAuthId: string, part: SealedPart, sealed: string): unknown {
+  try {
+    const [iv, tag, ciphertext] = sealed.split('.').map((bytes) => base64urlDecode(bytes));
+    if (!iv || !tag || !ciphertext) return undefined;
+    const plaintext = decryptAesGcm(keyFor(secret, pendingAuthId, part), ciphertext, iv, tag);
+    return JSON.parse(new TextDecoder().decode(plaintext));
+  } catch {
+    return undefined;
+  }
 }
 
 /** Seal a verified sign-in for the pending authorization `pendingAuthId`. */
 export function sealPendingLogin(secret: Uint8Array, pendingAuthId: string, state: PendingLoginState): string {
-  const iv = randomBytes(12);
-  const { ciphertext, tag } = encryptAesGcm(
-    keyFor(secret, pendingAuthId),
-    new TextEncoder().encode(JSON.stringify(state)),
-    iv,
-  );
-  return [iv, tag, ciphertext].map((part) => base64urlEncode(part)).join('.');
+  return seal(secret, pendingAuthId, 'pending-login', state);
 }
 
 /**
@@ -56,13 +70,21 @@ export function openPendingLogin(
   pendingAuthId: string,
   sealed: string,
 ): PendingLoginState | undefined {
-  try {
-    const [iv, tag, ciphertext] = sealed.split('.').map((part) => base64urlDecode(part));
-    if (!iv || !tag || !ciphertext) return undefined;
-    const plaintext = decryptAesGcm(keyFor(secret, pendingAuthId), ciphertext, iv, tag);
-    const state = JSON.parse(new TextDecoder().decode(plaintext)) as PendingLoginState;
-    return typeof state?.sub === 'string' && state.sub.length > 0 ? state : undefined;
-  } catch {
-    return undefined;
-  }
+  const state = open(secret, pendingAuthId, 'pending-login', sealed) as PendingLoginState | undefined;
+  return typeof state?.sub === 'string' && state.sub.length > 0 ? state : undefined;
+}
+
+/** Seal the items the `auth.extras` handlers added during a pending authorization: they may hold keys users entered. */
+export function sealPendingItems(secret: Uint8Array, pendingAuthId: string, items: Record<string, unknown[]>): string {
+  return seal(secret, pendingAuthId, 'pending-items', items);
+}
+
+/** Open items {@link sealPendingItems} sealed for this pending authorization; undefined for anything else. */
+export function openPendingItems(
+  secret: Uint8Array,
+  pendingAuthId: string,
+  sealed: string,
+): Record<string, unknown[]> | undefined {
+  const items = open(secret, pendingAuthId, 'pending-items', sealed);
+  return items && typeof items === 'object' ? (items as Record<string, unknown[]>) : undefined;
 }

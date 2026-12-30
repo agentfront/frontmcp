@@ -23,6 +23,8 @@
 
 import type { ChildProcess } from 'node:child_process';
 
+import { readTextWithLimit } from '../http/limited-body';
+import { fetchWithoutRedirect } from '../net/redirect';
 import {
   advertisesChannels,
   declaringChannels,
@@ -37,6 +39,8 @@ import { createNotificationStream, SESSION_HEADER } from './notification-stream'
 import { relaySseFrames } from './sse-frames';
 import type { JsonRpcFrame } from './stdio-framer';
 import type { BridgeLogger } from './types';
+
+const MAX_ANSWER_BYTES = 64 * 1024 * 1024;
 
 export interface UpstreamClient {
   send(frame: JsonRpcFrame): Promise<void>;
@@ -146,19 +150,15 @@ export function createHttpUpstream(options: HttpUpstreamOptions): HttpUpstreamCl
         accept: 'application/json, text/event-stream',
       };
 
-      const res = await (options.fetch ?? fetch)(url, {
-        method: 'POST',
-        redirect: 'error',
-        headers,
-        body: JSON.stringify(frame),
-        signal,
-      });
+      const request = { method: 'POST', headers, body: JSON.stringify(frame), signal };
+      const res = await fetchWithoutRedirect(url, request, options.fetch);
 
       if (!res.ok) {
         // Reject so the FSM can clear inflight bookkeeping and synthesise
         // a JSON-RPC error response back to the client. Silently swallowing
         // a non-OK status here leaves callers hanging.
         log.warn('http-upstream-non-ok', { status: res.status, method: frame.method });
+        await res.body?.cancel().catch(() => undefined);
         throw new Error(`upstream returned ${res.status} for ${frame.method ?? 'request'}`);
       }
 
@@ -177,7 +177,7 @@ export function createHttpUpstream(options: HttpUpstreamOptions): HttpUpstreamCl
         if (res.body) await relaySseFrames(res.body, deliver, log);
       } else if (contentType.includes('application/json')) {
         // Single JSON response.
-        const body = (await res.json()) as JsonRpcFrame;
+        const body = JSON.parse(await readTextWithLimit(res, MAX_ANSWER_BYTES)) as JsonRpcFrame;
         await deliver(body);
       }
       // Anything else (202 Accepted for a notification) carries no frame.
@@ -272,12 +272,12 @@ export function createHttpUpstream(options: HttpUpstreamOptions): HttpUpstreamCl
       sessionId = undefined;
       void notifications.follow(undefined);
       try {
-        const res = await (options.fetch ?? fetch)(url, {
+        const request = {
           method: 'DELETE',
-          redirect: 'error',
           headers: { ...options.headers, [SESSION_HEADER]: ending },
           signal: AbortSignal.timeout(END_SESSION_TIMEOUT_MS),
-        });
+        };
+        const res = await fetchWithoutRedirect(url, request, options.fetch);
         await res.body?.cancel();
       } catch (err) {
         log.warn('http-upstream-end-session-failed', { error: (err as Error).message });

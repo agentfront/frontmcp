@@ -155,6 +155,20 @@ test.describe('Background Tasks E2E', () => {
       expect(terminal.result?.status).toBe('completed');
     });
 
+    test('the client that starts a task is told its status', async ({ mcp }) => {
+      const collector = mcp.notifications.collect();
+      const { taskId } = await createTask(mcp, { name: 'slow-weather', arguments: { city: 'Oslo' } });
+
+      const told = () =>
+        collector.received
+          .filter(({ method }) => method === 'notifications/tasks/status')
+          .map(({ params }) => params as { taskId: string; status: string });
+      const deadline = Date.now() + 10_000;
+      while (told().length === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
+
+      expect(told()[0]).toMatchObject({ taskId, status: 'working' });
+    });
+
     test('tasks/result returns the CallToolResult with related-task meta', async ({ mcp }) => {
       const { taskId } = await createTask(mcp, {
         name: 'slow-weather',

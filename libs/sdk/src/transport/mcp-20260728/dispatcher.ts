@@ -18,6 +18,7 @@ import {
 import { sha256Hex } from '@frontmcp/utils';
 
 import { issuerTenantSubjectKey, resolveIssuer } from '../../common/utils/issuer-subject.utils';
+import { ownStorePart } from '../../common/utils/server-keys.utils';
 import { type FrontMcpContext } from '../../context';
 import { InputRequiredSignal, MissingClientCapabilityError } from '../../errors';
 import { type Scope } from '../../scope';
@@ -87,7 +88,8 @@ export type DispatchResult =
 export const MRTR_CAPABLE_METHODS = ['tools/call', 'prompts/get', 'resources/read'] as const;
 
 /**
- * Identify the caller for `requestState` binding.
+ * Identify the caller for `requestState` binding: a signed-in caller by its token's issuer, tenant and subject together
+ * (see {@link issuerTenantSubjectKey}).
  *
  * Falls back to a fixed anonymous marker rather than a random value: public
  * servers must still be able to redeem their own state on the retry, and there
@@ -96,7 +98,9 @@ export const MRTR_CAPABLE_METHODS = ['tools/call', 'prompts/get', 'resources/rea
  */
 export function resolvePrincipal(authInfo: Record<string, unknown> | undefined): string {
   const clientId = authInfo?.['clientId'];
-  if (!isAnonymousSubject(clientId)) return clientId as string;
+  if (!isAnonymousSubject(clientId)) {
+    return issuerTenantSubjectKey(resolveIssuer(authInfo), tenantOf(authInfo), clientId as string);
+  }
 
   const token = authInfo?.['token'];
   // Hash the WHOLE token. A prefix would collide: every HS256 JWT starts with
@@ -170,7 +174,7 @@ function shouldCreateTask(params: {
     return { kind: 'skip' };
   }
 
-  const ownership = resolveTaskOwner(params.taskPrincipal);
+  const ownership = resolveTaskOwner(params.taskPrincipal, ownStorePart(params.scope.metadata));
   if (!ownership.ok) return { kind: 'refuse', reason: ownership.reason };
 
   return { kind: 'create', owner: ownership.owner };
@@ -328,7 +332,7 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
       };
     }
 
-    const ownership = resolveTaskOwner(taskPrincipal);
+    const ownership = resolveTaskOwner(taskPrincipal, ownStorePart(scope.metadata));
     if (!ownership.ok) {
       return { kind: 'error', status: 200, error: { code: -32602, message: ownership.reason } };
     }
@@ -385,7 +389,8 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
   // as "no prior answers", which restarts the exchange rather than failing a
   // caller whose state merely expired.
   const binding: RequestStateBinding = {
-    principal: resolvePrincipal(authInfo),
+    // With the server's name: servers that share a secret do not redeem each other's state
+    principal: JSON.stringify([scope.metadata.info.name, resolvePrincipal(authInfo)]),
     binding: computeRequestBinding(method, params),
   };
   const carried = decodeRequestState(params['requestState'], binding);
@@ -419,7 +424,9 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
     return { kind: 'error', status: 200, error: { code: -32602, message: taskDecision.reason } };
   }
 
-  const dispatchBody = taskDecision.kind === 'create' ? { ...body, params: { ...params, task: {} } } : body;
+  const { task: _task, ...ownParams } = params;
+  const dispatchParams = taskDecision.kind === 'create' ? { ...ownParams, task: {} } : ownParams;
+  const dispatchBody = 'params' in body ? { ...body, params: dispatchParams } : body;
 
   const ctx = {
     signal: signal ?? new AbortController().signal,

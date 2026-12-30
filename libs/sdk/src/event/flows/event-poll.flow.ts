@@ -19,6 +19,7 @@ import {
   type FlowPlan,
   type FlowRunOptions,
 } from '../../common';
+import { isInAudience } from '../../common/utils/audience.utils';
 import { followUpRequest } from '../../context/request-owner';
 import { EventResourceExhaustedError, InvalidEventPublishError, type EventErrorCodes } from '../../errors';
 import { callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-dialect';
@@ -32,11 +33,12 @@ import {
   type EventReader,
 } from '../event-gates';
 import { newEventId } from '../event-publisher';
+import { namedSubscriber } from '../event-reauthorization';
 import { subscriptionForCheck } from '../event-subscription-info';
 import type EventRegistry from '../event.registry';
+import { payloadProblemOf } from '../payload-problem';
 import { type BufferedEvent, type EventBuffer } from '../poll/event-buffer';
 import { pollLeaseMs, type EventPollLeases } from '../poll/event-poll-leases';
-import { isInAudience } from './event-publish.flow';
 
 const inputSchema = z.object({
   request: PollEventsRequestSchema,
@@ -279,10 +281,9 @@ export default class EventPollFlow extends FlowBase<typeof name> {
     try {
       return event.parsePayload(data);
     } catch (error) {
-      const problem = error instanceof Error ? error.message : String(error);
       throw new InvalidEventPublishError(
         event.name,
-        `check() returned data that does not match payloadSchema: ${problem}`,
+        `check() returned data that does not match payloadSchema: ${payloadProblemOf(error)}`,
       );
     }
   }
@@ -324,7 +325,7 @@ export default class EventPollFlow extends FlowBase<typeof name> {
     const { context, reader, subscription } = this.state.required;
     const { occurrence } = buffered;
     if (buffered.subscriptionId !== undefined && buffered.subscriptionId !== subscription.id) return undefined;
-    if (!isInAudience(buffered.audience, reader.subscriber)) return undefined;
+    if (!isInAudience(buffered.audience, namedSubscriber(this.scope, reader))) return undefined;
     const subscriptionArguments = this.state.required.arguments;
     try {
       const matches = (await context.match?.(occurrence, subscriptionArguments, reader.subscriber)) ?? true;

@@ -3,6 +3,8 @@
  * @description Error classes for remote MCP server connections and operations
  */
 
+import { shownAddress, withoutPathOf, withShownAddress, withShownAddresses } from '@frontmcp/utils';
+
 import { InternalMcpError, MCP_ERROR_CODES, PublicMcpError } from './mcp.error';
 
 // ═══════════════════════════════════════════════════════════════════
@@ -14,17 +16,22 @@ import { InternalMcpError, MCP_ERROR_CODES, PublicMcpError } from './mcp.error';
  */
 export class RemoteConnectionError extends InternalMcpError {
   readonly appId: string;
-  readonly url: string;
+  readonly url!: string;
   readonly originalError?: Error;
 
   constructor(appId: string, url: string, originalError?: Error) {
+    const message = originalError?.message || 'Connection failed';
+    const reason = originalError ? remoteFailureText(originalError, url) : message;
     super(
-      `Failed to connect to remote MCP server "${appId}" at ${url}: ${originalError?.message || 'Connection failed'}`,
+      `Failed to connect to remote MCP server "${appId}" at ${shownAddress(url)}: ${reason}`,
       'REMOTE_CONNECTION_ERROR',
     );
     this.appId = appId;
-    this.url = url;
-    this.originalError = originalError;
+    // A printed error shows its enumerable fields, and an address can hold a key
+    Object.defineProperties(this, {
+      url: { value: url, enumerable: false },
+      originalError: { value: originalError, enumerable: reason === message },
+    });
   }
 }
 
@@ -84,6 +91,19 @@ export class RemoteToolNotFoundError extends PublicMcpError {
     super(`Tool "${toolName}" not found on remote server "${appId}"`, 'REMOTE_TOOL_NOT_FOUND', 404);
     this.appId = appId;
     this.toolName = toolName;
+  }
+}
+
+/**
+ * Error for a remote that answers with a question or a task: a gateway asks for neither, and has nobody to answer for.
+ */
+export class RemoteUnfinishedResultError extends PublicMcpError {
+  constructor(appId: string, operation: string) {
+    super(
+      `Remote server "${appId}" did not finish "${operation}": it answered with a question or a task, not with a result`,
+      'REMOTE_UNFINISHED_RESULT',
+      502,
+    );
   }
 }
 
@@ -174,15 +194,16 @@ export class RemoteToolExecutionError extends PublicMcpError {
   readonly originalError?: Error;
   readonly mcpErrorCode = MCP_ERROR_CODES.INTERNAL_ERROR;
 
-  constructor(appId: string, toolName: string, originalError?: Error) {
+  constructor(appId: string, toolName: string, originalError?: Error, url?: string) {
+    const reason = callFailureText(originalError, url);
     super(
-      `Remote tool "${toolName}" on "${appId}" failed: ${originalError?.message || 'Execution error'}`,
+      `Remote tool "${toolName}" on "${appId}" failed: ${reason || 'Execution error'}`,
       'REMOTE_TOOL_EXECUTION_ERROR',
       500,
     );
     this.appId = appId;
     this.toolName = toolName;
-    this.originalError = originalError;
+    keepOriginalError(this, originalError, reason);
   }
 }
 
@@ -195,15 +216,16 @@ export class RemoteResourceReadError extends PublicMcpError {
   readonly originalError?: Error;
   readonly mcpErrorCode = MCP_ERROR_CODES.INTERNAL_ERROR;
 
-  constructor(appId: string, uri: string, originalError?: Error) {
+  constructor(appId: string, uri: string, originalError?: Error, url?: string) {
+    const reason = callFailureText(originalError, url);
     super(
-      `Remote resource "${uri}" on "${appId}" read failed: ${originalError?.message || 'Read error'}`,
+      `Remote resource "${uri}" on "${appId}" read failed: ${reason || 'Read error'}`,
       'REMOTE_RESOURCE_READ_ERROR',
       500,
     );
     this.appId = appId;
     this.uri = uri;
-    this.originalError = originalError;
+    keepOriginalError(this, originalError, reason);
   }
 }
 
@@ -216,15 +238,16 @@ export class RemotePromptGetError extends PublicMcpError {
   readonly originalError?: Error;
   readonly mcpErrorCode = MCP_ERROR_CODES.INTERNAL_ERROR;
 
-  constructor(appId: string, promptName: string, originalError?: Error) {
+  constructor(appId: string, promptName: string, originalError?: Error, url?: string) {
+    const reason = callFailureText(originalError, url);
     super(
-      `Remote prompt "${promptName}" on "${appId}" get failed: ${originalError?.message || 'Get error'}`,
+      `Remote prompt "${promptName}" on "${appId}" get failed: ${reason || 'Get error'}`,
       'REMOTE_PROMPT_GET_ERROR',
       500,
     );
     this.appId = appId;
     this.promptName = promptName;
-    this.originalError = originalError;
+    keepOriginalError(this, originalError, reason);
   }
 }
 
@@ -361,4 +384,40 @@ export class InvalidRetryOptionsError extends InternalMcpError {
     this.option = option;
     this.value = value;
   }
+}
+
+/**
+ * Why a connection failed, for a log or an error of ours: each address in it is named by its host, and the path of
+ * `url` is left out. What the remote answered inside MCP stays whole but for the configured address, and so do the other
+ * addresses in the reason why its sign-in is refused.
+ */
+export function remoteFailureText(error: Error, url: string): string {
+  const text = withShownAddress(error.message || 'Connection failed', url);
+  if (isMcpAnswer(error)) return text;
+  return withoutPathOf(error instanceof RemoteAuthError ? text : withShownAddresses(text), url);
+}
+
+/** The words of the protocol client about a redirect that it does not follow. */
+const REDIRECT_TARGET = /Redirect to (?:plain http not followed; try )?https?:\/\/\S+/g;
+
+/**
+ * The text of a failed request to the connected remote at `url`: what the remote answered inside MCP as it came, any
+ * other text without the path of `url` and of a redirect's target.
+ */
+export function callFailureText(error: Error | undefined, url = ''): string | undefined {
+  if (!error?.message || isMcpAnswer(error)) return error?.message;
+  const text = error.message.replace(REDIRECT_TARGET, (words) => withShownAddresses(words));
+  return withoutPathOf(withShownAddress(text, url), url);
+}
+
+function isMcpAnswer({ name, message }: Error): boolean {
+  return ['McpError', 'McpStatelessError'].includes(name) || String(message).includes('"jsonrpc"');
+}
+
+/** Keeps `originalError` on `failure`, whose printed form shows it only where `shownText` is its whole text. */
+function keepOriginalError(failure: Error, originalError: Error | undefined, shownText: string | undefined): void {
+  Object.defineProperty(failure, 'originalError', {
+    value: originalError,
+    enumerable: shownText === originalError?.message,
+  });
 }

@@ -36,6 +36,7 @@ function reviewWith(options: {
   canPause?: () => boolean;
   hasApprovalChannel?: boolean;
   replaysRecord?: boolean;
+  asksForDestructive?: boolean;
 }): RunReview {
   const rules = options.rules
     ? new ReviewRules({
@@ -53,6 +54,7 @@ function reviewWith(options: {
     effects: options.ran && new EffectsOfRun(() => ({ ran: options.ran ?? [], started: [], calledOff: [] })),
     canPause: options.canPause,
     replaysRecord: options.replaysRecord,
+    asksForDestructive: options.asksForDestructive,
   });
 }
 
@@ -374,5 +376,35 @@ describe('RunReview', () => {
 
     expect(script.decision).toBe('allow');
     expect(call.decision).toBe('needs_approval');
+  });
+});
+
+describe('RunReview.becameDestructive', () => {
+  const destructive = { annotations: { destructiveHint: true } };
+  const closeCall = (callIndex: number): PreReviewInput => ({
+    phase: 'call',
+    toolName: 'users.close',
+    args: { id: 'u1' },
+    callIndex,
+    analysis: analyzeScript('return 1;'),
+  });
+
+  it('is true for a destructive tool whose call used no approval', async () => {
+    const reference = approvalsWith().referenceFor({ toolName: 'users.close', args: { id: 'u1' } });
+    const review = reviewWith({
+      rules: true,
+      asksForDestructive: true,
+      approvals: approvalsWith(undefined, [reference.id]),
+    });
+
+    expect(await review.pre(closeCall(0))).toEqual({ decision: 'allow' });
+
+    expect(review.becameDestructive(destructive, 0)).toBe(false);
+    expect(review.becameDestructive(destructive, 1)).toBe(true);
+    expect(review.becameDestructive({}, 1)).toBe(false);
+  });
+
+  it('is false where the rules ask nobody to approve a destructive call', () => {
+    expect(reviewWith({}).becameDestructive(destructive, 0)).toBe(false);
   });
 });

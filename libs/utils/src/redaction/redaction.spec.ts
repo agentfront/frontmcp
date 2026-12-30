@@ -224,3 +224,40 @@ describe('redactJson', () => {
     expect(redactJson(text, ['authorization'])).toBe(text);
   });
 });
+
+describe('redactFields and the objects that are no plain ones', () => {
+  class Account {
+    constructor(
+      readonly user: string,
+      readonly password?: string,
+    ) {}
+  }
+
+  it('redacts a member of a class instance, and keeps an instance without such a member', () => {
+    const plain = { created: new Date(0), names: new Map([['a', 1]]), bytes: Buffer.from('ab') };
+    const order = { account: new Account('ann', 'word'), list: [new Account('bob', 'word')], ...plain };
+
+    expect(redactFields(order, ['password'])).toEqual({
+      account: { user: 'ann', password: '[REDACTED]' },
+      list: [{ user: 'bob', password: '[REDACTED]' }],
+      ...plain,
+    });
+    const other = new Account('eve');
+    expect(redactFields({ other }, ['token'])['other']).toBe(other);
+    expect(order.account.password).toBe('word');
+  });
+
+  it('reads an object as JSON writes it, and keeps the name and message of an Error', () => {
+    const hiding = Object.defineProperty({ id: 1, total: 9 }, 'toJSON', { value: () => ({ id: 1, token: 'x' }) });
+    const error = Object.assign(new TypeError('refused'), { token: 'x' });
+
+    expect(redactFields({ hiding, error }, ['token'])).toEqual({
+      hiding: { id: 1, token: '[REDACTED]' },
+      error: { name: 'TypeError', message: 'refused', token: '[REDACTED]' },
+    });
+  });
+
+  it('cuts a class instance below the depth limit', () => {
+    expect(redactFields({ a: { b: new Account('ann', 'word') } }, ['password'], 1)).toEqual({ a: '[TRUNCATED]' });
+  });
+});

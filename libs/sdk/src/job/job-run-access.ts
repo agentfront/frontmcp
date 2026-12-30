@@ -1,9 +1,10 @@
 import { type AuthoritiesContextBuilder } from '@frontmcp/auth';
 
-import { type ScopeEntry } from '../common';
+import { type JobEntry, type ScopeEntry, type WorkflowEntry } from '../common';
 import { type JobPermission } from '../common/metadata/job.metadata';
-import { hostSubjectOf, namingOf } from '../common/utils/issuer-subject.utils';
+import { hostSubjectOf, isSameIssuer, namingOf } from '../common/utils/issuer-subject.utils';
 import { resolvePrincipal } from '../common/utils/principal.utils';
+import { WorkflowRegistrationLimitError } from '../errors';
 import { STATELESS_SESSION_ID } from '../transport/transport.types';
 import type { JobExecutionManager } from './execution/job-execution.manager';
 import { JobPermissionGuard } from './job-permission.guard';
@@ -52,7 +53,9 @@ function isSameOwner(
   caller: Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'ownerTenant'>,
 ): boolean {
   return (
-    owner.ownerSub === caller.ownerSub && owner.ownerIss === caller.ownerIss && owner.ownerTenant === caller.ownerTenant
+    owner.ownerSub === caller.ownerSub &&
+    isSameIssuer(owner.ownerIss, caller.ownerIss) &&
+    owner.ownerTenant === caller.ownerTenant
   );
 }
 
@@ -100,6 +103,78 @@ export interface RuntimeEntryOwner {
   ownerSessionId?: string;
 }
 
+/** Whether the caller registered the entry: the same subject, issuer and tenant, or the session of one without a subject. */
+function isRegistrant(
+  owner: RuntimeEntryOwner,
+  authInfo: Partial<Record<string, unknown>> | undefined,
+  builder: AuthoritiesContextBuilder | undefined,
+): boolean {
+  if (owner.ownerSub) return isSameOwner(owner, runOwnerOf(authInfo, builder));
+  return callerSessionOf(owner.ownerSessionId) !== undefined && owner.ownerSessionId === authInfo?.['sessionId'];
+}
+
+/** The `registeredBy` of an entry whose registrant has no subject. */
+export const ANONYMOUS_REGISTRANT = 'anonymous';
+
+/** The record of an entry registered at runtime; one that the host registers may leave out who did and when. */
+type RuntimeRecord = RuntimeEntryOwner & { registeredBy?: string; registeredAt?: number };
+
+/** Whether an anonymous caller registered the entry, and not the host, which names no registrant. */
+function isOfAnonymousCaller(record: RuntimeRecord): boolean {
+  return !record.ownerSub && record.registeredBy === ANONYMOUS_REGISTRANT;
+}
+
+/**
+ * Whether the caller may be listed and run an entry as far as its registrant goes. Without
+ * `future.privateRuntimeEntries` everybody may. With it an entry registered at runtime is its registrant's own, and
+ * another caller needs `execute` rules it declares; one declared in code or registered by the host is everybody's, and
+ * one of an anonymous caller without a session is every anonymous caller's.
+ */
+export function isEntryOfCaller(
+  scope: ScopeEntry | undefined,
+  entry: JobEntry | WorkflowEntry,
+  authInfo: Partial<Record<string, unknown>> | undefined,
+  builder: AuthoritiesContextBuilder | undefined,
+): boolean {
+  if (!scope?.metadata.future?.privateRuntimeEntries || !entry.isDynamic()) return true;
+  const permissions: JobPermission[] | undefined = entry.metadata.permissions;
+  if (permissions?.some((rule) => rule.action === 'execute')) return true;
+  const record = entry.record as RuntimeRecord;
+  if (isRegistrant(record, authInfo, builder)) return true;
+  if (record.ownerSub || record.ownerSessionId) return false;
+  return !isOfAnonymousCaller(record) || !runOwnerOf(authInfo, builder).ownerSub;
+}
+
+/** How many workflows one caller keeps registered at runtime unless `jobs.maxRuntimeWorkflowsPerCaller` says otherwise. */
+export const DEFAULT_RUNTIME_WORKFLOWS_PER_CALLER = 1_000;
+
+/** How long an entry of an anonymous caller is kept when anonymous callers have no place left for a new one. */
+const ANONYMOUS_ENTRY_KEPT_MS = 60 * 60_000;
+
+/**
+ * Throw `WorkflowRegistrationLimitError` when the registrant has `limit` workflows registered. Anonymous callers share
+ * one count, and few of them can come back to remove an entry: their oldest one makes room once it is an hour old.
+ */
+export function makeRoomToRegister(
+  registry: { getWorkflows(includeHidden?: boolean): WorkflowEntry[]; removeDynamic(id: string): boolean },
+  registrant: RuntimeEntryOwner,
+  limit: number,
+): void {
+  const isAnonymous = !registrant.ownerSub;
+  const own = registry.getWorkflows(true).filter((entry) => {
+    if (!entry.isDynamic()) return false;
+    const record = entry.record as RuntimeRecord;
+    return isAnonymous ? isOfAnonymousCaller(record) : isSameOwner(record, registrant);
+  });
+  if (own.length < limit) return;
+  const registeredAt = (entry: WorkflowEntry) => (entry.record as RuntimeRecord).registeredAt ?? Date.now();
+  const oldest = own.reduce((first, entry) => (registeredAt(entry) < registeredAt(first) ? entry : first));
+  if (!isAnonymous || Date.now() - registeredAt(oldest) < ANONYMOUS_ENTRY_KEPT_MS) {
+    throw new WorkflowRegistrationLimitError(limit, isAnonymous);
+  }
+  registry.removeDynamic(oldest.name);
+}
+
 /** Whether the caller may update or remove a runtime entry: its registrant, or a caller its declared rules admit. */
 export async function mayChangeRuntimeEntry(
   scope: ScopeEntry,
@@ -108,12 +183,7 @@ export async function mayChangeRuntimeEntry(
   authInfo: Partial<Record<string, unknown>>,
 ): Promise<boolean> {
   const builder = scope.authoritiesContextBuilder;
-  const { owner } = entry;
-  if (owner.ownerSub) {
-    if (isSameOwner(owner, runOwnerOf(authInfo, builder))) return true;
-  } else if (callerSessionOf(owner.ownerSessionId) && owner.ownerSessionId === authInfo['sessionId']) {
-    return true;
-  }
+  if (isRegistrant(entry.owner, authInfo, builder)) return true;
   if (!entry.permissions?.some((rule) => rule.action === action)) return false;
   return JobPermissionGuard.check(entry.permissions, action, authInfo, builder);
 }

@@ -16,6 +16,8 @@
 import {
   buildPersistentWebStandardMcp,
   createDeferredServerBuild,
+  isHostedSessionId,
+  openHostedSession,
   runHttpRequestFlowWeb,
   startupFailureResponse,
   type WebFetchSessionRouter,
@@ -38,7 +40,25 @@ interface DurableObjectNamespaceLike {
 interface DurableObjectStorageLike {
   get(key: string): Promise<unknown>;
   put(key: string, value: unknown): Promise<void>;
+  deleteAll?(): Promise<void>;
+  setAlarm?(scheduledTime: number): Promise<void>;
 }
+
+/** The `sessions` options of a Worker. */
+export interface EdgeSessionsOptions {
+  /** Durable Object binding name (default `FRONTMCP_SESSIONS`). */
+  binding?: string;
+  /**
+   * Open the object of a session only for an `initialize` whose caller the Worker's own request flow admitted, and
+   * reach it only by an id this server issued: any other id gets 404, and the client initializes again. 2.0 always
+   * does so.
+   * @default false
+   */
+  admitFirst?: boolean;
+}
+
+/** How long a session goes unused before its storage is deleted, unless `transport.sessions.idleTimeoutMs` is set. */
+const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60_000;
 
 /** Header the worker stamps so the DO binds its transport to the routed session id. */
 const SESSION_ID_HEADER = 'x-frontmcp-session-id';
@@ -56,8 +76,17 @@ function storedOwner(value: unknown): string | null | undefined {
  * per-session Durable Object — addressed by `Mcp-Session-Id`, minting a fresh id
  * for new sessions (`initialize`). Returns `undefined` (→ stateless fallback)
  * when the DO binding isn't present or for CORS preflight (handled by the adapter).
+ * With `admitFirst` a request without an id this server issued goes through the
+ * Worker's own `http:request` flow first (see `openHostedSession`).
  */
-export function createEdgeSessionRouter(bindingName: string): WebFetchSessionRouter {
+export function createEdgeSessionRouter(bindingName: string, admitFirst = false): WebFetchSessionRouter {
+  if (!admitFirst) {
+    console.warn(
+      '[frontmcp/edge] sessions: a request opens the Durable Object of a session before its caller is signed in, for ' +
+        'any session id it names. Set sessions.admitFirst to true (deployments[].sessions.admitFirst) to sign the ' +
+        'caller in first and to accept the ids this server issued only. 2.0 does so by default.',
+    );
+  }
   return async (request, env) => {
     const ns = (env as Record<string, unknown> | undefined)?.[bindingName] as DurableObjectNamespaceLike | undefined;
     if (!ns || typeof ns.idFromName !== 'function' || typeof ns.get !== 'function') return undefined;
@@ -66,11 +95,14 @@ export function createEdgeSessionRouter(bindingName: string): WebFetchSessionRou
     // Subsequent requests carry Mcp-Session-Id; initialize has none → mint one.
     // `idFromName(sessionId)` is deterministic, so every request for a session
     // reaches the same DO instance.
-    const sessionId = request.headers.get('mcp-session-id') ?? randomUUID();
-    const headers = new Headers(request.headers);
-    headers.set(SESSION_ID_HEADER, sessionId);
-    const stub = ns.get(ns.idFromName(sessionId));
-    return stub.fetch(new Request(request, { headers }));
+    const forward = (routed: Request, sessionId: string): Promise<Response> => {
+      const headers = new Headers(routed.headers);
+      headers.set(SESSION_ID_HEADER, sessionId);
+      return ns.get(ns.idFromName(sessionId)).fetch(new Request(routed, { headers }));
+    };
+    const sessionId = request.headers.get('mcp-session-id');
+    if (admitFirst && !(sessionId && isHostedSessionId(sessionId))) return openHostedSession(forward);
+    return forward(request, sessionId ?? randomUUID());
   };
 }
 
@@ -108,6 +140,10 @@ export function createEdgeSessionDurableObject(
     );
     readonly #doEnv: unknown;
     readonly #storage: DurableObjectStorageLike | undefined;
+    #hasStoredOwner = false;
+    #hasServed = false;
+    #idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS;
+    #alarmSetAt = 0;
 
     constructor(state: unknown, env: unknown) {
       this.#doEnv = env;
@@ -125,13 +161,45 @@ export function createEdgeSessionDurableObject(
      */
     async #buildPair(scope: Scope, sessionId: string): Promise<WebStandardMcpPair> {
       const storage = this.#storage;
+      const initial = storage ? storedOwner(await storage.get(SESSION_OWNER_KEY)) : undefined;
+      this.#hasStoredOwner = initial !== undefined;
       const owner = storage
         ? {
-            initial: storedOwner(await storage.get(SESSION_OWNER_KEY)),
-            save: (callerKey: string | null) => storage.put(SESSION_OWNER_KEY, callerKey),
+            initial,
+            save: async (callerKey: string | null) => {
+              await storage.put(SESSION_OWNER_KEY, callerKey);
+              this.#hasStoredOwner = true;
+            },
           }
         : undefined;
       return buildPersistentWebStandardMcp(scope, { sessionId, owner });
+    }
+
+    /** Has the alarm come once the session went unused for its idle timeout; half of it more, so few requests write. */
+    async #keepStorage(scope: Scope): Promise<void> {
+      if (!this.#hasStoredOwner) return;
+      this.#idleTimeoutMs = Number(scope.metadata.transport?.sessions?.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS);
+      const now = Date.now();
+      if (this.#idleTimeoutMs <= 0 || now - this.#alarmSetAt < this.#idleTimeoutMs / 2) return;
+      this.#alarmSetAt = now;
+      try {
+        await this.#storage?.setAlarm?.(now + this.#idleTimeoutMs * 1.5);
+      } catch (error) {
+        console.warn(
+          '[frontmcp/edge] sessions: the storage of this session is kept, as no alarm could be set to delete it. A ' +
+            'Durable Object class of your own needs an alarm() method that calls the one of SessionDurableObject.',
+          error,
+        );
+      }
+    }
+
+    /** Deletes what is kept of a session that is no longer used. An object still in memory was used, or has a stream open. */
+    async alarm(): Promise<void> {
+      if (this.#hasServed) {
+        await this.#storage?.setAlarm?.(Date.now() + this.#idleTimeoutMs);
+        return;
+      }
+      await this.#storage?.deleteAll?.();
     }
 
     async fetch(request: Request): Promise<Response> {
@@ -154,6 +222,8 @@ export function createEdgeSessionDurableObject(
       // #536 — the DO's own bindings reach tools through the same request token
       // the stateless path uses.
       const response = await runHttpRequestFlowWeb(scope, request, { env: this.#doEnv, persistent: pair });
+      this.#hasServed = true;
+      await this.#keepStorage(scope);
       return (
         response ??
         new Response(JSON.stringify({ error: 'Not Found' }), {

@@ -755,6 +755,10 @@
                     "description": "Name the entry exports the Durable Object class under. Defaults to FrontMcpSession.",
                     "type": "string",
                     "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                  },
+                  "admitFirst": {
+                    "description": "Open the object of a session only for a signed-in caller and an id the server issued.",
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false

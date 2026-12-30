@@ -307,7 +307,7 @@ examples:
 Follow these standards when writing code for this project...
 ```
 
-Files in `scripts/`, `references/`, and `assets/` are automatically bundled with the skill and available in the skill content.
+Files in `scripts/`, `references/`, and `assets/` are automatically bundled with the skill and available in the skill content. Files and folders whose names begin with a dot, and links to them, are not published (since 1.15.14): give a file that clients need a name without the dot. Startup warns with the folder and the number of files left out.
 
 ## Parameters
 

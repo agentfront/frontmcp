@@ -18,3 +18,4 @@ export {
   type ObjectRequestStore,
   type RequestEntry,
 } from './request-stores';
+export { runWithPlatformContext, SharedRun, SharedTurns, SharedWork, type PlatformContext } from './shared-run';

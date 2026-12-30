@@ -12,11 +12,13 @@ import { type DirectAuthContext, type DirectMcpServer } from '../../direct/direc
 import { InvalidInputError, JobNotAuthorizedError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { type Scope } from '../../scope/scope.instance';
-import { jobExecutionManagerOf } from '../job-run-access';
+import { jobExecutionManagerOf, registrantOf } from '../job-run-access';
 
 const ran: string[] = [];
 const admin = { user: { sub: 'ada', roles: ['admin'] } };
-const member = { user: { sub: 'bob', roles: ['member'] } };
+/** Who a direct call without an `authContext` runs as. */
+const DIRECT_CALLER = { user: { sub: 'direct', iss: 'direct' } };
+const member = { user: { sub: 'bob', iss: 'https://idp.example.com', roles: ['member'] } };
 
 @Job({
   name: 'step-only',
@@ -94,6 +96,20 @@ describe('create and update permission rules', () => {
     return { jobs, workflows };
   }
 
+  /** Registers a script job as the host does: `register_job` refuses a script. */
+  function registerJob(name: string, script: string, authContext: DirectAuthContext = {}, description?: string) {
+    const owner = registrantOf({ ...authContext }, undefined);
+    entries().jobs.registerDynamic({
+      kind: JobKind.DYNAMIC,
+      provide: name,
+      metadata: { id: name, name, description, inputSchema: {}, outputSchema: {} },
+      script,
+      registeredBy: owner.ownerSub ?? 'anonymous',
+      registeredAt: Date.now(),
+      ...owner,
+    } as JobDynamicRecord);
+  }
+
   describe('create', () => {
     it('refuses a run of a job to a caller its create rules deny, before the run exists', async () => {
       const job = entries().jobs.findByName('step-only');
@@ -152,7 +168,7 @@ describe('create and update permission rules', () => {
     const steps = [{ id: 'open', jobName: 'open' }];
 
     it('updates a job registered at runtime: the fields given replace its own', async () => {
-      await server.callTool('register_job', { name: 'greet', description: 'Greets', script: 'return { v: 1 };' });
+      registerJob('greet', 'return { v: 1 };', DIRECT_CALLER, 'Greets');
 
       const result = await server.callTool('update_job', { name: 'greet', script: 'return { v: 2 };', tags: ['v2'] });
 
@@ -183,20 +199,18 @@ describe('create and update permission rules', () => {
       expect(entries().workflows.findByName('wide')?.metadata.steps).toHaveLength(100);
     });
 
-    it('records the caller who registers a job or workflow at runtime as its owner', async () => {
+    it('records the caller who registers a workflow at runtime as its owner', async () => {
       const authContext = { user: { sub: 'ada', iss: 'https://idp.example.com', roles: ['admin'] } };
-      await server.callTool('register_job', { name: 'owned-job', script: 'return {};' }, { authContext });
       await server.callTool('register_workflow', { name: 'owned-flow', steps }, { authContext });
 
       const owner = { ownerSub: 'ada', ownerIss: 'https://idp.example.com', registeredBy: 'ada' };
-      expect(entries().jobs.findByName('owned-job')?.record).toEqual(expect.objectContaining(owner));
       expect(entries().workflows.findByName('owned-flow')?.record).toEqual(expect.objectContaining(owner));
     });
 
     it('lets only the caller who registered a job or workflow change or remove it', async () => {
       const call = (tool: string, args: Record<string, unknown>, authContext: DirectAuthContext) =>
         server.callTool(tool, args, { authContext });
-      await call('register_job', { name: 'bobs-job', script: 'return { v: 1 };' }, member);
+      registerJob('bobs-job', 'return { v: 1 };', member);
       await call('register_workflow', { name: 'bobs-flow', steps }, member);
       const other = { user: { sub: 'cleo', roles: ['member'] } };
 

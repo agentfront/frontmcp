@@ -19,6 +19,7 @@
  */
 import { TaskAlreadyTerminalError, TaskNotFoundError } from '../../errors';
 import { type Scope } from '../../scope';
+import { principalTaskOwner } from '../../task/task-owner';
 import { type TaskRecord } from '../../task/task.types';
 
 /** Extension identifier, as declared in capabilities. */
@@ -93,7 +94,10 @@ export function buildCreateTaskResult(record: TaskRecord): Record<string, unknow
  * share one key and could read each other's task results, so tasks are refused
  * rather than silently pooled.
  */
-export function resolveTaskOwner(principal: string): { ok: true; owner: string } | { ok: false; reason: string } {
+export function resolveTaskOwner(
+  principal: string,
+  serverPart?: string,
+): { ok: true; owner: string } | { ok: false; reason: string } {
   if (!principal || principal === 'anonymous') {
     return {
       ok: false,
@@ -101,7 +105,7 @@ export function resolveTaskOwner(principal: string): { ok: true; owner: string }
         'Tasks require an authenticated caller under protocol 2026-07-28: there are no protocol sessions, so an anonymous task could not be scoped to its creator',
     };
   }
-  return { ok: true, owner: `principal:${principal}` };
+  return { ok: true, owner: principalTaskOwner(principal, serverPart) };
 }
 
 export type TasksDispatchOutcome =
@@ -186,12 +190,20 @@ export async function dispatchTasksMethod(options: TasksDispatchOptions): Promis
   // several updates, and the spec says to ignore unknown or already-satisfied
   // keys rather than reject them.
   const merged = { ...(record.inputResponses ?? {}), ...(inputResponses as Record<string, Record<string, unknown>>) };
-  const resumed = await store.update(taskId, owner, {
-    status: 'working',
-    statusMessage: 'The operation is now in progress.',
-    inputResponses: merged,
-    inputRequests: undefined,
-  });
+  // Only a task that still waits resumes: a cancel or another tasks/update that landed first wins
+  const resumed = await store.update(
+    taskId,
+    owner,
+    {
+      status: 'working',
+      statusMessage: 'The operation is now in progress.',
+      inputResponses: merged,
+      inputRequests: undefined,
+      // The worker that paused the task ended: the run that goes on has another one
+      executor: undefined,
+    },
+    { ifStatus: ['input_required'] },
+  );
 
   // Do NOT await execution: `tasks/update` acknowledges immediately and the
   // task resumes in the background. Awaiting would turn the whole point of the

@@ -105,6 +105,8 @@ class NewOrdersChannel extends ChannelContext {
 
 The channel gets every published occurrence of that name, once, whoever is subscribed to the event, except one published with an `audience` or a `subscriptionId`: it is meant for some owners only, and a channel tells every connected session, so it reaches only trusted listeners such as `trigger: 'event'` workflows. `events.bridge: false` keeps published events off the bus. An event that also has the `channel` option is told to a session twice.
 
+In a browser build without `AsyncContext`, the channel handles an event that a call raises (an app event, the end of a job or an agent) after that call, from 1.15.14 on; elsewhere both go on side by side.
+
 The server logs one line at startup for each `app-event` channel whose `event` is a declared event:
 
 - The event has the `channel` option: a warning. `Channel "new-orders" listens to event "order.created", which has the channel option: Claude Code sessions get each occurrence twice, once from the event and once from the channel. Keep one: remove the channel, or the option when the channel does what the option cannot.`

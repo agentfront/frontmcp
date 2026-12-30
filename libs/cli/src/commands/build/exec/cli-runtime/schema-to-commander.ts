@@ -4,6 +4,14 @@
  * to CLI option strings that commander can parse.
  */
 
+/** The value reader of a yes/no option, for the generated CLI. */
+export const READ_BOOLEAN_SNIPPET = `
+function readBoolean(value) {
+  if (value !== 'true' && value !== 'false') throw new InvalidArgumentError('Expected true or false.');
+  return value === 'true';
+}
+`.trim();
+
 export interface CommanderOption {
   /** commander flags string, e.g. '--name <value>' */
   flags: string;
@@ -15,10 +23,12 @@ export interface CommanderOption {
   choices?: string[];
   /** default value if specified in schema */
   defaultValue?: unknown;
-  /** coercion function name: 'parseInt', 'parseFloat', or undefined */
-  coercion?: 'parseInt' | 'parseFloat';
+  /** coercion function name: 'parseInt', 'parseFloat', 'readBoolean' (READ_BOOLEAN_SNIPPET), or undefined */
+  coercion?: 'parseInt' | 'parseFloat' | 'readBoolean';
   /** whether this is a variadic (array) option */
   variadic: boolean;
+  /** the `--no-<name>` form of a yes/no option */
+  negates?: boolean;
 }
 
 export interface SchemaToCommanderResult {
@@ -40,11 +50,22 @@ export function schemaToCommander(
 
   const options: CommanderOption[] = [];
   const skipped: string[] = [];
+  const flagNames = new Set(Object.keys(properties).map(camelToKebab));
 
   for (const [propName, propSchema] of Object.entries(properties)) {
     const opt = propertyToOption(propName, propSchema, required.has(propName));
     if (opt) {
       options.push(opt);
+      const negatedName = `no-${camelToKebab(propName)}`;
+      if (opt.coercion === 'readBoolean' && !flagNames.has(negatedName)) {
+        options.push({
+          flags: `--${negatedName}`,
+          description: `Same as --${camelToKebab(propName)} false`,
+          required: false,
+          variadic: false,
+          negates: true,
+        });
+      }
     } else {
       skipped.push(propName);
     }
@@ -113,29 +134,23 @@ function propertyToOption(
 
     case 'boolean':
       return {
-        flags: `--${kebab}`,
+        flags: `--${kebab} [boolean]`,
         description,
         required: false, // boolean flags are never "required" in commander sense
-        defaultValue: defaultValue ?? false,
+        // Only a required input left out counts as "no": an optional one is not sent
+        defaultValue: defaultValue ?? (isRequired ? false : undefined),
+        coercion: 'readBoolean',
         variadic: false,
       };
 
-    case 'array': {
-      const itemType = (schema.items as Record<string, unknown>)?.type;
-      const coercion = itemType === 'number'
-        ? 'parseFloat' as const
-        : itemType === 'integer'
-          ? 'parseInt' as const
-          : undefined;
+    case 'array':
       return {
         flags: `--${kebab} <items...>`,
         description,
         required: isRequired,
         defaultValue,
-        coercion,
         variadic: true,
       };
-    }
 
     case 'object':
       // Complex objects: accept as JSON string
@@ -143,7 +158,7 @@ function propertyToOption(
         flags: `--${kebab} <json>`,
         description: description ? `${description} (JSON string)` : '(JSON string)',
         required: isRequired,
-        defaultValue,
+        defaultValue: defaultValue === undefined ? undefined : JSON.stringify(defaultValue),
         variadic: false,
       };
 
@@ -167,16 +182,24 @@ export function camelToKebab(str: string): string {
  * Generate commander option code string for embedding in generated CLI entry.
  */
 export function generateOptionCode(opt: CommanderOption): string {
+  const optionArgs = `${JSON.stringify(opt.flags)}, ${JSON.stringify(opt.description)}`;
+  // Commander reads `--no-cache` as "cache: false", also when the input itself is named `noCache`
+  const namedNo = opt.flags.startsWith('--no-') && !opt.negates;
+
   // When choices are present, use addOption(new Option(...).choices([...])) pattern
   // because .choices() is a method on Option, not on Command
-  if (opt.choices) {
+  if (opt.choices || namedNo) {
     const parts: string[] = [];
-    parts.push(`.addOption(new Option(${JSON.stringify(opt.flags)}, ${JSON.stringify(opt.description)})`);
+    parts.push(
+      namedNo ? `.addOption(Object.assign(new Option(${optionArgs}), { negate: false })` : `.addOption(new Option(${optionArgs})`,
+    );
 
     if (opt.coercion === 'parseInt') {
       parts.push(`.argParser((v) => parseInt(v, 10))`);
     } else if (opt.coercion === 'parseFloat') {
       parts.push(`.argParser((v) => parseFloat(v))`);
+    } else if (opt.coercion) {
+      parts.push(`.argParser(${opt.coercion})`);
     }
 
     if (opt.defaultValue !== undefined && !opt.required) {
@@ -187,20 +210,21 @@ export function generateOptionCode(opt: CommanderOption): string {
       parts.push(`.makeOptionMandatory()`);
     }
 
-    parts.push(`.choices(${JSON.stringify(opt.choices)})`);
+    if (opt.choices) parts.push(`.choices(${JSON.stringify(opt.choices)})`);
     parts.push(')');
     return parts.join('');
   }
 
   const parts: string[] = [];
 
-  const optionArgs = `${JSON.stringify(opt.flags)}, ${JSON.stringify(opt.description)}`;
   parts.push(opt.required ? `.requiredOption(${optionArgs}` : `.option(${optionArgs}`);
 
   if (opt.coercion === 'parseInt') {
     parts.push(`, (v) => parseInt(v, 10)`);
   } else if (opt.coercion === 'parseFloat') {
     parts.push(`, (v) => parseFloat(v)`);
+  } else if (opt.coercion) {
+    parts.push(`, ${opt.coercion}`);
   }
 
   if (opt.defaultValue !== undefined && !opt.required) {

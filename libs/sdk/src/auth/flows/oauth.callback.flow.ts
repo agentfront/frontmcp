@@ -15,6 +15,7 @@ import {
   buildToolConsentPage,
   builtInAuthPageHeaders,
   checkIncrementalSignIn,
+  consentDestinationOf,
   consentRecordUser,
   createFederatedAuthSession,
   credentialUserOwner,
@@ -22,8 +23,8 @@ import {
   incrementalAuthRequiresSignIn,
   isOwnResource,
   openPendingLogin,
+  rememberedConsentUser,
   renderLocalLoginPage,
-  resolveTenant,
   sealPendingLogin,
   startNextProvider,
   subjectFromProvider,
@@ -35,7 +36,6 @@ import {
   type PendingAuthorizationRecord,
   type PendingLoginState,
   type ProviderPkce,
-  type TenantResolver,
   type UserStoreOwner,
 } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
@@ -58,13 +58,18 @@ import {
   httpInputSchema,
   HttpRedirectSchema,
   httpRespond,
+  isRemoteMode,
   StageHookOf,
   type FlowPlan,
   type FlowRunOptions,
   type ServerRequest,
 } from '../../common';
 import { oauthBasePath } from '../../flows/flow.http-path';
+import { signInIdHash } from '../../logger/session-id-hash';
+import { textForLog } from '../../scope/flows/log-text';
 import {
+  addedItemsOf,
+  authErrorResponse,
   authUiExtraPath,
   buildAuthUiPage,
   buildConsentState,
@@ -75,7 +80,6 @@ import {
 import { initialAuthorizedApps, withoutSkippedApps } from '../authorized-apps.utils';
 import { clientDetailsOf, isListedClient, resolveClientDisplayName } from '../client-display-name';
 import { projectConsentTools } from '../consent-tools.helper';
-import { userStoreOwnerOf } from '../credentials/credentials.providers';
 import {
   answerFederatedStep,
   FEDERATED_STEP_FIELD,
@@ -83,9 +87,12 @@ import {
   renderFederatedStep,
 } from '../federated-steps';
 import { type ConsentMetadata, type LocalPrimaryAuth, type UserInfo } from '../instances/instance.local-primary-auth';
+import { rememberedConsentOf } from '../remembered-consent';
 import { requiredProviderIds } from '../required-providers.utils';
+import { signedInOwnerOf, signedInTenantOf } from '../signed-in-tenant';
 import { parseFormBody } from './form-body.utils';
 import {
+  browserSigninCookie,
   clearedSigninBindingCookie,
   INCREMENTAL_OTHER_USER,
   INCREMENTAL_SESSION_SUBJECT,
@@ -138,6 +145,10 @@ const stateSchema = z.object({
     .optional(),
   // Progressive/Incremental Authorization
   isIncremental: z.boolean().default(false),
+  /** Who signed in, as the per-user stores name them; not set when the grant only adds an app. */
+  signedInOwner: z.custom<UserStoreOwner>().optional(),
+  // When the grant started, on an incremental authorization without a sign-in
+  grantStartedAt: z.number().optional(),
   targetAppId: z.string().optional(),
   targetToolId: z.string().optional(),
   existingSessionId: z.string().optional(),
@@ -316,7 +327,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
 
     if (!pendingAuthId) {
       this.logger.warn('Missing pending_auth_id in callback');
-      this.respond(this.htmlPage(this.renderErrorPage('invalid_request', 'Missing pending_auth_id parameter'), 400));
+      this.respond(this.errorPage('invalid_request', 'Missing pending_auth_id parameter', 400));
       return;
     }
 
@@ -332,14 +343,11 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     // case where skipping the credential gate is correct.
     const pendingAuth = await localAuth.authorizationStore.getPendingAuthorization(pendingAuthId);
 
-    if (!pendingAuth) {
-      this.logger.warn(`Pending authorization not found or expired: ${pendingAuthId}`);
-      this.respond(
-        this.htmlPage(
-          this.renderErrorPage('invalid_request', 'Authorization request has expired. Please try again.'),
-          400,
-        ),
-      );
+    // In remote mode a sign-in finishes at the provider, never here
+    const { auth: authOptions } = this.scope.metadata;
+    if (!pendingAuth || (authOptions && isRemoteMode(authOptions))) {
+      this.logger.warn(`Callback refused: no pending authorization to complete here: ${signInIdHash(pendingAuthId)}`);
+      this.respond(this.errorPage('invalid_request', 'Authorization request has expired. Please try again.', 400));
       return;
     }
 
@@ -349,7 +357,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     // own sign-in); only that browser holds the cookie.
     if (!requestHoldsSigninBinding(this.rawInput.request, pendingAuth.id, pendingAuth.signinBinding)) {
       this.logger.warn('Callback without the sign-in binding cookie of its pending authorization; refused');
-      this.respond(this.htmlPage(this.renderErrorPage('invalid_request', SIGNIN_BINDING_REFUSED), 400));
+      this.respond(this.errorPage('invalid_request', SIGNIN_BINDING_REFUSED, 400));
       return;
     }
     this.state.set('signinBinding', pendingAuth.signinBinding);
@@ -362,7 +370,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       )
     ) {
       this.logger.warn("Callback for a sign-in started at another app's authorize endpoint; refused");
-      this.respond(this.htmlPage(this.renderErrorPage('invalid_request', SIGNED_IN_ELSEWHERE), 400));
+      this.respond(this.errorPage('invalid_request', SIGNED_IN_ELSEWHERE, 400));
       return;
     }
 
@@ -373,10 +381,16 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     const targetAppId = isIncremental ? pendingAuth.targetAppId : undefined;
     this.state.set({ isIncremental, targetAppId });
     if (isIncremental) {
-      this.logger.info(`Incremental auth callback for app: ${targetAppId}`);
+      this.logger.info(`Incremental auth callback for app: ${textForLog(targetAppId)}`);
     }
     // With `incrementalAuth.requireSignIn` the user signs in as on any sign-in, and must be the ticket's user
-    const skipsSignIn = isIncremental && !incrementalAuthRequiresSignIn(this.scope.auth?.options);
+    // or when the grant that is expanded has ended
+    const { incrementalGrantStartedAt } = pendingAuth;
+    const skipsSignIn =
+      isIncremental &&
+      !incrementalAuthRequiresSignIn(this.scope.auth?.options) &&
+      !localAuth.hasGrantEnded(incrementalGrantStartedAt);
+    if (skipsSignIn) this.state.set('grantStartedAt', incrementalGrantStartedAt);
 
     // A sign-in the provider picker started (not an incremental one, which renders its own page).
     const answersPicker = !isIncremental && !!pendingAuth.federatedLogin;
@@ -450,7 +464,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     const requireEmail = localOptions.requireEmail ?? true;
     if (!verifiedLogin && !authenticateFn && !skipsSignIn && !email && requireEmail) {
       this.logger.warn('Missing email in callback');
-      this.respond(this.htmlPage(this.renderErrorPage('invalid_request', 'Email is required'), 400));
+      this.respond(this.errorPage('invalid_request', 'Email is required', 400));
       return;
     }
 
@@ -462,7 +476,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       const submitted = this.state.csrf;
       if (!submitted || !timingSafeEqualStr(pendingAuth.authUiCsrf, submitted)) {
         this.logger.warn('Auth-UI CSRF token mismatch on callback');
-        this.respond(this.htmlPage(this.renderErrorPage('invalid_request', 'Invalid or missing CSRF token'), 400));
+        this.respond(this.errorPage('invalid_request', 'Invalid or missing CSRF token', 400));
         return;
       }
     }
@@ -480,7 +494,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     // per-request token in the built-in login form — see security notes.)
     if (this.isCrossOriginSubmission()) {
       this.logger.warn('Cross-origin login submission rejected (CSRF)');
-      this.respond(this.htmlPage(this.renderErrorPage('invalid_request', 'Cross-origin request blocked'), 400));
+      this.respond(this.errorPage('invalid_request', 'Cross-origin request blocked', 400));
       return;
     }
 
@@ -582,11 +596,11 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
           'Incremental authorization refused: incrementalAuth.requireSignIn needs the same subject on every sign-in ' +
             "of a user; return sub from authenticate(), or set login.subject to { strategy: 'per-account', fromField }",
         );
-        this.respond(this.htmlPage(this.renderErrorPage('server_error', INCREMENTAL_SESSION_SUBJECT), 500));
+        this.respond(this.errorPage('server_error', INCREMENTAL_SESSION_SUBJECT, 500));
         return;
       }
       this.logger.warn('Incremental authorization refused: another user signed in than the one the link was made for');
-      this.respond(this.htmlPage(this.renderErrorPage('access_denied', INCREMENTAL_OTHER_USER), 400));
+      this.respond(this.errorPage('access_denied', INCREMENTAL_OTHER_USER, 400));
       return;
     }
 
@@ -597,14 +611,14 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
 
     if (userSub && localAuth.isReservedPersonSubject?.(userSub)) {
       this.logger.warn('Sign-in refused: the subject takes the client: namespace of client_credentials tokens');
-      this.respond(this.htmlPage(this.renderErrorPage('access_denied', 'This account cannot sign in here'), 400));
+      this.respond(this.errorPage('access_denied', 'This account cannot sign in here', 400));
       return;
     }
 
     // Validate federated login is enabled for this authorization request
     if (isFederated && !pendingAuth.federatedLogin) {
       this.logger.warn('Federated login not enabled for this authorization request');
-      this.respond(this.htmlPage(this.renderErrorPage('invalid_request', 'Federated login not enabled'), 400));
+      this.respond(this.errorPage('invalid_request', 'Federated login not enabled', 400));
       return;
     }
 
@@ -631,11 +645,9 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       if (selected.length < minProviders) {
         this.logger.warn(`Insufficient federated providers selected: ${selected.length} < ${minProviders}`);
         this.respond(
-          this.htmlPage(
-            this.renderErrorPage(
-              'invalid_request',
-              `At least ${minProviders} provider${minProviders === 1 ? '' : 's'} must be linked`,
-            ),
+          this.errorPage(
+            'invalid_request',
+            `At least ${minProviders} provider${minProviders === 1 ? '' : 's'} must be linked`,
             400,
           ),
         );
@@ -647,8 +659,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       // Validate selectedProviders against allowed providerIds
       const invalidProviders = selected.filter((id) => !allProviders.includes(id));
       if (invalidProviders.length > 0) {
-        this.logger.warn(`Invalid provider IDs: ${invalidProviders.join(', ')}`);
-        this.respond(this.htmlPage(this.renderErrorPage('invalid_request', 'Invalid provider selection'), 400));
+        this.logger.warn(`Invalid provider IDs: ${textForLog(invalidProviders.join(', '))}`);
+        this.respond(this.errorPage('invalid_request', 'Invalid provider selection', 400));
         return;
       }
 
@@ -658,10 +670,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       if (missingRequired.length > 0) {
         this.logger.warn(`Missing required providers: ${missingRequired.join(', ')}`);
         this.respond(
-          this.htmlPage(
-            this.renderErrorPage('invalid_request', `Required provider(s) not linked: ${missingRequired.join(', ')}`),
-            400,
-          ),
+          this.errorPage('invalid_request', `Required provider(s) not linked: ${missingRequired.join(', ')}`, 400),
         );
         return;
       }
@@ -709,14 +718,18 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       this.logger.warn('Incremental authorization refused: its record does not name who named its user');
       await localAuth.authorizationStore.deletePendingAuthorization(pendingAuthId);
       this.respond(
-        this.htmlPage(
-          this.renderErrorPage('access_denied', 'Sign in again: this sign-in does not name the issuer of your account'),
-          400,
-        ),
+        this.errorPage('access_denied', 'Sign in again: this sign-in does not name the issuer of your account', 400),
       );
       return;
     }
-    const consentUser = userSub ? this.rememberedUserOf(localAuth, userSub, subjectIssuer) : undefined;
+    const consentUser = userSub
+      ? this.rememberedUserOf(
+          localAuth,
+          { sub: userSub, subjectIssuer, subjectOrigin, email, name },
+          pendingAuth.scopes,
+        )
+      : undefined;
+    const consentDestination = consentDestinationOf(pendingAuth.redirectUri);
 
     let finalSelectedTools = availableToolIds;
     // True when a remembered selection lets us skip the consent screen entirely
@@ -727,7 +740,12 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     // Step 0 (rememberConsent): on a first visit (no submission yet), consult the
     // remembered record for this (user, client).
     if (consentGateApplies && rememberConsent && consentUser && !consentSubmitted && selectedTools === undefined) {
-      const remembered = await localAuth.consentStore.get(consentUser, pendingAuth.clientId);
+      const remembered = await rememberedConsentOf(
+        localAuth.consentStore,
+        consentUser,
+        pendingAuth.clientId,
+        consentDestination,
+      );
       if (remembered) {
         const seen = new Set(remembered.seenToolIds);
         const hasNewTool = availableToolIds.some((id) => !seen.has(id));
@@ -784,13 +802,11 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       // selections — they are always available without being selected).
       const invalidToolIds = submitted.filter((toolId) => !availableToolIds.includes(toolId));
       if (invalidToolIds.length > 0) {
-        this.logger.warn(`Invalid consent tool selection: ${invalidToolIds.join(', ')}`);
+        this.logger.warn(`Invalid consent tool selection: ${textForLog(invalidToolIds.join(', '))}`);
         this.respond(
-          this.htmlPage(
-            this.renderErrorPage(
-              'invalid_request',
-              'Invalid tool selection. Please restart authorization and choose from the available tools.',
-            ),
+          this.errorPage(
+            'invalid_request',
+            'Invalid tool selection. Please restart authorization and choose from the available tools.',
             400,
           ),
         );
@@ -826,6 +842,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
           await localAuth.consentStore.set({
             ...consentRecordUser(consentUser),
             clientId: pendingAuth.clientId,
+            destination: consentDestination,
             selectedToolIds: submitted,
             seenToolIds: availableToolIds,
             updatedAt: Date.now(),
@@ -917,7 +934,9 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       const grant = initialAuthorizedApps(authOptions, apps, [...(priorAuthorizedAppIds ?? []), targetAppId]);
       if (!grant) return;
       if (!grant.includes(targetAppId)) {
-        this.logger.warn(`Incremental auth: target app "${targetAppId}" is not a known app — ignoring expansion`);
+        this.logger.warn(
+          `Incremental auth: target app "${textForLog(targetAppId)}" is not a known app — ignoring expansion`,
+        );
       }
       this.logger.info(
         `Incremental auth: granting [${grant.join(', ')}] (target "${targetAppId}")` +
@@ -982,11 +1001,9 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     if (unconfigured.length > 0) {
       this.logger.warn(`Federated auth refused: no upstream sign-in is configured for ${unconfigured.join(', ')}`);
       this.respond(
-        this.htmlPage(
-          this.renderErrorPage(
-            'invalid_request',
-            `Provider(s) ${unconfigured.join(', ')} cannot be linked on this server. Choose other providers.`,
-          ),
+        this.errorPage(
+          'invalid_request',
+          `Provider(s) ${unconfigured.join(', ')} cannot be linked on this server. Choose other providers.`,
           400,
         ),
       );
@@ -1006,14 +1023,14 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       typeof sessionStore.delete !== 'function'
     ) {
       this.logger.error('Federated session store not configured');
-      this.respond(this.htmlPage(this.renderErrorPage('server_error', 'Federated authentication not configured'), 500));
+      this.respond(this.errorPage('server_error', 'Federated authentication not configured', 500));
       return;
     }
 
     // Validate required fields
     if (!codeChallenge || !clientId || !redirectUri) {
       this.logger.error('Missing required fields for federated auth');
-      this.respond(this.htmlPage(this.renderErrorPage('server_error', 'Authorization request incomplete'), 500));
+      this.respond(this.errorPage('server_error', 'Authorization request incomplete', 500));
       return;
     }
 
@@ -1051,7 +1068,9 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
 
     // Store the session
     await sessionStore.store(federatedSession);
-    this.logger.info(`Created federated session: ${federatedSession.id}`);
+    this.logger.info(
+      `Created federated session ${signInIdHash(federatedSession.id)} for sign-in ${signInIdHash(federatedSession.pendingAuthId)}`,
+    );
 
     // Get first provider and start OAuth flow
     const firstProviderId = upstreamProviders[0];
@@ -1084,12 +1103,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     if (!redirectUrl) {
       this.logger.error(`Failed to build authorize URL for provider: ${firstProviderId}`);
       await sessionStore.delete(federatedSession.id);
-      this.respond(
-        this.htmlPage(
-          this.renderErrorPage('server_error', `Failed to initiate auth with provider: ${firstProviderId}`),
-          500,
-        ),
-      );
+      this.respond(this.errorPage('server_error', `Failed to initiate auth with provider: ${firstProviderId}`, 500));
       return;
     }
 
@@ -1139,18 +1153,14 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
         !userSub && 'userSub',
       ].filter(Boolean);
       this.logger.error(`Missing required fields for authorization code: ${missingFields.join(', ')}`);
-      this.respond(
-        this.htmlPage(
-          this.renderErrorPage('server_error', 'Authorization request is incomplete. Please try again.'),
-          500,
-        ),
-      );
+      this.respond(this.errorPage('server_error', 'Authorization request is incomplete. Please try again.', 500));
       return;
     }
 
     const localAuth = this.scope.auth as LocalPrimaryAuth;
-    const vaultOwner = this.vaultOwnerOf(
+    const signedInOwner = signedInOwnerOf(
       localAuth,
+      this.rawInput.request,
       { sub: userSub, subjectIssuer, subjectOrigin, email, name },
       scopes ?? [],
       {
@@ -1164,11 +1174,11 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       },
     );
 
+    if (!isIncremental) this.state.set('signedInOwner', signedInOwner);
+
     const startsWithEmptyVault = (!credentials || credentials.length === 0) && !isIncremental;
-    if (startsWithEmptyVault && !(await this.rotateExistingVault(localAuth, vaultOwner))) {
-      this.respond(
-        this.htmlPage(this.renderErrorPage('server_error', 'Could not start a new session. Please try again.'), 500),
-      );
+    if (startsWithEmptyVault && !(await this.rotateExistingVault(localAuth, signedInOwner))) {
+      this.respond(this.errorPage('server_error', 'Could not start a new session. Please try again.', 500));
       return;
     }
 
@@ -1198,6 +1208,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       // Checkpoint 3a — custom claims to embed (namespaced) in the access token.
       customClaims,
       clientAuthMethod: this.state.clientAuthMethod,
+      grantStartedAt: this.state.grantStartedAt,
     });
 
     this.logger.info(
@@ -1216,9 +1227,9 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       const vault = localAuth.credentialVault;
       if (vault) {
         try {
-          const vaultId = await vault.rotateVault(vaultOwner);
+          const vaultId = await vault.rotateVault(signedInOwner);
           for (const cred of credentials) {
-            await vault.store(vaultOwner, vaultId, cred.key, { secret: cred.secret, metadata: cred.metadata });
+            await vault.store(signedInOwner, vaultId, cred.key, { secret: cred.secret, metadata: cred.metadata });
           }
           this.logger.info(`Persisted ${credentials.length} credential(s) to the session vault`);
         } catch (err) {
@@ -1233,33 +1244,16 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
   }
 
   /**
-   * Who the session vault keeps this sign-in's credentials for: the owner `this.credentials` gives a caller holding the
-   * access token the sign-in mints (`resolveRequestSub`): with a tenant, the qualified user of the issuer, the tenant
-   * read from the token's claims and the subject; without one, a user of another issuer with that issuer, else the
-   * subject under the scope's `userStoreIssuer`, else the subject alone.
+   * Who remembered consent belongs to: the subject, with its tenant (`auth.tenant`), and with the issuer that named it
+   * unless that is the server's own. An own user has the issuer of the scope's sign-in on a server with several.
    */
-  private vaultOwnerOf(
-    localAuth: LocalPrimaryAuth,
-    user: UserInfo,
-    scopes: string[],
-    consentMetadata: ConsentMetadata,
-  ): UserStoreOwner {
-    const principalIssuer = localAuth.otherSubjectIssuer(user.subjectIssuer);
-    const ownerIssuer = principalIssuer ?? localAuth.userStoreIssuer;
-    const tenantResolver = (localAuth.options as { tenant?: TenantResolver } | undefined)?.tenant;
-    if (tenantResolver === undefined) {
-      return credentialUserOwner({ sub: user.sub, principalIssuer: ownerIssuer });
-    }
-    const tokenIssuer = localAuth.issuerFor(this.rawInput.request);
-    const claims = { ...localAuth.accessTokenClaims(user, scopes, consentMetadata, () => undefined), iss: tokenIssuer };
-    const tenant = resolveTenant(claims, tenantResolver);
-    return userStoreOwnerOf(user.sub, principalIssuer ?? tokenIssuer, tenant, ownerIssuer);
-  }
-
-  /** Who remembered consent belongs to: the subject, with the issuer that named it unless that is the server's own. */
-  private rememberedUserOf(localAuth: LocalPrimaryAuth, userSub: string, subjectIssuer?: string): UserStoreOwner {
-    const otherIssuer = localAuth.otherSubjectIssuer(subjectIssuer);
-    return otherIssuer === undefined ? userSub : credentialUserOwner({ sub: userSub, principalIssuer: otherIssuer });
+  private rememberedUserOf(localAuth: LocalPrimaryAuth, user: UserInfo, scopes: string[]): UserStoreOwner {
+    const { customClaims } = this.state;
+    return rememberedConsentUser({
+      sub: user.sub,
+      subjectIssuer: localAuth.otherSubjectIssuer(user.subjectIssuer) ?? this.scope.signInIssuer,
+      tenantId: signedInTenantOf(localAuth, this.rawInput.request, user, scopes, { customClaims }),
+    });
   }
 
   /**
@@ -1291,9 +1285,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     // Validate required fields for redirect
     if (!redirectUri || !authorizationCode) {
       this.logger.error('Missing redirectUri or authorizationCode for redirect');
-      this.respond(
-        this.htmlPage(this.renderErrorPage('server_error', 'Failed to complete authorization. Please try again.'), 500),
-      );
+      this.respond(this.errorPage('server_error', 'Failed to complete authorization. Please try again.', 500));
       return;
     }
 
@@ -1321,21 +1313,17 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
         isIncremental ? ` (incremental for app: ${targetAppId})` : ''
       }`,
     );
-    // The sign-in is over: remove its binding cookie.
-    const { pendingAuthId } = this.state;
-    const redirect = httpRespond.redirect(url.toString());
-    this.respond(
-      pendingAuthId
-        ? withCookie(
-            redirect,
-            clearedSigninBindingCookie(
-              this.rawInput.request,
-              pendingAuthId,
-              signinCookiePath(this.resolveIssuer() ?? '', this.scope.fullPath),
-            ),
-          )
-        : redirect,
-    );
+    // The sign-in is over: remove its binding cookie, and let the browser open the connect links of its user
+    const { pendingAuthId, signedInOwner } = this.state;
+    const { request } = this.rawInput;
+    const cookiePath = signinCookiePath(this.resolveIssuer() ?? '', this.scope.fullPath);
+    const localAuth = this.scope.auth as LocalPrimaryAuth;
+    let redirect = httpRespond.redirect(url.toString());
+    if (pendingAuthId) redirect = withCookie(redirect, clearedSigninBindingCookie(request, pendingAuthId, cookiePath));
+    if (signedInOwner && localAuth.requiresSignedInBrowser) {
+      redirect = withCookie(redirect, browserSigninCookie(request, signedInOwner, localAuth.signingSecret, cookiePath));
+    }
+    this.respond(redirect);
   }
 
   /**
@@ -1510,7 +1498,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
    * The subject of a login whose authenticate() returned no `sub`, from the login subject strategy.
    *
    * - `per-account`: hash the value of `login.subject.fromField` into a stable
-   *   subject (same account → same `sub`).
+   *   subject (same account → same `sub`), in lower case unless `ignoreCase` is false.
    * - otherwise (`per-session` / unset), or a login without that value: undefined,
    *   and the caller makes a fresh subject for this login, never one another login shares.
    */
@@ -1518,7 +1506,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     const subject = login?.subject;
     if (subject?.strategy === 'per-account' && subject.fromField) {
       const seed = fields[subject.fromField];
-      if (seed) return this.generateUserSub(seed);
+      if (seed) return this.generateUserSub(seed, subject.ignoreCase);
     }
     return undefined;
   }
@@ -1563,7 +1551,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
   private async answerStepPage(pendingAuth: PendingAuthorizationRecord): Promise<string[] | undefined> {
     const { request } = this.rawInput;
     const refuse = (message: string) => {
-      this.respond(this.htmlPage(this.renderErrorPage('invalid_request', message), 400));
+      this.respond(this.errorPage('invalid_request', message, 400));
       return undefined;
     };
     if (!this.state.isFederated) return refuse('Invalid provider selection');
@@ -1596,9 +1584,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       await (this.scope.auth as LocalPrimaryAuth).authorizationStore.storePendingAuthorization(pendingAuth);
     } catch (err) {
       this.logger.error(`Failed to keep the federated step: ${err instanceof Error ? err.message : String(err)}`);
-      this.respond(
-        this.htmlPage(this.renderErrorPage('server_error', 'Failed to keep your answer. Please try again.'), 500),
-      );
+      this.respond(this.errorPage('server_error', 'Failed to keep your answer. Please try again.', 500));
       return undefined;
     }
     if (outcome.kind === 'done') return outcome.selectedProviderIds;
@@ -1619,7 +1605,10 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
    * `redirect_uri`, where the submission is redirected). Returns `true` when handled.
    */
   private async tryRenderCustomConsent(
-    pendingAuth: { id: string; clientId: string; clientName?: string; redirectUri: string; authUiCsrf?: string },
+    pendingAuth: Pick<
+      PendingAuthorizationRecord,
+      'id' | 'clientId' | 'clientName' | 'redirectUri' | 'authUiCsrf' | 'authUiItems'
+    >,
     consentConfig: ConsentConfig | undefined,
   ): Promise<boolean> {
     const authUi: AuthUiRegistry | undefined = this.scope.authUi;
@@ -1639,24 +1628,14 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
         const localAuth = this.scope.auth as LocalPrimaryAuth;
         const record = await localAuth.authorizationStore.getPendingAuthorization(pendingAuth.id);
         if (!record) {
-          this.respond(
-            this.htmlPage(
-              this.renderErrorPage('invalid_request', 'Authorization request has expired. Please try again.'),
-              400,
-            ),
-          );
+          this.respond(this.errorPage('invalid_request', 'Authorization request has expired. Please try again.', 400));
           return true;
         }
         record.authUiCsrf = csrfToken;
         await localAuth.authorizationStore.storePendingAuthorization(record);
       } catch (err) {
         this.logger.error(`Failed to persist auth-UI CSRF for consent: ${err instanceof Error ? err.message : err}`);
-        this.respond(
-          this.htmlPage(
-            this.renderErrorPage('server_error', 'Failed to initialize consent securely. Please try again.'),
-            500,
-          ),
-        );
+        this.respond(this.errorPage('server_error', 'Failed to initialize consent securely. Please try again.', 500));
         return true;
       }
     } else {
@@ -1680,7 +1659,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
         submitUrl: `${oauthBasePath(this.scope)}/oauth/callback`,
         extraUrl: authUiExtraPath(this.scope.fullPath),
         csrfToken,
-        addedItems: authUi.getAddedItems(pendingAuth.id),
+        addedItems: addedItemsOf(authUi, this.scope.auth as LocalPrimaryAuth, pendingAuth),
       },
       {
         clientId: pendingAuth.clientId,
@@ -1734,12 +1713,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       return true;
     } catch (err) {
       this.logger.error(`Failed to keep the sign-in for consent: ${err instanceof Error ? err.message : String(err)}`);
-      this.respond(
-        this.htmlPage(
-          this.renderErrorPage('server_error', 'Failed to initialize consent securely. Please try again.'),
-          500,
-        ),
-      );
+      this.respond(this.errorPage('server_error', 'Failed to initialize consent securely. Please try again.', 500));
       return false;
     }
   }
@@ -1801,6 +1775,11 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     });
   }
 
+  /** The page of a sign-in that cannot go on: the server's own (`auth.ui.error`) or the built-in one. */
+  private errorPage(error: string, description: string, status: number): ReturnType<typeof httpRespond.html> {
+    return authErrorResponse(this.scope, description, () => this.renderErrorPage(error, description), status);
+  }
+
   /** An HTML response with the built-in auth pages' security headers (#263). */
   private htmlPage(markup: string, status = 200): ReturnType<typeof httpRespond.html> {
     return httpRespond.html(markup, status, builtInAuthPageHeaders({ csp: 'inline' }));
@@ -1810,10 +1789,10 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
    * Generate a stable user sub from email
    * In production, this would be the user's ID from the database
    */
-  private generateUserSub(email: string): string {
+  private generateUserSub(email: string, ignoreCase = true): string {
     // Create a deterministic UUID from the email for demo purposes
     // In production, this would be the actual user ID
-    const hash = sha256Hex(email.toLowerCase());
+    const hash = sha256Hex(ignoreCase ? email.toLowerCase() : email);
     // Format as UUID
     return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20, 32)}`;
   }

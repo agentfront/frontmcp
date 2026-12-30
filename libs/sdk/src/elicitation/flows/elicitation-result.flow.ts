@@ -14,6 +14,7 @@ import { ElicitationStoreNotInitializedError, InvalidInputError } from '../../er
 import { sessionIdHash } from '../../logger/session-id-hash';
 import type { ElicitResult, ElicitStatus } from '../elicitation.types';
 import { validateElicitationContent } from '../helpers';
+import { unmatchedAnswerText } from '../helpers/unmatched-answer-text';
 import type { PendingElicitRecord } from '../store';
 
 const inputSchema = z.object({
@@ -21,6 +22,8 @@ const inputSchema = z.object({
   sessionId: z.string(),
   /** The JSON-RPC id of the client's response: when given, it answers only the pending request of that id */
   requestId: z.union([z.string(), z.number()]).optional(),
+  /** The elicitation the answer is for: when given, it is checked against that elicitation's record only */
+  elicitId: z.string().optional(),
   /** The result from the client */
   result: z.object({
     action: z.enum(['accept', 'cancel', 'decline']),
@@ -40,6 +43,7 @@ const outputSchema = z.object({
 const stateSchema = z.object({
   sessionId: z.string(),
   requestId: z.union([z.string(), z.number()]).optional(),
+  elicitId: z.string().optional(),
   action: z.enum(['accept', 'cancel', 'decline']),
   content: z.unknown().optional(),
   pendingRecord: z.any().optional() as z.ZodType<PendingElicitRecord | undefined>,
@@ -74,7 +78,7 @@ const { Stage } = FlowHooksOf<'elicitation:result'>(name);
  *
  * This flow handles the processing of elicitation results:
  * 1. Parse and validate input
- * 2. Lookup pending record by session ID (and the response's JSON-RPC id, when given)
+ * 2. Lookup pending record by session ID or elicitation (and the response's JSON-RPC id, when given)
  * 3. Build the result object
  * 4. Publish result via store (for distributed routing)
  *
@@ -100,6 +104,7 @@ export default class ElicitationResultFlow extends FlowBase<typeof name> {
     this.state.set({
       sessionId: input.sessionId,
       ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
+      ...(input.elicitId === undefined ? {} : { elicitId: input.elicitId }),
       action: input.result.action,
       content: input.result.content,
     });
@@ -120,8 +125,8 @@ export default class ElicitationResultFlow extends FlowBase<typeof name> {
       throw new ElicitationStoreNotInitializedError();
     }
 
-    const { requestId } = this.state;
-    const found = await store.getPending(sessionId);
+    const { requestId, elicitId } = this.state;
+    const found = await store.getPending(sessionId, elicitId);
     // A response under another id answers another request, not the pending one
     const pendingRecord = found && (requestId === undefined || found.requestId === requestId) ? found : undefined;
     this.state.set('pendingRecord', pendingRecord);
@@ -167,7 +172,13 @@ export default class ElicitationResultFlow extends FlowBase<typeof name> {
     }
 
     // Validate content against stored schema
-    const validationResult = validateElicitationContent(content, pendingRecord.requestedSchema);
+    // A form with no root fields may be accepted with no content: it is checked as `{}`
+    const acceptedWithoutContent = content === undefined && hasNoFields(pendingRecord.requestedSchema);
+    const answered = acceptedWithoutContent ? {} : content;
+    const unmatched = await unmatchedAnswerText(answered, pendingRecord.requestedSchema);
+    const validationResult = unmatched
+      ? { success: false, errors: [unmatched] }
+      : validateElicitationContent(answered, pendingRecord.requestedSchema);
 
     if (!validationResult.success) {
       this.logger.warn('validateContent:failed', {
@@ -219,7 +230,7 @@ export default class ElicitationResultFlow extends FlowBase<typeof name> {
     }
 
     try {
-      await store.publishResult(pendingRecord.elicitId, sessionId, elicitResult);
+      await store.publishResult(pendingRecord.elicitId, sessionId, elicitResult, pendingRecord.requestId);
       this.state.set('handled', true);
       this.logger.verbose('publishResult:done', {
         elicitId: pendingRecord.elicitId,
@@ -250,3 +261,25 @@ export default class ElicitationResultFlow extends FlowBase<typeof name> {
 }
 
 export { ElicitationResultFlow };
+
+/** Keys a form's JSON Schema may carry and still ask for nothing; any other key (allOf, $ref, ...) may add fields. */
+const NO_FIELD_SCHEMA_KEYS = new Set([
+  'type',
+  'title',
+  'description',
+  '$schema',
+  'additionalProperties',
+  'properties',
+  'required',
+]);
+
+/** Whether a form's JSON Schema asks for nothing: no properties, nothing required, and nothing composed. */
+function hasNoFields(schema: Record<string, unknown>): boolean {
+  if (Object.keys(schema).some((key) => !NO_FIELD_SCHEMA_KEYS.has(key))) return false;
+  const properties = schema['properties'];
+  const required = schema['required'];
+  const noProperties =
+    properties === undefined ||
+    (typeof properties === 'object' && properties !== null && Object.keys(properties).length === 0);
+  return noProperties && (!Array.isArray(required) || required.length === 0);
+}

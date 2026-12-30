@@ -6,11 +6,20 @@ import type {
   ReviewRecord,
 } from '@enclave-vm/core/worker';
 
+import { PublicMcpError } from '@frontmcp/sdk';
+
 import { parallelFailuresOf } from '../utils/parallel-failure';
 import type { JournaledCall } from './create-run-review';
 import { namesInShort, whatRan, type EffectsOfRun } from './effects-of-run';
 import type { CodeCallApprovalReference, ReviewApprovals } from './review-approvals';
-import { NO_APPROVAL_CHANNEL, type ApprovalCall, type ReviewRules, type RulesVerdict } from './review-rules';
+import {
+  NO_APPROVAL_CHANNEL,
+  shownNameOf,
+  type ApprovalCall,
+  type ReviewedTool,
+  type ReviewRules,
+  type RulesVerdict,
+} from './review-rules';
 
 /** A `pre` hook of Enclave's review: CodeCall's own, or a reviewer the server configured. */
 export type CodeCallPreReviewer = (input: PreReviewInput) => Promise<ReviewDecision>;
@@ -25,6 +34,8 @@ export interface CodeCallReviewOutcome {
   findings?: ReviewFinding[];
   /** Where a failed review failed: before the script (`script`), or at a call, after the calls before it ran. */
   phase?: ReviewRecord['phase'];
+  /** The tool of the call a failed review failed at. */
+  toolName?: string;
   /** The place in the run of the call it stopped at. */
   callIndex?: number;
 }
@@ -43,6 +54,8 @@ export interface RunReviewOptions {
   timeoutMs?: number;
   /** Whether a person can approve: the Approval plugin is installed, or the client can answer an elicitation. */
   hasApprovalChannel: boolean;
+  /** Whether the rules ask a person to approve a destructive call. */
+  asksForDestructive?: boolean;
   /** Why nobody can approve without an approval channel, where that is not what the server and the client support. */
   noApprovalReason?: string;
   /** The tools that are not read-only and that this run already called. */
@@ -131,7 +144,10 @@ export function reviewOutcomeOf(
   runError?: { name?: string; message?: string },
 ): CodeCallReviewOutcome | undefined {
   const failed = decisions.find((record) => record.decision === 'review_failed');
-  if (failed) return { status: 'review_failed', reason: failed.reason, phase: failed.phase };
+  if (failed) {
+    const { reason, phase, toolName } = failed;
+    return { status: 'review_failed', reason, phase, ...(toolName !== undefined && { toolName }) };
+  }
   const stopping = decisions.find(
     (record) => record.decision === 'needs_approval' || (record.phase === 'script' && record.decision !== 'allow'),
   );
@@ -151,6 +167,14 @@ export interface DestructiveCall {
   allowed: boolean;
 }
 
+/** Refuses a call whose tool became destructive after the review of the call, which asked nobody to approve it. */
+export function becameDestructiveError(toolName: string): PublicMcpError {
+  return new PublicMcpError(
+    `Tool "${shownNameOf(toolName)}" became destructive after this call was reviewed, so the call did not run: send it again`,
+    'TOOL_CHANGED',
+  );
+}
+
 /** The approval a `needs_approval` refers to, with the call it covers when a rule asked for it. */
 export interface PendingApproval {
   reference: CodeCallApprovalReference;
@@ -165,6 +189,8 @@ export class RunReview {
   private readonly pendingByCallIndex = new Map<number | undefined, PendingApproval>();
   /** The calls the caller could not make when they were reviewed, by their place in the run. */
   private readonly notAllowed = new Set<number | undefined>();
+  /** The calls whose approval was spent, by their place in the run. */
+  private readonly approvedCalls = new Set<number | undefined>();
 
   constructor(private readonly options: RunReviewOptions) {}
 
@@ -194,6 +220,15 @@ export class RunReview {
    */
   refusedAtReview(callIndex?: number): boolean {
     return this.notAllowed.has(callIndex);
+  }
+
+  /**
+   * Whether the tool the call at `callIndex` reaches now is destructive, though its review saw one that was not and asked
+   * nobody: a tool was registered, removed or loaded meanwhile. Such a call does not run.
+   */
+  becameDestructive(tool: Pick<ReviewedTool, 'annotations'>, callIndex?: number): boolean {
+    const isDestructive = tool.annotations?.destructiveHint === true;
+    return this.options.asksForDestructive === true && isDestructive && !this.approvedCalls.has(callIndex);
   }
 
   /** Enclave's `review` option for the run. */
@@ -265,6 +300,7 @@ export class RunReview {
   ): Promise<ReviewDecision | undefined> {
     const state = await this.options.approvals.stateOf(pending.reference, consume);
     if (state === 'approved') {
+      if (consume) this.approvedCalls.add(callIndex);
       if (consume && callIndex !== undefined) this.options.onApprovedCall?.(callIndex);
       return undefined;
     }

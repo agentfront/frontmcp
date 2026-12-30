@@ -114,7 +114,6 @@ export default class PromptsListFlow extends FlowBase<typeof name> {
     }
 
     const cursor = params?.cursor;
-    if (cursor) this.logger.verbose(`parseInput: cursor=${cursor}`);
     this.state.set('cursor', cursor);
     this.logger.verbose('parseInput:done');
   }

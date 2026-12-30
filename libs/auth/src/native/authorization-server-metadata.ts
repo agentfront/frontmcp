@@ -1,3 +1,5 @@
+import { fetchWithoutRedirect, readTextWithLimit } from '@frontmcp/utils';
+
 import { trimSlash } from '../jwks/jwks.utils';
 import { isLoopbackRedirectUri } from '../utils/redirect-uri.utils';
 import { NativeSignInError } from './native-sign-in.error';
@@ -107,14 +109,21 @@ function securityFieldProblem(metadata: AuthorizationServerMetadata): string | u
 }
 
 export function requestWithTimeout(url: string, init: RequestInit): Promise<Response> {
-  return fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  return fetchWithoutRedirect(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+}
+
+const MAX_ANSWER_BYTES = 1_048_576;
+
+/** The JSON of an authorization server's answer, refused past 1 MiB. */
+export async function limitedJsonOf(response: Response): Promise<unknown> {
+  return JSON.parse(await readTextWithLimit(response, MAX_ANSWER_BYTES));
 }
 
 async function fetchMetadata(url: string): Promise<AuthorizationServerMetadata | undefined> {
   try {
     const response = await requestWithTimeout(url, { headers: { accept: 'application/json' } });
     if (!response.ok) return undefined;
-    const body = (await response.json()) as Partial<AuthorizationServerMetadata> | null;
+    const body = (await limitedJsonOf(response)) as Partial<AuthorizationServerMetadata> | null;
     if (
       typeof body?.issuer !== 'string' ||
       typeof body.authorization_endpoint !== 'string' ||

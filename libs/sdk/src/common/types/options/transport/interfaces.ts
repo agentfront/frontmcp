@@ -274,8 +274,9 @@ export interface TransportSessionsOptions {
    */
   idleTimeoutMs?: number | false;
   /**
-   * The most sessions one server holds. A new session past it releases the session unused the longest, and is
-   * answered 503 when every session has a request or stream open. `0` or `false` sets no limit.
+   * The most sessions one server holds. A new session past it releases one of the caller that holds the most, an
+   * unused one first, or else an unused one of its own; without one it is answered 503. Callers who are not signed in
+   * count as one. `0` or `false` sets no limit.
    * @default 10000
    */
   maxSessions?: number | false;
@@ -334,9 +335,10 @@ export interface EventStoreConfig {
    * Storage provider type.
    * - 'memory': In-memory storage (single-node only)
    * - 'redis': Redis-backed storage (distributed)
+   * - 'sqlite': SQLite-backed storage (single-node, survives a restart)
    * @default 'memory'
    */
-  provider?: 'memory' | 'redis';
+  provider?: 'memory' | 'redis' | 'sqlite';
 
   /**
    * Maximum number of events to store before eviction.
@@ -352,8 +354,14 @@ export interface EventStoreConfig {
 
   /**
    * Redis configuration (required if provider is 'redis').
+   * Its `keyPrefix` (default `mcp:`) comes before `events:` in the keys.
    */
   redis?: RedisOptionsInput;
+
+  /**
+   * SQLite configuration (required if provider is 'sqlite').
+   */
+  sqlite?: SqliteOptionsInput;
 }
 
 // ============================================
@@ -470,7 +478,8 @@ export interface TransportOptionsInterface {
    * Over stdio it applies until the connection sends `initialize`, which makes it a session.
    *
    * In production, a server served over HTTP with `'legacy'` refuses to start without `MCP_SESSION_SECRET`, which
-   * encrypts session ids. With `'2026-07-28'` it starts, and `/readyz` reports the missing secret as degraded.
+   * encrypts session ids. With `'2026-07-28'` it starts, and `/readyz` reports the missing secret as degraded. A server
+   * that keeps no sessions needs no secret: `protocol: 'stateless-api'`, and `createFetchHandler()`.
    *
    * @default '2026-07-28' on V8-isolate runtimes (Cloudflare Workers), `'legacy'` elsewhere (stdio included)
    */

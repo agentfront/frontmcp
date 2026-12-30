@@ -12,6 +12,7 @@ import {
   registerRenderer,
   renderContent,
 } from '../auto-detect';
+import { registerAllRenderers } from '../index';
 import type { ContentRenderer } from '../types';
 
 // ============================================
@@ -168,5 +169,42 @@ describe('Renderer Registry', () => {
     clearRegistry();
     expect(getRegisteredRenderers().length).toBe(0);
     expect(getRenderer('test-type')).toBeUndefined();
+  });
+});
+
+describe('content that looks like the source of a React component', () => {
+  const source = `function Greeting() {\n  return <p>Hello</p>;\n}`;
+  const hookCall = 'Call useState() in the component.';
+  let warn: jest.SpyInstance;
+
+  beforeEach(() => {
+    warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    clearRegistry();
+  });
+
+  afterEach(() => {
+    warn.mockRestore();
+    clearRegistry();
+  });
+
+  it('goes to the JSX renderer by default, with one warning that names the option', () => {
+    jest.isolateModules(() => {
+      const renderers = jest.requireActual<typeof import('../index')>('../index');
+      renderers.registerAllRenderers();
+
+      expect((renderers.renderContent(source).props as { source?: string }).source).toBe(source);
+      renderers.renderContent(source);
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain('registerAllRenderers({ jsx: false })');
+    });
+  });
+
+  it.each([source, hookCall])('is shown as text with jsx: false: %s', (content) => {
+    registerAllRenderers({ jsx: false });
+
+    expect(getRenderer('jsx')).toBeUndefined();
+    expect((renderContent(content).props as { html?: string }).html).toBe(content);
+    expect(warn).not.toHaveBeenCalled();
   });
 });

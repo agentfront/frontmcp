@@ -114,6 +114,8 @@ function FlowView({ config, className }: FlowViewProps): React.ReactElement {
   const styledNodes = useMemo(() => {
     return config.nodes.map((node) => ({
       ...node,
+      // The attributes of an element are not the text's to choose
+      domAttributes: undefined,
       style: {
         background: themeValues.paper,
         color: themeValues.textPrimary,
@@ -130,6 +132,7 @@ function FlowView({ config, className }: FlowViewProps): React.ReactElement {
   const styledEdges = useMemo(() => {
     return config.edges.map((edge, i) => ({
       ...edge,
+      domAttributes: undefined,
       style: {
         stroke: themeValues.seriesColors[i % themeValues.seriesColors.length],
         strokeWidth: 2,

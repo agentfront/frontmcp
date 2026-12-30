@@ -16,6 +16,7 @@ import { inProcessRequestContext, startsOwnRequest, type InProcessRequestMetadat
 import { FlowNameConflictError, FlowNotRegisteredError, RegistryDependencyNotRegisteredError } from '../errors';
 import type ProviderRegistry from '../provider/provider.registry';
 import { RegistryAbstract, type RegistryBuildMapResult } from '../regsitry';
+import { sessionIdOfRun } from '../task/task-owner';
 import { FlowInstance } from './flow.instance';
 import { normalizeFlow } from './flow.utils';
 
@@ -177,7 +178,7 @@ export default class FlowRegistry extends RegistryAbstract<FlowInstance<FlowName
 
     // Get session ID from authInfo (set by ensureAuthInfo in transport adapter)
     // Fall back to anonymous session if not available
-    const rawSessionId = authInfo?.sessionId;
+    const rawSessionId = sessionIdOfRun(authInfo?.sessionId);
     const sessionId =
       typeof rawSessionId === 'string' && rawSessionId.trim().length > 0 ? rawSessionId.trim() : `anon:${randomUUID()}`;
 

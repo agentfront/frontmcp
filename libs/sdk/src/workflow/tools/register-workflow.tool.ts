@@ -3,8 +3,19 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import { Tool, ToolContext } from '../../common';
 import { type WorkflowTriggerType } from '../../common/metadata/workflow.metadata';
 import { WorkflowKind } from '../../common/records/workflow.record';
-import { DynamicJobRegistrationDisabledError, InvalidInputError } from '../../errors';
-import { registrantOf } from '../../job/job-run-access';
+import {
+  DynamicJobRegistrationDisabledError,
+  InvalidInputError,
+  JobsDisabledError,
+  WorkflowAlreadyExistsError,
+} from '../../errors';
+import {
+  ANONYMOUS_REGISTRANT,
+  DEFAULT_RUNTIME_WORKFLOWS_PER_CALLER,
+  makeRoomToRegister,
+  registrantOf,
+} from '../../job/job-run-access';
+import type { JobsConfig } from '../../job/job-scope.helper';
 import { MAX_RUNTIME_WORKFLOW_STEPS } from './runtime-workflow.limits';
 
 @Tool({
@@ -63,7 +74,7 @@ export default class RegisterWorkflowTool extends ToolContext {
     const workflowRegistry = this.scope.workflows;
 
     if (!workflowRegistry) {
-      return this.fail(new Error('Workflows system is not enabled'));
+      return this.fail(new JobsDisabledError('workflow'));
     }
 
     // Defense in depth: the tool is normally not registered at all unless
@@ -85,12 +96,14 @@ export default class RegisterWorkflowTool extends ToolContext {
 
     const existing = workflowRegistry.findByName(input.name);
     if (existing) {
-      return this.fail(new Error(`Workflow "${input.name}" already exists`));
+      return this.fail(new WorkflowAlreadyExistsError(input.name));
     }
 
     const workflowId = input.name;
 
     const owner = registrantOf(this.authInfo, this.scope.authoritiesContextBuilder);
+    const limit = this.jobsConfig()?.maxRuntimeWorkflowsPerCaller ?? DEFAULT_RUNTIME_WORKFLOWS_PER_CALLER;
+    makeRoomToRegister(workflowRegistry, owner, limit);
     workflowRegistry.registerDynamic({
       kind: WorkflowKind.DYNAMIC,
       provide: workflowId,
@@ -102,7 +115,7 @@ export default class RegisterWorkflowTool extends ToolContext {
         trigger: input.trigger ?? 'manual',
         tags: input.tags,
       },
-      registeredBy: owner.ownerSub ?? 'anonymous',
+      registeredBy: owner.ownerSub ?? ANONYMOUS_REGISTRANT,
       registeredAt: Date.now(),
       ...owner,
     });
@@ -111,7 +124,10 @@ export default class RegisterWorkflowTool extends ToolContext {
   }
 
   private dynamicRegistrationEnabled(): boolean {
-    const jobs = (this.scope.metadata as { jobs?: { allowDynamicRegistration?: boolean } } | undefined)?.jobs;
-    return jobs?.allowDynamicRegistration === true;
+    return this.jobsConfig()?.allowDynamicRegistration === true;
+  }
+
+  private jobsConfig(): Pick<JobsConfig, 'allowDynamicRegistration' | 'maxRuntimeWorkflowsPerCaller'> | undefined {
+    return (this.scope.metadata as { jobs?: JobsConfig } | undefined)?.jobs;
   }
 }

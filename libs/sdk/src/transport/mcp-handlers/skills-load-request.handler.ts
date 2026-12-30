@@ -1,3 +1,4 @@
+import { textForLog } from '../../scope/flows/log-text';
 import { toSdkMcpError } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
@@ -22,7 +23,7 @@ export default function skillsLoadRequestHandler({
     requestSchema: SkillsLoadRequestSchema,
     responseSchema: SkillsLoadResultSchema,
     handler: async (request: SkillsLoadRequest, ctx) => {
-      logger.verbose(`skills/load: [${request.params.skillIds.join(', ')}]`);
+      logger.verbose(`skills/load: [${textForLog(request.params.skillIds.join(', '))}]`);
       try {
         // A denied skill keeps its MCP code (AuthorityDeniedError: -32003), as a denied tools/call does
         return await scope.runFlowForOutput('skills:load', { request, ctx: withMcpSurface(scope, ctx) });

@@ -4,6 +4,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
 import { InvalidInputError, PublicMcpError } from '../../errors';
+import { knownPlatformOf } from '../../tool/ui/app-only-tools';
 import { SkillsLoadRequestSchema, SkillsLoadResultSchema } from '../../transport/mcp-handlers/skills-mcp.types';
 import { SkillBundleNotLoadedError } from '../errors/skill-bundle-not-loaded.error';
 import type { SkillActivationResult, SkillPolicyMode } from '../session/skill-session.types';
@@ -11,10 +12,12 @@ import { assertSkillAuthorized } from '../skill-authorities.helper';
 import { readySkillCatalog } from '../skill-catalog-source';
 import { createSkillEntryResolver } from '../skill-entry.resolver';
 import {
+  firstToolsByName,
   isSkillServable,
   skillToolsEnabledFor,
   skillToolsForCaller,
   skillToolsListedFor,
+  skillToolsWithoutAppOnly,
 } from '../skill-filter.helper';
 import { formatSkillForLLMWithSchemas } from '../skill-http.utils';
 import type { SkillLoadResult } from '../skill-storage.interface';
@@ -161,7 +164,16 @@ export default class LoadSkillFlow extends FlowBase<typeof name> {
       // one that is off, or one its authorities leave out of the caller's `tools/list`, is missing to that caller.
       const loadResult = await skillToolsEnabledFor(
         this.scope,
-        await skillToolsListedFor(this.scope, skillToolsForCaller(result, this.scope.tools, ctx), authInfo),
+        await skillToolsListedFor(
+          this.scope,
+          skillToolsWithoutAppOnly(
+            skillToolsForCaller(result, this.scope.tools, ctx),
+            this.scope.tools,
+            this.callerPlatform(authInfo),
+            authInfo,
+          ),
+          authInfo,
+        ),
         this.tryGetContext(),
       );
       if (loadResult.warning) warnings.push(loadResult.warning);
@@ -170,6 +182,15 @@ export default class LoadSkillFlow extends FlowBase<typeof name> {
 
     this.state.set({ loadResults, warnings });
     this.logger.verbose('loadSkills:done', { loaded: loadResults.length, notFound: warnings.length });
+  }
+
+  private callerPlatform(authInfo: { sessionId?: string; sessionIdPayload?: { platformType?: string } }) {
+    const { sessionId, sessionIdPayload } = authInfo;
+    return knownPlatformOf(
+      this.tryGetContext()?.platformType,
+      sessionId ? this.scope.notifications?.getPlatformType(sessionId, authInfo) : undefined,
+      sessionIdPayload?.platformType,
+    );
   }
 
   /**
@@ -239,9 +260,8 @@ export default class LoadSkillFlow extends FlowBase<typeof name> {
     const markdownOnly = format === 'markdown';
     const markdownWithSchemas = format !== 'instructions-only';
     const toolsWithSchemas = format === 'full';
-    const toolsByName = new Map(
-      toolsWithSchemas && toolRegistry ? toolRegistry.getTools(false).map((t) => [t.name, t]) : [],
-    );
+    const toolsByName = firstToolsByName(toolsWithSchemas && toolRegistry ? toolRegistry.getTools(true) : []);
+    const discoverable = new Set(toolsWithSchemas && toolRegistry ? toolRegistry.getTools(false) : []);
     const allToolNames = new Set<string>();
     let allToolsAvailable = true;
 
@@ -253,7 +273,12 @@ export default class LoadSkillFlow extends FlowBase<typeof name> {
       const tools = skill.tools.map(({ name, purpose }) => {
         const available = availableTools.includes(name);
         const toolEntry = toolsWithSchemas && available ? toolsByName.get(name) : undefined;
-        return { name, purpose, available, ...(toolEntry && { inputSchema: toolEntry.getInputJsonSchema() }) };
+        return {
+          name,
+          purpose,
+          available,
+          ...(toolEntry && discoverable.has(toolEntry) && { inputSchema: toolEntry.getInputJsonSchema() }),
+        };
       });
       const session = activationResult
         ? {

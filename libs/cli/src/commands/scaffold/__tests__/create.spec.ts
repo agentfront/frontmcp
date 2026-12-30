@@ -720,6 +720,25 @@ describe('runCreate', () => {
       expect(toml).toContain('nodejs_compat_populate_process_env');
       expect(toml).toContain('MCP_SESSION_SECRET');
     });
+
+    it('asks for no secret without sessions, and shows the Cron Trigger under the key Wrangler reads', async () => {
+      await runCreate('cf-secrets', { yes: true, target: 'cloudflare' });
+
+      const toml = readFileSync(path.join(tempDir, 'cf-secrets', 'wrangler.toml'), 'utf8');
+      expect(toml).toContain('This Worker needs none. Only with `sessions`');
+      expect(toml).toContain('# crons = ["*/5 * * * *"]');
+      expect(toml).not.toContain('crontabs');
+    });
+
+    it.each([
+      ['orders-desk', 'orders-desk'],
+      ["@acme/Orders 'Desk'", 'orders-desk'],
+    ])('names the server of the project %s after it', async (projectName, serverName) => {
+      await runCreate(projectName, { yes: true, target: 'node' });
+
+      const main = readFileSync(path.join(tempDir, serverName, 'src', 'main.ts'), 'utf8');
+      expect(main).toContain(`info: { name: '${serverName}', version: '0.1.0' }`);
+    });
   });
 
   describe('package manager support', () => {

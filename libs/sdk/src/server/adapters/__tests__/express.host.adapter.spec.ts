@@ -98,7 +98,7 @@ describe('ExpressHostAdapter', () => {
       new ExpressHostAdapter({ cors: { origin: originFn } });
 
       expect(corsCalls).toHaveLength(1);
-      expect((corsCalls[0] as Record<string, unknown>).origin).toBe(originFn);
+      expect((corsCalls[0] as Record<string, unknown>).origin).toEqual(expect.any(Function));
     });
 
     it('should not enable cors middleware when origin is false', () => {

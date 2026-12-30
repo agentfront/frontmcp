@@ -65,6 +65,7 @@ import { assertEntryEnabled, switchesOf } from '../surface/entry-enabled';
 import { resolveStructuredContentValidation } from '../tool/tool-output-policy';
 import { ToolInstance } from '../tool/tool.instance';
 import { buildAgentToolDefinition, buildParsedToolResult, normalizeTool } from '../tool/tool.utils';
+import { isAppOnlyTool } from '../tool/ui/app-only-tools';
 import { errorBehindFlowControl } from '../transport/mcp-handlers/mcp-error.utils';
 import { createAdapter, type ConfigResolver, type CreateAdapterOptions } from './adapters';
 import {
@@ -174,6 +175,7 @@ export class AgentInstance<
   Out = AgentOutputOf<{ outputSchema: OutSchema }>,
 > extends AgentEntry<InSchema, OutSchema, In, Out> {
   private readonly providerRegistry: ProviderRegistry;
+  private readonly toldOfUndeclaredInput = new WeakSet<ToolEntry>();
   readonly scope: ScopeEntry;
   readonly hooks: HookRegistry;
 
@@ -661,6 +663,8 @@ export class AgentInstance<
           ...(requestId !== undefined ? { requestId } : {}),
           ...(toolCtx.signal ? { signal: toolCtx.signal } : {}),
         },
+        // Not found again by its name, which an agent of another app may share
+        agent: this,
         gatedBy: 'tools:call-tool',
       });
     };
@@ -824,8 +828,8 @@ export class AgentInstance<
    *    (a nested agent always through that scope's `tools:call-tool` flow, see {@link createToolExecutor});
    * 3. with `swarm.canSeeOtherAgents`, the `invoke_<agent>` tools of the other agents of its scope that it
    *    sees (`swarm.visibleAgents`, and each one's `swarm.isVisible`), run through that scope;
-   * 4. with `execution.inheritParentTools`, the tools of the scope it is registered in, other than agents,
-   *    run through that scope.
+   * 4. with `execution.inheritParentTools`, the tools of the scope it is registered in, other than agents and
+   *    the tools for an MCP Apps page only, run through that scope.
    * A name already taken by an earlier tool is not offered again (an own tool by a built-in's name fails
    * startup instead, see {@link assertNoBuiltinToolClash}). Only tools whose `availableWhen.surface`
    * offers them to agents are included.
@@ -869,10 +873,13 @@ export class AgentInstance<
   /** The agents of the scope this agent is registered in that it may call (`swarm`). */
   private getSwarmAgents(): AgentInstance[] {
     if (!this.canSeeSwarm()) return [];
-    return this.scope.agents?.getVisibleAgentsFor(this.id) ?? [];
+    return this.scope.agents?.getVisibleAgentsFor(this) ?? [];
   }
 
-  /** With `execution.inheritParentTools`, the tools of the scope this agent is registered in, other than agents. */
+  /**
+   * With `execution.inheritParentTools`, the tools of the scope this agent is registered in, other than agents and the
+   * tools for an MCP Apps page only.
+   */
   private getInheritedTools(): ToolEntry[] {
     if (this.record.metadata.execution?.inheritParentTools !== true) return [];
     const agentTools = new Set<ToolEntry>();
@@ -880,7 +887,9 @@ export class AgentInstance<
       const tool = agent.getToolInstance();
       if (tool) agentTools.add(tool);
     }
-    return (this.scope.tools?.getTools() ?? []).filter((tool) => !agentTools.has(tool));
+    return (this.scope.tools?.getTools() ?? []).filter(
+      (tool) => !agentTools.has(tool) && !isAppOnlyTool(tool.metadata),
+    );
   }
 
   /**
@@ -942,15 +951,15 @@ export class AgentInstance<
 
       // Direct execution - faster but bypasses plugins/hooks, never the tool's `enabled` or `authorities`
       await this.assertToolEnabled(tool);
-      await this.assertToolAuthorized(tool, ctx.authInfo, args);
+      const input = await this.authorizedToolInput(tool, ctx.authInfo, args);
       const runningTool = { name: tool.name, fullName: tool.fullName };
       // The tool's code sees the agent's surface as `getCallSurface()`, as it would through the flow.
       return runOnSurface(AGENT_SURFACE, async () => {
         // The agent's context providers are the agent's, not the tool's: the tool builds its own.
         const { contextProviders: _agentProviders, ...toolCtx } = ctx;
-        const toolContext = runAsTool(runningTool, () => tool.create(args, toolCtx as ToolCallExtra));
+        const toolContext = runAsTool(runningTool, () => tool.create(input, toolCtx as ToolCallExtra));
         try {
-          return await runAsTool(runningTool, () => Promise.resolve(toolContext.execute(args)));
+          return await runAsTool(runningTool, () => Promise.resolve(toolContext.execute(input)));
         } catch (error) {
           throw errorBehindFlowControl(error);
         }
@@ -1042,6 +1051,53 @@ export class AgentInstance<
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * The input of a tool this agent runs directly, as its `inputSchema` gives it, once the tool's `authorities` allow
+   * that input. Arguments the schema refuses are checked against the authorities as they came, as in the tool flow.
+   */
+  private async authorizedToolInput(
+    tool: ToolEntry,
+    authInfo: AgentCallExtra['authInfo'] | undefined,
+    args: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    let input: Record<string, unknown> | undefined;
+    let refusal: unknown;
+    try {
+      const parsed = (tool.parseInput({ name: tool.metadata.name, arguments: args }) ?? {}) as Record<string, unknown>;
+      input = { ...this.undeclaredArguments(tool, args, parsed), ...parsed };
+    } catch (error) {
+      refusal = error instanceof z.ZodError ? new InvalidInputError('Invalid tool input', error.issues) : error;
+    }
+    await this.assertToolAuthorized(tool, authInfo, input ?? args);
+    if (input === undefined) throw refusal;
+    return input;
+  }
+
+  /**
+   * The arguments the tool's `inputSchema` does not declare, which 1.x hands to a tool the agent runs directly: none
+   * with `execution.stripUndeclaredInput`. A warning, once per tool, says that 2.0 leaves them out.
+   */
+  private undeclaredArguments(
+    tool: ToolEntry,
+    args: Record<string, unknown>,
+    parsed: Record<string, unknown>,
+  ): Record<string, unknown> {
+    const declared = tool.inputSchema ?? {};
+    const undeclared = Object.entries(args).filter(
+      ([key]) => !Object.hasOwn(declared, key) && !Object.hasOwn(parsed, key),
+    );
+    if (undeclared.length === 0 || this.record.metadata.execution?.stripUndeclaredInput === true) return {};
+    if (!this.toldOfUndeclaredInput.has(tool)) {
+      this.toldOfUndeclaredInput.add(tool);
+      this.scope.logger.warn(
+        `Agent "${this.name}" ran its tool "${tool.name}" with arguments the tool's inputSchema does not declare. ` +
+          'They reach the tool because execution.useToolFlow is false; 2.0 leaves them out. Declare the arguments the ' +
+          'tool reads, and set execution.stripUndeclaredInput: true to leave out the others now.',
+      );
+    }
+    return Object.fromEntries(undeclared);
   }
 
   /**

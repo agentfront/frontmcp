@@ -53,6 +53,11 @@ export type DutyRunnerOptions = IntervalDutyRunnerOptions | CronDutyRunnerOption
 
 const MAX_TIMER_MS = 2_147_483_647;
 
+/** Where the runner of the lease `key` keeps when it ran last. */
+export function ranKeyOf(key: string): string {
+  return `${key}:ran`;
+}
+
 /** A run this process took: the time that names it, and for a cron the ledger's claim. */
 interface TakenRun {
   scheduledAt: number;
@@ -83,7 +88,7 @@ export class DutyRunner {
   constructor(private readonly options: DutyRunnerOptions) {
     const { name, key, leaseMs, storage, logger } = options;
     this.label = options.label ?? `Duty "${name}"`;
-    this.ranKey = `${key}:ran`;
+    this.ranKey = ranKeyOf(key);
     this.lease = new LeaseHolder({
       label: this.label,
       key,

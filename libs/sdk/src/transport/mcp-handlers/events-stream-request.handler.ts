@@ -7,6 +7,7 @@ import {
 import { awaitOutsideRequest } from '@frontmcp/utils';
 
 import { type EventStreamNotification } from '../../event/stream/event-stream';
+import { textForLog } from '../../scope/flows/log-text';
 import { toSdkMcpError } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
@@ -23,7 +24,7 @@ export default function eventsStreamRequestHandler({
   return {
     requestSchema: StreamEventsRequestSchema,
     handler: async (request: StreamEventsRequest, ctx) => {
-      logger.verbose(`events/stream requested for "${request.params.name}"`);
+      logger.verbose(`events/stream requested for "${textForLog(request.params.name)}"`);
       let opened;
       try {
         opened = await scope.runFlowForOutput('events:stream', {

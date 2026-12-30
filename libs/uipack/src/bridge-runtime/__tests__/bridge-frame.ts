@@ -33,6 +33,8 @@ export interface BridgeGlobal {
   onToolResult(callback: (result: unknown) => void): () => void;
   callTool(name: string, args: Record<string, unknown>): Promise<unknown>;
   openLink(url: string): Promise<unknown>;
+  sendMessage(content: string): Promise<unknown>;
+  setWidgetState(state: Record<string, unknown>): void;
   updateModelContext(context: unknown, merge?: boolean): Promise<unknown>;
   log(level: string, message: string, data?: unknown): Promise<unknown>;
   requestClose(): Promise<unknown>;

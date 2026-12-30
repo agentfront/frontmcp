@@ -10,7 +10,7 @@
  * with disk persistence as a second level in Node.js environments.
  */
 
-import { isValidMcpUri, sha256Hex } from '@frontmcp/utils';
+import { isValidMcpUri, sha256Hex, shownAddress } from '@frontmcp/utils';
 
 import { EsmCacheError } from '../errors/esm.errors';
 
@@ -286,7 +286,8 @@ export class EsmCacheManager {
         await writeFileAtomic(bundlePath, cachedBundle.content);
 
         const diskEntry: EsmCacheEntry = {
-          packageUrl,
+          // An address of a server can hold a credential, and nothing reads this one
+          packageUrl: shownAddress(packageUrl),
           packageName,
           resolvedVersion: version,
           cachedAt: Date.now(),

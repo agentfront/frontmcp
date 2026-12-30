@@ -1,5 +1,6 @@
 import * as os from 'os';
 import * as path from 'path';
+import { runInNewContext } from 'vm';
 
 import { z } from '@frontmcp/lazy-zod';
 import { mkdtemp, readFile, rm, writeFile } from '@frontmcp/utils';
@@ -9,7 +10,8 @@ jest.mock('../../skills/from-entry', () => ({
   extractProjectSchema: (...args: unknown[]) => mockExtract(...args),
 }));
 
-import { emitServerManifest, SERVER_MANIFEST_FILE } from '../server-manifest';
+import { composeAdapterSetup } from '../adapters';
+import { emitServerManifest, listsLazyAppsFromBuild, SERVER_MANIFEST_FILE } from '../server-manifest';
 
 const manifest = { manifestVersion: 1, tools: [{ name: 'add' }], skills: [] };
 const finding = { rule: 'missing-description', message: 'Tool "add" has no description.' };
@@ -132,5 +134,31 @@ describe('emitServerManifest()', () => {
     mockExtract.mockRejectedValue('the bundle threw');
     await emit('dist/node', false, 'thrown.ts');
     expect(logged.join('\n')).toContain(`${SERVER_MANIFEST_FILE} not written: the bundle threw`);
+  });
+});
+
+describe('the manifest of a server with lazy apps in a serverless bundle', () => {
+  const lazyApp = { id: 'billing', name: 'Billing', lazy: () => undefined };
+
+  it.each([
+    ['a lazy app', { apps: [{ name: 'Status' }, lazyApp] }, true],
+    ['no lazy app', { apps: [{ name: 'Status' }, null] }, false],
+    ['a manifest of its own', { apps: [lazyApp], manifest: './manifest.json' }, false],
+    ['a config that could not be read', undefined, false],
+  ])('is used for %s: %#', (_label, decoratorConfig, isUsed) => {
+    expect(listsLazyAppsFromBuild(decoratorConfig)).toBe(isUsed);
+  });
+
+  it.each(['vercel', 'lambda', 'cloudflare'] as const)('is set by the setup file of %s', (adapter) => {
+    const described = { ...manifest, note: 'a "quote", a \\ and a \u2028 line' } as never;
+    const setup = composeAdapterSetup(adapter, { serverManifest: described });
+    const sandbox = { process: { env: {} } } as Record<PropertyKey, unknown>;
+
+    runInNewContext(String(setup), sandbox);
+
+    expect(runInNewContext("JSON.stringify(globalThis[Symbol.for('frontmcp:server-manifest')])", sandbox)).toBe(
+      JSON.stringify(described),
+    );
+    expect(composeAdapterSetup(adapter, {})).not.toContain('server-manifest');
   });
 });

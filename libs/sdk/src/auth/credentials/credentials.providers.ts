@@ -60,18 +60,22 @@ export function userStoreOwnerOf(
  *
  * @param vault - the GLOBAL credential vault singleton.
  * @param signingSecret - server HMAC secret used to sign resume tokens.
+ * @param serverName - the server's `info.name`, which its resume tokens carry.
  * @param basePath - auth scope base path used to build resume URLs.
  * @param resumeTtlMs - optional resume-token TTL override.
  */
 export function createCredentialsProviders(opts: {
   vault: SessionCredentialVault;
   signingSecret: string;
+  serverName?: string;
   basePath: string;
   resumeTtlMs?: number;
   /** The issuer the scope's own users are kept under (`userStoreIssuerOf`); none keeps the bare subject. */
   userStoreIssuer?: string;
+  /** Called each time a tool is given a connect link. */
+  onConnectLink?: () => void;
 }): ProviderType[] {
-  const { vault, signingSecret, basePath, resumeTtlMs, userStoreIssuer } = opts;
+  const { vault, signingSecret, serverName, basePath, resumeTtlMs, userStoreIssuer } = opts;
 
   // GLOBAL: the vault singleton (so other features can resolve it too).
   const vaultProvider: ProviderType = {
@@ -90,10 +94,12 @@ export function createCredentialsProviders(opts: {
         vault,
         resolveSub: () => resolveRequestSub(ctx, userStoreIssuer),
         resolveAccount: () => {
+          opts.onConnectLink?.();
           const user = credentialUserOf(ctx.authInfo);
           return user && connectAccountOf(user);
         },
         signingSecret,
+        serverName,
         basePath,
         resumeTtlMs,
         logger: logger.child('CredentialsAccessor'),

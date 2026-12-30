@@ -1,6 +1,6 @@
 /**
  * Jobs server with `auth.tenant`: transparent auth over the keys in `JOBS_E2E_JWKS`, the tenant read from `org_id`,
- * and runtime registration on, so the e2e can check that runs and runtime jobs belong to the tenant they came from.
+ * and runtime registration on, so the e2e can check that runs and runtime workflows belong to the tenant they came from.
  */
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
 
@@ -23,5 +23,6 @@ const port = Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65
     tenant: 'org_id',
   },
   jobs: { enabled: true, allowDynamicRegistration: true },
+  future: { privateRuntimeEntries: true },
 })
 export default class Server {}

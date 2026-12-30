@@ -152,6 +152,17 @@ describe('a public server and a JWT it does not verify', () => {
     expect(response.status).toBe(401);
   });
 
+  it("refuses the server's own token that is no longer valid, so its client gets a new one", async () => {
+    const server = await publicServer({ foreignTokens: 'anonymous' });
+    const ownIssuer = await createTestJwtIssuer(ORIGIN);
+    const ended = await ownIssuer.sign({}, 'anon:1');
+
+    const response = await session(server, ended)('initialize', INITIALIZE);
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toContain('invalid_token');
+  });
+
   it('refuses a foreignTokens value other than reject or anonymous at startup', async () => {
     await expect(publicServer({ foreignTokens: 'trust' })).rejects.toThrow();
   });

@@ -9,6 +9,7 @@ import {
   type PersistentQuestionsStorage,
 } from '../../common/types/options/elicitation';
 import { hasSqliteDriver, SQLITE_ON_EDGE_REMEDY } from '../../storage/sqlite-on-edge';
+import { notePlainQuestions } from '../store/plain-questions.warning';
 import { createQuestionStore, resolveQuestionStorage, type QuestionStoreResult } from './question-store.factory';
 import { InvalidQuestionStoreError } from './question.errors';
 import { type QuestionStore } from './question.store';
@@ -121,6 +122,10 @@ export async function openPersistentQuestions(options: {
   });
   const keyPrefix = `mcp:questions:${sha256Hex(`server:${serverName}`).slice(0, 16)}:`;
   const { store, type, encrypted } = await createQuestionStore({ storage, keyPrefix, logger });
+  // The default file is refused unless only the server's own user can read it
+  const isDefaultFile = storage.type === 'sqlite' && !settings.storage && !options.sqlite;
+  const isPlainFile = storage.type === 'sqlite' && !isDefaultFile && !storage.sqlite?.encryption;
+  if (storage.type === 'redis' || isPlainFile) notePlainQuestions(storage.type, logger);
   logger.info('Persistent questions are on', { type, encrypted });
   return {
     store,

@@ -26,6 +26,7 @@ import { skillMetadataSchema, type SkillMetadata, type SkillResources } from '..
 import { SkillKind, type SkillFileRecord } from '../common/records/skill.record';
 import { captureCallerDir } from '../common/utils/caller-dir.utils';
 import { InvalidSkillError } from '../errors/sdk.errors';
+import { isHiddenFile } from './skill-hidden-files';
 import { parseSkillMdFrontmatter, skillMdFrontmatterToMetadata } from './skill-md-parser';
 
 /**
@@ -55,10 +56,10 @@ export async function scanSkillResources(dirPath: string): Promise<ScanResult> {
   const examplesPath = pathJoin(dirPath, 'examples');
 
   const checks = await Promise.all([
-    checkDirectory(scriptsPath),
-    checkDirectory(referencesPath),
-    checkDirectory(assetsPath),
-    checkDirectory(examplesPath),
+    checkDirectory(scriptsPath, dirPath),
+    checkDirectory(referencesPath, dirPath),
+    checkDirectory(assetsPath, dirPath),
+    checkDirectory(examplesPath, dirPath),
     fileExists(pathJoin(dirPath, 'SKILL.md')),
   ]);
 
@@ -74,12 +75,12 @@ export async function scanSkillResources(dirPath: string): Promise<ScanResult> {
 }
 
 /**
- * Check if a path exists and is a directory.
+ * Check if a path exists and is a directory that is not hidden in the skill directory.
  */
-async function checkDirectory(path: string): Promise<boolean> {
+async function checkDirectory(path: string, skillDirectory: string): Promise<boolean> {
   try {
     const s = await stat(path);
-    return s.isDirectory();
+    return s.isDirectory() && !(await isHiddenFile(skillDirectory, path));
   } catch (err: unknown) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw err;

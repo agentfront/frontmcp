@@ -58,6 +58,9 @@ export const NAME_FROM_PARAMS_NAME = [
 /** Methods whose `Mcp-Name` header is sourced from `params.uri`. */
 export const NAME_FROM_PARAMS_URI = ['resources/read'];
 
+/** Methods whose `Mcp-Name` header, when a client sends one, is `params.taskId`. */
+export const NAME_FROM_PARAMS_TASK_ID = ['tasks/get', 'tasks/update', 'tasks/cancel'];
+
 /**
  * Default `ttlMs` per cacheable method.
  *

@@ -11,6 +11,8 @@
  */
 import 'reflect-metadata';
 
+import { SharedRun } from '@frontmcp/utils';
+
 import {
   buildManagedOpenApiPluginOptions,
   createEdgeMcp,
@@ -139,10 +141,10 @@ describe('createEdgeMcp — construction', () => {
     expect(createEdgeSessionRouter).not.toHaveBeenCalled();
 
     createEdgeMcp({ ...BASE, sessions: {} } as EdgeMcpConfig);
-    expect(createEdgeSessionRouter).toHaveBeenCalledWith('FRONTMCP_SESSIONS');
+    expect(createEdgeSessionRouter).toHaveBeenCalledWith('FRONTMCP_SESSIONS', undefined);
 
     createEdgeMcp({ ...BASE, sessions: { binding: 'MY_SESSIONS' } } as EdgeMcpConfig);
-    expect(createEdgeSessionRouter).toHaveBeenLastCalledWith('MY_SESSIONS');
+    expect(createEdgeSessionRouter).toHaveBeenLastCalledWith('MY_SESSIONS', undefined);
   });
 });
 
@@ -436,6 +438,57 @@ describe('createEdgeMcp — managed mode', () => {
 
     expect(scheduler.start).not.toHaveBeenCalled();
     expect(scheduler.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('scheduled() refreshes the server that answers here, also when a session object built another one meanwhile', async () => {
+    const answering = attachScheduler();
+    const edge = createEdgeMcp({ ...BASE, managed: MANAGED, sessions: {} } as EdgeMcpConfig);
+    await edge.fetch(new Request('https://worker.example.com/healthz'), {});
+    const ofSession = attachScheduler();
+    const [buildScope] = createEdgeSessionDurableObject.mock.calls[0] as [(env: unknown) => Promise<unknown>];
+    await buildScope({});
+
+    await edge.scheduled?.({}, {});
+
+    expect(answering.refresh).toHaveBeenCalledTimes(1);
+    expect(ofSession.refresh).not.toHaveBeenCalled();
+  });
+
+  it('hands the pull of a Cron run to its ctx, so that it goes on when the run ends', async () => {
+    (globalThis as Record<string, unknown>)['EdgeRuntime'] = 'edge-runtime';
+    try {
+      const scheduler = attachScheduler();
+      const pulls = new SharedRun<typeof APPLIED>();
+      scheduler.refresh.mockImplementation(() => pulls.join(async () => APPLIED));
+      const edge = createEdgeMcp({ ...BASE, managed: MANAGED } as EdgeMcpConfig);
+      await edge.fetch(new Request('https://worker.example.com/healthz'), {});
+      const ctx = { waitUntil: jest.fn() };
+
+      await edge.scheduled?.({}, {}, ctx);
+
+      expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
+    } finally {
+      delete (globalThis as Record<string, unknown>)['EdgeRuntime'];
+    }
+  });
+
+  it('goes on building the server after the request or the Cron run that needed it first ended', async () => {
+    (globalThis as Record<string, unknown>)['EdgeRuntime'] = 'edge-runtime';
+    try {
+      for (const start of ['fetch', 'scheduled'] as const) {
+        attachScheduler();
+        const edge = createEdgeMcp({ ...BASE, managed: MANAGED } as EdgeMcpConfig);
+        if (!edge.scheduled) throw new Error('expected scheduled handler in managed mode');
+        const ctx = { waitUntil: jest.fn() };
+
+        if (start === 'fetch') await edge.fetch(new Request('https://worker.example.com/healthz'), {}, ctx);
+        else await edge.scheduled({}, {}, ctx);
+
+        expect(ctx.waitUntil.mock.calls).toEqual([[expect.any(Promise)]]);
+      }
+    } finally {
+      delete (globalThis as Record<string, unknown>)['EdgeRuntime'];
+    }
   });
 
   it.each([

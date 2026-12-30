@@ -2,7 +2,7 @@
 
 import type { DocumentMetadata, TFIDFVectoria } from 'vectoriadb';
 
-import { sha256Hex } from '@frontmcp/utils';
+import { sha256Hex, SharedRun } from '@frontmcp/utils';
 
 import { type SkillContent } from '../../common/interfaces';
 import { type SkillMetadata, type SkillVisibility } from '../../common/metadata';
@@ -111,7 +111,7 @@ export class MemorySkillProvider implements MutableSkillStorageProvider {
 
   /** The search index, created the first time a search needs it. */
   private vectorDB?: TFIDFVectoria<SkillDocumentMetadata>;
-  private vectorDBLoading?: Promise<TFIDFVectoria<SkillDocumentMetadata>>;
+  private readonly vectorDBLoading = new SharedRun<TFIDFVectoria<SkillDocumentMetadata>>();
   private skills: Map<string, SkillContent> = new Map();
   private defaultTopK: number;
   private defaultMinScore: number;
@@ -294,14 +294,10 @@ export class MemorySkillProvider implements MutableSkillStorageProvider {
   private async db(): Promise<TFIDFVectoria<SkillDocumentMetadata>> {
     if (this.vectorDB) return this.vectorDB;
     // Concurrent first searches share one DB.
-    this.vectorDBLoading ??= this.createVectorDB().then(
-      (db) => (this.vectorDB ??= db),
-      (error: unknown) => {
-        this.vectorDBLoading = undefined;
-        throw error;
-      },
-    );
-    return this.vectorDBLoading;
+    return this.vectorDBLoading.join(async () => {
+      const db = await this.createVectorDB();
+      return (this.vectorDB ??= db);
+    });
   }
 
   /**

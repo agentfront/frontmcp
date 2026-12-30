@@ -18,8 +18,9 @@ import type { AIPlatformType, FrontMcpLogger, PlatformDetectionConfig, PlatformM
 import { hostSubjectOf } from '../common/utils/issuer-subject.utils';
 import { InvalidInputError } from '../errors/mcp.error';
 import type { Scope } from '../scope';
+import { textForLog } from '../scope/flows/log-text';
 import { announcesListChangeNow } from '../surface/list-change-batch';
-import { requestConnectionOf } from './request-connection';
+import { requestConnectionOf, runningRequestOn } from './request-connection';
 
 /**
  * Re-export Root from MCP SDK for convenience.
@@ -340,7 +341,9 @@ interface SessionConnection {
  */
 function inheritedFrom(session: SessionConnection | undefined, own: SessionConnection): SessionConnection {
   const { registered } = own;
-  const { clientCapabilities, clientInfo, platformType } = session?.registered ?? {};
+  const { clientCapabilities, clientInfo, platformType, inherited } = session?.registered ?? {};
+  // (One that chose no channel leaves the session those it kept for the client that comes back to it)
+  const channelNames = session?.channelNames?.size ? session.channelNames : inherited?.channelNames;
   const isDeclared = registered.clientCapabilities !== undefined || registered.clientInfo !== undefined;
   return {
     registered: {
@@ -349,13 +352,12 @@ function inheritedFrom(session: SessionConnection | undefined, own: SessionConne
       inherited: {
         client: !isDeclared,
         logLevel: own.logLevel ? undefined : session?.logLevel,
-        // (One that chose no channel keeps those of the session for the client that comes back to it)
-        channelNames: own.channelNames?.size ? undefined : session?.channelNames,
+        channelNames: own.channelNames?.size ? undefined : channelNames,
         ownChannels: !!own.channelNames,
       },
     },
     logLevel: own.logLevel ?? session?.logLevel,
-    channelNames: own.channelNames ?? session?.channelNames,
+    channelNames: own.channelNames ?? channelNames,
   };
 }
 
@@ -442,7 +444,7 @@ const MAX_CALLER_RECHECKS = 3;
 export const MAX_RESOURCE_SUBSCRIPTIONS = 1000;
 
 /** Whether two callers a session kept name the same caller with the same claims: a request keeps a new copy. */
-function isSameCaller(left: SessionCaller | undefined, right: SessionCaller | undefined): boolean {
+export function isSameCaller(left: SessionCaller | undefined, right: SessionCaller | undefined): boolean {
   return left === right || JSON.stringify(left) === JSON.stringify(right);
 }
 
@@ -516,6 +518,8 @@ export interface RegisteredServer {
   cachedRoots?: Root[];
   /** Timestamp when roots were last fetched */
   rootsFetchedAt?: number;
+  /** How often the client said that its roots changed */
+  rootsChanges?: number;
   /**
    * What the connection before it declared (`client`: of itself), which stays with the session when this one leaves it.
    * `ownChannels`: the client of this one chose for itself which of them it follows, be it none
@@ -1091,7 +1095,7 @@ export class NotificationService {
 
     if (isNew) {
       this.scope.resources.watchUri(uri);
-      this.logger.verbose(`Session ${sessionId.slice(0, 20)}... subscribed to resource ${uri}`);
+      this.logger.verbose(`Session ${sessionId.slice(0, 20)}... subscribed to resource ${textForLog(uri)}`);
     }
 
     return isNew;
@@ -1110,7 +1114,7 @@ export class NotificationService {
 
     if (wasSubscribed) {
       this.scope.resources.unwatchUri(uri);
-      this.logger.verbose(`Session ${sessionId.slice(0, 20)}... unsubscribed from resource ${uri}`);
+      this.logger.verbose(`Session ${sessionId.slice(0, 20)}... unsubscribed from resource ${textForLog(uri)}`);
     }
 
     return wasSubscribed;
@@ -1264,11 +1268,14 @@ export class NotificationService {
     }
   }
 
-  /** What a connection chooses, be it no channel, takes the place of what was chosen under the session's id before. */
+  /**
+   * What a connection chooses, be it no channel, takes the place of what was chosen under the session's id before. That
+   * is kept for the client that comes back to the session.
+   */
   private dropInheritedChannels({ sessionId, inherited }: RegisteredServer): void {
     const names = this.channelSubscriptions.get(sessionId) ?? new Set();
     for (const name of inherited?.channelNames ?? []) names.delete(name);
-    delete inherited?.channelNames;
+    if (inherited) inherited.ownChannels = true;
     this.channelSubscriptions.set(sessionId, names);
   }
 
@@ -1578,9 +1585,9 @@ export class NotificationService {
     const platformDetectionConfig = this.scope.metadata.transport?.platformDetection;
     registered.platformType = resolvePlatformType(clientInfo, registered.clientCapabilities, platformDetectionConfig);
     this.logger.verbose(
-      `Set client info for session ${sessionId.slice(0, 20)}...: name=${clientInfo.name}, version=${
-        clientInfo.version
-      }, platform=${registered.platformType}`,
+      `Set client info for session ${sessionId.slice(0, 20)}...: name=${textForLog(clientInfo.name)}, version=${textForLog(
+        clientInfo.version,
+      )}, platform=${registered.platformType}`,
     );
     return registered.platformType;
   }
@@ -1612,10 +1619,11 @@ export class NotificationService {
    * Check if a session's client supports roots listing.
    *
    * @param sessionId - The session to check
+   * @param authInfo - The auth info of the request that asks (see {@link getClientCapabilities})
    * @returns true if the client supports roots
    */
-  supportsRoots(sessionId: string): boolean {
-    const capabilities = this.getClientCapabilities(sessionId);
+  supportsRoots(sessionId: string, authInfo?: object): boolean {
+    const capabilities = this.getClientCapabilities(sessionId, authInfo);
     return capabilities?.roots !== undefined;
   }
 
@@ -1630,17 +1638,22 @@ export class NotificationService {
    * @param options - Options for the request
    * @param options.forceRefresh - If true, bypass the cache and fetch fresh roots
    * @param options.timeout - Timeout in milliseconds (default: 30000)
+   * @param options.authInfo - The auth info of the request that asks, whose client is asked, also while another
+   * connection has the session; no client once it closed. Without it, the client that has the session is asked
    * @returns Array of roots from the client
    */
-  async listRoots(sessionId: string, options?: { forceRefresh?: boolean; timeout?: number }): Promise<Root[]> {
-    const registered = this.servers.get(sessionId);
+  async listRoots(
+    sessionId: string,
+    options?: { forceRefresh?: boolean; timeout?: number; authInfo?: object },
+  ): Promise<Root[]> {
+    const registered = this.registeredFor(sessionId, requestConnectionOf(options?.authInfo));
     if (!registered) {
       this.logger.warn(`Cannot list roots for unregistered session: ${sessionId.slice(0, 20)}...`);
       return [];
     }
 
     // Check if client supports roots
-    if (!this.supportsRoots(sessionId)) {
+    if (registered.clientCapabilities?.roots === undefined) {
       this.logger.verbose(`Client for session ${sessionId.slice(0, 20)}... does not support roots`);
       return [];
     }
@@ -1656,22 +1669,25 @@ export class NotificationService {
     try {
       this.logger.verbose(`Requesting roots from client for session ${sessionId.slice(0, 20)}...`);
 
-      // Send roots/list request to client
+      const { rootsChanges } = registered;
+      // Send roots/list request to client: on the stream of the running call, else on the one the client keeps open
       // The client may call the server before it answers; in a browser build that means stepping aside.
       const result = await awaitOutsideRequest(
         registered.server.request({ method: 'roots/list' }, ListRootsResultSchema, {
           timeout: options?.timeout ?? 30000,
+          relatedRequestId: runningRequestOn(registered.server),
         }),
       );
 
-      // Cache the result
-      registered.cachedRoots = result.roots as Root[];
-      registered.rootsFetchedAt = Date.now();
+      const roots = result.roots as Root[];
+      // Cache the result, unless the client said meanwhile that its roots changed: then it is for this call alone
+      if (registered.rootsChanges === rootsChanges) {
+        registered.cachedRoots = roots;
+        registered.rootsFetchedAt = Date.now();
+      }
 
-      this.logger.verbose(
-        `Received ${registered.cachedRoots.length} root(s) from client for session ${sessionId.slice(0, 20)}...`,
-      );
-      return registered.cachedRoots;
+      this.logger.verbose(`Received ${roots.length} root(s) from client for session ${sessionId.slice(0, 20)}...`);
+      return roots;
     } catch (error) {
       this.logger.warn(
         `Failed to list roots for session ${sessionId.slice(0, 20)}...: ${
@@ -1688,14 +1704,16 @@ export class NotificationService {
    * Call this when receiving `notifications/roots/list_changed` from the client.
    *
    * @param sessionId - The session whose roots cache should be invalidated
+   * @param server - The client's connection, when another one may have the session (in process)
    * @returns true if the session was found and cache was invalidated
    */
-  invalidateRootsCache(sessionId: string): boolean {
-    const registered = this.servers.get(sessionId);
+  invalidateRootsCache(sessionId: string, server?: McpServer): boolean {
+    const registered = this.registeredFor(sessionId, server);
     if (!registered) {
       return false;
     }
 
+    registered.rootsChanges = (registered.rootsChanges ?? 0) + 1;
     const hadCache = registered.cachedRoots !== undefined;
     registered.cachedRoots = undefined;
     registered.rootsFetchedAt = undefined;
@@ -1710,10 +1728,11 @@ export class NotificationService {
    * Get the cached roots for a session without fetching from the client.
    *
    * @param sessionId - The session to query
+   * @param authInfo - The auth info of the request that asks (see {@link getClientCapabilities})
    * @returns Cached roots, or undefined if not cached
    */
-  getCachedRoots(sessionId: string): Root[] | undefined {
-    return this.servers.get(sessionId)?.cachedRoots;
+  getCachedRoots(sessionId: string, authInfo?: object): Root[] | undefined {
+    return this.registeredFor(sessionId, requestConnectionOf(authInfo))?.cachedRoots;
   }
 
   /**

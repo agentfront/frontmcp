@@ -443,6 +443,38 @@ describe('EventReplays', () => {
       await replays.stop();
     });
 
+    it('asks only for the last delivery of a batch while that one waits', async () => {
+      const { replays, event, check, records } = await harness();
+      const pending = [{ cursor: '2', deliveryIds: ['dlv_a', 'dlv_b', 'dlv_c'] }];
+      records.set('sub_0001', subscription({ replay: { cursor: '2', watermark: '1', pending } }));
+      check.mockResolvedValue({ events: [], cursor: '2' });
+      const { outbox } = (
+        replays as unknown as { options: { outbox: { isPending: (id: string) => Promise<boolean> } } }
+      ).options;
+      const isPending = jest.spyOn(outbox, 'isPending').mockResolvedValue(true);
+
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(new Set(isPending.mock.calls.map(([id]) => id))).toEqual(new Set(['dlv_c']));
+      await replays.stop();
+    });
+
+    it('sends an item that check() returns again with the same webhook-id, and one of a new subscription with another', async () => {
+      const { replays, event, check, enqueue } = await harness();
+      const items = ['evt_1', 'evt_2'].map((eventId) => ({ eventId, data: { ticketId: 't-1' } }));
+      check.mockResolvedValue({ events: items, cursor: '2' });
+
+      await replays.begin(event, subscription(), '1', undefined);
+      await replays.begin(event, subscription(), '1', undefined);
+      await replays.begin(event, subscription({ createdAt: NOW + 1 }), '1', undefined);
+
+      const ids = enqueue.mock.calls.map(([{ webhookId }]) => webhookId);
+      expect(ids.slice(2, 4)).toEqual(ids.slice(0, 2));
+      expect(new Set(ids).size).toBe(4);
+      expect(ids.every((id) => id.startsWith('msg_'))).toBe(true);
+    });
+
     it('stops reading while too many batches wait for the callback', async () => {
       const { replays, event, check, records } = await harness();
       const pending = Array.from({ length: MAX_PENDING_BATCHES }, (_unused, index) => ({

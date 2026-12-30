@@ -8,9 +8,9 @@
  * is provided, preventing clear-text storage of sensitive values.
  */
 
-import { base64urlDecode, base64urlEncode, decryptAesGcm, encryptAesGcm, randomBytes } from '../../crypto';
 import type { MessageHandler, SetOptions, Unsubscribe } from '../types';
 import { matchesPattern } from '../utils/pattern';
+import { assertAtRestKey, openSealedValue, sealValue, type AtRestKey, type SealedValue } from '../utils/sealed-value';
 import { BaseStorageAdapter } from './base';
 
 /**
@@ -27,7 +27,7 @@ export interface LocalStorageAdapterOptions {
    * Optional AES-256-GCM encryption key: 32 bytes, or a WebCrypto AES-GCM key, such as a non-extractable one kept
    * outside localStorage. When provided, all values are encrypted at rest in localStorage.
    */
-  encryptionKey?: Uint8Array | CryptoKey;
+  encryptionKey?: AtRestKey;
 
   /**
    * Whether to allow plaintext storage when no encryption key is provided.
@@ -43,19 +43,6 @@ export interface LocalStorageAdapterOptions {
   bindRecordKey?: boolean;
 }
 
-const AES_GCM_TAG_BYTES = 16;
-
-/** The bytes in an `ArrayBuffer` of their own, as WebCrypto takes them. */
-function toBuffer(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
-  return new Uint8Array(bytes);
-}
-
-function webCryptoGcmParams(iv: Uint8Array, additionalData: Uint8Array | undefined): AesGcmParams {
-  return additionalData
-    ? { name: 'AES-GCM', iv: toBuffer(iv), additionalData: toBuffer(additionalData) }
-    : { name: 'AES-GCM', iv: toBuffer(iv) };
-}
-
 /**
  * Internal entry structure for localStorage with TTL support.
  */
@@ -63,12 +50,7 @@ interface StoredEntry {
   v: string;
   e?: number; // expiresAt timestamp
   /** Present when the value was encrypted at rest. */
-  _enc?: {
-    alg: 'A256GCM';
-    iv: string; // base64url
-    tag: string; // base64url
-    data: string; // base64url ciphertext
-  };
+  _enc?: SealedValue;
 }
 
 /**
@@ -89,22 +71,18 @@ interface StoredEntry {
 export class LocalStorageAdapter extends BaseStorageAdapter {
   protected readonly backendName = 'localstorage';
   private readonly prefix: string;
-  private readonly encryptionKey: Uint8Array | CryptoKey | undefined;
+  private readonly encryptionKey: AtRestKey | undefined;
   private readonly allowPlaintext: boolean;
   private readonly bindRecordKey: boolean;
   private readonly encoder = new TextEncoder();
-  private readonly decoder = new TextDecoder();
 
   constructor(options?: LocalStorageAdapterOptions) {
     super();
     this.prefix = options?.prefix ?? 'frontmcp:';
     this.allowPlaintext = options?.allowPlaintext ?? true;
     this.bindRecordKey = options?.bindRecordKey ?? false;
-    const encryptionKey = options?.encryptionKey;
-    if (encryptionKey instanceof Uint8Array && encryptionKey.length !== 32) {
-      throw new Error(`encryptionKey must be exactly 32 bytes, got ${encryptionKey.length}`);
-    }
-    this.encryptionKey = encryptionKey;
+    assertAtRestKey(options?.encryptionKey);
+    this.encryptionKey = options?.encryptionKey;
   }
 
   /** True without an `encryptionKey`: values are written to localStorage as clear text. */
@@ -181,12 +159,7 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
 
       if (entry._enc) {
         if (!this.encryptionKey) return null;
-        const iv = base64urlDecode(entry._enc.iv);
-        const tag = base64urlDecode(entry._enc.tag);
-        const ciphertext = base64urlDecode(entry._enc.data);
-        return this.decoder.decode(
-          await this.decrypt(this.encryptionKey, ciphertext, iv, tag, this.additionalDataFor(key)),
-        );
+        return await openSealedValue(this.encryptionKey, entry._enc, this.additionalDataFor(key));
       }
 
       // With an encryption key, a record without `_enc` is not trusted: anyone who can write localStorage wrote it.
@@ -215,15 +188,7 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
     }
 
     if (this.encryptionKey) {
-      const iv = randomBytes(12);
-      const plainBytes = this.encoder.encode(value);
-      const { ciphertext, tag } = await this.encrypt(this.encryptionKey, plainBytes, iv, this.additionalDataFor(key));
-      entry._enc = {
-        alg: 'A256GCM',
-        iv: base64urlEncode(iv),
-        tag: base64urlEncode(tag),
-        data: base64urlEncode(ciphertext),
-      };
+      entry._enc = await sealValue(this.encryptionKey, value, this.additionalDataFor(key));
     } else {
       // Plaintext: only written when this.allowPlaintext is explicitly true and no encryptionKey is set.
       // When this.encryptionKey is provided, values are encrypted into entry._enc (AES-256-GCM) above.
@@ -239,33 +204,6 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
   /** The record's full storage key, authenticated with it when `bindRecordKey` is set. */
   private additionalDataFor(key: string): Uint8Array | undefined {
     return this.bindRecordKey ? this.encoder.encode(this.key(key)) : undefined;
-  }
-
-  private async encrypt(
-    key: Uint8Array | CryptoKey,
-    plainBytes: Uint8Array,
-    iv: Uint8Array,
-    additionalData: Uint8Array | undefined,
-  ): Promise<{ ciphertext: Uint8Array; tag: Uint8Array }> {
-    if (key instanceof Uint8Array) return encryptAesGcm(key, plainBytes, iv, additionalData);
-    const sealed = new Uint8Array(
-      await crypto.subtle.encrypt(webCryptoGcmParams(iv, additionalData), key, toBuffer(plainBytes)),
-    );
-    return { ciphertext: sealed.slice(0, -AES_GCM_TAG_BYTES), tag: sealed.slice(-AES_GCM_TAG_BYTES) };
-  }
-
-  private async decrypt(
-    key: Uint8Array | CryptoKey,
-    ciphertext: Uint8Array,
-    iv: Uint8Array,
-    tag: Uint8Array,
-    additionalData: Uint8Array | undefined,
-  ): Promise<Uint8Array> {
-    if (key instanceof Uint8Array) return decryptAesGcm(key, ciphertext, iv, tag, additionalData);
-    const sealed = new Uint8Array(ciphertext.length + tag.length);
-    sealed.set(ciphertext);
-    sealed.set(tag, ciphertext.length);
-    return new Uint8Array(await crypto.subtle.decrypt(webCryptoGcmParams(iv, additionalData), key, sealed));
   }
 
   async delete(key: string): Promise<boolean> {

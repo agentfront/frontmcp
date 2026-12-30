@@ -2,7 +2,7 @@ import { isAnonymousSubject, type PublicAccessConfig } from '@frontmcp/auth';
 import { type PartitionKeyContext } from '@frontmcp/guard';
 
 import { loadRemoteAppCapabilities } from '../app/remote-capabilities.utils';
-import type { ScopeEntry } from '../common';
+import type { ResourceEntry, ScopeEntry } from '../common';
 import { PublicAccessDeniedError, RateLimitError } from '../errors';
 
 const PUBLIC_ACCESS_RATE_LIMIT_KEY = '__public_access__';
@@ -16,17 +16,23 @@ export function publicAccessFor(authOptions: unknown, authInfo: unknown): Public
   return isAnonymousSubject(info?.user?.sub ?? info?.extra?.user?.sub) ? publicAccess : undefined;
 }
 
-type PublicAccessKind = 'tools' | 'prompts';
+type PublicAccessKind = 'tools' | 'prompts' | 'resources';
 
-/** The names `publicAccess` may list an entry by: its app-qualified name, and its bare name. */
+/** The names `publicAccess` may list an entry by: its app-qualified name, its bare name, and a resource's URI. */
 export interface PublicAccessEntryNames {
   fullName?: string;
   name: string;
+  /** The URI of a resource, or the URI template of a template */
+  uri?: string;
+}
+
+export function publicResourceNames({ fullName, name, uri, uriTemplate }: ResourceEntry): PublicAccessEntryNames {
+  return { fullName, name, uri: uri ?? uriTemplate };
 }
 
 /** Where `publicAccess` reads the entries of a kind from: the scope's registries, and its remote apps. */
 export type PublicAccessScope = Pick<ScopeEntry, 'logger'> &
-  Partial<Pick<ScopeEntry, 'tools' | 'prompts' | 'providers'>>;
+  Partial<Pick<ScopeEntry, 'tools' | 'prompts' | 'resources' | 'providers'>>;
 
 /** Whether more than one app's entry of a kind has `name`, as its bare name or as its full name. */
 export type IsSharedName = (name: string, as: 'name' | 'fullName') => boolean;
@@ -43,7 +49,8 @@ export function isPubliclyListed(
 ): boolean {
   const allowed = publicAccess[kind] ?? 'all';
   if (allowed === 'all') return true;
-  const { fullName } = entry;
+  const { fullName, uri } = entry;
+  if (uri !== undefined && allowed.includes(uri)) return true;
   if (fullName !== undefined && allowed.includes(fullName) && !isSharedName(fullName, 'fullName')) return true;
   return allowed.includes(entry.name) && !isSharedName(entry.name, 'name');
 }
@@ -68,7 +75,7 @@ export function warnSharedPublicAccessNames(
   scope: PublicAccessScope,
   publicAccess: PublicAccessConfig | undefined,
 ): void {
-  for (const kind of ['tools', 'prompts'] as const) {
+  for (const kind of ['tools', 'prompts', 'resources'] as const) {
     const allowed = publicAccess?.[kind];
     if (!Array.isArray(allowed)) continue;
     const isSharedName = sharedNameCheck(scope, kind);
@@ -100,8 +107,12 @@ function sharedNameCheck(scope: PublicAccessScope, kind: PublicAccessKind): IsSh
 }
 
 function indexNames(scope: PublicAccessScope, kind: PublicAccessKind): NameIndex {
-  const ofRegistry = (registry: Partial<Pick<ScopeEntry, 'tools' | 'prompts'>> | undefined): PublicAccessEntryNames[] =>
-    (kind === 'tools' ? registry?.tools?.getTools(true) : registry?.prompts?.getPrompts(true)) ?? [];
+  type Registries = Partial<Pick<ScopeEntry, 'tools' | 'prompts' | 'resources'>>;
+  const ofRegistry = (registry: Registries | undefined): PublicAccessEntryNames[] => {
+    if (kind === 'tools') return registry?.tools?.getTools(true) ?? [];
+    if (kind === 'prompts') return registry?.prompts?.getPrompts(true) ?? [];
+    return [...(registry?.resources?.getResources(true) ?? []), ...(registry?.resources?.getResourceTemplates() ?? [])];
+  };
   const remoteApps = (scope.providers?.getRegistries('AppRegistry') ?? [])
     .flatMap((registry) => registry.getApps())
     .filter((app) => app.isRemote);
@@ -152,12 +163,12 @@ function warnSharedName(
  */
 export async function enforcePublicAccess(
   publicAccess: PublicAccessConfig,
-  entry: { kind: 'tool' | 'prompt' } & PublicAccessEntryNames,
+  entry: { kind: 'tool' | 'prompt' | 'resource'; label?: string } & PublicAccessEntryNames,
   scope: PublicAccessScope & Pick<ScopeEntry, 'publicAccessGuard'>,
   partition: PartitionKeyContext | undefined,
 ): Promise<void> {
-  if (!(await publicAccessMatcher(scope, publicAccess, entry.kind === 'tool' ? 'tools' : 'prompts'))(entry)) {
-    throw new PublicAccessDeniedError(entry.kind, entry.fullName || entry.name);
+  if (!(await publicAccessMatcher(scope, publicAccess, `${entry.kind}s`))(entry)) {
+    throw new PublicAccessDeniedError(entry.kind, entry.label ?? (entry.fullName || entry.name));
   }
   const guard = scope.publicAccessGuard;
   if (!guard || !publicAccess.rateLimit) return;

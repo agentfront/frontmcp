@@ -552,6 +552,28 @@ describe('MemorySkillSessionStore', () => {
     expect(await boundedStore.get('session-3')).toBeNull();
   });
 
+  it('gives the place of the session unused the longest, for an hour or more, to a new one', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_000);
+    try {
+      const boundedStore = new MemorySkillSessionStore(2);
+      await boundedStore.save(createSession('session-1'));
+      await boundedStore.save(createSession('session-2'));
+      now.mockReturnValue(1_000 + 59 * 60_000);
+      await boundedStore.get('session-1');
+      expect(await boundedStore.hasRoomFor('session-3')).toBe(false);
+      now.mockReturnValue(1_000 + 60 * 60_000);
+
+      expect(await boundedStore.hasRoomFor('session-3')).toBe(true);
+      await boundedStore.save(createSession('session-3'));
+
+      expect(await boundedStore.get('session-2')).toBeNull();
+      expect(await boundedStore.get('session-1')).not.toBeNull();
+      await expect(boundedStore.save(createSession('session-4'))).rejects.toThrow('maximum of 2 sessions');
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('should save and retrieve session', async () => {
     const session = createSession('session-1');
     await store.save(session);

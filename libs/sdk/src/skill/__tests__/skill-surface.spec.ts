@@ -129,6 +129,15 @@ describe('availableWhen.surface on skills', () => {
       expect(body).not.toContain('Agent guide steps.');
     });
 
+    it.each(['/skills', '/skills/public-guide', '/skills/unknown', '/llm.txt', '/llm_full.txt'])(
+      'tells caches not to keep %s, which is made for one caller',
+      async (path) => {
+        const response = await server.handler(new Request(new URL(path, 'http://localhost')));
+
+        expect(response.headers.get('cache-control')).toContain('no-store');
+      },
+    );
+
     it('leaves an agent-only skill out of /skills, /skills?query=, /llm.txt and /llm_full.txt', async () => {
       const bodies = await Promise.all(
         ['/skills', '/skills?query=onboarding', '/llm.txt', '/llm_full.txt'].map(

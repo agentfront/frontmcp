@@ -8,6 +8,7 @@ import { getSelfVersion } from '../../core/version';
 import { resolveEntry } from '../../shared/fs';
 import { assertValidPluginName } from '../build/exec/cli-runtime/plugin-emitter';
 import type { ExtractedSkillAsset } from '../build/exec/cli-runtime/schema-extractor';
+import { withoutHiddenFiles } from '../build/exec/cli-runtime/skill-files';
 import { composeSkillMd, hasFrontmatter, readSkillInstructions } from '../build/exec/cli-runtime/skill-md-compose';
 import { getCatalogDir, loadCatalog } from './catalog';
 import { extractProjectSkills, resolvePackageEntry } from './from-entry';
@@ -435,7 +436,7 @@ async function materializeProjectSkill(asset: ExtractedSkillAsset, targetDir: st
     if (!src) continue;
     if (!(await fileExists(src))) continue;
     const dest = path.join(targetDir, kind);
-    await cp(src, dest, { recursive: true });
+    await cp(src, dest, { recursive: true, filter: withoutHiddenFiles(src) });
   }
 }
 

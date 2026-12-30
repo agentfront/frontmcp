@@ -1,6 +1,7 @@
 import { RootsListChangedNotificationSchema, type Result, type RootsListChangedNotification } from '@frontmcp/protocol';
 
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
+import { mcpRequestConnection } from './mcp-surface';
 
 /**
  * Handler for `notifications/roots/list_changed` notification from the client.
@@ -17,8 +18,8 @@ export default function rootsListChangedNotificationHandler({
     handler: async (request, ctx): Promise<Result> => {
       const sessionId = ctx.authInfo?.sessionId;
       if (sessionId) {
-        // Invalidate cached roots for this session
-        scope.notifications.invalidateRootsCache(sessionId);
+        // The roots of the client that says so, also while another connection has the session
+        scope.notifications.invalidateRootsCache(sessionId, mcpRequestConnection(ctx));
       }
       // Notifications don't return a response body
       return {};

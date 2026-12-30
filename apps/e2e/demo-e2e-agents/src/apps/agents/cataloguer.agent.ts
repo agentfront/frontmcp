@@ -4,7 +4,7 @@ import { Agent, AgentContext, Tool, ToolContext, type AgentLlmAdapter } from '@f
 @Tool({
   name: 'shelve_book',
   description: 'Shelve a book by its 13-digit ISBN',
-  inputSchema: { isbn: z.string().length(13).describe('The 13-digit ISBN') },
+  inputSchema: { isbn: z.string().trim().length(13).describe('The 13-digit ISBN') },
 })
 class ShelveBookTool extends ToolContext {
   async execute(input: { isbn: string }) {
@@ -42,3 +42,16 @@ const mockCataloguerAdapter: AgentLlmAdapter = {
   tools: [ShelveBookTool],
 })
 export class CataloguerAgent extends AgentContext {}
+
+/** The same agent, running its tool without the tool flow. */
+@Agent({
+  id: 'direct-cataloguer',
+  name: 'direct-cataloguer',
+  description: 'An agent whose model shelves books, without the tool flow',
+  inputSchema: { isbn: z.unknown().describe('The ISBN argument the mock model sends') },
+  outputSchema: z.object({ read: z.string() }),
+  llm: { adapter: mockCataloguerAdapter },
+  tools: [ShelveBookTool],
+  execution: { useToolFlow: false },
+})
+export class DirectCataloguerAgent extends AgentContext {}

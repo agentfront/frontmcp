@@ -3,6 +3,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import { Tool, ToolContext } from '../../common';
 import { type WorkflowEntry } from '../../common/entries/workflow.entry';
 import { JobPermissionGuard } from '../../job/job-permission.guard';
+import { isEntryOfCaller } from '../../job/job-run-access';
 
 @Tool({
   name: 'list_workflows',
@@ -58,11 +59,10 @@ export default class ListWorkflowsTool extends ToolContext {
     };
   }
 
-  private maySee(workflow: WorkflowEntry): Promise<boolean> {
-    return JobPermissionGuard.maySee(
-      workflow.metadata.permissions,
-      this.authInfo,
-      this.scope.authoritiesContextBuilder,
-    );
+  private async maySee(workflow: WorkflowEntry): Promise<boolean> {
+    const { authInfo } = this;
+    const { authoritiesContextBuilder } = this.scope;
+    if (!isEntryOfCaller(this.scope, workflow, authInfo, authoritiesContextBuilder)) return false;
+    return JobPermissionGuard.maySee(workflow.metadata.permissions, authInfo, authoritiesContextBuilder);
   }
 }

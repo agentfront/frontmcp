@@ -96,6 +96,10 @@ They're listed in every mode, and neither `codecall:invoke` nor a script can cal
 | `'codecall_opt_in'`         | Every tool, except those with `visibleInListTools: false`                 | Only tools with `codecall: { enabledInCodeCall: true }`  |
 | `'metadata_driven'`         | Every tool, except those with `visibleInListTools: false`                 | Every tool, except those with `enabledInCodeCall: false` |
 
+A tool for its MCP Apps page only (`_meta.ui.visibility: ['app']`) is left out of CodeCall in every mode, since what
+CodeCall offers goes to the model. `codecall: { enabledInCodeCall: true }` keeps it, with a warning at startup; 2.0 leaves
+it out all the same. A tool for both names both: `visibility: ['model', 'app']`.
+
 A client that calls a tool CodeCall takes out of `tools/list` gets `Tool "…" not found` (`TOOL_NOT_FOUND`). Calls
 from the server, through CodeCall's own tools or `this.callTool()`, still reach it. In `codecall_only`, a tool a
 client or widget calls directly needs `visibleInListTools: true`.
@@ -524,12 +528,12 @@ the review's.
 With `review` on, `codecall:execute` has four more statuses, and its description lists them (with only
 [`budgets`](#budgets) on, it has `needs_approval` and `denied`, and its description says what a budget stop means):
 
-| `status`         | Payload                                                                         | What the agent does                                                                                                                                                                                                                                           |
-| ---------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `needs_changes`  | `findings` (`rule`, `message`, `location`, `suggestion`, `toolName`), `paused?` | Fixes the script and sends it again. With `paused`, sends corrected arguments and their `position` with `codecall:resume`, or cancels the run first.                                                                                                          |
-| `needs_approval` | `reason`, `approval`, `findings?`, `paused?`                                    | Waits for a person to approve, then resumes the run with `codecall:resume` when it has `paused`, or sends the same script again.                                                                                                                              |
-| `denied`         | `reason`, `findings?`, `paused?`                                                | Doesn't retry. With `paused`, does what the reason says: resumes the run once the reason is gone, or with other arguments and their `position`, or cancels it before it sends the calls that did not run in a new script.                                     |
-| `review_failed`  | `error.message`, `paused?`                                                      | Reads the message: a review that failed before the script ran nothing, and the same script can be sent again; one that failed at a call stopped the run after the calls before it, whose effects are not rolled back. With `paused`, resumes the run instead. |
+| `status`         | Payload                                                                         | What the agent does                                                                                                                                                                                                                                                              |
+| ---------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `needs_changes`  | `findings` (`rule`, `message`, `location`, `suggestion`, `toolName`), `paused?` | Fixes the script and sends it again. With `paused`, sends corrected arguments and their `position` with `codecall:resume`, or cancels the run first.                                                                                                                             |
+| `needs_approval` | `reason`, `approval`, `findings?`, `paused?`                                    | Waits for a person to approve, then resumes the run with `codecall:resume` when it has `paused`, or sends the same script again.                                                                                                                                                 |
+| `denied`         | `reason`, `findings?`, `paused?`                                                | Doesn't retry. With `paused`, does what the reason says: resumes the run once the reason is gone, or with other arguments and their `position`, or cancels it before it sends the calls that did not run in a new script.                                                        |
+| `review_failed`  | `error.message`, `paused?`                                                      | Reads the message: a review that failed before the script ran nothing, and the same script can be sent again; one that failed at a call names its tool and stopped the run after the calls before it, whose effects are not rolled back. With `paused`, resumes the run instead. |
 
 A refused script runs no statement. A call the rules refuse while the script runs (a computed argument of the wrong
 type, a computed tool name) throws in the script, which may catch it; uncaught, it ends the run with that status. A
@@ -720,11 +724,11 @@ async execute({ ids }: { ids: string[] }) {
   or in two scripts at once, since each is counted before it runs.
 - **Who is a caller.** A signed-in user, or an API key in `static` auth, is one caller across its sessions, named by
   its subject (the `claimsMapping.userId` claim when one is set). An anonymous caller counts per verified session;
-  anonymous calls without a session share one count.
+  without a session it counts by its client address, and calls whose address is unknown share one count.
 - **Shared counts.** Each count is one key per budget, caller (as a SHA-256) and window, added to with an atomic
   increment and kept for at least the window. On Redis or SQLite every instance on the store counts together; in
   memory each instance counts alone. A memory store with `maxEntries` drops its least recently used entries to make room,
-  budget counts and the notes of used grants and answers included (in `review.storage` too). CodeCall's reserved names are never
+  which the server warns about at startup: leave `maxEntries` out of `budgets.storage`. It drops budget counts and the notes of used grants and answers included (in `review.storage` too). CodeCall's reserved names are never
   counted.
 - **Cloudflare KV cannot count.** Under a `toolCalls` budget there every call is refused. The limit of a `recordsChanged`
   budget does not apply there: once a call reported records, the rest of its run is refused, and the next run starts
@@ -752,7 +756,9 @@ Three settings are easy to confuse, and they are separate:
     `nodejs_compat`. Select it explicitly in a Worker build. It needs `@enclave-vm/core` 2.20.0 or later, which the
     plugin depends on; if an older Enclave is what resolves, execution fails closed instead of running the script.
 
-  Neither runtime is a process boundary. Both run scripts inside the server's own process.
+  Neither runtime is a process boundary. Both run scripts inside the server's own process. Do not start that process
+  with Node's `--unhandled-rejections=strict`: a script that does not await a failing call would end the server. Node's
+  default is safe.
 
 - **The deployment boundary** is the process or container that runs the server. On Node, running CodeCall in a
   dedicated, constrained child process or container is what contains native stderr output and a process-wide memory

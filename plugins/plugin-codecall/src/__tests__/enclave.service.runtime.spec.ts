@@ -452,6 +452,25 @@ describe('EnclaveService host functions and tool calls', () => {
     expect(result).toMatchObject({ success: false, timedOut: true, stats: { toolCallCount: 1, pendingToolCalls: 1 } });
   });
 
+  it.each([
+    ['Execution aborted', 10, true],
+    ['Execution ended', 12, true],
+    ['Execution aborted', 9, false],
+    ['Execution aborted: the enclave was disposed', 12, false],
+  ])('reads "%s" after %d ms of 10 as a time limit: %s', async (message, duration, timedOut) => {
+    const runtime = fakeRuntime('interpreter', async () => ({
+      success: false,
+      error: { name: 'Error', message },
+      stats: { ...okResult(null, 0).stats, duration },
+    }));
+    const service = new EnclaveService(configWith({ runtime: 'interpreter', timeoutMs: 10 }), undefined, {
+      interpreter: runtime,
+      'node-vm': unusedRuntime('node-vm'),
+    });
+
+    expect(await service.execute('return 1;', environment())).toMatchObject({ success: false, timedOut });
+  });
+
   it('journals each call the tool handler is entered with, and closes the journal when the run returns', async () => {
     const env = environment({
       callTool: jest.fn((name: string) =>
@@ -497,6 +516,10 @@ describe('EnclaveService host functions and tool calls', () => {
   });
 });
 
+const CANNOT_LOAD =
+  "CodeCall vm.runtime 'node-vm' could not load @enclave-vm/core, so codecall:execute runs no scripts: it needs " +
+  "Node.js with node:vm. Set vm.runtime: 'interpreter' where a bundler leaves the package out, or outside Node.js.";
+
 describe('EnclaveService node-vm preload', () => {
   const nextTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
@@ -526,14 +549,16 @@ describe('EnclaveService node-vm preload', () => {
     expect(loader).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves a failed load to the first run, which reports it as it did before the preload', async () => {
+  it('says at startup that Enclave cannot be loaded, and the first run tries again and reports it', async () => {
     const loader = jest.fn(() => Promise.reject(new Error('No such module "@enclave-vm/core"')));
-    const service = new EnclaveService(configWith({}), undefined, {
+    const logger = { error: jest.fn() };
+    const service = new EnclaveService(configWith({}), logger as never, {
       'node-vm': createNodeVmRuntime(loader),
       interpreter: unusedRuntime('interpreter'),
     });
     await nextTurn();
     expect(loader).toHaveBeenCalledTimes(1);
+    expect(logger.error.mock.calls).toEqual([[CANNOT_LOAD]]);
 
     await expect(service.execute('return 1;', environment())).resolves.toEqual({
       success: false,
@@ -541,9 +566,7 @@ describe('EnclaveService node-vm preload', () => {
         name: 'CodeCallRuntimeError',
         code: 'RUNTIME_UNAVAILABLE',
         runtime: 'node-vm',
-        message:
-          "CodeCall vm.runtime 'node-vm' could not load @enclave-vm/core: it needs Node.js with node:vm. " +
-          "Set vm.runtime: 'interpreter' outside Node.js.",
+        message: CANNOT_LOAD,
       },
       logs: [],
       timedOut: false,
@@ -571,6 +594,26 @@ describe('EnclaveService node-vm preload', () => {
 const REAL_ENCLAVE_TIMEOUT_MS = 30000;
 
 describe('EnclaveService on the real node-vm runtime', () => {
+  it(
+    'answers a time limit that passes between two calls of a loop as one',
+    async () => {
+      const callTool = () => new Promise((resolve) => setTimeout(() => resolve({ ok: true }), 20));
+      const service = new EnclaveService(
+        new CodeCallConfig({ vm: { allowLoops: true, timeoutMs: 300, maxToolCalls: 10_000 } }),
+        undefined,
+        createDefaultRuntimes(),
+      );
+
+      const result = await service.execute(
+        "for (let i = 0; i < 2000; i += 1) { await callTool('step', { i }); }\nreturn 'done';",
+        environment({ callTool: callTool as CodeCallVmEnvironment['callTool'] }),
+      );
+
+      expect(result).toMatchObject({ success: false, timedOut: true });
+    },
+    REAL_ENCLAVE_TIMEOUT_MS,
+  );
+
   it(
     'lets no continuation of a timed-out script call a tool after the run returned',
     async () => {

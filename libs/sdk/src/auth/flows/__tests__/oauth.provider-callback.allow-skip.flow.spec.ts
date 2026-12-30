@@ -55,10 +55,13 @@ async function complete(session: FederatedAuthSession, allowSkip: boolean) {
   });
   const createAuthorizationCode = jest.fn(async () => 'minted-code');
   const localAuth = Object.create(LocalPrimaryAuth.prototype) as object;
+  const federatedSessionStore = new InMemoryFederatedAuthSessionStore();
+  await federatedSessionStore.store(session);
   Object.defineProperties(localAuth, {
     options: { value: authOptions, configurable: true },
-    federatedSessionStore: { value: new InMemoryFederatedAuthSessionStore(), configurable: true },
+    federatedSessionStore: { value: federatedSessionStore, configurable: true },
     authorizationStore: { value: { deletePendingAuthorization: jest.fn() }, configurable: true },
+    orchestratedTokenStore: { value: { getProviderIds: async () => [] }, configurable: true },
     issuer: { value: 'http://localhost:3001', configurable: true },
     issuerFor: { value: () => 'http://localhost:3001', configurable: true },
     createAuthorizationCode: { value: createAuthorizationCode, configurable: true },

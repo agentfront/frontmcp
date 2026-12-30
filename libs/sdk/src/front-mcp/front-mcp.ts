@@ -44,9 +44,16 @@ import { createMcpServer } from '../transport/mcp-server.factory';
 import type { FetchHandlerCtx, WebFetchHandler, WebFetchSessionRouter } from '../transport/web-fetch-handler';
 import { detachedJobRunId, markEntryServer } from './detached-job.flag';
 import { markDirectOnly } from './direct-only.flag';
+import { endProcess, FINISHED_PROCESS_END_MS } from './end-process';
 import { createMcpGlobalProviders } from './front-mcp.providers';
 import { markManifestMode } from './manifest-mode.flag';
-import { checkSessionSecret, MISSING_SESSION_SECRET_WARNING, missingSessionSecretProbe } from './session-secret.check';
+import { warnWithoutAuth } from './missing-auth.notice';
+import {
+  checkNodeSessionSecret,
+  checkSessionSecret,
+  MISSING_SESSION_SECRET_WARNING,
+  missingSessionSecretProbe,
+} from './session-secret.check';
 import { parseSetConfigKeys } from './set-config-keys.parse';
 import {
   DEFAULT_SHUTDOWN_DEADLINE_MS,
@@ -161,10 +168,17 @@ function warnUserContentIgnored(
   );
 }
 
-/** A detached job runner runs the server's entry again: it runs its one run instead of serving, then exits. */
-async function exitAfterDetachedRun(config: FrontMcpConfigInput | FrontMcpConfigType, runId: string): Promise<void> {
+/**
+ * A detached job runner runs the server's entry again: it runs its one run instead of serving, then exits. It never
+ * resolves, as what the entry does after the start of its server is not for a runner.
+ */
+async function exitAfterDetachedRun(config: FrontMcpConfigInput | FrontMcpConfigType, runId: string): Promise<never> {
   const { runDetachedJob } = await import('../job/runner/detached-job.worker.js');
-  process.exit(await runDetachedJob(config, runId));
+  const code = await runDetachedJob(config, runId);
+  endProcess(code, FINISHED_PROCESS_END_MS);
+  // Node ends an entry that still awaits at its top level with code 13
+  process.once('exit', () => (process.exitCode = code));
+  return new Promise<never>(() => undefined);
 }
 
 export class FrontMcpInstance implements FrontMcpInterface {
@@ -364,8 +378,18 @@ export class FrontMcpInstance implements FrontMcpInterface {
     for (const scope of scopes) {
       await this.bestEffort('scope dispose', () => scope.dispose(), failures);
     }
+    await this.bestEffort('log transports close', () => this.closeLogs(), failures);
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1) throw new AggregateError(failures, `Graceful shutdown: ${failures.length} steps failed`);
+  }
+
+  /**
+   * Let the log sinks write out what they hold, once the scopes are disposed.
+   *
+   * @internal
+   */
+  async closeLogs(): Promise<void> {
+    await this.logger?.close();
   }
 
   private async bestEffort(step: string, run: () => Promise<void> | undefined, failures: unknown[]): Promise<void> {
@@ -514,10 +538,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     );
 
     const detachedRunId = detachedJobRunId();
-    if (detachedRunId) {
-      await exitAfterDetachedRun(parsedConfig, detachedRunId);
-      return undefined;
-    }
+    if (detachedRunId) return exitAfterDetachedRun(parsedConfig, detachedRunId);
 
     // When FRONTMCP_DAEMON_SOCKET is set (e.g., SEA binary started as daemon),
     // run in Unix socket mode instead of normal HTTP server
@@ -528,10 +549,11 @@ export class FrontMcpInstance implements FrontMcpInterface {
     }
 
     markEntryServer(parsedConfig);
-    const sessionSecretMissing = parsedConfig.serve !== false && checkSessionSecret(parsedConfig, 'legacy');
+    const sessionSecretMissing = parsedConfig.serve !== false && checkNodeSessionSecret(parsedConfig);
     const frontMcp = new FrontMcpInstance(parsedConfig);
     await frontMcp.ready;
     if (sessionSecretMissing) frontMcp.reportMissingSessionSecret();
+    if (parsedConfig.serve !== false) warnWithoutAuth(parsedConfig, frontMcp.log);
 
     await frontMcp.startOrRelease();
     exitOnShutdownSignals(() => frontMcp.shutdown(), {
@@ -606,7 +628,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     entry: string,
   ): Promise<{ instance: FrontMcpInstance; server: FrontMcpServer }> {
     const parsedConfig = frontMcpMetadataSchema.parse(options);
-    const sessionSecretMissing = checkSessionSecret(parsedConfig, 'legacy');
+    const sessionSecretMissing = checkNodeSessionSecret(parsedConfig);
     // `serve: false` only keeps a server from listening on a port, which a handler never does: build its HTTP host
     // anyway, or the handler would have nothing to serve requests with (#1619)
     const frontMcp = new FrontMcpInstance(
@@ -614,6 +636,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     );
     await frontMcp.ready;
     if (sessionSecretMissing) frontMcp.reportMissingSessionSecret();
+    warnWithoutAuth(parsedConfig, frontMcp.log);
 
     const server = frontMcp.providers.get(FrontMcpServer);
     if (!server) {
@@ -687,7 +710,9 @@ export class FrontMcpInstance implements FrontMcpInterface {
       try {
         // A fetch handler never listens, so it gets no HTTP host (a browser or worker build has no Express)
         const parsedConfig = frontMcpMetadataSchema.parse({ ...options, serve: false });
-        sessionSecretMissing = checkSessionSecret(parsedConfig, '2026-07-28');
+        // Only a session's host sends session ids; the handler itself keeps no sessions
+        sessionSecretMissing =
+          handlerOptions?.sessionRouter !== undefined && checkSessionSecret(parsedConfig, '2026-07-28');
         frontMcp = new FrontMcpInstance(parsedConfig);
         await frontMcp.ready;
       } catch (err) {
@@ -705,6 +730,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
         throw err;
       }
       if (sessionSecretMissing) frontMcp.reportMissingSessionSecret();
+      warnWithoutAuth(frontMcp.config, frontMcp.log);
       const scope = frontMcp.getPrimaryScope() as Scope | undefined;
       if (!scope) {
         throw new ServerNotFoundError();
@@ -751,7 +777,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     return async (request: Request, ctx?: FetchHandlerCtx, env?: unknown): Promise<Response> => {
       let inner: WebFetchHandler;
       try {
-        inner = await server.get();
+        inner = await server.get(undefined, ctx ?? {});
       } catch (err) {
         // #546 — a build failure happens before any flow exists to map it. Thrown out of the handler,
         // the platform would answer its own opaque 500. Every failure is answered with a code and a
@@ -947,8 +973,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     const { socketPath, sqlite, ...configInput } = options;
     const detachedRunId = detachedJobRunId();
     if (detachedRunId) {
-      await exitAfterDetachedRun({ ...configInput, ...(sqlite ? { sqlite } : {}) }, detachedRunId);
-      return { close: async () => undefined };
+      return exitAfterDetachedRun({ ...configInput, ...(sqlite ? { sqlite } : {}) }, detachedRunId);
     }
 
     // Parse config with HTTP enabled, overriding socketPath
@@ -963,7 +988,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     });
 
     markEntryServer(parsedConfig);
-    const sessionSecretMissing = checkSessionSecret(parsedConfig, 'legacy');
+    const sessionSecretMissing = checkNodeSessionSecret(parsedConfig);
     const frontMcp = new FrontMcpInstance(parsedConfig);
     await frontMcp.ready;
     if (sessionSecretMissing) frontMcp.reportMissingSessionSecret();

@@ -15,7 +15,7 @@ import {
 import { startSharedWork, type StorageAdapter } from '@frontmcp/utils';
 
 import { AuthStoreDurableObject, DurableObjectStorageClient } from './auth-store';
-import { createEdgeSessionDurableObject, createEdgeSessionRouter } from './session-host';
+import { createEdgeSessionDurableObject, createEdgeSessionRouter, type EdgeSessionsOptions } from './session-host';
 
 type Scope = Awaited<ReturnType<Parameters<typeof createEdgeSessionDurableObject>[0]>>;
 
@@ -32,7 +32,7 @@ const SERVER_KEPT_AUTH_MODES = ['local', 'remote'];
 
 export interface DecoratedWorkerOptions {
   /** Keep each session in a Durable Object bound under `binding` (default `FRONTMCP_SESSIONS`). */
-  sessions?: { binding?: string };
+  sessions?: EdgeSessionsOptions;
   /**
    * Keep `local` and `remote` auth's pending sign-ins, codes and refresh tokens in the Durable
    * Object bound under `binding` (default `FRONTMCP_AUTH_STORE`), so every isolate reads them.
@@ -83,7 +83,10 @@ export function withAuthTokenStorage(config: ServerConfig, adapter: StorageAdapt
  */
 export function createDecoratedWorker(options: DecoratedWorkerOptions = {}): DecoratedWorker {
   const sessionRouter: WebFetchSessionRouter | undefined = options.sessions
-    ? createEdgeSessionRouter(options.sessions.binding ?? DEFAULT_DECORATED_SESSION_BINDING)
+    ? createEdgeSessionRouter(
+        options.sessions.binding ?? DEFAULT_DECORATED_SESSION_BINDING,
+        options.sessions.admitFirst,
+      )
     : undefined;
   let workerEnv: unknown;
   const authStore = options.authStore

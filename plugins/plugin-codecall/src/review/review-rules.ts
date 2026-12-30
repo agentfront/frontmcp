@@ -43,8 +43,8 @@ interface NamedCall {
 /** Enclave refuses an answer with more findings, or a longer reason, as out of shape. */
 const MAX_FINDINGS = 100;
 const MAX_REASON_CHARS = 4096;
-/** A script can name any string as a tool; a finding shows at most this much of it. */
-const MAX_TOOL_NAME_CHARS = 128;
+/** A script can name any string as a tool; a finding shows at most this much of it, the longest name a call may have. */
+const MAX_TOOL_NAME_CHARS = 256;
 
 export const NO_APPROVAL_CHANNEL =
   'nobody can approve it here: the server has no Approval plugin, and the client does not support elicitation';
@@ -57,7 +57,7 @@ function locationOf(call: { location?: ScriptLocation } | undefined): Pick<Revie
   return call?.location ? { location: { line: call.location.line, column: call.location.column } } : {};
 }
 
-function shownNameOf(toolName: string): string {
+export function shownNameOf(toolName: string): string {
   return toolName.slice(0, MAX_TOOL_NAME_CHARS);
 }
 

@@ -3,7 +3,7 @@ import Box from '@mui/material/Box';
 import Skeleton from '@mui/material/Skeleton';
 import { styled } from '@mui/material/styles';
 import Typography from '@mui/material/Typography';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 
 import type { ContentRenderer, RenderOptions } from '../types';
 
@@ -100,12 +100,6 @@ function ImageView({ src, alt, caption, className }: ImageViewProps): React.Reac
   const [error, setError] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
-  useEffect(() => {
-    setLoaded(false);
-    setError(false);
-    setLightboxOpen(false);
-  }, [src]);
-
   const handleLoad = useCallback(() => setLoaded(true), []);
   const handleError = useCallback(() => {
     setLoaded(true);
@@ -157,7 +151,9 @@ export class ImageRenderer implements ContentRenderer {
 
   render(content: string, options?: RenderOptions): React.ReactElement {
     const caption = options?.rendererOptions?.['caption'] as string | undefined;
+    // A new image remounts the view: a reset effect could run after a data URI had loaded and hide it
     return React.createElement(ImageView, {
+      key: content.trim(),
       src: content.trim(),
       alt: options?.toolName ?? 'Image',
       caption,

@@ -1,7 +1,14 @@
 // file: libs/sdk/src/channel/channel.instance.ts
 
 import { type Token } from '@frontmcp/di';
-import { createRequestStore, randomUUID, runRequestExclusive, runSharedWork } from '@frontmcp/utils';
+import {
+  captureRequest,
+  createRequestStore,
+  randomUUID,
+  runRequestExclusive,
+  runSharedWork,
+  type RequestEntry,
+} from '@frontmcp/utils';
 
 import {
   ChannelContext,
@@ -14,14 +21,21 @@ import {
   type EntryOwnerRef,
   type ScopeEntry,
 } from '../common';
-import type { ChannelNotification } from '../common/metadata/channel.metadata';
+import type { ChannelAudience, ChannelNotification } from '../common/metadata/channel.metadata';
 import { FRONTMCP_CONTEXT, FrontMcpContextStorage, type FrontMcpContext } from '../context';
 import { ownRequest } from '../context/request-owner';
 import { detachedRunContext } from '../job/job-context-providers';
 import { FlowContextProviders } from '../provider/flow-context-providers';
 import type ProviderRegistry from '../provider/provider.registry';
+import { errorTextForLog, stackForLog } from '../scope/flows/log-text';
 import type { ChannelNotificationService, SentChannelNotification } from './channel-notification.service';
 import { wireFileWatcherSource } from './sources/file-watcher.source';
+
+/** The request context of one event, and the storage it is entered through. */
+interface EventRequest {
+  readonly storage: FrontMcpContextStorage;
+  readonly context: FrontMcpContext;
+}
 
 /**
  * Concrete implementation of a channel that can receive events and push notifications.
@@ -214,14 +228,21 @@ export class ChannelInstance extends ChannelEntry {
    * @param content - The notification content
    * @param meta - Additional metadata; a value that is not a string is sent as one
    * @param targetSessionId - If set, deliver ONLY to this session
+   * @param audience - Who it is for, in place of the channel's `audience`
    */
-  async pushNotification(content: string, meta?: Record<string, unknown>, targetSessionId?: string): Promise<void> {
+  async pushNotification(
+    content: string,
+    meta?: Record<string, unknown>,
+    targetSessionId?: string,
+    audience?: ChannelAudience,
+  ): Promise<void> {
     try {
       await this.scope.runFlow('channels:send-notification', {
         channelName: this.name,
         content,
         meta,
         ...(targetSessionId ? { targetSessionId } : {}),
+        ...(audience ? { audience } : {}),
       });
     } catch (err) {
       this._providers.get(FrontMcpLogger).error(`Channel "${this.name}" failed to send a notification`, { error: err });
@@ -249,7 +270,7 @@ export class ChannelInstance extends ChannelEntry {
    *
    * @param sessionId - The session to replay events to
    * @returns How many the session was sent: none when it is not connected, cannot take the channel, or its
-   *   credentials have expired
+   *   credentials have expired; a notification whose audience leaves out the session's caller is not sent
    */
   replayBufferedEvents(sessionId: string): number {
     if (!this.replayEnabled || this._replayBuffer.length === 0 || !this._channelNotificationService) {
@@ -257,9 +278,9 @@ export class ChannelInstance extends ChannelEntry {
     }
 
     let count = 0;
-    for (const notification of this._replayBuffer) {
-      const replayMeta = { ...notification.meta, replayed: 'true' };
-      if (this._channelNotificationService.sendToSession(sessionId, notification.content, replayMeta)) count++;
+    for (const { content, meta, audience } of this._replayBuffer) {
+      const replayMeta = { ...meta, replayed: 'true' };
+      if (this._channelNotificationService.sendToSession(sessionId, content, replayMeta, audience)) count++;
     }
 
     return count;
@@ -282,14 +303,34 @@ export class ChannelInstance extends ChannelEntry {
    * @returns The notification that was sent (or null if transform failed)
    */
   async handleEvent(payload: unknown, targetSessionId?: string): Promise<ChannelNotification | null> {
+    return this.handle(payload, targetSessionId, async (work) => work());
+  }
+
+  /**
+   * {@link handleEvent} for an event that running code raises and does not wait for, such as an app event a tool emits:
+   * it is handled in the request it is raised in, as that is now. Where requests take turns, it takes one after that
+   * request: work that goes on beside a request in its turn overlaps with it, which fails the call.
+   */
+  async handleRaisedEvent(payload: unknown, targetSessionId?: string): Promise<ChannelNotification | null> {
+    return this.handle(payload, targetSessionId, captureRequest().start);
+  }
+
+  private async handle(
+    payload: unknown,
+    targetSessionId: string | undefined,
+    start: RequestEntry['start'],
+  ): Promise<ChannelNotification | null> {
     try {
-      const notification = await this.runInEventContext((event) =>
-        (this._serviceContext ?? this.create({}, event)).onEvent(payload),
-      );
-      if (notification) {
-        await this.pushNotification(notification.content, notification.meta, targetSessionId);
-      }
-      return notification;
+      const request = this.eventRequest();
+      return await start(async () => {
+        const notification = await this.runInEventContext(request, (event) =>
+          (this._serviceContext ?? this.create({}, event)).onEvent(payload),
+        );
+        if (notification) {
+          await this.pushNotification(notification.content, notification.meta, targetSessionId, notification.audience);
+        }
+        return notification;
+      });
     } catch (err) {
       const logger = this._providers.get(FrontMcpLogger);
       logger.error(`Channel "${this.name}" failed to handle event`, { error: err });
@@ -298,30 +339,39 @@ export class ChannelInstance extends ChannelEntry {
   }
 
   /**
-   * Run `onEvent()` in a request context of its own, so `this.context`, `this.fetch()` (trace headers),
+   * The request context `onEvent()` has for an event raised now, so `this.context`, `this.fetch()` (trace headers),
    * `this.auth` and `this.callTool()` work there. An event raised inside a request (an app event a tool
    * emits, a job's completion) keeps that request's session, auth and trace, as its tool calls already
    * did; any other event (a webhook, a service connector, a file watcher, one raised in shared work) gets a fresh
-   * anonymous context, shared by every tool it calls.
+   * anonymous context, shared by every tool it calls. A registry without the context storage (a bare test registry) has
+   * none.
    */
-  private runInEventContext<T>(fn: (event?: FrontMcpContext) => Promise<T>): Promise<T> {
+  private eventRequest(): EventRequest | undefined {
     let storage: FrontMcpContextStorage;
     try {
       storage = this._providers.get(FrontMcpContextStorage);
     } catch {
-      // A registry without the context storage (a bare test registry) runs it as before
-      return fn();
+      return undefined;
     }
     const raising = storage.getStore();
-    const run = () => {
-      const event = storage.getStore() as FrontMcpContext;
-      return this._eventContext.run(event, () => fn(event));
-    };
-    if (raising && !raising.bindingsOnly) {
-      return Promise.resolve(storage.runWithContext(detachedRunContext(raising), run));
-    }
-    const nobody = { sessionId: `anon:${randomUUID()}`, scopeId: this.scope.id, platformEnv: raising?.platformEnv };
-    return Promise.resolve(storage.run(nobody, run));
+    const context =
+      raising && !raising.bindingsOnly
+        ? detachedRunContext(raising)
+        : storage.createContext({
+            sessionId: `anon:${randomUUID()}`,
+            scopeId: this.scope.id,
+            platformEnv: raising?.platformEnv,
+          });
+    return { storage, context };
+  }
+
+  private async runInEventContext<T>(
+    request: EventRequest | undefined,
+    fn: (event?: FrontMcpContext) => Promise<T>,
+  ): Promise<T> {
+    if (!request) return fn();
+    const { storage, context } = request;
+    return storage.runWithContext(context, () => this._eventContext.run(context, () => fn(context)));
   }
 
   /**
@@ -338,7 +388,8 @@ export class ChannelInstance extends ChannelEntry {
       await ctx.onReply(reply, meta);
     } catch (err) {
       const logger = this._providers.get(FrontMcpLogger);
-      logger.error(`Channel "${this.name}" failed to handle reply`, { error: err });
+      const error = err instanceof Error ? stackForLog(err.stack) : errorTextForLog(String(err));
+      logger.error(`Channel "${this.name}" failed to handle reply`, { error });
       throw err;
     }
   }

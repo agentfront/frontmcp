@@ -87,7 +87,7 @@ Skills are exposed through multiple MCP interfaces:
 
 - **sep-2640/resources/skill-index.resource.ts** — `skill://index.json` static resource (agentskills.io discovery document listing every MCP-visible skill)
 - **sep-2640/resources/skill-md.resource.ts** — `skill://{+skillPath}/SKILL.md` template returning the **raw** SKILL.md (frontmatter + body) so the result is identical to a filesystem-sourced skill, per SEP-2640's "Hosts: Unified Treatment of Filesystem and MCP Skills" guidance
-- **sep-2640/resources/skill-file.resource.ts** — `skill://{+skillPath}/{+filePath}` template exposing every file inside a skill directory (`references/`, `examples/`, `scripts/`, `assets/`, top-level `LICENSE`, etc.) with path-traversal protection
+- **sep-2640/resources/skill-file.resource.ts** — `skill://{+skillPath}/{+filePath}` template exposing every file inside a skill directory (`references/`, `examples/`, `scripts/`, `assets/`, top-level `LICENSE`, etc.) with path-traversal protection; a file whose path has a segment that begins with a dot is not found
 
 `{+skillPath}` may be a single segment (`git-workflow`) or nested
 (`acme/billing/refunds`). The final segment MUST equal the skill's

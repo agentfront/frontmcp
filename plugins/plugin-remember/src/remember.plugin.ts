@@ -27,10 +27,12 @@ import { RememberSessionEnd } from './remember.session-end';
 import {
   RememberAccessorToken,
   RememberConfigToken,
+  RememberNoticesToken,
   RememberSessionEndToken,
   RememberStoreToken,
 } from './remember.symbols';
 import type { RememberPluginOptions, RememberPluginOptionsInput } from './remember.types';
+import { writesGlobalByDefault } from './tools/remember-scope.description';
 import { createRememberTools } from './tools/remember-tools.factory';
 
 /**
@@ -42,6 +44,12 @@ function withCheckedOptions(options: RememberPluginOptionsInput): RememberPlugin
   if (customKey !== undefined && customKey.trim() === '') {
     throw new RememberConfigurationError(
       'RememberPlugin encryption.customKey must not be empty; omit it to derive keys from the server secret',
+    );
+  }
+  const globalWrite = options.tools?.global?.write;
+  if (globalWrite !== undefined && !['none', 'authenticated', 'any'].includes(globalWrite)) {
+    throw new RememberConfigurationError(
+      `RememberPlugin tools.global.write must be 'none', 'authenticated' or 'any', got ${String(globalWrite)}`,
     );
   }
   const { defaultTTL } = options;
@@ -279,6 +287,20 @@ export default class RememberPlugin extends DynamicPlugin<RememberPluginOptions,
       name: 'remember:config',
       provide: RememberConfigToken,
       useValue: config,
+    });
+
+    providers.push({
+      name: 'remember:notices',
+      provide: RememberNoticesToken,
+      inject: () => [FrontMcpLogger] as const,
+      useFactory: (logger) => {
+        if (!writesGlobalByDefault(config.tools)) return;
+        logger.warn(
+          'RememberPlugin: every caller, an anonymous one included, can store and forget global memory through the ' +
+            "memory tools, and every caller reads it. Set tools: { global: { write: 'none' } }, or 'authenticated' " +
+            "for signed-in callers; 'any' keeps it without this warning. 2.0 lets nobody write it by default.",
+        );
+      },
     });
 
     // ─────────────────────────────────────────────────────────────────────────

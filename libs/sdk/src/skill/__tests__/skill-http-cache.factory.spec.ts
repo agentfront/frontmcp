@@ -1,6 +1,6 @@
 import type { ScopeEntry } from '../../common';
 import { createSkillHttpCache } from '../cache/skill-http-cache.factory';
-import { disposeAllCaches, getSkillHttpCache } from '../cache/skill-http-cache.holder';
+import { disposeAllCaches, getSkillHttpCache, invalidateScopeCache } from '../cache/skill-http-cache.holder';
 
 const mockStoredValues = new Map<string, string>();
 
@@ -100,6 +100,27 @@ describe('createSkillHttpCache with the vercel-kv provider', () => {
     try {
       await getSkillHttpCache(scope);
       expect(warn).toHaveBeenCalledWith('Failed to create Redis cache, falling back to memory', expect.any(Object));
+    } finally {
+      await disposeAllCaches();
+    }
+  });
+
+  it('gives two servers with scopes of one id a cache each', async () => {
+    const scopeOf = (name: string) =>
+      ({
+        metadata: { id: 'root', info: { name }, skillsConfig: { cache: { enabled: true } } },
+        logger: { warn: jest.fn(), verbose: jest.fn() },
+      }) as unknown as ScopeEntry;
+    const [billing, support] = [scopeOf('billing'), scopeOf('support')];
+
+    try {
+      const [first, again, second] = await Promise.all([billing, billing, support].map(getSkillHttpCache));
+      await first?.setLlmTxt('billing skills');
+
+      expect(again).toBe(first);
+      expect(await second?.getLlmTxt()).toBeNull();
+      await invalidateScopeCache('root');
+      expect(await first?.getLlmTxt()).toBeNull();
     } finally {
       await disposeAllCaches();
     }

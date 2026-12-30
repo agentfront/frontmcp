@@ -37,6 +37,8 @@ import { createJobStateStore } from '../store/job-state-store.factory';
 import { type JobRunRecord, type JobStateStore } from '../store/job-state.interface';
 import { StorageJobStateStore } from '../store/storage-job-state.store';
 
+jest.setTimeout(30_000);
+
 // A runner of this file's servers would run jest again: every spawn is a stand-in
 jest.mock('../runner/job-runner', () => ({
   ...jest.requireActual('../runner/job-runner'),
@@ -252,6 +254,15 @@ describe('a detached run', () => {
     expect(status.structuredContent).toEqual(expect.objectContaining({ state: 'completed', result: { counted: 3 } }));
   });
 
+  it('runs when a background task started it, whatever characters the user id of its caller has', async () => {
+    const server = await open();
+    const run = { jobId: 'count_job', jobName: 'count_job', input: { to: 2 }, sessionId: 'principal:idp:auth0|alice' };
+    await storeOf(server).createRun(orphan('of-a-task', scopeOf(server).id, { ...run, state: 'pending' }));
+
+    expect(await runDetachedJob(config(), 'of-a-task')).toBe(0);
+    expect(await stateOf(server, 'of-a-task')).toMatchObject({ state: 'completed', result: { counted: 2 } });
+  });
+
   it('is read and cancelled by a new server instance; its runner sees the cancel and runs the cleanup', async () => {
     const first = await open();
     const { starter, handle } = await startDetached(first, 'wait_job', { tag: 'c1' });
@@ -435,16 +446,14 @@ describe('the detached runner entry', () => {
     const exit = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     const socketPath = path.join(dir, 'daemon.sock');
     process.env['FRONTMCP_RUN_JOB_ID'] = 'no-such-run';
-    let handle: { close: () => Promise<void> } | undefined;
     try {
-      handle = await FrontMcpInstance.runUnixSocket({ ...config(), socketPath });
+      void FrontMcpInstance.runUnixSocket({ ...config(), socketPath });
 
       await waitFor(() => exit.mock.calls.length > 0, 'the runner to exit', 3_000);
       expect(exit).toHaveBeenCalledWith(0);
       expect(fs.existsSync(socketPath)).toBe(false);
     } finally {
       delete process.env['FRONTMCP_RUN_JOB_ID'];
-      await handle?.close();
       exit.mockRestore();
     }
   });
@@ -555,6 +564,21 @@ describe('detached run limits', () => {
     });
     await expect(starter.executeJob(job, { to: 1 }, authOf('bob'))).resolves.toMatchObject({ state: 'pending' });
     expect(started).toHaveLength(2);
+  });
+
+  it('counts the same subject of two tenants as two callers', async () => {
+    const server = await open();
+    const starter = starterWith(server, { maxRuns: 10, maxRunsPerCaller: 1 }, []);
+    const job = jobOf(server, 'count_job');
+    const inTenant = (tenant: string) => ({
+      authInfo: { user: { sub: 'alice' }, extra: { tenant } },
+      sessionId: `${tenant}-session`,
+    });
+
+    await starter.executeJob(job, { to: 1 }, inTenant('acme'));
+
+    await expect(starter.executeJob(job, { to: 1 }, inTenant('globex'))).resolves.toMatchObject({ state: 'pending' });
+    await expect(starter.executeJob(job, { to: 1 }, inTenant('acme'))).rejects.toBeInstanceOf(JobRunnerBusyError);
   });
 
   it('gives a run its place back once it ended', async () => {

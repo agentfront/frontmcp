@@ -164,6 +164,7 @@ export function createChildSupervisor(options: ChildSupervisorOptions): ChildSup
 
   let current: ChildProcess | undefined;
   let killSignaled = false;
+  let stopped = false;
 
   function buildEnv(): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { ...(options.env ?? process.env) };
@@ -318,6 +319,7 @@ export function createChildSupervisor(options: ChildSupervisorOptions): ChildSup
   }
 
   async function launch(event: 'child-ready' | 'child-restart-ready'): Promise<void> {
+    if (stopped) throw new Error('the child supervisor is stopped');
     const child = spawnChild();
     current = child;
     wireExitHandler(child);
@@ -349,6 +351,7 @@ export function createChildSupervisor(options: ChildSupervisorOptions): ChildSup
       await launch('child-restart-ready');
     },
     async stop() {
+      stopped = true;
       await killCurrent();
       current = undefined;
     },

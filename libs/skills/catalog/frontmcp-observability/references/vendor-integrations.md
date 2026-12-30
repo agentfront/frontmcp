@@ -195,6 +195,8 @@ Without a registered `MeterProvider`, counters still increment in an in-memory s
 | `flushIntervalMs` | `number`                 | `5000`                                                   | Flush timer interval                        |
 | `serviceName`     | `string`                 | `OTEL_SERVICE_NAME` or `frontmcp-server`                 | Service name in resource attributes         |
 
+When the server stops, the entries that wait for the next flush are sent, for at most 3 seconds.
+
 ## Examples
 
 | Example                                                                 | Level        | Description                                                                                                               |

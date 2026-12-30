@@ -424,6 +424,7 @@ runs without `node_modules`. Its `--help` groups the commands:
 ```
 
 An object field takes a JSON string; an array field takes the flag once per value (`--tags a --tags b`).
+A yes/no field takes `--late`, or `--no-late` for no. An optional one that is left out is not sent, so the tool's own case for it applies.
 
 **Resources & Prompts:**
 

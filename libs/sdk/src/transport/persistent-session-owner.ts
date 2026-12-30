@@ -57,6 +57,14 @@ export function persistentSessionCallerKey(authorization: Authorization | undefi
 }
 
 /**
+ * Whose sessions a server's `transport.sessions.maxSessions` counts together: those of a signed-in caller, whatever
+ * tokens opened them, or, as '', those of everybody nobody is signed in for.
+ */
+export function sessionHolderOf(authorization: Authorization | undefined): string {
+  return isAnonymousSubject(authorization?.user?.sub) ? '' : (persistentSessionCallerKey(authorization) ?? '');
+}
+
+/**
  * Claim a persistent session for a caller, or check the claim: the first
  * caller to reach the session owns it, and only that caller passes afterwards.
  * A session whose store names an owner already has it, whichever caller this

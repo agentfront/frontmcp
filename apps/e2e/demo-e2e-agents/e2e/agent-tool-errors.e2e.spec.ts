@@ -28,4 +28,25 @@ test.describe('Agent tool errors E2E', () => {
     expect(result).toBeSuccessful();
     expect(JSON.parse(result.json<{ read: string }>().read)).toMatchObject({ shelved: '9780131103627' });
   });
+
+  test('parses the arguments of a tool an agent runs without the tool flow', async ({ mcp }) => {
+    const shelved = await mcp.tools.call('invoke_direct-cataloguer', { isbn: ' 9780131103627 ' });
+    const refused = await mcp.tools.call('invoke_direct-cataloguer', { isbn: '978' });
+
+    expect(JSON.parse(shelved.json<{ read: string }>().read)).toMatchObject({ shelved: '9780131103627' });
+    expect(refused.json<{ read: string }>().read).toContain('Invalid tool input');
+  });
+
+  test('offers a model a tool under a name its provider takes, and runs the tool', async ({ mcp }) => {
+    const result = await mcp.tools.call('invoke_stock-agent', {});
+
+    expect(result.json()).toEqual({ offered: 'stock_count', read: '{"copies":3}' });
+  });
+
+  test('runs the agent of the app a tool belongs to, when two apps have one id', async ({ mcp }) => {
+    const danish = await mcp.tools.call('danish:invoke_greeter', {});
+    const greek = await mcp.tools.call('greek:invoke_greeter', {});
+
+    expect([danish.json(), greek.json()]).toEqual([{ greeting: 'hej' }, { greeting: 'geia' }]);
+  });
 });

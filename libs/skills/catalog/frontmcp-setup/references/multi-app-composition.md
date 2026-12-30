@@ -84,17 +84,20 @@ export default class Server {}
 
 `app.esm(specifier, options?)` accepts a package specifier (e.g., `'@acme/tools@^1.0.0'`) and optional `EsmAppOptions`:
 
-| Option        | Type                                        | Description                                                                                                                                                           |
-| ------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`        | `string`                                    | Override the auto-derived app name                                                                                                                                    |
-| `namespace`   | `string`                                    | Namespace prefix for tools, resources, and prompts                                                                                                                    |
-| `description` | `string`                                    | Human-readable description                                                                                                                                            |
-| `standalone`  | `boolean \| 'includeInParent'`              | Scope isolation mode (default: `false`)                                                                                                                               |
-| `loader`      | `PackageLoader`                             | Custom registry/bundle URLs and auth token, merged with the server's `loader`: the fields set here win, a `token` or `tokenEnvVar` here replaces both of the server's |
-| `cacheTTL`    | `number`                                    | Milliseconds a downloaded bundle is reused (default: 24 hours); `0` downloads it on every load                                                                        |
-| `autoUpdate`  | `{ enabled: boolean; intervalMs?: number }` | Background version polling                                                                                                                                            |
-| `importMap`   | `Record<string, string>`                    | Rewrites the package's imports (import-map rules)                                                                                                                     |
-| `filter`      | `AppFilterConfig`                           | Include/exclude primitives by their package names                                                                                                                     |
+| Option                | Type                                        | Description                                                                                                                                                           |
+| --------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                | `string`                                    | Override the auto-derived app name                                                                                                                                    |
+| `namespace`           | `string`                                    | Namespace prefix for tools, resources, and prompts                                                                                                                    |
+| `description`         | `string`                                    | Human-readable description                                                                                                                                            |
+| `standalone`          | `boolean \| 'includeInParent'`              | Scope isolation mode (default: `false`)                                                                                                                               |
+| `loader`              | `PackageLoader`                             | Custom registry/bundle URLs and auth token, merged with the server's `loader`: the fields set here win, a `token` or `tokenEnvVar` here replaces both of the server's |
+| `cacheTTL`            | `number`                                    | Milliseconds a downloaded bundle is reused (default: 24 hours); `0` downloads it on every load                                                                        |
+| `autoUpdate`          | `{ enabled: boolean; intervalMs?: number }` | Background version polling                                                                                                                                            |
+| `importMap`           | `Record<string, string>`                    | Rewrites the package's imports (import-map rules)                                                                                                                     |
+| `filter`              | `AppFilterConfig`                           | Include/exclude primitives by their package names                                                                                                                     |
+| `applyDeclaredFields` | `boolean`                                   | Whether plain-object tools, resources and prompts of the package keep every field they declare (default: `false`)                                                     |
+
+A tool, resource or prompt that a package exports as a plain object (not as a decorated class) is served with its name, description, schemas and code. With `applyDeclaredFields: true` it keeps every other field too: `authorities`, `enabled`, `availableWhen`, `approval`, `rateLimit` and the rest apply as on a decorated class, and a tool whose `inputSchema` cannot be read stops the load. Without it, a warning at startup names the limits that are left out. `Tool.esm()`, `Resource.esm()` and `Prompt.esm()` take the same option. The `plugins`, `adapters` and other options of an `@App` or `@FrontMcp` that a package exports are never loaded, and a warning names them: declare a guard plugin on your own server.
 
 `importMap` keys match an exact specifier, or every specifier under a key ending in `/` (the longest matching key wins); only real import and re-export specifiers are rewritten, never text in strings or comments. The bundle is fetched with those packages external (esm.sh `external`) and their imports are rewritten to the targets; Node cannot import `https://` URLs, so map to a `file://` URL or an installed package name there.
 
@@ -172,9 +175,15 @@ export default class Server {}
 
 A transient error is a network failure, a call that ran past `timeout`, or an HTTP `408`, `425`, `429` or `5xx` answer other than `501` and `505`, whatever its body says; a `400` or `404` is not retried. A call that timed out or got a `5xx` may have run on the remote already, so a retry can run it twice: set `retryAttempts: 0` for a remote whose tools must not run twice. Up to 1.9.2 a call that ran past `timeout` was not retried. A `Retry-After` header on the refused answer sets the wait, up to the backoff's longest one, on every revision (up to 1.11.2, only on a 2026-07-28 remote).
 
-While a remote's circuit breaker is open (5 failed tries within a minute), its tool calls fail at once for 30 seconds with `REMOTE_CIRCUIT_OPEN` (HTTP 503), whose message the client sees: `Circuit breaker is open for <app>. Retry in <n>s`. Up to 1.11.2 production clients saw `Internal FrontMCP error`.
+The circuit breaker of a remote, and its health in `/readyz`, count what the remote itself fails: an HTTP `5xx` answer, or no answer (a timeout, a lost connection) while the gateway's own check of the remote fails too. A call that the remote refuses with another status or a JSON-RPC error counts for nobody else (up to 1.15.13 every failed call counted). A connection that is lost is opened again after 5 seconds, then after a pause that doubles up to 20 seconds, for as long as the remote is away.
+
+While the circuit breaker is open (5 failed tries within a minute), the remote's tool calls fail at once for 30 seconds with `REMOTE_CIRCUIT_OPEN` (HTTP 503), whose message the client sees: `Circuit breaker is open for <app>. Retry in <n>s`. Up to 1.11.2 production clients saw `Internal FrontMCP error`.
+
+The answers of remote tools are checked with their `outputSchema` for about a second at most. An answer that takes longer, and each answer of a tool whose `outputSchema` cannot be compiled, is passed on unchecked, and the server logs a warning (up to 1.15.13 one such schema left the whole list of tools empty). An answer that is a question or a task of the remote (`resultType` other than `complete`) fails with `REMOTE_UNFINISHED_RESULT`.
 
 Remote tools keep their `title` and `outputSchema` in `tools/list`, and remote resources, resource templates and prompts their `title`.
+
+The server's own resources and templates serve a URI before those of a remote, in whatever order `apps` lists them; the remote's resource for that URI is not listed, and a warning names both (up to 1.15.13 the first one in `apps` won).
 
 Each remote tool, resource, resource template and prompt is listed once; when `cacheTTL` expires the gateway re-reads the remote's lists and replaces what it proxied before (dropped entries disappear, nothing is duplicated). Every caller shares these lists and the gateway's connection, so the gateway reads them, refreshes them, and opens a lost connection again, outside the request that made it do so. A call is sent in its caller's request, with what `remoteAuth` says.
 
@@ -188,6 +197,8 @@ Each remote tool, resource, resource template and prompt is listed once; when `c
 A call the remote refuses with HTTP `401` fails with `RemoteAuthError` (`REMOTE_AUTH_ERROR`, JSON-RPC `-32001`), whatever the mode.
 
 On the default `'legacy'` revision, a redirect from the remote is followed only when it stays on the remote's origin (same scheme, host and port, or `http` to `https` on the same host) and keeps the request's method (`307` or `308`, or any redirect of a `GET`), with or without credentials. Any other redirect fails the request with `Redirect to <url> not followed`: point the remote's `url` at its final address. Up to 1.10.2 a request without credentials followed every redirect and a request with credentials followed none. On `'2026-07-28'`, the same holds: the client follows a `307` or `308` within the remote's origin and fails on any other redirect with an error that names its address (up to 1.13 it followed every redirect, with its headers and the call's body).
+
+A remote's tools are listed with the annotations it sends (`readOnlyHint`, `destructiveHint`, ...). They are what the remote says about itself: clients, and the review of the CodeCall plugin, go by them.
 
 `filter` matches the remote's entry names before the namespace prefix; resource templates match under `resources`.
 

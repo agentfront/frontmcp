@@ -36,7 +36,12 @@ describe('createVercelKvClient', () => {
     const createClient = jest.fn(() => client);
     const { createVercelKvClient } = load(() => ({ createClient }));
 
-    await expect(createVercelKvClient({ url: 'https://kv.example.com', token: 't' })).resolves.toBe(client);
+    client.get.mockResolvedValueOnce('dark');
+
+    const kv = await createVercelKvClient({ url: 'https://kv.example.com', token: 't' });
+
+    await expect(kv.get('theme')).resolves.toBe('dark');
+    expect(client.get).toHaveBeenCalledWith('theme');
     expect(createClient).toHaveBeenCalledWith({
       url: 'https://kv.example.com',
       token: 't',

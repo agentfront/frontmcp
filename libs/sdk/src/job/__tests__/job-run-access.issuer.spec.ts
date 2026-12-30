@@ -50,6 +50,16 @@ describe('the owner of a job run', () => {
     await expect(mayAccessRun(scope, run, 'delete', callerOf('https://b.example', 'user-1'))).resolves.toBe(false);
   });
 
+  it.each([
+    ['https://a.example', 'https://a.example/'],
+    ['https://a.example/', 'https://a.example'],
+  ])('is the same owner whether the issuer ends in a slash or not: %s and %s', async (stored, given) => {
+    const run = { runId: 'run-1', jobName: 'export', ownerSub: 'user-1', ownerIss: stored } as JobRunRecord;
+
+    await expect(mayAccessRun(scope, run, 'read', callerOf(given, 'user-1'))).resolves.toBe(true);
+    await expect(mayAccessRun(scope, run, 'delete', callerOf(given, 'user-1'))).resolves.toBe(true);
+  });
+
   it('treats a run stored without an issuer as owned by a caller whose token names none', async () => {
     const run = { runId: 'run-1', jobName: 'export', ownerSub: 'user-1' } as JobRunRecord;
 

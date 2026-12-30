@@ -13,6 +13,9 @@
  */
 export const WIDGET_CALL_META_KEY = 'frontmcp/widgetCall';
 
+/** How long a widget waits for a request that the host may ask a person to allow: a tool call, a message, a link. */
+export const PERSON_ANSWER_TIMEOUT_MS = 300_000;
+
 /** The display modes a widget supports, declared to an MCP Apps host in `ui/initialize`. */
 export const MCP_APPS_DISPLAY_MODES = ['inline', 'fullscreen', 'pip'] as const;
 
@@ -492,7 +495,7 @@ var OpenAIAdapter = {
   },
   sendMessage: function(context, content) {
     if (typeof context.sdk.sendFollowUpMessage === 'function') {
-      return context.sdk.sendFollowUpMessage(content);
+      return context.sdk.sendFollowUpMessage({ prompt: content });
     }
     return Promise.reject(new Error('Messages not supported'));
   },
@@ -689,7 +692,7 @@ var ExtAppsAdapter = {
     }
     return this.trustedOrigin === origin;
   },
-  sendRequest: function(method, params) {
+  sendRequest: function(method, params, timeoutMs) {
     var self = this;
     return new Promise(function(resolve, reject) {
       // Security: Require trusted origin before sending requests to prevent message leaks
@@ -702,7 +705,7 @@ var ExtAppsAdapter = {
       var timeout = setTimeout(function() {
         delete self.pendingRequests[id];
         reject(new Error('Request ' + method + ' timed out'));
-      }, 10000);
+      }, timeoutMs || 10000);
 
       self.pendingRequests[id] = { resolve: resolve, reject: reject, timeout: timeout };
 
@@ -795,17 +798,22 @@ var ExtAppsAdapter = {
       return Promise.reject(new Error('Server tool proxy not supported'));
     }
     // Per ext-apps spec: use standard MCP method 'tools/call' (not 'ui/callServerTool')
-    return this.sendRequest('tools/call', { name: name, arguments: args || {}, _meta: { '${WIDGET_CALL_META_KEY}': true } });
+    var params = { name: name, arguments: args || {}, _meta: { '${WIDGET_CALL_META_KEY}': true } };
+    return this.sendRequest('tools/call', params, ${PERSON_ANSWER_TIMEOUT_MS});
   },
   sendMessage: function(context, content) {
-    return this.sendRequest('ui/message', { content: content });
+    var params = { role: 'user', content: [{ type: 'text', text: content }] };
+    return this.sendRequest('ui/message', params, ${PERSON_ANSWER_TIMEOUT_MS}).then(function(result) {
+      if (result && result.isError) throw new Error('The host did not send the message');
+      return result;
+    });
   },
   openLink: function(context, url) {
     if (!this.hostCapabilities.openLinks && !this.hostCapabilities.openLink) {
       window.open(url, '_blank', 'noopener,noreferrer');
       return Promise.resolve();
     }
-    return this.sendRequest('ui/open-link', { url: url });
+    return this.sendRequest('ui/open-link', { url: url }, ${PERSON_ANSWER_TIMEOUT_MS});
   },
   requestDisplayMode: function(context, mode) {
     // Ask only for a mode the host offers; it answers with the mode it actually set.
@@ -1132,9 +1140,23 @@ function FrontMcpBridge() {
   this._loadWidgetState();
 }
 
+function widgetStateKey() {
+  var server = window.__mcpServerName ? '@' + encodeURIComponent(window.__mcpServerName) : '';
+  return 'frontmcp:widget' + server + ':' + (window.__mcpToolName || 'unknown');
+}
+
+function isOpenableLink(url) {
+  try {
+    return ['javascript:', 'vbscript:', 'data:', 'blob:', 'file:'].indexOf(new URL(url).protocol) === -1;
+  } catch(e) {
+    // A relative URL
+    return true;
+  }
+}
+
 FrontMcpBridge.prototype._loadWidgetState = function() {
   try {
-    var key = 'frontmcp:widget:' + (window.__mcpToolName || 'unknown');
+    var key = widgetStateKey();
     var stored = localStorage.getItem(key);
     if (stored) this._context.widgetState = JSON.parse(stored);
   } catch(e) {}
@@ -1142,7 +1164,7 @@ FrontMcpBridge.prototype._loadWidgetState = function() {
 
 FrontMcpBridge.prototype._saveWidgetState = function() {
   try {
-    var key = 'frontmcp:widget:' + (window.__mcpToolName || 'unknown');
+    var key = widgetStateKey();
     localStorage.setItem(key, JSON.stringify(this._context.widgetState));
   } catch(e) {}
 };
@@ -1275,6 +1297,7 @@ FrontMcpBridge.prototype.sendMessage = function(content) {
 
 FrontMcpBridge.prototype.openLink = function(url) {
   if (!this._adapter) return Promise.reject(new Error('Not initialized'));
+  if (!isOpenableLink(url)) return Promise.reject(new Error('openLink refuses javascript:, vbscript:, data:, blob: and file: URLs'));
   return this._adapter.openLink(this._context, url);
 };
 

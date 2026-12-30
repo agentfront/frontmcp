@@ -16,6 +16,7 @@ import {
   findReplaceableDirectorySync,
   getSpawnFn,
   isDirEmpty,
+  link,
   lstat,
   mkdir,
   mkdtemp,
@@ -284,6 +285,17 @@ describe('FS Utils', () => {
     });
   });
 
+  describe('link', () => {
+    it('gives a file a second name, and refuses a name that is taken', async () => {
+      const file = path.join(tempDir, 'claim.tmp');
+      const second = path.join(tempDir, 'claim.json');
+      fs.writeFileSync(file, 'mine');
+      await link(file, second);
+      expect(fs.readFileSync(second, 'utf8')).toBe('mine');
+      await expect(link(file, second)).rejects.toMatchObject({ code: 'EEXIST' });
+    });
+  });
+
   describe('runCmd', () => {
     it('should resolve for successful command', async () => {
       await expect(runCmd('echo', ['hello'])).resolves.toBeUndefined();
@@ -306,6 +318,72 @@ describe('FS Utils', () => {
     it('should use cwd option', async () => {
       // Use node instead of pwd for cross-platform compatibility
       await expect(runCmd('node', ['-e', 'console.log(process.cwd())'], { cwd: tempDir })).resolves.toBeUndefined();
+    });
+
+    describe('with an abort signal', () => {
+      /** Resolves once `file` exists: the child writes it when its signal handlers are in place. */
+      async function waitForFile(file: string): Promise<void> {
+        for (let i = 0; i < 200 && !fs.existsSync(file); i++) await new Promise((r) => setTimeout(r, 25));
+        if (!fs.existsSync(file)) throw new Error(`${file} was not written`);
+      }
+
+      it('sends the child the signal named by the abort reason, and settles only once the child has exited', async () => {
+        const ready = path.join(tempDir, 'ready');
+        const log = path.join(tempDir, 'log');
+        const script = [
+          "const fs = require('fs');",
+          'const [ready, log] = process.argv.slice(1);',
+          "process.on('SIGINT', () => { fs.appendFileSync(log, 'SIGINT;');",
+          "  setTimeout(() => { fs.appendFileSync(log, 'exited'); process.exit(0); }, 200); });",
+          "fs.writeFileSync(ready, '');",
+          'setInterval(() => undefined, 1000);',
+        ].join('\n');
+        const controller = new AbortController();
+        const run = runCmd('node', ['-e', script, ready, log], { signal: controller.signal });
+        await waitForFile(ready);
+
+        controller.abort('SIGINT');
+
+        await expect(run).rejects.toMatchObject({ name: 'AbortError', message: 'node was stopped', cause: 'SIGINT' });
+        expect(fs.readFileSync(log, 'utf8')).toBe('SIGINT;exited');
+      });
+
+      it('sends SIGKILL to a child still running killTimeoutMs after the signal', async () => {
+        const ready = path.join(tempDir, 'ready');
+        const script = [
+          "process.on('SIGTERM', () => undefined);",
+          "require('fs').writeFileSync(process.argv[1], '');",
+          'setInterval(() => undefined, 1000);',
+        ].join('\n');
+        const controller = new AbortController();
+        const started = Date.now();
+        const run = runCmd('node', ['-e', script, ready], { signal: controller.signal, killTimeoutMs: 200 });
+        await waitForFile(ready);
+
+        controller.abort(new Error('cancelled'));
+
+        await expect(run).rejects.toMatchObject({ name: 'AbortError' });
+        expect(Date.now() - started).toBeLessThan(4_000);
+      });
+
+      it('does not start the command when the signal has already aborted', async () => {
+        const marker = path.join(tempDir, 'started');
+        const controller = new AbortController();
+        controller.abort();
+
+        await expect(
+          runCmd('node', ['-e', "require('fs').writeFileSync(process.argv[1], '')", marker], {
+            signal: controller.signal,
+          }),
+        ).rejects.toMatchObject({ name: 'AbortError' });
+        await new Promise((r) => setTimeout(r, 200));
+        expect(fs.existsSync(marker)).toBe(false);
+      });
+
+      it('resolves as before when the signal never aborts', async () => {
+        const controller = new AbortController();
+        await expect(runCmd('node', ['-e', 'process.exit(0)'], { signal: controller.signal })).resolves.toBeUndefined();
+      });
     });
   });
 

@@ -14,22 +14,22 @@ import type { CustomShellSource } from '../shell/custom-shell-types';
 import type { TrustedHtml } from '../shell/trusted-html';
 
 /**
- * Configuration options for bundling file-based components.
+ * How the page of a `{ file }` `.tsx` / `.jsx` widget is bundled.
  */
 export interface FileBundleOptions {
-  /** Minify the bundled output */
+  /** Minify the page. Default `false`; a page that is not minified names the paths of its source files. */
   minify?: boolean;
-  /** Generate source maps for debugging */
+  /** Put a source map into the page, with the widget's source code, for debugging. Default `false`. */
   sourceMaps?: boolean;
-  /** Target JavaScript version */
+  /** The JavaScript version of the page. Default `'es2020'`. */
   target?: 'es2018' | 'es2019' | 'es2020' | 'es2021' | 'es2022' | 'esnext';
-  /** Enable tree shaking */
+  /** Has no effect: unused code is always left out. */
   treeShake?: boolean;
-  /** JSX factory function */
+  /** Has no effect: JSX uses React's automatic runtime. */
   jsxFactory?: string;
-  /** JSX fragment factory */
+  /** Has no effect: JSX uses React's automatic runtime. */
   jsxFragment?: string;
-  /** JSX import source for automatic runtime */
+  /** Has no effect: JSX uses React's automatic runtime. */
   jsxImportSource?: string;
 }
 
@@ -74,7 +74,8 @@ export interface UIContentSecurityPolicy {
  * `onclick` or a `javascript:` link in markup a template builds (`ctx.helpers.html`, `trustedHtml`,
  * an HTML string) is kept, which is what widgets with inline scripts rely on. Values interpolated
  * into `` html`…` `` are escaped either way, and so are plain string results unless
- * `escapeStringResults: false`.
+ * `escapeStringResults: false`. Escaping keeps a value inside a quoted attribute; it does not check
+ * what the value means there: of URLs, only `javascript:` and `vbscript:` ones are left out.
  *
  * With `contentSecurity` set, even to `{}`, the markup FrontMCP builds on the server from the
  * template is sanitized before it goes into the page. The sanitizer reads the markup as the
@@ -91,8 +92,8 @@ export interface UIContentSecurityPolicy {
  *   whose scheme isn't `http:`, `https:` or `mailto:`; relative URLs stay, and so do raster
  *   `data:image/…` URLs in `<img src>`;
  * - `@import` rules in `<style>` elements, `<link rel="stylesheet">` to another origin, and
- *   `position: fixed` and `position: sticky` in `style` attributes, which would let the markup lay
- *   itself over the widget;
+ *   every `position` but `static`, `relative` and `absolute` in `style` attributes, which would let
+ *   the markup lay itself over the widget;
  * - comments, doctypes and processing instructions.
  *
  * Other CSS is not filtered: a `<style>` element can still position or hide elements, and
@@ -882,31 +883,13 @@ export interface UITemplateConfig<In = unknown, Out = unknown> {
   dependencies?: Record<string, CDNDependency>;
 
   /**
-   * Bundle options for file-based templates.
+   * How the page of a `{ file }` `.tsx` / `.jsx` widget is bundled.
    *
-   * Controls how the file-based template is compiled and bundled.
-   * These options are only used when `template` is a file path.
-   *
-   * @example
+   * @example A small page
    * ```typescript
-   * // Development mode
    * ui: {
-   *   template: './debug-widget.tsx',
-   *   bundleOptions: {
-   *     minify: false,
-   *     sourceMaps: true,
-   *     target: 'esnext',
-   *   },
-   * }
-   *
-   * // Production mode (defaults)
-   * ui: {
-   *   template: './widget.tsx',
-   *   bundleOptions: {
-   *     minify: true,
-   *     treeShake: true,
-   *     target: 'es2020',
-   *   },
+   *   template: { file: widgetPath },
+   *   fileBundleOptions: { minify: true },
    * }
    * ```
    */

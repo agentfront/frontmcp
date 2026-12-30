@@ -33,6 +33,7 @@ const port = parseInt(process.env['PORT'] ?? '3122', 10);
     incrementalAuth: {
       enabled: true,
       skippedAppBehavior: 'require-auth',
+      coverAllEntries: process.env['COVER_ALL_ENTRIES'] === '1' || undefined,
     },
     // Single-operator login with no email and no consent screen.
     requireEmail: false,

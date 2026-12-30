@@ -263,6 +263,45 @@ describe('runner-script', () => {
       }
     });
   });
+  it.each([
+    ['server', false],
+    ['CLI', true],
+  ])('the %s runner finds its bundle when it is called through symlinks', (_kind, cliMode) => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'runner-link-')));
+    try {
+      for (const folder of ['app', 'bin', 'other']) fs.mkdirSync(path.join(dir, folder));
+      fs.writeFileSync(path.join(dir, 'app', `demo${cliMode ? '-cli' : ''}.bundle.js`), 'console.log("started");');
+      fs.writeFileSync(path.join(dir, 'app', 'demo'), generateRunnerScript({ name: 'demo' }, cliMode), { mode: 0o755 });
+      fs.symlinkSync('../app/demo', path.join(dir, 'bin', 'demo'));
+      fs.symlinkSync(path.join(dir, 'bin', 'demo'), path.join(dir, 'other', 'demo'));
+
+      const run = execFileSync(path.join(dir, 'other', 'demo'), [], { cwd: os.tmpdir(), env: { ...process.env, HOME: dir } });
+
+      expect(run.toString()).toBe('started\n');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('runs the bundle beside a symlink to the runner, with the .env there', () => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'runner-beside-')));
+    try {
+      for (const folder of ['app', 'site']) {
+        fs.mkdirSync(path.join(dir, folder));
+        fs.writeFileSync(path.join(dir, folder, 'demo.bundle.js'), `console.log("${folder}", process.env.PLACE);`);
+        fs.writeFileSync(path.join(dir, folder, '.env'), `PLACE=${folder}-env\n`);
+      }
+      fs.writeFileSync(path.join(dir, 'app', 'demo'), generateRunnerScript({ name: 'demo' }), { mode: 0o755 });
+      fs.symlinkSync('../app/demo', path.join(dir, 'site', 'demo'));
+
+      const run = execFileSync(path.join(dir, 'site', 'demo'), [], { env: { ...process.env, HOME: dir } });
+
+      expect(run.toString()).toBe('site site-env\n');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   describe('values from the config', () => {
     it('writes the app name into the runner as a plain word', () => {
       for (const [cliMode, seaMode] of [[false, false], [true, false], [false, true], [true, true]]) {

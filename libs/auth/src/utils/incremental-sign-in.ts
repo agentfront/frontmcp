@@ -10,11 +10,16 @@ export interface SignedInSubject {
   subjectIssuer?: string;
 }
 
-/** Whether opening an "authorize this app" link asks for a sign-in as its user (`incrementalAuth.requireSignIn`). */
+/**
+ * Whether opening an "authorize this app" link asks for a sign-in as its user: in local mode with
+ * `incrementalAuth.requireSignIn: true`. Remote mode always sends the user to the provider, so that the new token has
+ * the provider's token.
+ */
 export function incrementalAuthRequiresSignIn(options: object | undefined): boolean {
   const { mode, incrementalAuth } = (options ?? {}) as IncrementalSignInOptions;
   if (mode !== 'local' && mode !== 'remote') return false;
-  return incrementalAuth !== undefined && incrementalAuth.enabled !== false && incrementalAuth.requireSignIn === true;
+  if (incrementalAuth === undefined || incrementalAuth.enabled === false) return false;
+  return mode === 'remote' || incrementalAuth.requireSignIn === true;
 }
 
 /** Whether that sign-in can name the ticket's user: local mode's sign-in page names only users the server named. */

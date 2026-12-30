@@ -5,12 +5,14 @@
 
 import * as path from 'path';
 import { type FrontmcpExecConfig } from '../config';
-import { enclaveCoreExactExternalPlugin, missingOptionalPeers } from '../esbuild-bundler';
+import {
+  enclaveCoreExactExternalPlugin,
+  externalImportsOf,
+  missingOptionalPeers,
+  type BundleResult,
+} from '../esbuild-bundler';
 
-export interface CliBundleResult {
-  bundlePath: string;
-  bundleSize: number;
-}
+export type CliBundleResult = BundleResult;
 
 /**
  * Bundle the generated CLI entry with esbuild.
@@ -67,7 +69,7 @@ export async function bundleCliWithEsbuild(
         ...(config.esbuild?.external || []),
       ];
 
-  await esbuild.build({
+  const result = await esbuild.build({
     entryPoints: [cliEntryPath],
     bundle: true,
     platform: 'node',
@@ -84,6 +86,7 @@ export async function bundleCliWithEsbuild(
     },
     define: config.esbuild?.define,
     sourcemap: false,
+    metafile: true,
     logLevel: 'warning',
   });
 
@@ -93,5 +96,6 @@ export async function bundleCliWithEsbuild(
   return {
     bundlePath,
     bundleSize: stat.size,
+    externalImports: externalImportsOf(result),
   };
 }

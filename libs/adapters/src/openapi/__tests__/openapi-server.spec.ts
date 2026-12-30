@@ -536,7 +536,7 @@ describe('OpenAPI Adapter - Real HTTP Server Integration', () => {
       expect(result.isError).toBe(true);
       expect(result._meta).toBeDefined();
       expect(result._meta?.status).toBe(404);
-      expect(result._meta?.errorCode).toBe('OPENAPI_ERROR');
+      expect(result._meta).toMatchObject({ code: 'OPENAPI_UPSTREAM_ERROR', errorCode: 'OPENAPI_ERROR' });
 
       // Verify content contains error details
       const content = result.content[0];
@@ -621,7 +621,7 @@ describe('OpenAPI Adapter - Real HTTP Server Integration', () => {
 
       expect(result.isError).toBe(true);
       expect(result._meta?.status).toBe(500);
-      expect(result._meta?.errorCode).toBe('OPENAPI_ERROR');
+      expect(result._meta).toMatchObject({ code: 'OPENAPI_UPSTREAM_ERROR', errorCode: 'OPENAPI_ERROR' });
 
       const content = result.content[0];
       const parsed = JSON.parse((content as { text: string }).text);

@@ -112,6 +112,9 @@ describe('CodeCallPlugin', () => {
       for (const type of ['redis', 'vercel-kv', 'upstash', 'sqlite', 'memory']) expect(warning).toContain(`'${type}'`);
       expect(await warningsOf({ limits: [calls], storage: kv })).toEqual([]);
       expect(await warningsOf({ limits: records, storage: { type: 'memory' } })).toEqual([]);
+      expect(await warningsOf({ limits: [calls], storage: { type: 'memory', memory: { maxEntries: 50 } } })).toEqual([
+        expect.stringContaining('budgets.storage.memory.maxEntries is 50'),
+      ]);
       // Outside a Worker the binding is missing, and the store falls back to memory
       expect(await warningsOf({ limits: records, storage: { type: 'cloudflare-kv', fallback: 'memory' } })).toEqual([]);
     });

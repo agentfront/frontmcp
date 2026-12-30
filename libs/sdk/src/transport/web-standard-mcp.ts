@@ -19,6 +19,7 @@
 import { WebStandardStreamableHTTPServerTransport, type AuthInfo, type McpServer } from '@frontmcp/protocol';
 import { randomUUID } from '@frontmcp/utils';
 
+import { askingOnItsStream } from '../notification/request-connection';
 import { type Scope } from '../scope/scope.instance';
 import { composeCallerInstructions } from '../skill/skill-instructions.helper';
 import { mcpTransportBodyLimit } from './body-limit';
@@ -79,7 +80,7 @@ async function wireServer(
       const enrichedCtx = { ...ctx, authInfo: { ...existingAuthInfo, sessionId } };
       return originalHandler(req as never, enrichedCtx as never);
     };
-    registerMcpHandler(mcpServer, handler.requestSchema, wrappedHandler);
+    registerMcpHandler(mcpServer, handler.requestSchema, askingOnItsStream(mcpServer, wrappedHandler));
   }
 
   const transport = new WebStandardStreamableHTTPServerTransport({

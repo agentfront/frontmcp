@@ -11,6 +11,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import { GetTaskRequestSchema, GetTaskResultSchema, type AuthInfo } from '@frontmcp/protocol';
 
 import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
+import { ownStorePart } from '../../common/utils/server-keys.utils';
 import {
   InternalMcpError,
   InvalidInputError,
@@ -75,7 +76,7 @@ export default class TasksGetFlow extends FlowBase<typeof name> {
       throw new InvalidMethodError(method, 'tasks/get');
     }
     const authInfo = ctx?.authInfo;
-    const owner = taskOwnerOf(authInfo);
+    const owner = taskOwnerOf(authInfo, ownStorePart(this.scope.metadata));
     if (!owner) {
       throw new InternalMcpError('Session ID missing in authorized flow', 'AUTH_INFO_MISSING');
     }

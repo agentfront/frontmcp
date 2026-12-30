@@ -1,4 +1,11 @@
-import { classifyIpAddress, expandIpv6, extractEmbeddedIpv4, isGloballyRoutableIp, parseIpv4 } from '../ip-address';
+import {
+  classifyIpAddress,
+  clientAddressKey,
+  expandIpv6,
+  extractEmbeddedIpv4,
+  isGloballyRoutableIp,
+  parseIpv4,
+} from '../ip-address';
 
 describe('parseIpv4', () => {
   it.each([
@@ -268,4 +275,23 @@ describe('isGloballyRoutableIp', () => {
       expect(isGloballyRoutableIp(address)).toBe(false);
     },
   );
+});
+
+describe('clientAddressKey', () => {
+  it.each([
+    ['198.51.100.21', '::ffff:198.51.100.21'],
+    ['198.51.100.21', '::FFFF:c633:6415'],
+    ['2001:db8::21', '2001:0DB8:0:0:0:0:0:21'],
+    ['2001:db8::21', '[2001:db8::21]'],
+    ['fe80::1%en0', 'FE80:0::1%en0'],
+  ])('is the same for %s and %s', (address, spelling) => {
+    expect(clientAddressKey(spelling)).toBe(clientAddressKey(address));
+  });
+
+  it('tells other addresses apart, and leaves an IPv4 address and any other text as they are', () => {
+    expect(clientAddressKey('2001:db8::21')).not.toBe(clientAddressKey('2001:db8::22'));
+    expect(clientAddressKey('fe80::1%en0')).not.toBe(clientAddressKey('fe80::1%en1'));
+    expect(clientAddressKey('198.51.100.21')).toBe('198.51.100.21');
+    expect(clientAddressKey('unknown')).toBe('unknown');
+  });
 });

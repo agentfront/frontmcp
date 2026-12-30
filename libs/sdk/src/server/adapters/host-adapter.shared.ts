@@ -2,8 +2,11 @@
 // DNS-rebinding allow-list they derive, how they answer a request that failed, and how they listen and stop. Neither
 // Express nor node:http objects are needed to load this module.
 import type * as http from 'node:http';
+import type { AddressInfo, Socket } from 'node:net';
 
-import type { CorsOptions, ServerResponse } from '../../common';
+import { getRuntimeContext } from '@frontmcp/utils';
+
+import { getPinnedPublicUrl, type CorsOptions, type ServerResponse } from '../../common';
 import type { SecurityHeadersOptions, SecurityOptions } from '../../common/types/options/http/interfaces';
 import { MCP_ERROR_CODES, PayloadTooLargeError } from '../../errors/mcp.error';
 import { flowErrorToHttpOutput } from '../../transport/flow-error-output';
@@ -14,9 +17,11 @@ import {
   deriveAllowedHosts,
   deriveAllowedOrigins,
   isLoopbackAddress,
+  LOOPBACK_NAMES,
   loopbackNamesOf,
   loopbackPartnerOf,
   shouldEnforceDerivedHosts,
+  type DeriveAllowedHostsInput,
   type LoopbackPartner,
 } from '../security/resolve-allowed-hosts';
 import {
@@ -95,6 +100,15 @@ export interface ExpressHostAdapterOptions {
    */
   requestTimeout?: number;
 
+  /** Connections the listener `start()` opens holds at once; one more is closed. No limit by default. */
+  maxConnections?: number;
+
+  /**
+   * JSON and form requests whose body is still arriving at once; one more answers the one that waits
+   * longest with 503. No limit by default.
+   */
+  maxPendingBodies?: number;
+
   /**
    * Supplemental listener metadata for the default DNS-rebinding allow-list.
    *
@@ -140,9 +154,35 @@ export type DeriveHostValidation = (
   loopbackNames?: readonly string[],
 ) => HostValidation | undefined;
 
+/** The address the server a request came through listens on; undefined where a platform calls the listener itself. */
+function listeningAddressOf(request: { socket?: unknown }): AddressInfo | undefined {
+  const { server } = (request.socket ?? {}) as { server?: Pick<http.Server, 'address'> };
+  const address = server?.address?.();
+  return typeof address === 'object' && address !== null ? address : undefined;
+}
+
+/** The port a `Host` header names. A URL would leave out the default port of its scheme. */
+function portOfHost(host: string | undefined): number | undefined {
+  return Number(/:(\d{1,5})$/.exec(host ?? '')?.[1]) || undefined;
+}
+
+/** The options of the hosts whose embedded listener was named in the warning below. */
+const warnedOfEmbedded = new WeakSet<object>();
+
+function warnOfUncheckedHosts(options: ExpressHostAdapterOptions | undefined, address: string): void {
+  if (!options || warnedOfEmbedded.has(options)) return;
+  warnedOfEmbedded.add(options);
+  console.warn(
+    `[frontmcp] The application's own server hands requests to FrontMCP on ${address}, and their Host is not checked. ` +
+      'Set http.security.dnsRebindingProtection.embedded to true to answer the loopback names of that server and the ' +
+      'host of FRONTMCP_PUBLIC_URL only, or allowedHosts to the names it is served under. 2.0 checks by default.',
+  );
+}
+
 /**
  * DNS-rebinding protection (GHSA-mc9g-v2cp-vfff), ON by default since v1.7.2 (BC-035): the rules a host enforces
- * before `start()` (`initial`), and how it derives the rest once it knows its listener (`derive`).
+ * before `start()` (`initial`), how it derives the rest once it knows its listener (`derive`), and the rules of a
+ * request that another server of the process hands to the host's listener (`embedded`).
  *
  * `allowedHosts` falls back to the names this process actually answers to — the loopback aliases with and without
  * the bound port, the bound NIC address, and the configured issuer host — whether or not `allowedOrigins` is set. On
@@ -155,6 +195,7 @@ export function planHostValidation(options?: ExpressHostAdapterOptions):
   | {
       initial?: HostValidation;
       derive?: DeriveHostValidation;
+      embedded?: HostValidation;
     }
   | undefined {
   const protection = options?.security?.dnsRebindingProtection;
@@ -178,6 +219,31 @@ export function planHostValidation(options?: ExpressHostAdapterOptions):
   // Configured origins apply before `start()`, which a serverless handler never calls; the derived hosts join them.
   const initial =
     allowedOrigins !== undefined ? createHostValidationMiddleware({ enabled: true, allowedOrigins }) : undefined;
+  const validationOf = (derivation: DeriveAllowedHostsInput): HostValidation | undefined => {
+    const allowedHosts = deriveAllowedHosts(derivation);
+    // Nothing to check against means validating would reject everything, so
+    // skip it rather than fail closed on a valid config.
+    if (!allowedHosts.length) return undefined;
+
+    // A page on another site reaches a loopback server under a loopback Host; only its Origin differs.
+    const corsOrigins = corsAllowedOrigins(options?.cors);
+    const derivedOrigins =
+      isLoopbackAddress(derivation.bindAddress) && corsOrigins
+        ? deriveAllowedOrigins({
+            port: derivation.port,
+            issuer: derivation.issuer,
+            extraOrigins: corsOrigins,
+            loopbackNames: derivation.loopbackNames,
+          })
+        : undefined;
+
+    return createHostValidationMiddleware({
+      enabled: true,
+      allowedHosts,
+      allowedOrigins: allowedOrigins ?? derivedOrigins,
+    });
+  };
+
   // Otherwise the allow-list can only be DERIVED, and that is sound only
   // when this process owns the listener and therefore knows the address and
   // port clients reach it on. `start()` says so; a serverless handler
@@ -217,30 +283,28 @@ export function planHostValidation(options?: ExpressHostAdapterOptions):
       return undefined;
     }
 
-    const allowedHosts = deriveAllowedHosts(derivation);
-    // Nothing to check against means validating would reject everything, so
-    // skip it rather than fail closed on a valid config.
-    if (!allowedHosts.length) return undefined;
-
-    // A page on another site reaches a loopback server under a loopback Host; only its Origin differs.
-    const corsOrigins = corsAllowedOrigins(options?.cors);
-    const derivedOrigins =
-      isLoopbackAddress(derivation.bindAddress) && corsOrigins
-        ? deriveAllowedOrigins({
-            port: derivation.port,
-            issuer: derivation.issuer,
-            extraOrigins: corsOrigins,
-            loopbackNames,
-          })
-        : undefined;
-
-    return createHostValidationMiddleware({
-      enabled: true,
-      allowedHosts,
-      allowedOrigins: allowedOrigins ?? derivedOrigins,
-    });
+    return validationOf(derivation);
   };
-  return { initial, derive };
+
+  // A serverless platform may serve a public name through a loopback server of its own.
+  const embedded: HostValidation = (req, res, next) => {
+    const address = getRuntimeContext().deployment === 'serverless' ? undefined : listeningAddressOf(req);
+    let validate = initial;
+    if (address && isLoopbackAddress(address.address)) {
+      if (protection?.embedded) {
+        validate = validationOf({
+          bindAddress: address.address,
+          port: portOfHost(req.headers?.['host'] as string | undefined),
+          issuer: options?.listen?.issuer ?? getPinnedPublicUrl(),
+          loopbackNames: [...LOOPBACK_NAMES, address.family === 'IPv6' ? `[${address.address}]` : address.address],
+        });
+      } else {
+        warnOfUncheckedHosts(options, address.address);
+      }
+    }
+    return validate ? validate(req, res, next) : next();
+  };
+  return { initial, derive, embedded };
 }
 
 /** What body-parser and http-errors raise for a request the client got wrong: a 4xx it may be told about. */
@@ -285,10 +349,11 @@ export function answerRequestError(error: unknown, _req: unknown, res: ErrorResp
   writeHttpResponse(res as unknown as ServerResponse, output).catch(() => res.destroy());
 }
 
-/** The request timeouts a host's listener applies: its options, or Node's defaults. */
+/** The limits a host's listener applies: its options, or Node's defaults. */
 export interface RequestTimeouts {
   headersTimeout: number;
   requestTimeout: number;
+  maxConnections?: number;
 }
 
 export function requestTimeouts(options?: ExpressHostAdapterOptions): RequestTimeouts {
@@ -298,6 +363,7 @@ export function requestTimeouts(options?: ExpressHostAdapterOptions): RequestTim
   return {
     requestTimeout,
     headersTimeout: requestTimeout > 0 ? Math.min(headersTimeout, requestTimeout) : headersTimeout,
+    maxConnections: options?.maxConnections,
   };
 }
 
@@ -306,7 +372,39 @@ export function withRequestTimeouts(server: http.Server, timeouts: RequestTimeou
   server.requestTimeout = timeouts.requestTimeout;
   server.headersTimeout = timeouts.headersTimeout;
   server.keepAliveTimeout = 75_000;
+  if (timeouts.maxConnections !== undefined) server.maxConnections = timeouts.maxConnections;
   return server;
+}
+
+/** How long a function in `http.cors.origin` may take to answer. */
+const CORS_ORIGIN_MS = 10_000;
+
+/** `http.cors.origin` for the `cors` package: a function that has not answered in time allows no origin. */
+export function corsOriginInTime(origin: CorsOptions['origin']): CorsOptions['origin'] {
+  if (typeof origin !== 'function') return origin;
+  return (requestOrigin, callback) => {
+    let isAnswered = false;
+    const answer: typeof callback = (error, isAllowed) => {
+      if (isAnswered) return;
+      isAnswered = true;
+      clearTimeout(timer);
+      callback(error, isAllowed);
+    };
+    const timer = setTimeout(() => {
+      console.warn(
+        `[frontmcp] The http.cors.origin function did not call back within ${CORS_ORIGIN_MS / 1000} s: the request is ` +
+          'served without CORS headers. Have the function call its callback on every path, also when it fails.',
+      );
+      answer(null, false);
+    }, CORS_ORIGIN_MS);
+    try {
+      origin(requestOrigin, answer);
+    } catch (error) {
+      isAnswered = true;
+      clearTimeout(timer);
+      throw error;
+    }
+  };
 }
 
 /** Called once the listener is bound, and on a loopback port again once the other loopback address is settled. */
@@ -344,7 +442,7 @@ export class HttpListener {
     onBound: OnListenerBound,
     announce: (message: string) => void = (message) => console.log(message),
   ): Promise<boolean> {
-    const server = this.createServer();
+    const server = withConnections(this.createServer());
     this.server = server;
 
     if (typeof portOrSocketPath === 'string') {
@@ -411,7 +509,7 @@ export class HttpListener {
   private async holdLoopbackPartner(owner: http.Server, boundAddress: string, port: number): Promise<LoopbackPartner> {
     const partnerAddress = loopbackPartnerOf(boundAddress);
     if (!partnerAddress) return 'absent';
-    const partner = this.createServer();
+    const partner = withConnections(this.createServer());
     const failure = await new Promise<string | undefined>((resolve) => {
       partner.on('error', (error: NodeJS.ErrnoException) => resolve(error.code ?? 'an error'));
       partner.listen(port, partnerAddress, () => resolve(undefined));
@@ -434,7 +532,7 @@ export class HttpListener {
   }
 
   /**
-   * Stop accepting connections, close idle keep-alive connections, and give requests in
+   * Stop accepting connections, close those with nothing left to answer, and give requests in
    * flight `drainMs` to finish before closing what is left (SSE streams never finish) (#712).
    */
   async close(drainMs: number): Promise<void> {
@@ -449,13 +547,61 @@ export class HttpListener {
 /** The listen errors of a machine that has no such address, IPv6 loopback switched off for one. */
 const NO_SUCH_ADDRESS: ReadonlySet<string> = new Set(['EADDRNOTAVAIL', 'EAFNOSUPPORT']);
 
+/** How often a server that stops looks for connections with nothing left to answer. */
+const DRAIN_LOOK_MS = 250;
+
+/** The open connections of each server a listener made: Node has no public list of them. */
+const openConnections = new WeakMap<http.Server, Set<Socket>>();
+
+/** Keeps a list of the open connections of `server`, for `drainAndClose()`. */
+function withConnections(server: http.Server): http.Server {
+  if (openConnections.has(server)) return server;
+  const open = new Set<Socket>();
+  const keep = (socket: Socket): void => {
+    open.add(socket);
+    socket.once('close', () => open.delete(socket));
+  };
+  server.on('connection', keep);
+  // Over TLS the socket above has read the handshake: this one counts what came after it.
+  server.on('secureConnection', keep);
+  openConnections.set(server, open);
+  return server;
+}
+
+/** Stops `server` once nothing is left to answer, at the latest after `drainMs`. */
 async function drainAndClose(server: http.Server, drainMs: number): Promise<void> {
+  const open = openConnections.get(server) ?? new Set<Socket>();
+  const { closeIdleConnections } = server;
+  const hadItsOwn = Object.hasOwn(server, 'closeIdleConnections');
+  // Node counts a connection as idle from `res.end()` on, also while a slow client still has to get most of the answer.
+  // Its `close()` calls this too. A node:http2 server has neither this nor `closeAllConnections()`.
+  const closeIdle = (): void => {
+    if ([...open].every((socket) => socket.writableLength === 0)) closeIdleConnections?.call(server);
+  };
+  server.closeIdleConnections = closeIdle;
   const closed = new Promise<void>((resolve) => server.close(() => resolve()));
-  server.closeIdleConnections();
-  const forceClose = setTimeout(() => server.closeAllConnections(), drainMs);
+  // Two kinds of connection would hold the server up until `drainMs`: one whose request was answered since, and one that
+  // never sent any, as `fetch` and browsers keep in reserve (up to Node 25 that one does not count as idle).
+  let hasEnded = false;
+  const closeUnused = (): void => {
+    // Put off below, it may come after the end of the stop, when the server may listen again and have new connections.
+    if (hasEnded) return;
+    closeIdle();
+    for (const socket of open) if (socket.bytesRead === 0) socket.destroy();
+  };
+  // `setImmediate` runs after the sockets were read: a request that came in while the event loop was busy is answered.
+  const look = setInterval(() => setImmediate(closeUnused), DRAIN_LOOK_MS);
+  const forceClose = setTimeout(() => {
+    if (server.closeAllConnections) server.closeAllConnections();
+    else for (const socket of open) socket.destroy();
+  }, drainMs);
   try {
     await closed;
   } finally {
+    hasEnded = true;
+    clearInterval(look);
     clearTimeout(forceClose);
+    if (hadItsOwn) server.closeIdleConnections = closeIdleConnections;
+    else delete (server as Partial<http.Server>).closeIdleConnections;
   }
 }

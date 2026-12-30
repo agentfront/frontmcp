@@ -249,6 +249,14 @@ export class AuthUiRegistry {
     return Object.fromEntries(Object.entries(state.addedItems).map(([name, items]) => [name, [...items]]));
   }
 
+  /** Take over the items another instance of the server kept for this pending authorization. */
+  restoreItems(pendingAuthId: string, items: Record<string, unknown[]>): void {
+    const { addedItems } = this.ensurePending(pendingAuthId);
+    for (const [name, kept] of Object.entries(items)) {
+      if (Array.isArray(kept) && kept.length > (addedItems[name]?.length ?? 0)) addedItems[name] = [...kept];
+    }
+  }
+
   /** Append accepted items to an extra's accumulator and return the full map. */
   appendItems(pendingAuthId: string, extraName: string, items: unknown[]): Record<string, unknown[]> {
     const state = this.ensurePending(pendingAuthId);

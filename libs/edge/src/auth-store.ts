@@ -24,7 +24,7 @@ export interface DurableObjectKeyValueStorage {
   get(key: string): Promise<unknown>;
   put(key: string, value: unknown): Promise<void>;
   delete(key: string): Promise<boolean>;
-  list(options?: { prefix?: string }): Promise<Map<string, unknown>>;
+  list(options?: { prefix?: string; startAfter?: string; limit?: number }): Promise<Map<string, unknown>>;
   /** The Durable Object alarm; without it expired rows are dropped only when read. */
   getAlarm?(): Promise<number | null>;
   setAlarm?(scheduledTime: number): Promise<void>;
@@ -39,6 +39,20 @@ interface DurableObjectNamespaceLike {
 interface StoredEntry {
   value: string;
   expiresAt?: number;
+}
+
+/** How many entries are read at once: the storage of a Durable Object can hold more than its memory. */
+const PAGE_ENTRIES = 100;
+/** The shortest time between two clean-ups, each of which reads one page, so that they stay a small part of all reads. */
+const SWEEP_INTERVAL_MS = 60_000;
+/** After a clean-up in several pages, the longest wait for the next: an entry written meanwhile may lie behind it. */
+const LONG_SWEEP_INTERVAL_MS = 60 * 60_000;
+/** Where the clean-up of the next alarm goes on. It is no {@link StoredEntry}, so no key lists it. */
+const SWEEP_CURSOR_KEY = '__frontmcp_sweep__';
+
+interface SweepCursor {
+  after: string;
+  nextExpiry?: number;
 }
 
 /** The single instance every isolate addresses. */
@@ -100,7 +114,7 @@ export class DurableObjectStorageAdapter extends BaseStorageAdapter {
     return this.connected;
   }
 
-  /** Writes an entry and makes sure the alarm fires by the time it expires. */
+  /** Writes an entry and makes sure the alarm fires once it expired. */
   private async write(key: string, entry: StoredEntry): Promise<void> {
     await this.storage.put(key, entry);
     if (entry.expiresAt !== undefined) await this.scheduleSweep(entry.expiresAt);
@@ -115,21 +129,54 @@ export class DurableObjectStorageAdapter extends BaseStorageAdapter {
     if (!getAlarm || !setAlarm) return Promise.resolve();
     const update = this.alarmUpdates.then(async () => {
       const scheduled = replace ? null : await getAlarm.call(this.storage);
-      if (scheduled === null || expiresAt < scheduled) await setAlarm.call(this.storage, expiresAt);
+      const sweepAt = Math.max(expiresAt, Date.now() + SWEEP_INTERVAL_MS);
+      if (scheduled === null || sweepAt < scheduled) await setAlarm.call(this.storage, sweepAt);
     });
     this.alarmUpdates = update.catch(() => undefined);
     return update;
   }
 
-  /** Deletes every expired entry and re-arms the alarm for the earliest expiry left. Runs from the alarm. */
+  /**
+   * Deletes the expired entries of one page and re-arms the alarm: for the next page, or after the last one for the
+   * earliest expiry left. Runs from the alarm.
+   */
   async sweepExpired(): Promise<void> {
-    let nextExpiry: number | undefined;
-    for (const [key, stored] of await this.storage.list()) {
+    const cursor = (await this.storage.get(SWEEP_CURSOR_KEY)) as SweepCursor | undefined;
+    let nextExpiry = cursor?.nextExpiry;
+    const page = await this.storage.list({ limit: PAGE_ENTRIES, ...(cursor && { startAfter: cursor.after }) });
+    for (const [key, stored] of page) {
       if (!isStoredEntry(stored) || stored.expiresAt === undefined) continue;
       if (!isLive(stored)) await this.storage.delete(key);
       else nextExpiry = Math.min(nextExpiry ?? stored.expiresAt, stored.expiresAt);
     }
+    const after = [...page.keys()].at(-1);
+    if (page.size === PAGE_ENTRIES && after !== undefined) {
+      await this.storage.put(SWEEP_CURSOR_KEY, { after, nextExpiry } satisfies SweepCursor);
+      await this.scheduleSweep(Date.now(), true);
+      return;
+    }
+    if (cursor) {
+      await this.storage.delete(SWEEP_CURSOR_KEY);
+      nextExpiry = Math.min(nextExpiry ?? Infinity, Date.now() + LONG_SWEEP_INTERVAL_MS);
+    }
     if (nextExpiry !== undefined) await this.scheduleSweep(nextExpiry, true);
+  }
+
+  /** The entries whose key starts with `prefix`, read page by page. */
+  private async *storedEntries(prefix: string): AsyncGenerator<[key: string, entry: StoredEntry]> {
+    let after: string | undefined;
+    for (;;) {
+      const page = await this.storage.list({
+        limit: PAGE_ENTRIES,
+        ...(prefix && { prefix }),
+        ...(after !== undefined && { startAfter: after }),
+      });
+      const last = [...page.keys()].at(-1);
+      if (last === undefined || last === after) return;
+      for (const [key, stored] of page) if (isStoredEntry(stored)) yield [key, stored];
+      if (page.size < PAGE_ENTRIES) return;
+      after = last;
+    }
   }
 
   private async liveEntry(key: string): Promise<StoredEntry | undefined> {
@@ -187,8 +234,8 @@ export class DurableObjectStorageAdapter extends BaseStorageAdapter {
     this.ensureConnected();
     const matches = createGlobMatcher(pattern);
     const result: string[] = [];
-    for (const [key, stored] of await this.storage.list()) {
-      if (!isStoredEntry(stored)) continue;
+    const [literalPrefix] = pattern.split(/[*?[\\]/, 1);
+    for await (const [key, stored] of this.storedEntries(literalPrefix)) {
       if (!isLive(stored)) {
         await this.storage.delete(key);
         continue;
@@ -209,7 +256,8 @@ export class DurableObjectStorageAdapter extends BaseStorageAdapter {
   async incrBy(key: string, amount: number): Promise<number> {
     this.ensureConnected();
     const entry = await this.liveEntry(key);
-    if (entry && !/^-?\d+$/.test(entry.value)) throw new StorageOperationError('incrBy', key, 'Value is not an integer');
+    if (entry && !/^-?\d+$/.test(entry.value))
+      throw new StorageOperationError('incrBy', key, 'Value is not an integer');
     const current = entry ? Number(entry.value) : 0;
     const next = current + amount;
     const kept: StoredEntry = { value: String(next) };
@@ -266,11 +314,17 @@ export class AuthStoreDurableObject {
     try {
       call = (await request.json()) as { op?: unknown; args?: unknown };
     } catch {
-      return Response.json({ error: { name: 'TypeError', message: 'The auth store call is not JSON.' } }, { status: 400 });
+      return Response.json(
+        { error: { name: 'TypeError', message: 'The auth store call is not JSON.' } },
+        { status: 400 },
+      );
     }
     const operation = call.op as RemoteOperation;
     if (!REMOTE_OPERATIONS.includes(operation) || !Array.isArray(call.args)) {
-      return Response.json({ error: { name: 'TypeError', message: `Unknown auth store call: ${String(call.op)}` } }, { status: 400 });
+      return Response.json(
+        { error: { name: 'TypeError', message: `Unknown auth store call: ${String(call.op)}` } },
+        { status: 400 },
+      );
     }
     try {
       const method = this.#adapter[operation] as (...args: unknown[]) => Promise<unknown>;

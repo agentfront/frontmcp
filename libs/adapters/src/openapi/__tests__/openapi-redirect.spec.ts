@@ -134,7 +134,10 @@ describe('OpenAPI tool execution — redirects (GHSA-qh67-4345-cw2q)', () => {
     expect(result).toEqual(
       expect.objectContaining({
         isError: true,
-        _meta: expect.objectContaining({ errorCode: 'OPENAPI_REDIRECT_NOT_FOLLOWED' }),
+        _meta: expect.objectContaining({
+          code: 'OPENAPI_REDIRECT_NOT_FOLLOWED',
+          errorCode: 'OPENAPI_REDIRECT_NOT_FOLLOWED',
+        }),
       }),
     );
   });

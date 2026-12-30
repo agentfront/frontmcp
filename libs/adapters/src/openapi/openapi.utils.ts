@@ -1,6 +1,6 @@
 import type { McpOpenAPITool, ParameterMapper, SecurityResolver } from 'mcp-from-openapi';
 
-import { PublicMcpError } from '@frontmcp/sdk';
+import { InvalidInputError, PublicMcpError } from '@frontmcp/sdk';
 import {
   escapeControlCharacters,
   pathParameterProblem,
@@ -21,6 +21,20 @@ import {
   shortened,
   withoutProperties,
 } from './openapi.names';
+import { wholeBodyOf, type WholeBody } from './openapi.request-body';
+
+/** Whether the document gives the address the calls of a tool are sent to. */
+export function namesServer({ metadata }: McpOpenAPITool): boolean {
+  return /^https?:/i.test(metadata.servers?.[0]?.url ?? '');
+}
+
+/** What the server says at startup, and a call when it fails, where neither `baseUrl` nor the document has an address. */
+export function noServerText(operations: string): string {
+  return (
+    `The document names no server with an http(s) address for ${operations}, so no call can be sent. ` +
+    "Set baseUrl to the address of the API, such as baseUrl: 'https://api.example.com'"
+  );
+}
 
 /**
  * Request configuration for building HTTP requests
@@ -29,6 +43,8 @@ export interface RequestConfig {
   url: string;
   headers: Headers;
   body?: Record<string, unknown>;
+  /** Set where one input is the whole body: {@link serializeBody} sends its value, not the object that holds it. */
+  wholeBody?: WholeBody;
 }
 
 /**
@@ -45,10 +61,9 @@ function coerceToString(value: unknown, paramName: string, location: string): st
     return '';
   }
   if (typeof value === 'object') {
-    if (Array.isArray(value)) {
-      throw new Error(`${location} parameter '${paramName}' cannot be an array`);
-    }
-    throw new Error(`${location} parameter '${paramName}' cannot be an object`);
+    throw new InvalidInputError(
+      `${location} parameter '${paramName}' cannot be an ${Array.isArray(value) ? 'array' : 'object'}`,
+    );
   }
   return String(value);
 }
@@ -212,8 +227,7 @@ function withoutServersNames(
       throw refusedName(tool, key, `cannot have the property '${shown}', because the server sends it: leave it out`);
     }
     leftOut.push(property);
-    const reason = 'the value is left out, because the server sends a credential of that name';
-    onLeftOut?.({ inputKey, property }, object === undefined ? reason : inObject(object));
+    onLeftOut?.({ inputKey, property }, object === undefined ? CREDENTIAL_OF_THAT_NAME : inObject(object));
   }
   return leftOut.length === 0 ? value : withoutProperties(value, leftOut);
 }
@@ -222,11 +236,62 @@ function isOneOf(values: unknown[], value: unknown): boolean {
   return values.some((other) => other !== undefined && JSON.stringify(other) === JSON.stringify(value));
 }
 
-function refusedName(tool: McpOpenAPITool, key: string, problem: string): PublicMcpError {
+function refusedName(
+  tool: McpOpenAPITool,
+  key: string,
+  problem: string,
+  place: 'Query' | 'Header' | 'Cookie' = 'Query',
+): PublicMcpError {
   return new PublicMcpError(
-    `Query parameter '${key}' of operation '${tool.name}' ${problem}`,
-    'INVALID_QUERY_PARAMETER',
+    `${place} parameter '${key}' of operation '${tool.name}' ${problem}`,
+    `INVALID_${place.toUpperCase()}_PARAMETER`,
     400,
+  );
+}
+
+const CREDENTIAL_OF_THAT_NAME = 'the value is left out, because the server sends a credential of that name';
+
+/** The names of the cookies in the text of a `Cookie` header. */
+function cookieNamesIn(text: string): string[] {
+  return text.split(';').map((pair) => pair.split('=', 1)[0].trim());
+}
+
+/**
+ * Whether a header or cookie parameter is left out, because the request has a credential of its name. A value that the
+ * server gives (`inputTransforms`) replaces the credential on purpose; one the document asks for never does.
+ *
+ * @throws PublicMcpError when the caller chose to give it
+ */
+function hasCredentialsName(
+  tool: McpOpenAPITool,
+  mapper: ParameterMapper,
+  value: unknown,
+  { credentials, isCallers, isChosen }: { credentials: Headers; isCallers: boolean; isChosen: boolean },
+): boolean {
+  const cookies = cookieNamesIn(credentials.get('cookie') ?? '');
+  const sent = mapper.type === 'cookie' ? [mapper.key] : cookieNamesIn(String(value));
+  const isCookie = mapper.type === 'cookie' || mapper.key.toLowerCase() === 'cookie';
+  const takenCookie = sent.find((name) => name && cookies.includes(name));
+  const isTaken = isCookie ? takenCookie !== undefined : credentials.has(mapper.key);
+  if (!isTaken || isInjected(tool, mapper.inputKey)) return false;
+  if (isCallers && isCookie && mapper.type === 'header') {
+    const problem = `cannot have the cookie '${takenCookie}', because the server sends it: leave it out`;
+    throw refusedName(tool, mapper.key, problem, 'Header');
+  }
+  if (!isChosen) return true;
+  const problem = `cannot be set in a call, because the server sends it: leave out the input '${mapper.inputKey}'`;
+  throw refusedName(tool, mapper.key, problem, isCookie ? 'Cookie' : 'Header');
+}
+
+/** What a cookie can carry as it is (RFC 6265): printable ASCII without a space, `"`, `,`, `;` and a backslash. */
+const COOKIE_TEXT = /^[!#-+\--:<-[\]-~]*$/;
+
+function cookiePairOf(name: string, value: unknown): string {
+  const text = coerceToString(value, name, 'security cookie');
+  if (COOKIE_TEXT.test(text)) return `${name}=${text}`;
+  throw new Error(
+    `The credential for the cookie '${name}' has characters a cookie cannot carry. Give it percent-encoded, or leave ` +
+      'out rawCookieCredentials.',
   );
 }
 
@@ -238,14 +303,16 @@ function refusedName(tool: McpOpenAPITool, key: string, problem: string): Public
  * @param name - Cookie name
  * @param value - Cookie value (will be URI encoded)
  */
-function appendCookie(headers: Headers, name: string, value: unknown): void {
+function appendCookie(headers: Headers, name: string, value: unknown, isAsGiven = false): void {
   // RFC 6265 cookie-name validation (simplified)
   if (!/^[\w!#$%&'*+\-.^`|~]+$/.test(name)) {
     throw new Error(`Invalid cookie name: '${name}'. Cookie names must be valid tokens.`);
   }
 
   const existing = headers.get('Cookie') || '';
-  const cookiePair = `${name}=${encodeURIComponent(coerceToString(value, name, 'cookie'))}`;
+  const cookiePair = isAsGiven
+    ? cookiePairOf(name, value)
+    : `${name}=${encodeURIComponent(coerceToString(value, name, 'cookie'))}`;
   const combined = existing ? `${existing}; ${cookiePair}` : cookiePair;
   headers.set('Cookie', combined);
 }
@@ -304,6 +371,9 @@ function assertPathStaysOnOperation(tool: McpOpenAPITool, apiBaseUrl: string, re
     .split('/')
     .some((segment, index) => isAddedSegment(segment, templateSegments[index] ?? ''));
   const literalPrefix = templatePath.split('{')[0] ?? '';
+  if (new URL(url).origin !== new URL(apiBaseUrl).origin) {
+    throw new Error(`The path of operation '${tool.name}' leads to another server than its base address`);
+  }
   const expectedPathPrefix = new URL(`${apiBaseUrl}${literalPrefix}`).pathname;
   if (addsRefusedSegment || !new URL(url).pathname.startsWith(expectedPathPrefix)) {
     throw new PublicMcpError(
@@ -328,6 +398,11 @@ export interface BuildRequestOptions {
    * @default false
    */
   allowPathSlashes?: boolean;
+  /**
+   * Send a cookie credential as it is given instead of percent-encoded.
+   * @default false
+   */
+  rawCookieCredentials?: boolean;
 }
 
 /**
@@ -353,7 +428,7 @@ export function buildRequest(
   return requestOf(tool, input, security, baseUrl, options);
 }
 
-/** {@link buildRequest}, which tells of each value that is left out of the query. */
+/** {@link buildRequest}, which tells of each value that is left out of the query, the headers or the cookies. */
 export function requestOf(
   tool: McpOpenAPITool,
   input: Record<string, unknown>,
@@ -377,8 +452,12 @@ export function requestOf(
     ...security.headers,
   });
   let body: Record<string, unknown> | undefined;
+  let wholeBody: WholeBody | undefined;
 
   const serversNames = serversNamesOf(tool, input, Object.keys(security.query));
+
+  const credentials = new Headers(security.headers);
+  for (const [name, value] of Object.entries(security.cookies ?? {})) appendCookie(credentials, name, value);
 
   // Process each mapper entry
   for (const mapper of tool.mapper) {
@@ -393,7 +472,7 @@ export function requestOf(
       // The object the server fills sends the name
       const isInObject = mapper.type === 'query' && isInjected(tool, mapper.inputKey);
       if (mapper.required && !(isInObject && serversNames.objectOf(mapper.key) !== undefined)) {
-        throw new Error(
+        throw new InvalidInputError(
           `Required ${mapper.type} parameter '${mapper.key}' (input: '${mapper.inputKey}') is missing for operation '${tool.name}'`,
         );
       }
@@ -401,6 +480,15 @@ export function requestOf(
     }
 
     const parameterValue = jsonContent ? jsonContentText(mapper, value) : value;
+    if (mapper.type === 'header' || mapper.type === 'cookie') {
+      const { inputKey } = mapper;
+      const isCallers = isGiven(mapper, input);
+      const isChosen = isCallers && !mapper.required && !isOneOf([specDefault(tool, inputKey)], value);
+      if (hasCredentialsName(tool, mapper, parameterValue, { credentials, isCallers, isChosen })) {
+        if (isCallers) onLeftOut?.({ inputKey }, CREDENTIAL_OF_THAT_NAME);
+        continue;
+      }
+    }
 
     // Apply parameter to correct location
     switch (mapper.type) {
@@ -455,6 +543,8 @@ export function requestOf(
           break;
         }
         if (!body) body = {};
+        // A field that the server fills is in no list or text: such a value stays a field, which the API refuses
+        if (injectedPropertiesOf(tool, mapper.inputKey).size === 0) wholeBody = wholeBodyOf(mapper);
         Object.defineProperty(body, mapper.key, { value, enumerable: true, writable: true, configurable: true });
         break;
 
@@ -480,13 +570,13 @@ export function requestOf(
   // Add cookies from a security context
   if (security.cookies && Object.keys(security.cookies).length > 0) {
     Object.entries(security.cookies).forEach(([key, value]) => {
-      appendCookie(headers, key, value);
+      appendCookie(headers, key, value, options.rawCookieCredentials);
     });
   }
 
   // Ensure all path parameters are resolved
   if (path.includes('{')) {
-    throw new Error(`Failed to resolve all path parameters in ${path} for operation ${tool.name}`);
+    throw new InvalidInputError(`Failed to resolve all path parameters in ${path} for operation ${tool.name}`);
   }
 
   // Build final URL
@@ -494,7 +584,7 @@ export function requestOf(
   const url = `${apiBaseUrl}${path}${queryString ? `?${queryString}` : ''}`;
   assertPathStaysOnOperation(tool, apiBaseUrl, path, url);
 
-  return { url, headers, body };
+  return { url, headers, body, ...(wholeBody && { wholeBody }) };
 }
 
 /**

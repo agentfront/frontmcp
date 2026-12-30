@@ -181,12 +181,13 @@ To keep bindings out of `process.env` entirely, add `nodejs_compat_do_not_popula
 
 `NODE_ENV = "production"` in `[vars]` makes this a production deployment, where FrontMCP refuses its development fallbacks:
 
-| Secret               | Required when                                                                                                                                                                 | Failure without it                                                                                                                                                                                     |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `MCP_SESSION_SECRET` | in production, for session clients (Durable Object sessions, protocol before 2026-07-28) — `session:verify` encrypts their session IDs with it; 2026-07-28 requests need none | their `initialize` answers `500 {"error":"server_misconfigured","code":"SESSION_SECRET_REQUIRED"}`; with `transport.defaultProtocolVersion: 'legacy'` every request does (the server refuses to start) |
-| `JWT_SECRET`         | `auth.mode` is `local` or `remote` (these mint tokens)                                                                                                                        | the server refuses to start; requests answer `500 {"error":"server_misconfigured","code":"JWT_SECRET_REQUIRED"}`                                                                                       |
+| Secret               | Required when                                                                                                                                                                               | Failure without it                                                                                                                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `MCP_SESSION_SECRET` | in production, with `sessions`, for clients on a protocol version before 2026-07-28: their session ids are encrypted with it. A Worker without `sessions` and 2026-07-28 requests need none | their `initialize` answers `500 {"error":"server_misconfigured","code":"SESSION_SECRET_REQUIRED"}`; with `transport.defaultProtocolVersion: 'legacy'` every request does (the server refuses to start) |
+| `JWT_SECRET`         | `auth.mode` is `local` or `remote` (these mint tokens)                                                                                                                                      | the server refuses to start; requests answer `500 {"error":"server_misconfigured","code":"JWT_SECRET_REQUIRED"}`                                                                                       |
 
 ```bash
+# Only with `sessions`
 npx wrangler secret put MCP_SESSION_SECRET   # openssl rand -hex 32
 
 # Only when auth.mode is `local` or `remote`; `public` and `transparent`
@@ -279,10 +280,14 @@ createEdgeMcp({
 
 - **Bundle size**: Workers have a 1 MB compressed / 10 MB uncompressed limit (paid plan: 10 MB / 30 MB). Review dependencies and remove unused packages to reduce bundle size.
 - **CPU time**: 10 ms CPU time on free plan, 30 seconds on paid. Long-running operations must be optimized or use Durable Objects.
+- **No polling of OpenAPI documents**: the OpenAPI adapter reads the document of its `url` when the server starts in an isolate, and warns that `polling` does not run. Isolates that start later see a change, and a new deploy reads it again.
 - **No native modules**: `better-sqlite3` and other native Node.js modules are not available. Use KV, D1, or Upstash Redis for storage, or FrontMCP's SQLite stores in a Durable Object, which run on the object's own SQLite database without `better-sqlite3` (see `setup-sqlite`, "In a Cloudflare Durable Object").
 - **Streaming**: Streamable HTTP works, including SSE responses (`POST` with `Accept: text/event-stream`) and, with stateful sessions, the server→client SSE `GET` stream. The worker uses the SDK's `WebStandardStreamableHTTPServerTransport` — which **is** the standard Streamable HTTP transport (the Node `StreamableHTTPServerTransport` is a thin `req`/`res` wrapper over it, so there's one engine). **Server→client notifications** on the standalone `GET` stream require **stateful sessions** — set `sessions: {}` and bind the `SessionDurableObject` (Durable Object) per `Mcp-Session-Id`. Without it the worker is stateless and answers `GET` with `405`, as the spec allows for a server that offers no `GET` stream. A stateless worker also returns no `Mcp-Session-Id` to a session-based (2025-06-18) client; each of its requests is served on its own.
 
 ### Stateful sessions (Durable Object)
+
+Set `admitFirst: true` (`sessions: { admitFirst: true }`, or `deployments[].sessions.admitFirst`): an object then opens only
+for a signed-in caller, and only session ids the server issued reach one. It is off by default in 1.15, with a warning at startup.
 
 ```ts
 const mcp = createEdgeMcp({ /* …info, apps… */ http: { entryPath: '/mcp' }, sessions: {} });

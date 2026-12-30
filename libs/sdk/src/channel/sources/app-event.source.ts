@@ -1,7 +1,5 @@
 // file: libs/sdk/src/channel/sources/app-event.source.ts
 
-import { heldTurn, runRequestExclusive } from '@frontmcp/utils';
-
 import type { FrontMcpLogger } from '../../common';
 import type { ChannelInstance } from '../channel.instance';
 
@@ -35,14 +33,6 @@ export class ChannelEventBus {
   private readonly handlers = new Map<string, Set<EventHandler>>();
   private readonly trustedHandlers = new WeakSet<EventHandler>();
   private readonly logger: FrontMcpLogger;
-  /** The turns taken for events, see {@link startInOwnTurn}. */
-  private readonly eventTurns = new WeakSet<object>();
-  /**
-   * Whether the event the handlers are called for now was emitted while a request held the turn, for a handler that
-   * takes one. Read it before the handler's first `await`.
-   * @internal
-   */
-  isEmittedInTurn = false;
 
   constructor(logger: FrontMcpLogger) {
     this.logger = logger.child('ChannelEventBus');
@@ -88,37 +78,14 @@ export class ChannelEventBus {
 
     this.logger.verbose(`Emitting event "${event}" to ${handlers.size} handler(s)`);
 
-    // Asked once for all handlers, since the first of them may take a turn
-    const turn = heldTurn();
-    const isInTurn = turn !== undefined && !this.eventTurns.has(turn);
     for (const handler of handlers) {
       if (options.forSomeOwners && !this.trustedHandlers.has(handler)) continue;
-      this.isEmittedInTurn = isInTurn;
       try {
         handler(payload);
       } catch (err) {
         this.logger.error(`Handler error for event "${event}"`, { error: err });
       }
     }
-  }
-
-  /**
-   * Runs work for an event in a turn of its own. An event emitted while that turn lasts is not one of a request.
-   * @internal
-   */
-  startInOwnTurn<R>(work: () => Promise<R>): Promise<R> {
-    const noteTurn = () => {
-      const turn = heldTurn();
-      if (turn) this.eventTurns.add(turn);
-    };
-    const isFree = heldTurn() === undefined;
-    const started = runRequestExclusive(() => {
-      noteTurn();
-      return work();
-    });
-    // A free turn is taken at once, and the work starts a moment later
-    if (isFree) noteTurn();
-    return started;
   }
 
   /**
@@ -137,8 +104,7 @@ export class ChannelEventBus {
 }
 
 /**
- * Wires an app-event channel source to the ChannelEventBus. An event that code of a request emits is handled in that
- * request's turn, since the request may go on beside it; one that nobody's request emits takes a turn of its own.
+ * Wires an app-event channel source to the ChannelEventBus.
  *
  * @param channel - The channel instance to push notifications to
  * @param eventName - The event name to subscribe to
@@ -155,8 +121,7 @@ export function wireAppEventSource(
   return eventBus.on(eventName, (payload) => {
     logger.verbose(`App event "${eventName}" received for channel "${channel.name}"`);
 
-    const handle = () => channel.handleEvent(payload);
-    (eventBus.isEmittedInTurn ? handle() : eventBus.startInOwnTurn(handle)).catch((err) => {
+    channel.handleRaisedEvent(payload).catch((err) => {
       logger.error(`Failed to handle app event "${eventName}" in channel "${channel.name}"`, { error: err });
     });
   });

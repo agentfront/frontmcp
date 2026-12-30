@@ -17,12 +17,18 @@ export async function checkedElicitAnswer<S extends ZodType>(
   type Result = ElicitResult<S extends ZodType<infer O> ? O : unknown>;
   if (answer.status !== 'accept' || options?.mode === 'url') return { status: answer.status } as Result;
   const schema = requestedSchema instanceof z.ZodType ? requestedSchema : z.object(requestedSchema as z.ZodRawShape);
-  const parsedContent = await safeParseInputAsync(schema, answer.content);
-  if (!parsedContent.success) {
-    throw new InvalidInputError(
-      'The elicitation answer does not match the requested schema',
-      parsedContent.error.issues,
-    );
-  }
+  const mismatch = 'The elicitation answer does not match the requested schema';
+  const { unmatchedAnswerText } = await import('./unmatched-answer-text.js');
+  // A form with no fields (a message the user accepts) may be accepted with no content
+  const content = answer.content === undefined && hasNoFields(schema) ? {} : answer.content;
+  const unmatched = await unmatchedAnswerText(content, schema);
+  if (unmatched) throw new InvalidInputError(mismatch, [unmatched]);
+  const parsedContent = await safeParseInputAsync(schema, content);
+  if (!parsedContent.success) throw new InvalidInputError(mismatch, parsedContent.error.issues);
   return { status: 'accept', content: parsedContent.data } as Result;
+}
+
+function hasNoFields(schema: ZodType): boolean {
+  const shape = (schema as { shape?: unknown }).shape;
+  return typeof shape === 'object' && shape !== null && Object.keys(shape).length === 0;
 }

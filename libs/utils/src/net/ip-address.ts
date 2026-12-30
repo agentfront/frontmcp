@@ -149,6 +149,22 @@ export function expandIpv6(address: string): number[] | undefined {
   return [...head, ...new Array<number>(8 - head.length - tail.length).fill(0), ...tail];
 }
 
+/**
+ * One spelling for each client address, to count it by: the dotted quad for an IPv4-mapped IPv6 address, the eight
+ * groups for any other IPv6 address (in brackets, short or long, with its zone), and any other text as it is.
+ */
+export function clientAddressKey(address: string): string {
+  const bareAddress = address.startsWith('[') && address.endsWith(']') ? address.slice(1, -1) : address;
+  const groups = bareAddress.includes(':') ? expandIpv6(bareAddress) : undefined;
+  if (!groups) return bareAddress;
+
+  const isIpv4Mapped = groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff;
+  if (isIpv4Mapped) return extractEmbeddedIpv4(groups) ?? bareAddress;
+  const zoneIndex = bareAddress.indexOf('%');
+  const zone = zoneIndex === -1 ? '' : bareAddress.slice(zoneIndex);
+  return `${groups.map((group) => group.toString(16)).join(':')}${zone}`;
+}
+
 /** The IPv4 address carried by an expanded IPv6 address, where it carries one. */
 export function extractEmbeddedIpv4(groups: readonly number[]): string | undefined {
   const octets = findEmbeddedIpv4Octets(groups);

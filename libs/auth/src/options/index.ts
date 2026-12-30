@@ -20,6 +20,7 @@ export type {
   SkippedAppBehavior,
   ConsentConfig,
   FederatedAuthConfig,
+  ConnectLinkConfig,
   IncrementalAuthConfig,
   UpstreamProviderOptions,
   // Local-AS Dynamic Client Registration config (#462)
@@ -190,6 +191,7 @@ export {
   isLocalMode,
   isRemoteMode,
   isOrchestratedMode,
+  requiresSignedInBrowser,
   isOrchestratedLocal,
   isOrchestratedRemote,
   allowsPublicAccess,

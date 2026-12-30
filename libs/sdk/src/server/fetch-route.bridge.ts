@@ -1,5 +1,8 @@
 // A web-standard route (#1583) as a `ServerRequestHandler`, behind the same guards on every host and adapter.
+import { ReceivedBytes, trimTrailing } from '@frontmcp/utils';
+
 import {
+  getPinnedPublicUrl,
   getRequestBaseUrl,
   type HttpFetchRouteHandler,
   type HttpOutput,
@@ -25,16 +28,46 @@ function payloadTooLarge(limit: number, length: number): HttpOutput {
   };
 }
 
-/** The request's absolute URL: the base FrontMCP derives for it (Host, trusted proxy, public URL) and its path. */
-function absoluteUrlOf(request: ServerRequest): string {
+const UNUSABLE_PATH: HttpOutput = {
+  kind: 'json',
+  status: 400,
+  contentType: 'application/json; charset=utf-8',
+  body: {
+    error: 'Bad Request',
+    message: 'The request path is not the path of its URL: send it without dot segments and backslashes',
+  },
+};
+
+/** Whether two paths are the same once decoded: a URL encodes what a request line may hold as it is, such as `"`. */
+function isSamePath(path: string, other: string): boolean {
+  if (path === other) return true;
+  try {
+    return decodeURIComponent(path) === decodeURIComponent(other);
+  } catch {
+    return false;
+  }
+}
+
+function parseUrl(url: string): URL | undefined {
+  try {
+    return new URL(url);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The request's absolute URL: the base FrontMCP derives for it (Host, trusted proxy, public URL) and its path.
+ * `undefined` when that URL has another path than the one the route was matched on: a URL resolves dot segments and
+ * reads `\` as `/`, and a `Host` may hold more than a host.
+ */
+function absoluteUrlOf(request: ServerRequest): string | undefined {
   const target = request.url ?? '';
   const queryStart = target.indexOf('?');
   const pathAndQuery = `${request.path}${queryStart === -1 ? '' : target.slice(queryStart)}`;
-  try {
-    return new URL(`${getRequestBaseUrl(request)}${pathAndQuery}`).href;
-  } catch {
-    return new URL(`http://localhost${pathAndQuery}`).href;
-  }
+  const url = parseUrl(`${getRequestBaseUrl(request)}${pathAndQuery}`) ?? parseUrl(`http://localhost${pathAndQuery}`);
+  const publicPath = trimTrailing(parseUrl(getPinnedPublicUrl() ?? '')?.pathname ?? '', '/');
+  return url && isSamePath(url.pathname, `${publicPath}${request.path}`) ? url.href : undefined;
 }
 
 function headersOf(request: ServerRequest): Headers {
@@ -51,6 +84,10 @@ function hasUnreadBody(request: ServerRequest): boolean {
   if (typeof request.on !== 'function' || request.readableEnded) return false;
   return request.headers['transfer-encoding'] !== undefined || request.headers['content-length'] !== undefined;
 }
+
+/** Pieces of a streamed body smaller than this wait up to {@link JOIN_MS} for the next ones, to be handed on as one. */
+const JOINED_BYTES = 4096;
+const JOIN_MS = 20;
 
 /** The host's request body as a web stream, read only as the route reads it and errored past `limit` bytes. */
 function streamBodyOf(source: ServerRequest, limit: number): StreamedBody {
@@ -70,6 +107,17 @@ function streamBodyOf(source: ServerRequest, limit: number): StreamedBody {
           return;
         }
         listening = true;
+        const joined = new ReceivedBytes(JOINED_BYTES);
+        let joinedLength = 0;
+        let nextHandOn: ReturnType<typeof setTimeout> | undefined;
+        const handOnJoined = () => {
+          clearTimeout(nextHandOn);
+          nextHandOn = undefined;
+          if (joinedLength === 0) return;
+          joinedLength = 0;
+          controller.enqueue(joined.take());
+          if ((controller.desiredSize ?? 0) <= 0) source.pause();
+        };
         const onData = (chunk: Uint8Array | string) => {
           const bytes = typeof chunk === 'string' ? new TextEncoder().encode(chunk) : chunk;
           received += bytes.byteLength;
@@ -78,11 +126,14 @@ function streamBodyOf(source: ServerRequest, limit: number): StreamedBody {
             controller.error(new PayloadTooLargeError(limit, received));
             return;
           }
-          controller.enqueue(bytes);
-          if ((controller.desiredSize ?? 0) <= 0) source.pause();
+          joined.add(bytes);
+          joinedLength += bytes.byteLength;
+          if (joinedLength >= JOINED_BYTES) handOnJoined();
+          else nextHandOn ??= setTimeout(handOnJoined, JOIN_MS);
         };
         const onEnd = () => {
           finished = true;
+          handOnJoined();
           detach();
           controller.close();
         };
@@ -92,6 +143,7 @@ function streamBodyOf(source: ServerRequest, limit: number): StreamedBody {
         };
         const onClose = () => onError(new Error('The client closed the request before sending all of its body'));
         detach = () => {
+          clearTimeout(nextHandOn);
           source.off('data', onData);
           source.off('end', onEnd);
           source.off('error', onError);
@@ -112,6 +164,7 @@ function streamBodyOf(source: ServerRequest, limit: number): StreamedBody {
 /** The web `Request` of a host request: its body is the bytes a body parser kept, else the host's stream. */
 function toWebRequest(
   request: ServerRequest,
+  url: string,
   bytes: Uint8Array | undefined,
   streamed: StreamedBody | undefined,
 ): Request {
@@ -121,12 +174,14 @@ function toWebRequest(
     init.body = streamed.stream;
     init.duplex = 'half';
   }
-  return new Request(absoluteUrlOf(request), init);
+  return new Request(url, init);
 }
 
 /** Serve a `fetch` route with a web `Request` of the host's request, and stream its `Response` back. */
 export function fetchRouteHandler(fetchRoute: HttpFetchRouteHandler, bodyLimit: number): ServerRequestHandler {
   return async (req, res) => {
+    const url = absoluteUrlOf(req);
+    if (url === undefined) return writeHttpResponse(res, UNUSABLE_PATH);
     const hasBodyMethod = req.method !== 'GET' && req.method !== 'HEAD';
     const bytes = hasBodyMethod ? req.bodyBytes : undefined;
     let streamed: StreamedBody | undefined;
@@ -139,7 +194,7 @@ export function fetchRouteHandler(fetchRoute: HttpFetchRouteHandler, bodyLimit: 
       let response: Response;
       try {
         const context = { params: { ...req.params }, authSession: req.authSession };
-        response = await fetchRoute(toWebRequest(req, bytes, streamed), context);
+        response = await fetchRoute(toWebRequest(req, url, bytes, streamed), context);
       } catch (error) {
         if (error instanceof PayloadTooLargeError && !res.headersSent) {
           return writeHttpResponse(res, payloadTooLarge(bodyLimit, error.length ?? bodyLimit));

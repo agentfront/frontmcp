@@ -37,6 +37,8 @@ export interface CredentialsAccessorDeps {
   resolveAccount?: () => string | undefined;
   /** Server HMAC signing secret used for resume tokens. */
   signingSecret: string;
+  /** The server's `info.name`, which its resume links carry. */
+  serverName?: string;
   /** Auth scope base path used to build the resume URL (e.g. `https://host/mcp`). */
   basePath: string;
   /** Resume-token TTL in ms (short-lived). */
@@ -50,6 +52,7 @@ export class CredentialsAccessorImpl implements CredentialsAccessor {
   private readonly resolveSub: () => UserStoreOwner | undefined;
   private readonly resolveAccount?: () => string | undefined;
   private readonly signingSecret: string;
+  private readonly serverName?: string;
   private readonly basePath: string;
   private readonly resumeTtlMs?: number;
   private readonly logger: AuthLogger;
@@ -59,6 +62,7 @@ export class CredentialsAccessorImpl implements CredentialsAccessor {
     this.resolveSub = deps.resolveSub;
     this.resolveAccount = deps.resolveAccount;
     this.signingSecret = deps.signingSecret;
+    this.serverName = deps.serverName;
     this.basePath = deps.basePath;
     this.resumeTtlMs = deps.resumeTtlMs;
     this.logger = deps.logger ?? noopAuthLogger;
@@ -95,7 +99,14 @@ export class CredentialsAccessorImpl implements CredentialsAccessor {
 
     const account = this.resolveAccount?.();
     const token = signCredentialResumeToken(
-      { sub, key, context, ...(account !== undefined && { account }), ttlMs: this.resumeTtlMs },
+      {
+        sub,
+        key,
+        server: this.serverName,
+        context,
+        ...(account !== undefined && { account }),
+        ttlMs: this.resumeTtlMs,
+      },
       this.signingSecret,
     );
     const resumeUrl = buildCredentialResumeUrl(this.basePath, token);

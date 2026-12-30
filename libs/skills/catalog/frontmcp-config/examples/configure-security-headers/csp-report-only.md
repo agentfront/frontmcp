@@ -47,7 +47,7 @@ export default defineConfig({
 ### Verify
 
 ```bash
-frontmcp build --target node && node dist/node/main.js
+frontmcp build --target node && node dist/node/my-server.bundle.js
 
 # Check which header is emitted
 curl -sI http://localhost:3000/healthz | grep -i content-security-policy

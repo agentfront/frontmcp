@@ -250,6 +250,26 @@ describe('executeOperation', () => {
     expect(sentTypes).toEqual(['application/json', 'application/merge-patch+json', null]);
   });
 
+  it.each([
+    ['application/json', ['a', 'b'], '["a","b"]'],
+    ['text/plain', 'hi "you"', 'hi "you"'],
+  ])('sends a body that is one value as it is: %s', async (contentType, items, expected) => {
+    const sent: Array<[string | null | undefined, unknown]> = [];
+    const entry = buildEntry({
+      mapper: [
+        { inputKey: 'id', type: 'path', key: 'id', required: true },
+        { inputKey: 'items', type: 'body', key: 'body', wholeBody: true, serialization: { contentType } },
+      ] as HiddenOpEntry['op']['mapper'],
+    });
+    const capture = ({ headers, body }: { headers?: Headers; body?: unknown }) =>
+      sent.push([headers?.get('content-type'), body]);
+    const deps = buildDeps({ fetchImpl: makeFetch({ capture }) as never });
+
+    await executeOperation({ entry, input: { id: '7', items }, bundleId: 'test:bundle', deps });
+
+    expect(sent).toEqual([[contentType, expected]]);
+  });
+
   it('returns a failure, sending nothing, when the body cannot be serialized', async () => {
     const fetchImpl = jest.fn();
     const result = await executeOperation({
@@ -545,7 +565,7 @@ describe('executeOperation — a passthrough caller token and the URL the reques
     );
 
     expect(fetchImpl).not.toHaveBeenCalled();
-    expect(result.error).toMatch(/the caller token was not issued for http:\/\/localhost\.evil\.example\/me /);
+    expect(result.error).toContain('leads to another server than its base address');
   });
 });
 

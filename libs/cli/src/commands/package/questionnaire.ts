@@ -178,8 +178,9 @@ async function promptText(step: ManifestSetupStep, defaultValue: string | undefi
   const schema = step.jsonSchema;
   const isOptional = schema.default !== undefined || (schema as Record<string, unknown>).nullable === true;
 
-  const validate = (val: string): string | undefined => {
-    const trimmed = val.trim();
+  // An empty answer can reach the validator as undefined.
+  const validate = (val: string | undefined): string | undefined => {
+    const trimmed = (val ?? '').trim();
     if (!trimmed && !defaultValue && !isOptional) {
       return 'This field is required.';
     }
@@ -189,19 +190,18 @@ async function promptText(step: ManifestSetupStep, defaultValue: string | undefi
     }
     return undefined;
   };
+  // Not as a placeholder: Enter on an empty prompt answers with the placeholder.
+  const message = step.description ? `${step.prompt}\n${c('gray', step.description)}` : step.prompt;
   const result = step.sensitive
-    ? await p.password({
-        message: step.description ? `${step.prompt}\n${c('gray', step.description)}` : step.prompt,
-        validate,
-      })
-    : await p.text({ message: step.prompt, placeholder: step.description, defaultValue, validate });
+    ? await p.password({ message, validate })
+    : await p.text({ message, defaultValue: defaultValue ?? '', validate });
 
   if (p.isCancel(result)) {
     p.cancel('Cancelled.');
     process.exit(0);
   }
 
-  return result.trim() || defaultValue || '';
+  return (result ?? '').trim() || defaultValue || '';
 }
 
 function validateAgainstSchema(value: string, schema: Record<string, unknown>): string | null {

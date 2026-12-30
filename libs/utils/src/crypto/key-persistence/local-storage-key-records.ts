@@ -11,7 +11,8 @@ import { LocalStorageAdapter } from '../../storage/adapters/localstorage';
 import type { SetOptions, StorageAdapter } from '../../storage/types';
 import { base64urlDecode } from '../index';
 import {
-  loadLocalStorageKey,
+  loadKeptKey,
+  LOCAL_STORAGE_RECORDS_KEY_ID,
   LocalStorageKeyLostError,
   LocalStorageKeyRequiredError,
   LocalStorageKeyUnavailableError,
@@ -138,7 +139,7 @@ async function keptLocalStorageKey(): Promise<CryptoKey> {
   const usesKeptKey = localStorage.getItem(KEPT_KEY_SCHEME_KEY) === KEPT_KEY_SCHEME;
   let keptKey: CryptoKey | undefined;
   try {
-    keptKey = await loadLocalStorageKey(!usesKeptKey);
+    keptKey = await loadKeptKey(LOCAL_STORAGE_RECORDS_KEY_ID, !usesKeptKey);
   } catch (error) {
     throw usesKeptKey ? new LocalStorageKeyUnavailableError(error) : new LocalStorageKeyRequiredError(error);
   }

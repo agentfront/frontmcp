@@ -7,6 +7,7 @@ import type { RawZodShape } from '../common/zod-utils';
 import type { TransparentAuthOptionsInterface, TransparentResourceMetadataOptions } from './interfaces';
 import {
   flatRemoteProviderFields,
+  issuerTenantsSchema,
   principalResolverSchema,
   publicAccessConfigSchema,
   tenantResolverSchema,
@@ -73,6 +74,8 @@ export const transparentAuthOptionsSchema = z.object({
   tenant: tenantResolverSchema.optional(),
   // Refuse a verified token whose tenant resolves to nothing
   tenantRequired: z.boolean().optional(),
+  // The tenants an issuer other than the server's own may name
+  issuerTenants: issuerTenantsSchema.optional(),
 
   /**
    * Allow anonymous fallback when no token is provided

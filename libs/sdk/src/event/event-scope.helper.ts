@@ -1,7 +1,8 @@
 import { isPublicMode } from '@frontmcp/auth/schemas';
 import { type Token } from '@frontmcp/di';
-import { getRuntimeContext, sha256Hex, type NamespacedStorage } from '@frontmcp/utils';
+import { getRuntimeContext, isEdgeRuntime, sha256Hex, type NamespacedStorage } from '@frontmcp/utils';
 
+import { layoutScopeOf } from '../auth/user-store-issuer';
 import {
   ProviderScope,
   type EntryOwnerRef,
@@ -13,6 +14,7 @@ import {
 import { eventsConfigSchema, type EventsConfig, type EventsConfigOptions } from '../common/metadata/event.metadata';
 import { EVENT_PUBLISHER } from '../common/tokens/event.tokens';
 import { type HealthProbeResult } from '../common/types/options/health';
+import { contextStorageOf } from '../context/frontmcp-context-storage';
 import { ownRequest } from '../context/request-owner';
 import { isLongLivedProcess } from '../duty/lease-store';
 import { assertEntryAuthorities, type EntryAuthorities } from '../front-mcp/authorities-rules.check';
@@ -122,11 +124,26 @@ function keysByTenant(scope: ScopeEntry): boolean {
   return (scope.auth?.options as { tenant?: unknown } | undefined)?.tenant !== undefined;
 }
 
-/** The key prefix of the server's subscriptions: its own, so servers that share a store never see each other's. */
+/**
+ * The key prefix of what the scope stores of its events: the server's own, so servers that share a store never see each
+ * other's. Under `future.eventKeysByApp`, an app with an endpoint of its own keeps them apart from the server's others.
+ */
 function storeKeyPrefixOf(scope: ScopeEntry, eventsConfig: EventsConfig): string {
-  const configuredPrefix = eventsConfig.store?.keyPrefix;
-  if (configuredPrefix) return configuredPrefix;
-  return `mcp:events:${sha256Hex(`server:${scope.metadata.info.name}`).slice(0, 16)}:`;
+  const serverPrefix =
+    eventsConfig.store?.keyPrefix || `mcp:events:${sha256Hex(`server:${scope.metadata.info.name}`).slice(0, 16)}:`;
+  const appId = scope.metadata.future?.eventKeysByApp ? layoutScopeOf(scope) : undefined;
+  return appId === undefined ? serverPrefix : `${serverPrefix}app:${sha256Hex(appId).slice(0, 16)}:`;
+}
+
+/** Say that an app with an endpoint of its own keeps its subscriptions under the keys of the whole server. */
+function warnOfSharedEventKeys(scope: ScopeEntry, logger: FrontMcpLogger): void {
+  const appId = layoutScopeOf(scope);
+  if (appId === undefined || scope.metadata.future?.eventKeysByApp) return;
+  logger.warn(
+    `App "${appId}" has an endpoint of its own, and stores its event subscriptions and deliveries under the same keys ` +
+      'as the other apps of this server. Set future: { eventKeysByApp: true } in @FrontMcp to give each app its own ' +
+      'keys: clients subscribe again after that. 2.0 does so by default.',
+  );
 }
 
 /** The readiness of the outbox: healthy with its depth while its storage answers. */
@@ -172,6 +189,7 @@ async function enableWebhookDelivery(
     keyPrefix: storeKeyPrefixOf(scope, eventsConfig),
     logger,
   });
+  if (durable) warnOfSharedEventKeys(scope, logger);
   const verifier = new EventCallbackVerifier({
     allowedCallbacks: webhook.allowedCallbacks,
     allowLocal: webhook.unsafeAllowLocalCallbacks,
@@ -203,6 +221,7 @@ async function enableWebhookDelivery(
     settings: webhook.delivery,
     // Whichever request queued, retries or finds a delivery, the attempt names no caller; it keeps the trace
     attempt: (delivery) => ownRequest(scope, {}).run(() => scope.runFlowForOutput('events:deliver', { delivery })),
+    runningRequest: isEdgeRuntime() ? () => contextStorageOf(scope)?.getStore() : undefined,
     metrics: eventRegistry.metrics ?? createEventMetrics(undefined),
     logger,
   });

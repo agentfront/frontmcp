@@ -183,6 +183,7 @@ function withoutTemperature(params: AnthropicCreateParams): AnthropicCreateParam
 }
 
 export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter {
+  readonly needsProviderToolNames = true;
   private client: AnthropicClient | undefined;
   private readonly providedClient: AnthropicClient | undefined;
   private readonly keepThinking: boolean;

@@ -2,7 +2,7 @@ import { isAppOnlyTool } from '../../tool/ui/app-only-tools';
 import { buildRemotePromptRecord, buildRemoteResourceRecord, buildRemoteToolRecord } from '../factories';
 import type { McpClientService } from '../mcp-client.service';
 
-const client = {} as McpClientService;
+const client = { urlOf: () => 'https://status.example.com/mcp' } as unknown as McpClientService;
 
 describe('remote record builders', () => {
   it("keep a remote tool's title and outputSchema", () => {

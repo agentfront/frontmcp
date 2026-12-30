@@ -214,6 +214,7 @@ export const httpOptionsSchema = z.object({
       dnsRebindingProtection: z
         .object({
           enabled: z.boolean().optional(),
+          embedded: z.boolean().optional(),
           allowedHosts: z.array(z.string()).optional(),
           allowedOrigins: z.array(z.string()).optional(),
         })
@@ -234,6 +235,10 @@ export const httpOptionsSchema = z.object({
   headersTimeout: z.number().int().nonnegative().optional(),
   /** Milliseconds to wait for a whole request, not its response; `0` waits for ever. The host adapter defaults it to 300000. */
   requestTimeout: z.number().int().nonnegative().optional(),
+  /** Connections the listener holds at once; see `HttpOptionsInterface.maxConnections`. */
+  maxConnections: z.number().int().positive().optional(),
+  /** Requests whose body still arrives at once; see `HttpOptionsInterface.maxPendingBodies`. */
+  maxPendingBodies: z.number().int().positive().optional(),
   /**
    * First-class custom HTTP routes (issue #465). Mounted on the same Express
    * app as the MCP endpoint; public by default, `auth: true` opts into the MCP

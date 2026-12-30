@@ -25,6 +25,7 @@ import { loadExternalToolRecords } from '../tool/tool-external.loader';
 import { ToolInstance } from '../tool/tool.instance';
 import type ToolRegistry from '../tool/tool.registry';
 import { isExternalToolRecord, normalizeTool } from '../tool/tool.utils';
+import { channelReaderOf } from './channel-audience';
 import { ChannelNotificationService } from './channel-notification.service';
 import ChannelRegistry from './channel.registry';
 import ChannelWebhookQuotaFlow from './flows/channel-webhook-quota.flow';
@@ -106,7 +107,8 @@ export async function registerChannelCapabilities(
 
   // Agent and job completions come from the scope's completion events (published by the
   // agents:call-agent flow and the job execution manager) unless the caller supplies its own.
-  const completions = completionEventsOf(providers.getActiveScope());
+  const scope = providers.getActiveScope();
+  const completions = completionEventsOf(scope);
   const agentEmitterSubscribe =
     args.agentEmitterSubscribe ?? ((cb: (event: unknown) => void) => completions.agents.subscribe(cb));
   const jobEmitterSubscribe =
@@ -119,11 +121,15 @@ export async function registerChannelCapabilities(
   // 1. Initialize channel registry
   const channelRegistry = new ChannelRegistry(providers, channelsList, owner, channelProviders);
   await channelRegistry.ready;
-  if (channelRegistry.size > 0 && readsTenant(providers)) {
+  const withoutAudience = channelRegistry
+    .getChannelInstances()
+    .filter(({ metadata, source }) => metadata.audience === undefined && !targetsOneSession(source.type));
+  if (withoutAudience.length > 0 && readsTenant(providers)) {
     logger.warn(
-      'Channels are on and the server reads a tenant from its callers (auth.tenant): every channel message goes to ' +
-        'every subscribed session, whatever its tenant. For a message only some callers may see, publish an @Event ' +
-        "with the channel option, whose rules are checked for each session's caller.",
+      `The server reads a tenant from its callers (auth.tenant), and these channels have no audience: ` +
+        `${withoutAudience.map(({ name }) => name).join(', ')}. Each of their messages that names no audience goes to ` +
+        'every subscribed session, whatever its tenant; 2.0 does not send it. Set audience on the channel, or on each ' +
+        "notification ({ tenantId }, { sub }, roles, or 'everyone'), or publish an @Event with the channel option.",
     );
   }
 
@@ -134,6 +140,7 @@ export async function registerChannelCapabilities(
     logger,
     channelsConfig?.defaultMeta,
     (input) => flowRegistry.runFlow('channels:send-notification', input),
+    (caller) => channelReaderOf(scope, caller),
   );
 
   // 3. The event bus app-event sources listen on: the scope's, or one of their own
@@ -316,6 +323,11 @@ export async function registerChannelCapabilities(
 async function claimsOf(scope: ScopeEntry): Promise<SignedRequestClaims> {
   const { signedRequestClaimsOf } = await import('../signed-request/signed-request.claims.js');
   return signedRequestClaimsOf(scope);
+}
+
+/** Whether a source's messages go to the session its run belongs to, and to no other. */
+function targetsOneSession(sourceType: string): boolean {
+  return sourceType === 'agent-completion' || sourceType === 'job-completion';
 }
 
 /** Whether the server reads a tenant from its callers' tokens (`auth.tenant`). */

@@ -32,6 +32,14 @@ export interface SkillMdParseResult {
   body: string;
 }
 
+let textDates: yaml.Schema | undefined;
+
+/** The default YAML schema, except that a date such as `2026-01-31` stays the text it is written as. */
+function schemaWithTextDates(): yaml.Schema {
+  const { binary, merge, omap, pairs, set } = yaml.types;
+  return yaml.CORE_SCHEMA.extend({ implicit: [merge], explicit: [binary, omap, pairs, set] });
+}
+
 /**
  * Parse YAML frontmatter from a SKILL.md content string.
  *
@@ -68,7 +76,7 @@ export function parseSkillMdFrontmatter(content: string): SkillMdParseResult {
 
   let frontmatter: Record<string, unknown> = {};
   try {
-    const parsed: unknown = yaml.load(yamlBlock);
+    const parsed: unknown = yaml.load(yamlBlock, { schema: (textDates ??= schemaWithTextDates()) });
     if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
       frontmatter = parsed as Record<string, unknown>;
     }

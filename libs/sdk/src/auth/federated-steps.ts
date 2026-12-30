@@ -10,6 +10,7 @@ import { base64urlEncode, randomBytes } from '@frontmcp/utils';
 import { httpRespond, isOrchestratedMode, type ScopeEntry } from '../common';
 import { oauthBasePath } from '../flows/flow.http-path';
 import {
+  addedItemsOf,
   authUiExtraPath,
   buildAuthUiPage,
   buildFederatedState,
@@ -205,7 +206,7 @@ export function renderFederatedStep(
         submitUrl,
         extraUrl: authUiExtraPath(scope.fullPath),
         csrfToken,
-        addedItems: authUi.getAddedItems(record.id),
+        addedItems: addedItemsOf(authUi, scope.auth as LocalPrimaryAuth, record),
       },
       {
         clientId: record.clientId,

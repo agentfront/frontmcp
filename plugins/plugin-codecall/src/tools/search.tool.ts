@@ -58,17 +58,6 @@ export default class SearchTool extends ToolContext {
     const withheld = await toolsWithheldFromCaller(this.scope, this.authInfo);
     const isReachable = (toolName: string) => searchService.hasTool(toolName, surface) && !withheld.has(toolName);
 
-    // Check for excluded tools that don't exist in the index
-    const nonExistentExcludedTools = excludeToolNames.filter((toolName: string) => !isReachable(toolName));
-
-    if (nonExistentExcludedTools.length > 0) {
-      warnings.push({
-        type: 'excluded_tool_not_found',
-        message: `Excluded tools not found: ${nonExistentExcludedTools.join(', ')}`,
-        affectedTools: nonExistentExcludedTools,
-      });
-    }
-
     // Track tools across all queries for deduplication
     const toolMap = new Map<string, ToolMatch>();
     let lowRelevanceCount = 0;
@@ -105,6 +94,17 @@ export default class SearchTool extends ToolContext {
           });
         }
       }
+    }
+
+    // Check for excluded tools that don't exist in the index, which the first search fills
+    const nonExistentExcludedTools = excludeToolNames.filter((toolName: string) => !isReachable(toolName));
+
+    if (nonExistentExcludedTools.length > 0) {
+      warnings.push({
+        type: 'excluded_tool_not_found',
+        message: `Excluded tools not found: ${nonExistentExcludedTools.join(', ')}`,
+        affectedTools: nonExistentExcludedTools,
+      });
     }
 
     // Convert to output format, sorted by relevance

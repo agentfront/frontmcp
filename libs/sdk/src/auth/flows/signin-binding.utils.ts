@@ -4,11 +4,17 @@
  * callbacks run before resuming a sign-in.
  */
 import {
+  BROWSER_SIGNIN_MAX_AGE_SECONDS,
+  browserSigninCookieName,
+  browserSigninCookieValue,
+  connectPageOpensIn,
   createSigninBinding,
+  readBrowserSignins,
   SIGNIN_BINDING_MAX_AGE_SECONDS,
   signinBindingCookieName,
   signinBindingMatches,
   type SigninBinding,
+  type UserStoreOwner,
 } from '@frontmcp/auth';
 import { isSecureRequest } from '@frontmcp/utils';
 
@@ -92,9 +98,46 @@ export function requestHoldsSigninBinding(
   pendingAuthId: string,
   hash: string | undefined,
 ): boolean {
+  return signinBindingMatches(cookieHeaderOf(request), pendingAuthId, hash, { secure: signinOverHttps(request) });
+}
+
+function cookieHeaderOf(request: ServerRequest): string | undefined {
   const raw = (request.headers as Record<string, string | string[] | undefined> | undefined)?.['cookie'];
-  const header = Array.isArray(raw) ? raw.join('; ') : raw;
-  return signinBindingMatches(header, pendingAuthId, hash, { secure: signinOverHttps(request) });
+  return Array.isArray(raw) ? raw.join('; ') : raw;
+}
+
+/**
+ * The cookie that names `owner`, with the earlier sign-ins of the browser, as signed in to this server there: HttpOnly
+ * and SameSite=Lax, the `__Host-` cookie over https, otherwise scoped to `path`.
+ */
+export function browserSigninCookie(
+  request: ServerRequest,
+  owner: UserStoreOwner,
+  secret: string,
+  path: string,
+): HttpCookie {
+  const secure = signinOverHttps(request);
+  const earlier = readBrowserSignins(cookieHeaderOf(request), secret, { secure });
+  return {
+    name: browserSigninCookieName({ secure }),
+    value: browserSigninCookieValue(earlier, owner, secret),
+    path: secure ? '/' : path,
+    httpOnly: true,
+    sameSite: 'lax',
+    secure,
+    maxAge: BROWSER_SIGNIN_MAX_AGE_SECONDS,
+  };
+}
+
+/** Whether a connect page made for `owner` opens in the browser of `request`: always when links are not `bound`. */
+export function requestOpensConnectPage(
+  request: ServerRequest,
+  bound: boolean,
+  owner: UserStoreOwner,
+  secret: string,
+): boolean {
+  const secure = signinOverHttps(request);
+  return connectPageOpensIn({ bound, owner, secret, cookieHeader: cookieHeaderOf(request), secure });
 }
 
 /** `output` with `cookie` added to the cookies it sets. */

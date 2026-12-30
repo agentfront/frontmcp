@@ -1,7 +1,7 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { Tool, ToolContext } from '../../common';
-import { JobNotAuthorizedError } from '../../errors';
+import { JobNotAuthorizedError, JobsDisabledError } from '../../errors';
 import type { JobExecutionManager } from '../../job/execution/job-execution.manager';
 
 @Tool({
@@ -31,7 +31,7 @@ export default class ExecuteWorkflowTool extends ToolContext {
     const jobRegistry = this.scope.jobs;
 
     if (!executionManager || !workflowRegistry || !jobRegistry) {
-      return this.fail(new Error('Jobs/workflows system is not enabled'));
+      return this.fail(new JobsDisabledError('workflow'));
     }
 
     const workflow = workflowRegistry.findByName(input.name);

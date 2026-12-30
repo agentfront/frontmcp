@@ -11,6 +11,15 @@ function makeEntry(overrides?: Partial<StructuredLogEntry>): StructuredLogEntry 
   };
 }
 
+/** The messages of each export. */
+function messagesOf(fetchSpy: jest.SpyInstance): string[][] {
+  return fetchSpy.mock.calls.map(([, init]) =>
+    JSON.parse(init.body).resourceLogs[0].scopeLogs[0].logRecords.map(
+      (record: { body: { stringValue: string } }) => record.body.stringValue,
+    ),
+  );
+}
+
 describe('OtlpSink (edges)', () => {
   let fetchSpy: jest.SpyInstance;
   let consoleErrSpy: jest.SpyInstance;
@@ -123,10 +132,83 @@ describe('OtlpSink (edges)', () => {
     for (let i = 0; i < 5; i++) {
       sink.write(makeEntry({ message: `m${i}` }));
     }
-    const batch = (sink as unknown as { batch: StructuredLogEntry[] }).batch;
-    expect(batch).toHaveLength(3);
-    expect(batch[0].message).toBe('m2');
-    expect(batch[2].message).toBe('m4');
+    await sink.flush();
+    expect(messagesOf(fetchSpy)).toEqual([['m2', 'm3', 'm4']]);
+  });
+
+  it.each([408, 429, 502, 503, 504])('sends an export again after the answer %i', async (status) => {
+    fetchSpy.mockResolvedValueOnce(new Response('later', { status }));
+    const sink = new OtlpSink({ endpoint: 'http://localhost:4318', flushIntervalMs: 0 });
+    sink.write(makeEntry({ message: 'first' }));
+    await sink.flush();
+    sink.write(makeEntry({ message: 'second' }));
+    await sink.flush();
+    expect(messagesOf(fetchSpy)).toEqual([['first'], ['first', 'second']]);
+  });
+
+  it.each([400, 401, 413, 500])('drops an export after the answer %i, and names it', async (status) => {
+    fetchSpy.mockResolvedValueOnce(new Response('no', { status }));
+    const sink = new OtlpSink({ endpoint: 'http://localhost:4318', flushIntervalMs: 0 });
+    sink.write(makeEntry({ message: 'first' }));
+    await sink.flush();
+    sink.write(makeEntry({ message: 'second' }));
+    await sink.flush();
+    expect(messagesOf(fetchSpy)).toEqual([['first'], ['second']]);
+    expect(consoleErrSpy.mock.calls).toEqual([[`[OtlpSink] Export failed: HTTP ${status} (1 entries dropped) — no`]]);
+  });
+
+  it('sends only the entries again that the collector has not taken', async () => {
+    const sink = new OtlpSink({ endpoint: 'http://localhost:4318', batchSize: 1_000, flushIntervalMs: 0 });
+    const messages = Array.from({ length: 40 }, (_, index) => `${index} `.padEnd(30_000, '.'));
+    messages.forEach((message) => sink.write(makeEntry({ message })));
+    fetchSpy.mockResolvedValueOnce(new Response('{}')).mockResolvedValueOnce(new Response('', { status: 503 }));
+    await sink.flush();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    await sink.flush();
+
+    const [first, , again] = messagesOf(fetchSpy);
+    expect([...first, ...again]).toEqual(messages);
+  });
+
+  it.each([
+    ['5 seconds', undefined, 5_000],
+    ['the later time of Retry-After in seconds', '20', 20_000],
+    ['the later time of Retry-After as a date', 'Tue, 31 Mar 2026 14:00:30 GMT', 30_000],
+    ['60 seconds at most', '3600', 60_000],
+  ])('waits after an answer that asks for it: %s', async (_name, retryAfter, wait) => {
+    const start = Date.parse('2026-03-31T14:00:00.000Z');
+    const now = jest.spyOn(Date, 'now').mockReturnValue(start);
+    const headers = retryAfter ? { 'retry-after': retryAfter } : undefined;
+    fetchSpy.mockResolvedValueOnce(new Response('later', { status: 503, headers }));
+    const sink = new OtlpSink({ endpoint: 'http://localhost:4318', flushIntervalMs: 0, batchSize: 1 });
+    sink.write(makeEntry({ message: 'first' }));
+    await new Promise((resolve) => setImmediate(resolve));
+    now.mockReturnValue(start + wait - 1);
+    sink.write(makeEntry({ message: 'second' }));
+    expect(messagesOf(fetchSpy)).toEqual([['first']]);
+    now.mockReturnValue(start + wait);
+    sink.write(makeEntry({ message: 'third' }));
+    now.mockRestore();
+    expect(messagesOf(fetchSpy)).toEqual([['first'], ['first', 'second', 'third']]);
+  });
+
+  it('exports up to 128 attributes of an entry, and the number of the others', async () => {
+    const attributes = Object.fromEntries(Array.from({ length: 130 }, (_, index) => [`a${index}`, index]));
+    const sink = new OtlpSink({ endpoint: 'http://localhost:4318', flushIntervalMs: 0 });
+    sink.write(makeEntry({ attributes }));
+    await sink.flush();
+    const [record] = JSON.parse(fetchSpy.mock.calls[0][1].body).resourceLogs[0].scopeLogs[0].logRecords;
+    const keys = record.attributes.map(({ key }: { key: string }) => key);
+    expect(keys.filter((key: string) => key in attributes)).toEqual(Object.keys(attributes).slice(0, 128));
+    expect(record.droppedAttributesCount).toBe(2);
+  });
+
+  it('exports at most 32,768 characters of a text', async () => {
+    const sink = new OtlpSink({ endpoint: 'http://localhost:4318', flushIntervalMs: 0 });
+    sink.write(makeEntry({ message: 'm'.repeat(40_000) }));
+    await sink.flush();
+    expect(messagesOf(fetchSpy)).toEqual([['m'.repeat(32_768)]]);
   });
 
   it('encodes elapsed_ms as a double when not an integer', async () => {

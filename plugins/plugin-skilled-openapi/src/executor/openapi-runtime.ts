@@ -18,6 +18,7 @@
 import {
   buildRequest,
   parseResponse,
+  serializeBody,
   type HTTPMethod,
   type McpOpenAPITool,
   type SecurityResolver as McpSecurityResolver,
@@ -206,6 +207,8 @@ export async function executeOperation(args: {
   authInfo?: CallerAuthInfo;
   /** Aborts the request in flight, and keeps one from starting, once the call it belongs to has ended. */
   signal?: AbortSignal;
+  /** Told the credentials of the request before anything uses them. The result of a failed call can repeat them. */
+  onCredentials?: (credentials: SecurityContext) => void;
   deps: OpenApiRuntimeDeps;
 }): Promise<ExecutionResult> {
   const { entry, bundleId, input, authInfo = {}, signal, deps } = args;
@@ -231,6 +234,7 @@ export async function executeOperation(args: {
     if (e instanceof ToolCredentialsRequiredError) throw e;
     return failure(0, `auth resolution failed: ${(e as Error).message}`);
   }
+  args.onCredentials?.(auth.context);
 
   let security: AwaitedSecurity;
   try {
@@ -271,17 +275,14 @@ export async function executeOperation(args: {
     }
   }
 
-  // The body is sent JSON-serialized below. Label it: a string body with no content-type goes out
+  // `serializeBody` labels the body: a string body with no content-type goes out
   // as `text/plain;charset=UTF-8`, which a JSON API rejects or misreads. A content-type the
   // request already carries (a `header` mapper) is kept, as the OpenAPI adapter does.
   let body: string | undefined;
   try {
-    body = req.body !== undefined ? JSON.stringify(req.body) : undefined;
+    body = req.body !== undefined ? serializeBody(req.body, req.headers, req.wholeBody) : undefined;
   } catch (e) {
     return failure(0, `request body serialization failed: ${(e as Error).message}`);
-  }
-  if (body !== undefined && !req.headers.has('content-type')) {
-    req.headers.set('content-type', 'application/json');
   }
 
   let fetchImpl: typeof fetch | PinnedFetch;
@@ -333,6 +334,7 @@ export async function executeOperation(args: {
       // surface the redirect as a failure rather than chasing it with creds.
       // Browser runtimes report it as a status-0 `opaqueredirect`.
       if (isRedirectResponse(response)) {
+        await response.body?.cancel().catch(() => undefined);
         return failure(
           response.status,
           `upstream returned a redirect (${response.status}); not followed to protect injected credentials`,

@@ -162,6 +162,7 @@ export function createMockAuth(options?: MockAuthConfig): FrontMcpAuth {
     otherSubjectIssuer: (subjectIssuer: string | undefined) => subjectIssuer,
     // Stand in for LocalPrimaryAuth.acceptsGrantSubject: the mock uses every grant.
     acceptsGrantSubject: jest.fn(() => true),
+    hasGrantEnded: jest.fn(() => false),
   };
 
   // Remote mode: stand in for LocalPrimaryAuth's single mandatory upstream

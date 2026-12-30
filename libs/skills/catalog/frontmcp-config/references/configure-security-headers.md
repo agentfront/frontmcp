@@ -79,7 +79,7 @@ server: {
 
 ```bash
 frontmcp build --target node
-node dist/node/main.js
+node dist/node/my-server.bundle.js   # <name>.bundle.js
 
 # Verify headers
 curl -I http://localhost:3000/healthz

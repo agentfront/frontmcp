@@ -1,6 +1,13 @@
-import { base64Encode, startSharedWork } from '@frontmcp/utils';
+import {
+  base64Encode,
+  fetchWithoutRedirect,
+  readTextWithLimit,
+  startSharedWork,
+  withoutAddress,
+} from '@frontmcp/utils';
 
 import { RemoteAuthError } from '../errors/remote.errors';
+import { DEFAULT_MAX_RESPONSE_BYTES } from '../transport/mcp-20260728/client/mcp-stateless.client';
 import { fetchWithinOrigin } from '../utils/same-origin-fetch.utils';
 
 /** The client credentials a remote app authenticates with (`remoteAuth: { mode: 'oauth', clientId, clientSecret }`). */
@@ -14,6 +21,11 @@ export interface RemoteOAuthClientCredentials {
 
 /** A token is renewed this long before it expires, so a request never carries one that expires on the way. */
 const EXPIRY_MARGIN_MS = 30_000;
+
+/** How long an authorization server or a remote may take for a token or a metadata document, to the end of its answer. */
+const ANSWER_TIMEOUT_MS = 30_000;
+/** How long finding the token endpoint may take, over all addresses that are tried. */
+const METADATA_TIMEOUT_MS = 60_000;
 
 interface CachedToken {
   accessToken: string;
@@ -87,10 +99,15 @@ export class RemoteOAuthTokenSource {
       headers['authorization'] = `Basic ${base64Encode(new TextEncoder().encode(pair))}`;
     }
 
-    const response = await fetch(endpoint.url, { method: 'POST', headers, body: body.toString(), redirect: 'error' });
-    const answer = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    const response = await fetchWithoutRedirect(endpoint.url, {
+      method: 'POST',
+      headers,
+      body: body.toString(),
+      signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS),
+    });
+    const answer = ((await readJson(response)) ?? {}) as Record<string, unknown>;
     if (!response.ok || typeof answer['access_token'] !== 'string') {
-      const reason = typeof answer['error'] === 'string' ? `: ${answer['error']}` : '';
+      const reason = typeof answer['error'] === 'string' ? `: ${withoutAddress(answer['error'], endpoint.url)}` : '';
       throw new RemoteAuthError(this.appId, `the token endpoint answered HTTP ${response.status}${reason}`);
     }
     const expiresIn = answer['expires_in'];
@@ -102,12 +119,13 @@ export class RemoteOAuthTokenSource {
 
   private async findTokenEndpoint(): Promise<TokenEndpoint> {
     const remote = new URL(this.remoteUrl);
-    const resourceMetadata = await firstJson(wellKnownUrls(remote, 'oauth-protected-resource'));
+    const endsAt = Date.now() + METADATA_TIMEOUT_MS;
+    const resourceMetadata = await firstJson(wellKnownUrls(remote, 'oauth-protected-resource'), undefined, endsAt);
     const resource = typeof resourceMetadata?.['resource'] === 'string' ? resourceMetadata['resource'] : this.remoteUrl;
     if (!isResourceOf(resource, remote)) {
       throw new RemoteAuthError(
         this.appId,
-        `the remote's protected resource metadata names the resource ${resource}, which is not ${this.remoteUrl} or ${remote.origin}, so no token is asked for it`,
+        `the remote's protected resource metadata names the resource ${resource}, which is not the configured address or ${remote.origin}, so no token is asked for it`,
       );
     }
     if (this.credentials.tokenUrl) return { url: this.credentials.tokenUrl, resource, postsSecret: false };
@@ -131,6 +149,7 @@ export class RemoteOAuthTokenSource {
         new URL(`${issuer.href.replace(/\/$/, '')}/.well-known/openid-configuration`),
       ],
       (metadata) => isSameUrl(metadata['issuer'], expectedIssuer),
+      endsAt,
     );
     const tokenUrl = serverMetadata?.['token_endpoint'];
     if (typeof tokenUrl !== 'string') {
@@ -191,19 +210,34 @@ function wellKnownUrls(url: URL, name: string): URL[] {
   return path ? [new URL(`/.well-known/${name}${path}`, url.origin), root] : [root];
 }
 
+/** The JSON value of an answer; undefined when it is not JSON, or larger than 16 MiB. */
+async function readJson(response: Response): Promise<unknown> {
+  try {
+    return JSON.parse(await readTextWithLimit(response, DEFAULT_MAX_RESPONSE_BYTES));
+  } catch {
+    return undefined;
+  }
+}
+
 /** The JSON object of the first of `urls` that answers with one that `accept` takes. */
 async function firstJson(
   urls: URL[],
   accept: (json: Record<string, unknown>) => boolean = () => true,
+  endsAt = Date.now() + METADATA_TIMEOUT_MS,
 ): Promise<Record<string, unknown> | undefined> {
   for (const url of urls) {
-    const response = await fetchWithinOrigin(url, { headers: { accept: 'application/json' } }).catch(() => undefined);
+    const remainingMs = endsAt - Date.now();
+    if (remainingMs <= 0) break;
+    const signal = AbortSignal.timeout(Math.min(ANSWER_TIMEOUT_MS, remainingMs));
+    const response = await fetchWithinOrigin(url, { headers: { accept: 'application/json' }, signal }).catch(
+      () => undefined,
+    );
     if (!response) continue;
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
       continue;
     }
-    const json: unknown = await response.json().catch(() => undefined);
+    const json = await readJson(response);
     if (json && typeof json === 'object' && accept(json as Record<string, unknown>)) {
       return json as Record<string, unknown>;
     }

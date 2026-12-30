@@ -132,6 +132,9 @@ function toolFailureName(error: unknown): string {
 }
 
 /** How the sandbox's messages for a loop that ran too often start; a `for` loop's names no count. */
+/** What the sandbox says of a script it stopped as it made a call; a disposed one says why after it. */
+const STOPPED_SCRIPT_MESSAGES: ReadonlySet<string | undefined> = new Set(['Execution aborted', 'Execution ended']);
+
 const ITERATION_LIMIT_PREFIX = 'Maximum iteration limit exceeded';
 
 /** One error for every loop that ran too often, as the sandbox reports a `for…of` loop's. */
@@ -313,7 +316,7 @@ export default class EnclaveService {
     this.vmOptions = all.resolvedVm;
     this.sidecarOptions = all.sidecar;
     this.runtimes = runtimes;
-    if (this.vmOptions.runtime === 'node-vm') runtimes['node-vm'].preload?.();
+    if (this.vmOptions.runtime === 'node-vm') runtimes['node-vm'].preload?.((reason) => scriptLogger?.error(reason));
     if (this.vmOptions.allowConsole && scriptLogger) {
       this.consoleHandler = new ScriptConsoleLog(scriptLogger).write;
     }
@@ -619,7 +622,9 @@ export default class EnclaveService {
       };
     }
 
-    const timedOut = error.message?.includes('timed out') || error.code === 'TIMEOUT';
+    const stoppedAtLimit =
+      STOPPED_SCRIPT_MESSAGES.has(error.message) && result.stats.duration >= this.vmOptions.timeoutMs;
+    const timedOut = error.message?.includes('timed out') || error.code === 'TIMEOUT' || stoppedAtLimit;
 
     // Check if it's a validation error
     if (error.code === 'VALIDATION_ERROR') {

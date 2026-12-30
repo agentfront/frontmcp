@@ -20,6 +20,7 @@ import {
   isOrchestratedMode,
   isTransparentMode,
   makeWellKnownPaths,
+  normalizeEntryPrefix,
   StageHookOf,
   type FlowPlan,
   type FlowRunOptions,
@@ -27,7 +28,24 @@ import {
   type ServerRequest,
 } from '../../common';
 import { FlowInputMissingError } from '../../errors/sdk.errors';
-import { oauthBasePath } from '../../flows/flow.http-path';
+import { addressPathEndsWith, oauthBasePath } from '../../flows/flow.http-path';
+
+const AUTHORIZATION_SERVER = 'oauth-authorization-server';
+const AUTHORIZATION_SERVER_PATH = `/.well-known/${AUTHORIZATION_SERVER}`;
+
+/**
+ * Whether `request` asks for the authorization server metadata: under the scope's own paths, or where the issuer the
+ * server names leads a client (RFC 8414 section 3.1), which `local.issuer` can put outside the entry path. An app with
+ * its own sign-in answers under its path only, since the path picks the app.
+ */
+function asksForAuthorizationServer(request: ServerRequest, scope: ScopeEntry): boolean {
+  if (makeWellKnownPaths(AUTHORIZATION_SERVER, scope.entryPath, scope.routeBase).has(request.path)) return true;
+  if (scope.routeBase || !request.path.startsWith(AUTHORIZATION_SERVER_PATH)) return false;
+  const issuer = (scope.auth as { issuerFor?: (request: ServerRequest) => string } | undefined)?.issuerFor?.(request);
+  if (issuer === undefined || !URL.canParse(issuer)) return false;
+  const { pathname } = new URL(issuer);
+  return request.path === `${AUTHORIZATION_SERVER_PATH}${pathname === '/' ? '' : pathname}`;
+}
 
 /**
  * Resolve whether the local-AS Dynamic Client Registration endpoint is active
@@ -151,7 +169,7 @@ const Stage = StageHookOf(name);
 })
 export default class WellKnownAsFlow extends FlowBase<typeof name> {
   static canActivate(request: ServerRequest, scope: ScopeEntry) {
-    return makeWellKnownPaths('oauth-authorization-server', scope.entryPath, scope.routeBase).has(request.path);
+    return asksForAuthorizationServer(request, scope);
   }
 
   @Stage('checkIpFilter')
@@ -228,10 +246,14 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
     // Orchestrated => gateway is the AS
     if (isOrchestrated) {
       const baseIssuer = issuer ?? baseUrl;
+      const { fullPath } = this.scope;
+      const entryPath = normalizeEntryPrefix(this.scope.entryPath);
+      const pathInIssuer = [fullPath, entryPath].find((path) => path && addressPathEndsWith(baseIssuer, path)) ?? '';
+      const keysBaseUrl = `${baseIssuer}${fullPath.slice(pathInIssuer.length)}`;
       // OAuth endpoints live at the ROOT origin (oauthBaseUrl), not under the
       // entryPath-carrying issuer base — their flows register literal
-      // `/oauth/*` paths at root (#467). The issuer + jwks_uri stay on
-      // baseUrl: jwks.json is matched under the entryPath variant too.
+      // `/oauth/*` paths at root (#467). jwks.json is under the scope's own path, which
+      // `local.issuer` can leave out.
       this.respond({
         kind: 'json',
         contentType: 'application/json; charset=utf-8',
@@ -245,7 +267,7 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
           authorization_endpoint: `${oauthBaseUrl}/oauth/authorize`,
           token_endpoint: `${oauthBaseUrl}/oauth/token`,
           userinfo_endpoint: `${oauthBaseUrl}/oauth/userinfo`,
-          jwks_uri: `${baseIssuer}/.well-known/jwks.json`,
+          jwks_uri: `${keysBaseUrl}/.well-known/jwks.json`,
           // #462 — only advertise registration when DCR is active. When it is
           // disabled, omitting the endpoint signals "no DCR" to clients.
           // Dynamic Client Registration is DEPRECATED as of MCP 2026-07-28 in

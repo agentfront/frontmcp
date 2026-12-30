@@ -5,7 +5,7 @@ import {
   peopleSessionCookie,
   type PeopleSignInRefusal,
 } from '@frontmcp/auth';
-import { getCookie } from '@frontmcp/utils';
+import { clientAddressKey, getCookie } from '@frontmcp/utils';
 
 import { parseFormBody } from '../auth/flows/form-body.utils';
 import {
@@ -45,7 +45,8 @@ function bearerToken(request: ServerRequest): string | undefined {
 }
 
 function clientOf(route: HttpRouteContext): string {
-  return route.tryGetContext()?.metadata.clientIp ?? 'unknown';
+  const address = route.tryGetContext()?.metadata.clientIp;
+  return address === undefined ? 'unknown' : clientAddressKey(address);
 }
 
 /** Whether the person's browser is on https: the request came over https, or from an https page behind a proxy. */

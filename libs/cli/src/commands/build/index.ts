@@ -5,7 +5,7 @@ import { ensureDir, fileExists, readFile, writeJSON } from '@frontmcp/utils';
 import { fsp, resolveEntry } from '../../shared/fs';
 import { runTsc } from '../../shared/tsc';
 import { cleanOutDir } from '../../shared/clean-out-dir';
-import { emitServerManifest } from './server-manifest';
+import { emitServerManifest, listsLazyAppsFromBuild, serverManifestOf } from './server-manifest';
 import { REQUIRED_DECORATOR_FIELDS } from '../../core/tsconfig';
 import { ADAPTERS, composeAdapterSetup } from './adapters';
 import { haEnv } from '../../config/ha-env';
@@ -420,6 +420,9 @@ async function runAdapterBuild(
     runtimeEnv: { ...serverRuntimeEnv(server, { listens }), ...deployment?.env },
     optionalPeers: optionalPeers.installed,
   };
+  if (!listens && opts.manifest !== false && listsLazyAppsFromBuild(entryInfo.decoratorConfig)) {
+    context.serverManifest = await serverManifestOf(cwd, entry);
+  }
 
   if (
     typeof decoratorEntryPath === 'string' &&

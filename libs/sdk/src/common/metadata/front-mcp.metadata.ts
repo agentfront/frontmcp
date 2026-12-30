@@ -475,12 +475,18 @@ export interface FrontMcpBaseMetadata {
   jobs?: {
     enabled: boolean;
     /**
-     * Allow `register_job` / `register_workflow` to register a job from a raw
-     * script string at runtime. Off by default — see JobsConfig.
+     * Allow `register_workflow` to register a workflow of declared jobs at runtime. `register_job` refuses every
+     * script. Off by default, see JobsConfig.
      *
      * @default false
      */
     allowDynamicRegistration?: boolean;
+    /**
+     * How many workflows one caller keeps registered at runtime; anonymous callers share one count.
+     *
+     * @default 1000
+     */
+    maxRuntimeWorkflowsPerCaller?: number;
     /**
      * Where runs and dynamic definitions are kept: Redis, or a SQLite file the processes on one machine
      * share (`@frontmcp/storage-sqlite`). Without one, the top-level `redis` (unless Vercel KV), then
@@ -880,6 +886,84 @@ export interface FutureOptions {
    * @default false
    */
   strictRequestHost?: boolean;
+  /**
+   * The 2.0 pages of `servingMode: 'direct-url'` widgets. The server's route sends a `sandbox` policy, so a widget page
+   * has an origin of its own instead of the server's: its scripts run, but it has no cookies and no storage, and its
+   * requests to the server are cross-origin. Off, the page runs on the server's origin, and a warning says so at startup
+   * on a server that signs people in.
+   * @default false
+   */
+  sandboxedWidgetPages?: boolean;
+  /**
+   * The 2.0 store keys. What the server keeps in a Redis, SQLite or KV store names it by its `info.name`: tool
+   * approvals, the credentials of `authProvidersVault` and `this.credentials`, the secrets of `this.secureStore`,
+   * remembered consent, registered clients, sessions, waiting elicitations, and the tasks of a signed-in caller without
+   * a session. Servers that share a store then find only their own. A prefix that you set stays as it is. What was
+   * stored before is not found any more, except registered clients: people connect again, and consent and approvals are
+   * asked again. Turn it on for all instances of a server at once. Off, servers of one store share these. While it is
+   * not set, a warning says so at startup; for that the server keeps its name in the store under `store-server`.
+   * @default false
+   */
+  storesPerServer?: boolean;
+  /**
+   * The 2.0 return address of a sign-in provider (`auth.provider`, `auth.providers`): `local.issuer`, else
+   * `FRONTMCP_PUBLIC_URL`, else the address that `FRONTMCP_PUBLIC_HOST` names, without the entry path, followed by
+   * `/oauth/provider/<id>/callback`. Allow it at the provider before you turn this on. Off, `FRONTMCP_PUBLIC_URL` does
+   * not count and the entry path is in the address, as in 1.x, and a warning names both addresses where they differ.
+   * @default false
+   */
+  publicReturnAddress?: boolean;
+  /**
+   * The 2.0 end of a sign-in in local and remote mode. A refresh token lasts no longer than 90 days after the user
+   * signed in, however often it was refreshed: a refresh after that answers 400 `invalid_grant`, and the client starts
+   * a sign-in. A refresh token stored before 1.15.14 counts from when it was issued. Off, each refresh gives another 30
+   * days, and in remote mode a warning says so.
+   * @default false
+   */
+  limitGrantAge?: boolean;
+  /**
+   * The 2.0 name of a user in a rule, for a server that accepts users of several issuers. For a user whom another
+   * issuer than the server's own named, `user.sub` in `authorities`, the `userSub` of a `relationshipResolver` and what
+   * `audience.sub` of an event is compared with are `issuer-principal:<encoded issuer>:<subject>`, as
+   * `qualifiedSubject(subject, { issuer })` of `@frontmcp/auth` builds it. Off, they are the subject alone, whichever
+   * issuer named it, and a warning says so at startup. A rule can read `user.subject` and `user.principalIssuer` with
+   * or without it.
+   * @default false
+   */
+  qualifiedSubjects?: boolean;
+  /**
+   * The 2.0 hooks of providers. The hooks of a provider are those of the class it names, in `useClass` or else in
+   * `provide`, and they run for a CONTEXT-scoped provider with `useFactory` or `useValue` and for the own `providers` of
+   * an `@Agent` too. A provider whose value, factory or static `with()` gives no instance with those hooks stops the
+   * server at startup, or fails the call where the instance is built for each request. Off, such hooks are left out as
+   * in 1.x, and a warning names them.
+   * @default false
+   */
+  strictProviderHooks?: boolean;
+  /**
+   * The 2.0 limits of tasks. With `tasks.runner: 'cli'`, the server takes the place of each task's run in the rate and
+   * concurrency limits (the tool's own and those of `throttle`) before it starts the worker process, and gives the
+   * concurrency slot back once the worker ended. A run that a limit refuses ends its task with the error of a call. Off,
+   * such tasks are not counted, as in 1.x, and a warning names the tools once.
+   * @default false
+   */
+  strictTaskLimits?: boolean;
+  /**
+   * The 2.0 keys of stored events. An app with an endpoint of its own (`splitByApp`, a standalone app) keeps its event
+   * subscriptions, deliveries and cursors under `<keyPrefix>app:<hash of its id>:`. Off, all apps of the server keep
+   * them under the one prefix of `events.store`, as in 1.x, and a warning names each such app that stores them in Redis
+   * or SQLite. The subscriptions stored before the change are not found after it, and their clients subscribe again.
+   * @default false
+   */
+  eventKeysByApp?: boolean;
+  /**
+   * The 2.0 owner of an entry registered at runtime (`jobs.allowDynamicRegistration`). `list_workflows` shows it, and
+   * `execute_workflow` runs it, only for the caller who registered it: a subject with its issuer and tenant, or the
+   * session of an anonymous caller. Another caller needs `execute` rules the entry declares. Off, every caller is
+   * listed it and runs it, as in 1.x, and a warning says so at startup.
+   * @default false
+   */
+  privateRuntimeEntries?: boolean;
 }
 
 const futureOptionsSchema = z.object({
@@ -892,6 +976,15 @@ const futureOptionsSchema = z.object({
   uniqueEntryNames: z.boolean().optional(),
   strictThrottleStorage: z.boolean().optional(),
   strictRequestHost: z.boolean().optional(),
+  sandboxedWidgetPages: z.boolean().optional(),
+  storesPerServer: z.boolean().optional(),
+  publicReturnAddress: z.boolean().optional(),
+  limitGrantAge: z.boolean().optional(),
+  qualifiedSubjects: z.boolean().optional(),
+  strictProviderHooks: z.boolean().optional(),
+  strictTaskLimits: z.boolean().optional(),
+  eventKeysByApp: z.boolean().optional(),
+  privateRuntimeEntries: z.boolean().optional(),
 });
 
 export const frontMcpBaseSchema = z.object({
@@ -953,6 +1046,7 @@ export const frontMcpBaseSchema = z.object({
       // Omitting it here would let Zod strip the flag before the scope reads
       // it, leaving the documented escape hatch permanently off.
       allowDynamicRegistration: z.boolean().optional(),
+      maxRuntimeWorkflowsPerCaller: z.number().int().positive().optional(),
       store: z
         .union(
           [
@@ -963,6 +1057,7 @@ export const frontMcpBaseSchema = z.object({
                 sqlite: sqliteOptionsSchema.extend({ path: z.string().min(1) }).optional(),
                 keyPrefix: z.string().optional(),
               })
+              .loose()
               .refine((store) => !(store.redis && store.sqlite), {
                 message: 'jobs.store takes redis or sqlite, not both',
               }),

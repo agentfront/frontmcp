@@ -8,7 +8,15 @@
  * display name only.
  */
 
-import { isAbsolute, joinPath, pathResolve, readFileBuffer, realpath } from '@frontmcp/utils';
+import {
+  isAbsolute,
+  isHiddenBelow,
+  isHiddenTarget,
+  joinPath,
+  pathResolve,
+  readFileBuffer,
+  realpath,
+} from '@frontmcp/utils';
 
 import type { ScopeEntry, SkillEntry } from '../../common';
 import type { SkillLoadResult } from '../../common/entries/skill.entry';
@@ -18,7 +26,7 @@ import { PublicMcpError, ResourceNotFoundError } from '../../errors';
 import { SkillBundleNotLoadedError } from '../errors/skill-bundle-not-loaded.error';
 import { assertSkillAuthorized, filterSkillsByAuthorities } from '../skill-authorities.helper';
 import { findSkillCatalogSource, readySkillCatalog } from '../skill-catalog-source';
-import { createSkillEntryResolver } from '../skill-entry.resolver';
+import { createSkillEntryResolver, loadRegisteredSkill } from '../skill-entry.resolver';
 import { externalSkillEntry } from '../skill-external-entry';
 import { isSkillServable } from '../skill-filter.helper';
 import { parseSkillMdFrontmatter } from '../skill-md-parser';
@@ -135,6 +143,24 @@ export function findSkillByPath(scope: ScopeEntry, skillPath: string): SkillEntr
 }
 
 /**
+ * The skill that a `skill://` file URI names, with the file's path inside it. The URI template gives the first segment
+ * as the skill's path, while a nested skill's path has several: the skill with the longest matching path wins.
+ */
+export function findSkillOfFile(
+  scope: ScopeEntry,
+  { skillPath, filePath }: { skillPath: string; filePath: string },
+): { skill?: SkillEntry; filePath: string } {
+  const fullPath = `${skillPath}/${filePath}`;
+  let found: SkillEntry | undefined;
+  for (const skill of getSepServedSkills(scope)) {
+    const path = skill.getSkillPath();
+    if (fullPath.startsWith(`${path}/`) && path.length > (found?.getSkillPath().length ?? 0)) found = skill;
+  }
+  if (!found) return { skill: findSkillByPath(scope, skillPath), filePath };
+  return { skill: found, filePath: fullPath.slice(found.getSkillPath().length + 1) };
+}
+
+/**
  * A skill's content as its own `SKILL.md` URI serves it: named by the last segment of its path, which
  * differs from its registry name only for a skill registered at runtime under a name the Agent Skills
  * rules refuse.
@@ -167,7 +193,7 @@ export async function findAndLoadSkillByPath(
     throw new ResourceNotFoundError(`skill://${skillPath}/SKILL.md`);
   }
 
-  const loadResult = await registry.loadSkill(entry.metadata.id ?? entry.name);
+  const loadResult = await loadRegisteredSkill(registry, entry);
   if (!loadResult) {
     throw new PublicMcpError(`Failed to load skill at "${skillPath}".`, 'INTERNAL_ERROR', 500);
   }
@@ -232,6 +258,15 @@ function isTextMimeType(mimeType: string): boolean {
   return false;
 }
 
+function isUtf8(bytes: Uint8Array): boolean {
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Read an arbitrary file inside a skill directory by URI-relative path.
  *
@@ -246,6 +281,8 @@ function isTextMimeType(mimeType: string): boolean {
  *      other files, like `LICENSE`. A skill declared in code does not publish the
  *      folder of its module. Path-traversal is blocked via prefix check + explicit
  *      `.` / `..` segment rejection.
+ *
+ * A hidden file (a segment that begins with a dot, or a link that leads to one) is not found.
  *
  * Returns either a text or blob result depending on the MIME type, so
  * binary assets (images, archives) are not corrupted by UTF-8 decoding.
@@ -279,6 +316,9 @@ export async function readSkillFileByPath(instance: SkillInstance, filePath: str
     }
     if (decoded === '..' || decoded === '.') {
       throw new PublicMcpError(`Invalid file path "${filePath}".`, 'INVALID_PARAMS', 400);
+    }
+    if (decoded.startsWith('.')) {
+      throw new ResourceNotFoundError(`skill://${instance.getSkillPath()}/${filePath}`);
     }
     if (decoded.toLowerCase() === 'skill.md') {
       // Hard block: SKILL.md is reserved for the dedicated SKILL.md route.
@@ -362,7 +402,7 @@ export async function readSkillFileByPath(instance: SkillInstance, filePath: str
   const containingDir = publishedDir ?? candidateDir;
 
   // Read raw bytes first; decode as UTF-8 only for text-shaped MIME
-  // types. Binary assets (PNG, JPEG, archives, etc.) are returned as
+  // types that hold it. Other files (PNG, archives, a Latin-1 text) are returned as
   // base64 so consumers can rebuild the original bytes via
   // Buffer.from(blob, 'base64').
   let buffer: Buffer | Uint8Array | undefined;
@@ -381,12 +421,11 @@ export async function readSkillFileByPath(instance: SkillInstance, filePath: str
     throw new ResourceNotFoundError(`skill://${instance.getSkillPath()}/${filePath}`);
   }
 
-  if (!isTextMimeType(mimeType)) {
-    const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+  if (!isTextMimeType(mimeType) || !isUtf8(buf)) {
     return { kind: 'blob', blob: buf.toString('base64'), mimeType };
   }
 
-  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
   const content = buf.toString('utf-8');
 
   // Strip frontmatter from markdown sub-files so the body is what hosts
@@ -442,6 +481,7 @@ async function tryResolvedSubFile(
 
   for (const entry of entries) {
     const filename = (entry as { filename?: string }).filename;
+    if (filename !== undefined && isHiddenBelow('', filename)) continue;
     const name = (entry as { name?: string }).name;
     const matches =
       (filename !== undefined && (filename === tail || filename === tailNoExt)) ||
@@ -522,12 +562,12 @@ function resolveEntryPath(
 }
 
 /**
- * Read `filePath` when its real location, links followed, is inside the real location of `root`;
- * undefined when a link leads outside it.
+ * Read `filePath` when its real location, links followed, is inside the real location of `root` and not hidden there;
+ * undefined when a link leads outside it or to a hidden file.
  */
 async function readFileInside(filePath: string, root: string): Promise<Buffer | undefined> {
   const [realFile, realRoot] = await Promise.all([realpath(filePath), realpath(root)]);
-  return isInside(realFile, realRoot) ? readFileBuffer(realFile) : undefined;
+  return isInside(realFile, realRoot) && !isHiddenTarget(realRoot, realFile) ? readFileBuffer(realFile) : undefined;
 }
 
 /**

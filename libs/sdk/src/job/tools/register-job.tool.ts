@@ -1,14 +1,11 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { Tool, ToolContext } from '../../common';
-import type { ToolInputType, ToolOutputType } from '../../common/metadata/tool.metadata';
-import { JobKind } from '../../common/records/job.record';
-import { DynamicJobRegistrationDisabledError } from '../../errors';
-import { registrantOf } from '../job-run-access';
+import { DynamicJobRegistrationDisabledError, JobsDisabledError, ScriptJobNotSupportedError } from '../../errors';
 
 @Tool({
   name: 'register_job',
-  description: 'Register a dynamic job that runs in a sandboxed environment.',
+  description: 'Refused: a job is declared in code with @Job, and a script given here is not run.',
   inputSchema: {
     name: z.string().describe('Job name'),
     description: z.string().optional().describe('Job description'),
@@ -35,7 +32,7 @@ export default class RegisterJobTool extends ToolContext {
     const jobRegistry = this.scope.jobs;
 
     if (!jobRegistry) {
-      return this.fail(new Error('Jobs system is not enabled'));
+      return this.fail(new JobsDisabledError());
     }
 
     // Defense in depth: the tool is normally not registered at all unless
@@ -46,33 +43,7 @@ export default class RegisterJobTool extends ToolContext {
       return this.fail(new DynamicJobRegistrationDisabledError('job'));
     }
 
-    // Check if job already exists
-    const existing = jobRegistry.findByName(input.name);
-    if (existing) {
-      return this.fail(new Error(`Job "${input.name}" already exists`));
-    }
-
-    const jobId = input.name;
-
-    const owner = registrantOf(this.authInfo, this.scope.authoritiesContextBuilder);
-    jobRegistry.registerDynamic({
-      kind: JobKind.DYNAMIC,
-      provide: jobId,
-      metadata: {
-        id: jobId,
-        name: input.name,
-        description: input.description,
-        inputSchema: (input.inputSchema ?? {}) as unknown as ToolInputType,
-        outputSchema: (input.outputSchema ?? {}) as unknown as ToolOutputType,
-        tags: input.tags,
-      },
-      script: input.script,
-      registeredBy: owner.ownerSub ?? 'anonymous',
-      registeredAt: Date.now(),
-      ...owner,
-    });
-
-    return { success: true, jobId };
+    return this.fail(new ScriptJobNotSupportedError(input.name));
   }
 
   private dynamicRegistrationEnabled(): boolean {

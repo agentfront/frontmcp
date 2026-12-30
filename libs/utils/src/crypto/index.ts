@@ -486,6 +486,8 @@ export {
   // Main class
   KeyPersistence,
   PlaintextKeyStorageError,
+  IndexedDBKeyMigrationError,
+  IndexedDBKeyRequiredError,
   // Factory functions
   createKeyPersistence,
   createKeyPersistenceWithStorage,

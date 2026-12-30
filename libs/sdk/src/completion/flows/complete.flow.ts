@@ -6,6 +6,7 @@ import { CompleteRequestSchema, CompleteResultSchema, type AuthInfo } from '@fro
 
 import { assertAppLoaded, loadAppOfPlaceholder } from '../../app/lazy/lazy-placeholders';
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
+import { isAppGranted } from '../../auth/authorized-apps.utils';
 import { enforcePublicAccess, publicAccessFor } from '../../auth/public-access.utils';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
 import {
@@ -23,7 +24,11 @@ import {
 import { availabilityForCall, callSurfaceOf } from '../../common/availability';
 import { runOnSurface } from '../../context/call-surface';
 import { InvalidInputError, InvalidMethodError } from '../../errors';
+import { shortenZodMessage } from '../../errors/validation-issues';
 import { ResolvedEntries } from '../../flows/resolved-entries';
+import { lookupPrompt } from '../../prompt/prompt-lookup.utils';
+import { enforceResourcePublicAccess } from '../../resource/resource-access-gates';
+import { errorTextForLog, textForLog } from '../../scope/flows/log-text';
 import { isEntryEnabled, switchesOf } from '../../surface';
 import { hasUIConfig } from '../../tool/ui/ui-shared';
 import { appOwnerIdOf } from '../../utils/lineage.utils';
@@ -72,6 +77,7 @@ const plan = {
     'checkEnabled',
     'checkAppLoaded',
     'checkPublicAccess',
+    'checkAppGrant',
     'checkEntryAuthorities',
     'findWidgetTools',
   ],
@@ -106,7 +112,7 @@ const resolvedReferences = new ResolvedEntries<CompletionReference>();
 
 /** The prompt or resource a completion refers to, when the scope serves one. */
 function findCompletionReference(scope: ScopeEntry, ref: CompletionRef): CompletionReference {
-  if (ref.type === 'ref/prompt') return { prompt: scope.prompts.findByName(ref.name) };
+  if (ref.type === 'ref/prompt') return { prompt: lookupPrompt(scope.prompts, ref.name) };
   return { resource: scope.resources.findResourceForUri(ref.uri)?.instance };
 }
 
@@ -256,10 +262,15 @@ export default class CompleteFlow extends FlowBase<typeof name> {
     return (this.input.ctx as { authInfo?: AuthInfo } | undefined)?.authInfo;
   }
 
-  /** An anonymous caller may complete only the prompts `publicAccess` lists, within its rate limit, as `prompts/get`. */
+  /** An anonymous caller may complete only the prompts and resources `publicAccess` lists, within its rate limit. */
   @Stage('checkPublicAccess')
   async checkPublicAccess() {
-    const { prompt } = this.state;
+    const { prompt, resource } = this.state;
+    if (resource) {
+      const { uri = resource.uriTemplate ?? resource.name } = resource;
+      const context = this.tryGetContext();
+      await enforceResourcePublicAccess(this.scope, { uri, resource, ctx: this.input.ctx, context });
+    }
     const publicAccess = publicAccessFor(this.scope.auth?.options, this.authInfo);
     if (!prompt || !publicAccess) return;
     await enforcePublicAccess(
@@ -268,6 +279,22 @@ export default class CompleteFlow extends FlowBase<typeof name> {
       this.scope,
       buildPartitionContext(this.tryGetContext()),
     );
+  }
+
+  /** An entry whose app the caller's token does not name completes nothing, where `incrementalAuth.coverAllEntries` is on. */
+  @Stage('checkAppGrant')
+  async checkAppGrant() {
+    const { prompt, resource } = this.state;
+    const entry = prompt ?? resource;
+    if (!entry) return;
+    const lineage = prompt
+      ? this.scope.prompts.lineageOf(prompt)
+      : resource && this.scope.resources.lineageOf(resource);
+    const appId = appOwnerIdOf(lineage ?? [], entry.owner);
+    if (isAppGranted(this.scope, appId, this.authInfo)) return;
+    const output = { completion: { values: [] } };
+    this.state.set('output', output);
+    this.respond(output);
   }
 
   /** The referenced prompt's or resource's `authorities`, checked as `prompts/get` and `resources/read` check them. */
@@ -353,15 +380,12 @@ export default class CompleteFlow extends FlowBase<typeof name> {
     let total: number | undefined;
     let hasMore: boolean | undefined;
 
+    const { name: argName, value: argValue } = argument;
+    const reference = textForLog(ref.type === 'ref/prompt' ? ref.name : ref.uri);
+    const loggedArgument = `"${reference}" argument "${textForLog(argName)}"`;
+    this.logger.debug(`complete: completion for ${loggedArgument} with value "${textForLog(argValue)}"`);
+
     if (ref.type === 'ref/prompt') {
-      // Get completion suggestions for a prompt argument
-      const { name: promptName } = ref;
-      const { name: argName, value: argValue } = argument;
-
-      this.logger.debug(
-        `complete: prompt completion for "${promptName}" argument "${argName}" with value "${argValue}"`,
-      );
-
       if (prompt) {
         // Check if the prompt instance has a completer for this argument
         // Completion support is optional - prompts can implement getArgumentCompleter to provide suggestions
@@ -375,22 +399,15 @@ export default class CompleteFlow extends FlowBase<typeof name> {
               total = result.total;
               hasMore = result.hasMore;
             } catch (e) {
-              this.logger.warn(`complete: completer failed for prompt "${promptName}" argument "${argName}": ${e}`);
+              shortenZodMessage(e);
+              this.logger.warn(`complete: completer failed for ${loggedArgument}: ${errorTextForLog(String(e))}`);
             }
           }
         }
       } else {
-        this.logger.debug(`complete: prompt "${promptName}" not found`);
+        this.logger.debug(`complete: "${reference}" not found`);
       }
     } else if (ref.type === 'ref/resource') {
-      // Get completion suggestions for a resource template URI
-      const { uri } = ref;
-      const { name: argName, value: argValue } = argument;
-
-      this.logger.debug(
-        `complete: resource completion for URI "${uri}" argument "${argName}" with value "${argValue}"`,
-      );
-
       // ui:// widget URIs complete with the UI tools findWidgetTools kept for this caller
       if (isWidgetToolNameCompletion(ref, argName)) {
         const widgetTools = this.state.referenceOff ? [] : (this.state.widgetTools ?? []);
@@ -401,7 +418,7 @@ export default class CompleteFlow extends FlowBase<typeof name> {
         values = toolNames.filter((name) => name.toLowerCase().startsWith(prefix));
         total = values.length;
 
-        this.logger.debug(`complete: found ${values.length} tools with UI config matching "${argValue}"`);
+        this.logger.debug(`complete: found ${values.length} tools with UI config`);
       } else if (resource) {
         // Check if the resource has a completer for this argument
         // Completion support is optional — resources override getArgumentCompleter to provide suggestions
@@ -413,11 +430,12 @@ export default class CompleteFlow extends FlowBase<typeof name> {
             total = result.total;
             hasMore = result.hasMore;
           } catch (e) {
-            this.logger.warn(`complete: completer failed for resource "${uri}" argument "${argName}": ${e}`);
+            shortenZodMessage(e);
+            this.logger.warn(`complete: completer failed for ${loggedArgument}: ${errorTextForLog(String(e))}`);
           }
         }
       } else {
-        this.logger.debug(`complete: resource "${uri}" not found`);
+        this.logger.debug(`complete: "${reference}" not found`);
       }
     }
 

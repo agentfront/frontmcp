@@ -78,13 +78,13 @@ binding = "CACHE"
 id = "abc123"
 
 [triggers]
-crontabs = ["*/5 * * * *"]
+crons = ["*/5 * * * *"]
 `;
     const { content } = mergeWranglerToml(withBindings, MANAGED);
 
     expect(content).toContain('[[kv_namespaces]]');
     expect(content).toContain('id = "abc123"');
-    expect(content).toContain('crontabs = ["*/5 * * * *"]');
+    expect(content).toContain('crons = ["*/5 * * * *"]');
   });
 
   it('always rewrites main so it tracks the build output (#374)', () => {

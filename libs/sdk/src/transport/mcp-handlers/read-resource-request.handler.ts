@@ -3,6 +3,7 @@
 import { ReadResourceRequestSchema, type ReadResourceRequest, type ReadResourceResult } from '@frontmcp/protocol';
 
 import { ErrorHandler, isMrtrSignal } from '../../errors';
+import { textForLog } from '../../scope/flows/log-text';
 import { errorBehindFlowControl, toReportedError, toSdkMcpError } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
@@ -16,7 +17,7 @@ export default function readResourceRequestHandler({
   return {
     requestSchema: ReadResourceRequestSchema,
     handler: async (request: ReadResourceRequest, ctx) => {
-      const uri = request.params?.uri || 'unknown';
+      const uri = textForLog(request.params?.uri) || 'unknown';
       logger.info(`resources/read: ${uri}`);
       const start = Date.now();
       try {

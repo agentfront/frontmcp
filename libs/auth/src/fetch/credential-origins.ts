@@ -134,6 +134,7 @@ function sendTo(addresses: readonly LookupAddress[]): CredentialSend | undefined
       headers.set('content-type', 'text/plain;charset=UTF-8');
     const response = await pinned(input, { ...rest, headers, ...(typeof body === 'string' && { body }) });
     if (init.redirect === 'error' && response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => undefined);
       throw new TypeError(`fetch failed: ${String(input)} redirected`);
     }
     return withUrl(response, String(input));

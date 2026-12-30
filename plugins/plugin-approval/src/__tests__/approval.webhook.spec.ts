@@ -15,7 +15,7 @@ import {
   type DirectAuthContext,
   type DirectMcpServer,
 } from '@frontmcp/sdk';
-import { createMemoryStorage, type RootStorage } from '@frontmcp/utils';
+import { createMemoryStorage, sha256Hex, type RootStorage } from '@frontmcp/utils';
 
 import { ApprovalConfigurationError, ApprovalRequiredError } from '../approval';
 import ApprovalPlugin, { type ApprovalPluginOptions } from '../approval.plugin';
@@ -158,6 +158,8 @@ describe('ApprovalPlugin webhook mode', () => {
       approvalMessage: 'Deploy?',
       requestedScope: 'session',
       userId: 'alice',
+      arguments: { service: 'api' },
+      argumentsDigest: sha256Hex('{"service":"api"}'),
       callbackPath: '/approval/callback',
       expiresAt: expect.any(Number),
       timestamp: expect.any(Number),

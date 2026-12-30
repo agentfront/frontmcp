@@ -10,6 +10,10 @@ describe('incrementalAuthRequiresSignIn', () => {
   it('asks for a sign-in only in local or remote mode with incremental auth on and requireSignIn: true', () => {
     expect(incrementalAuthRequiresSignIn({ mode: 'local', incrementalAuth: { requireSignIn: true } })).toBe(true);
     expect(incrementalAuthRequiresSignIn({ mode: 'remote', incrementalAuth: { requireSignIn: true } })).toBe(true);
+    expect(incrementalAuthRequiresSignIn({ mode: 'remote', incrementalAuth: {} })).toBe(true);
+    expect(incrementalAuthRequiresSignIn({ mode: 'remote', incrementalAuth: { requireSignIn: false } })).toBe(true);
+    expect(incrementalAuthRequiresSignIn({ mode: 'remote', incrementalAuth: { enabled: false } })).toBe(false);
+    expect(incrementalAuthRequiresSignIn({ mode: 'remote' })).toBe(false);
     expect(incrementalAuthRequiresSignIn({ mode: 'local', incrementalAuth: {} })).toBe(false);
     expect(
       incrementalAuthRequiresSignIn({ mode: 'local', incrementalAuth: { enabled: false, requireSignIn: true } }),

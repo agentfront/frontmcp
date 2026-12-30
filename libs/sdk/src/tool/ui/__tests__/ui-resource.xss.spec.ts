@@ -21,6 +21,7 @@ function createRegistry(): ToolUIRegistry {
     resolveCustomUri: jest.fn(() => undefined),
     getWidgetUrl: jest.fn(() => undefined),
     hasTool: jest.fn(() => true),
+    pagesOf: jest.fn(() => []),
   } as unknown as ToolUIRegistry;
 }
 

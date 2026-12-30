@@ -14,7 +14,7 @@
 // Cache invalidation: entries are keyed by the operation object, so a swapped
 // bundle's operations compile afresh and the old entries are garbage collected.
 
-import { schemaPicker, STEP_LIMIT_REACHED, withoutUnresolvedRefs } from '@frontmcp/adapters/openapi';
+import { schemaPicker, STEP_LIMIT_REACHED, withoutUnresolvedRefs, zodSchemaOf } from '@frontmcp/adapters/openapi';
 import { z } from '@frontmcp/lazy-zod';
 
 export type CompiledSchema = z.ZodTypeAny;
@@ -49,15 +49,7 @@ function compileOne(jsonSchema: Record<string, unknown> | undefined): {
     return { schema: z.looseObject({}), failed: true };
   }
   try {
-    // `z.fromJSONSchema` is exported from `zod/v4/classic/from-json-schema`
-    // and re-exported on the top-level `z`. The lazy-zod proxy doesn't
-    // intercept it (not a HEAVY_FACTORY) so this falls through to real zod.
-    const zodSchema = z.fromJSONSchema(
-      jsonSchema as Parameters<typeof z.fromJSONSchema>[0],
-      {
-        defaultTarget: 'draft-2020-12',
-      } as Parameters<typeof z.fromJSONSchema>[1],
-    );
+    const zodSchema = zodSchemaOf(jsonSchema);
     if (typeof (zodSchema as { parse?: unknown })?.parse !== 'function') {
       return { schema: z.looseObject({}), failed: true };
     }

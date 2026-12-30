@@ -15,12 +15,16 @@ interface WalkOptions {
   isSensitive: (key: string) => boolean;
   maxDepth: number;
   jsonText: boolean;
+  /** How many fields the walk has hidden so far. */
+  hidden: number;
 }
 
 /**
- * Redact sensitive fields from an object.
+ * Redact sensitive fields from an object, also those of the class instances in it.
  *
- * Performs a shallow clone with redacted values — does not mutate the input.
+ * Returns a copy and does not mutate the input. An object is read as JSON writes it, so a `toJSON()` applies. A class
+ * instance with a sensitive field becomes a plain object, and an Error keeps its name and message in it; another one is
+ * kept as it is.
  *
  * @param obj - Object to redact fields from
  * @param fields - Field names to redact (case-insensitive), or a test on each key
@@ -33,7 +37,9 @@ export function redactFields(
   maxDepth = 5,
 ): Record<string, unknown> {
   if (typeof fields !== 'function' && fields.length === 0) return obj;
-  return redactRecord(obj, 0, { isSensitive: sensitiveKeyTest(fields), maxDepth, jsonText: false });
+  const options = { isSensitive: sensitiveKeyTest(fields), maxDepth, jsonText: false, hidden: 0 };
+  const form = jsonFormOf(obj);
+  return redactRecord(isObject(form) && !Array.isArray(form) ? form : obj, 0, options);
 }
 
 /**
@@ -42,7 +48,12 @@ export function redactFields(
  * sensitive name (`?access_token=…`, `apiKey: "…"`, `TOKEN=…`).
  */
 export function redactJson(value: unknown, fields: RedactedFields): unknown {
-  return redactValue(value, 0, { isSensitive: sensitiveKeyTest(fields), maxDepth: Infinity, jsonText: true });
+  return redactValue(value, 0, {
+    isSensitive: sensitiveKeyTest(fields),
+    maxDepth: Infinity,
+    jsonText: true,
+    hidden: 0,
+  });
 }
 
 function sensitiveKeyTest(fields: RedactedFields): (key: string) => boolean {
@@ -53,18 +64,44 @@ function sensitiveKeyTest(fields: RedactedFields): (key: string) => boolean {
 
 function redactValue(value: unknown, depth: number, options: WalkOptions): unknown {
   if (typeof value === 'string') return options.jsonText ? redactJsonText(value, depth, options) : value;
-  const isList = Array.isArray(value);
-  if ((isList || isPlainObject(value)) && depth >= options.maxDepth) return TRUNCATED;
-  if (isList) return value.map((item) => redactValue(item, depth + 1, options));
-  if (isPlainObject(value)) return redactRecord(value, depth, options);
-  return value;
+  if (!isObject(value) || ArrayBuffer.isView(value)) return value;
+  const form = jsonFormOf(value);
+  // A Date, for example, is a text in JSON
+  if (!isObject(form)) return value;
+  const isInstance = !Array.isArray(form) && !isPlainObject(form);
+  if (isInstance && (options.jsonText || Object.keys(form).length === 0)) return value;
+  if (depth >= options.maxDepth) return TRUNCATED;
+  if (Array.isArray(form)) return form.map((item) => redactValue(item, depth + 1, options));
+  if (!isInstance) return redactRecord(form, depth, options);
+
+  const hiddenBefore = options.hidden;
+  const redacted = redactRecord(membersOf(form), depth, options);
+  return options.hidden === hiddenBefore ? value : redacted;
+}
+
+/** The own members of an instance, with the name and message of an Error, which are not among them. */
+function membersOf(instance: object): Record<string, unknown> {
+  const inherited = instance instanceof Error ? { name: instance.name, message: instance.message } : {};
+  return Object.assign(inherited, instance);
+}
+
+/** What `JSON.stringify()` writes of an object: the result of its `toJSON()`, if it has one. */
+function jsonFormOf(value: Record<string, unknown>): unknown {
+  const { toJSON } = value;
+  return typeof toJSON === 'function' ? toJSON.call(value) : value;
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
 }
 
 function redactRecord(obj: Record<string, unknown>, depth: number, options: WalkOptions): Record<string, unknown> {
   const result: Record<string, unknown> = {};
 
   for (const [key, value] of Object.entries(obj)) {
-    result[key] = options.isSensitive(key) ? REDACTED : redactValue(value, depth + 1, options);
+    const isHidden = options.isSensitive(key);
+    if (isHidden) options.hidden++;
+    result[key] = isHidden ? REDACTED : redactValue(value, depth + 1, options);
   }
 
   return result;

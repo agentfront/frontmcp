@@ -278,6 +278,18 @@ describe('TransportService', () => {
         );
         expect(mockScope.logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('Redis'), expect.anything());
       });
+
+      it.each([
+        ['name the server under `future.storesPerServer`', true, 'mcp:1194b2bc90eb7961:session:'],
+        ['have the same prefix for every server without it', false, 'mcp:transport:session:'],
+      ])('gives the sessions keys that %s', async (_label, storesPerServer, prefix) => {
+        const metadata = { info: { name: 'billing', version: '1.0.0' }, future: { storesPerServer } };
+        const scope = { ...mockScope, metadata };
+        service = new TransportService(scope as never, { sqlite: { path: '/tmp/test-sessions.sqlite' } });
+        await service.ready;
+
+        expect(service.getSessionKeyPrefix()).toBe(prefix);
+      });
     });
   });
 
@@ -866,6 +878,24 @@ describe('TransportService', () => {
       mockRedisSessionStore.delete.mockRejectedValueOnce(new Error('Redis down'));
 
       await expect(service.deleteStoredSession('failing-session')).rejects.toThrow('Redis down');
+    });
+
+    it('rejects while the configured store was not reached yet, and deletes once it is', async () => {
+      jest.useFakeTimers();
+      try {
+        mockRedisSessionStore.ping.mockResolvedValueOnce(false);
+        service = createServiceWithEnabledFlag(mockScope, { enabled: true, redis: { host: 'localhost' } });
+        await service.ready;
+
+        await expect(service.deleteStoredSession('kept-session')).rejects.toThrow(SessionEndUnconfirmedError);
+        expect(mockRedisSessionStore.delete).not.toHaveBeenCalled();
+
+        await jest.advanceTimersByTimeAsync(1000);
+        await service.deleteStoredSession('kept-session');
+        expect(mockRedisSessionStore.delete).toHaveBeenCalledWith('kept-session');
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 

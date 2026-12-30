@@ -1,6 +1,14 @@
 import type { StoredSession } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import { CallToolResultSchema, ElicitResultSchema, RequestSchema, type RequestId } from '@frontmcp/protocol';
+import {
+  CallToolResultSchema,
+  ElicitResultSchema,
+  isJSONRPCErrorResponse,
+  isJSONRPCResultResponse,
+  RequestSchema,
+  type RequestId,
+} from '@frontmcp/protocol';
+import { sha256Hex } from '@frontmcp/utils';
 
 import { publicSessionExpiresAt } from '../../auth/flows/session.verify.flow';
 import { createSessionId } from '../../auth/session/utils/session-id.utils';
@@ -29,8 +37,10 @@ import {
   type ExtAppsJsonRpcRequest,
 } from '../../ext-apps';
 import { applyMachineIdHeader, applyNodeAffinity } from '../../ha/ha-headers';
+import { idForLog, textForLog } from '../../scope/flows/log-text';
 import { detectSkillsOnlyMode } from '../../skill/skill-mode.utils';
 import { mcpRequestSurface } from '../mcp-handlers/mcp-surface';
+import { sessionHolderOf } from '../persistent-session-owner';
 
 export const plan = {
   pre: ['applyNodeHeaders', 'parseInput', 'router'],
@@ -152,6 +162,11 @@ export function classifyStreamableHttpRequest(params: {
     return { requestType: 'message' };
   }
 
+  // What the client answers to another question of the server (`roots/list`, `ping`) goes the same way
+  if (isJSONRPCResultResponse(body) || isJSONRPCErrorResponse(body)) {
+    return { requestType: 'elicitResult' };
+  }
+
   return { error: 'Invalid Request' };
 }
 
@@ -235,6 +250,7 @@ export interface StreamableHttpTransportLookupService {
     sessionId: string,
     storedSession: StoredSession,
     response: ServerResponse,
+    holder?: string,
   ): Promise<StreamableHttpTransport | undefined>;
   wasSessionCreatedAsync(type: 'streamable-http', token: string, sessionId: string): Promise<boolean>;
 }
@@ -249,8 +265,10 @@ export async function lookupStreamableHttpTransport(params: {
   token: string;
   sessionId: string;
   response: ServerResponse;
+  /** Whose sessions a recreated one counts with, see `sessionHolderOf`. */
+  holder?: string;
 }): Promise<StreamableHttpTransportLookupResult> {
-  const { transportService, token, sessionId, response } = params;
+  const { transportService, token, sessionId, response, holder } = params;
 
   const inMemoryTransport = await transportService.getTransporter('streamable-http', token, sessionId);
   if (inMemoryTransport) {
@@ -267,6 +285,7 @@ export async function lookupStreamableHttpTransport(params: {
         sessionId,
         storedSession,
         response,
+        holder,
       );
 
       if (recreatedTransport) {
@@ -320,6 +339,10 @@ declare global {
 })
 export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
   name = name;
+
+  private get sessionHolder(): string {
+    return sessionHolderOf(this.rawInput.request[ServerRequestTokens.auth] as Authorization | undefined);
+  }
 
   @Stage('applyNodeHeaders')
   async applyNodeHeaders() {
@@ -420,12 +443,12 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
       logger.verbose('router: requestType=initialize, method=POST');
     } else if (classification.requestType === 'extApps') {
       const method = (request.body as { method?: string } | undefined)?.method;
-      logger.verbose(`router: requestType=extApps, method=${method}`);
+      logger.verbose(`router: requestType=extApps, method=${textForLog(method)}`);
     } else if (classification.requestType === 'elicitResult') {
       logger.verbose('router: requestType=elicitResult, method=POST');
     } else {
       const method = (request.body as { method?: string } | undefined)?.method;
-      logger.verbose(`router: requestType=message, method=${method}`);
+      logger.verbose(`router: requestType=message, method=${textForLog(method)}`);
     }
   }
 
@@ -456,7 +479,13 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
       syncStreamableHttpAuthorizationSession(authorization, session);
 
       const heldBefore = transportService.hasLocalTransporter('streamable-http', token, session.id);
-      const transport = await transportService.createTransporter('streamable-http', token, session.id, response);
+      const transport = await transportService.createTransporter(
+        'streamable-http',
+        token,
+        session.id,
+        response,
+        this.sessionHolder,
+      );
 
       // An `initialize` request for an already-initialized transport is treated as
       // an idempotent re-initialization rather than dead-ended with the MCP SDK's
@@ -565,6 +594,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
             session.id,
             storedSession,
             response,
+            this.sessionHolder,
           );
         }
       } catch (error) {
@@ -618,6 +648,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
       token,
       sessionId: session.id,
       response,
+      holder: this.sessionHolder,
     });
 
     if (transportLookup.kind !== 'transport') {
@@ -634,9 +665,9 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
         // Session existed but was terminated/evicted → HTTP 404 (client should re-initialize)
         logger.info('Session expired - client should re-initialize', {
           sessionId: session.id?.slice(0, 20),
-          tokenHash: token.slice(0, 8),
-          method: body?.['method'],
-          requestId: body?.['id'],
+          tokenHash: sha256Hex(token).slice(0, 12),
+          method: textForLog(body?.['method']),
+          requestId: idForLog(body?.['id']),
           mcpSessionId: sessionIdForLog(request.headers?.['mcp-session-id']),
         });
         this.respond(httpRespond.sessionExpired('session expired'));
@@ -644,9 +675,9 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
         // Session was never created → HTTP 404 (per user requirement: invalid/missing session = 404)
         logger.warn('Session not initialized - client attempted request without initializing', {
           sessionId: session.id?.slice(0, 20),
-          tokenHash: token.slice(0, 8),
-          method: body?.['method'],
-          requestId: body?.['id'],
+          tokenHash: sha256Hex(token).slice(0, 12),
+          method: textForLog(body?.['method']),
+          requestId: idForLog(body?.['id']),
           mcpSessionId: sessionIdForLog(request.headers?.['mcp-session-id']),
           userAgent: (request.headers?.['user-agent'] as string | undefined)?.slice(0, 50),
         });
@@ -667,8 +698,8 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
         const body = request.body as Record<string, unknown> | undefined;
         logger.error('handleRequest failed', {
           error: error instanceof Error ? { name: error.name, message: error.message, stack: error.stack } : error,
-          method: body?.['method'],
-          id: body?.['id'],
+          method: textForLog(body?.['method']),
+          id: idForLog(body?.['id']),
           sessionId: session.id?.slice(0, 20),
         });
       }
@@ -707,6 +738,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
             session.id,
             storedSession,
             response,
+            this.sessionHolder,
           );
         }
       } catch (error) {
@@ -747,7 +779,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
 
     if (this.scope.metadata.extApps?.enabled === false) {
       const rpc = request.body as ExtAppsJsonRpcRequest;
-      logger.verbose('onExtApps: ext-apps disabled by config', { method: rpc?.method });
+      logger.verbose('onExtApps: ext-apps disabled by config', { method: textForLog(rpc?.method) });
       if (isNotification) {
         response.status(202).end();
         this.handled();
@@ -764,7 +796,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
 
     logger.verbose('onExtApps: starting', {
       sessionId: session.id?.slice(0, 20),
-      method: (request.body as { method?: string })?.method,
+      method: textForLog((request.body as { method?: string })?.method),
     });
 
     // 1. Try to get existing transport from memory
@@ -789,6 +821,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
             session.id,
             storedSession,
             response,
+            this.sessionHolder,
           );
         }
       } catch (error) {
@@ -839,6 +872,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
     }
 
     const authorization = request[ServerRequestTokens.auth] as Authorization;
+    const sessionTransport = transport;
     const handler = createExtAppsMessageHandler({
       context: {
         sessionId: session.id,
@@ -848,15 +882,19 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
           // so its call is on that client's surface, as the client's own `tools/call` is.
           // The widget that makes the call is already on screen and wants the data only, so the
           // flow's applyUI stage does not render the tool's page into this result (#681).
+          const callTransport = sessionTransport.connectionTransport?.();
           const result = await this.scope.runFlow('tools:call-tool', {
             request: { method: 'tools/call', params: { name, arguments: args } },
             ctx: {
               // The caller the widget's session belongs to, as the transport adapter builds it for `tools/call`
-              authInfo: sessionAuthInfoFromAuthorization(
-                authorization,
-                { id: session.id, payload: session.payload },
-                sessionIdPresentedBy(request),
-              ),
+              authInfo: {
+                ...sessionAuthInfoFromAuthorization(
+                  authorization,
+                  { id: session.id, payload: session.payload },
+                  sessionIdPresentedBy(request),
+                ),
+                ...(callTransport && { transport: callTransport }),
+              },
               surface: mcpRequestSurface(this.scope),
               _skipUI: true,
             },

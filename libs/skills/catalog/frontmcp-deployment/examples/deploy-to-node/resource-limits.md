@@ -30,6 +30,9 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=3000
+      # The server binds 127.0.0.1 by default, which a published container port cannot reach.
+      - FRONTMCP_BIND_ADDRESS=all
+      - MCP_SESSION_SECRET=${MCP_SESSION_SECRET:?set it to the output of openssl rand -hex 32}
       - REDIS_URL=redis://redis:6379
       - LOG_LEVEL=info
       - NODE_OPTIONS=--max-old-space-size=384
@@ -46,7 +49,7 @@ services:
           memory: 256M
           cpus: '0.5'
     healthcheck:
-      test: ['CMD', 'wget', '-qO-', 'http://localhost:3000/healthz']
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3000/healthz']
       interval: 30s
       timeout: 5s
       retries: 3

@@ -8,6 +8,7 @@ import type { TenantResolver } from '../authorities/authorities.context';
 import { jsonWebKeySetSchema, jwkSchema } from '../common/jwt.types';
 import { redisConfigSchema, type RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
+import type { IssuerTenants } from '../utils/issuer-tenants';
 import type { SecureStoreCustomBackend } from './interfaces';
 
 // ============================================
@@ -15,7 +16,7 @@ import type { SecureStoreCustomBackend } from './interfaces';
 // ============================================
 
 /**
- * Public access configuration for tools/prompts
+ * Public access configuration for tools, prompts and resources
  */
 export const publicAccessConfigSchema = z.object({
   /**
@@ -29,6 +30,11 @@ export const publicAccessConfigSchema = z.object({
    * @default 'all'
    */
   prompts: z.union([z.literal('all'), z.array(z.string())]).default('all'),
+
+  /**
+   * Allow all resources or explicit whitelist. Left out, anonymous callers read every resource
+   */
+  resources: z.union([z.literal('all'), z.array(z.string())]).optional(),
 
   /**
    * Rate limit per IP per minute
@@ -850,6 +856,12 @@ export const incrementalAuthConfigSchema = z.object({
   skippedAppBehavior: skippedAppBehaviorSchema.default('anonymous'),
 
   /**
+   * Whether the resources, prompts and completions of an app need its grant too, not only its tools and routes
+   * @default false
+   */
+  coverAllEntries: z.boolean().optional(),
+
+  /**
    * Allow users to skip app authorization during initial auth flow. With
    * `false`, a sign-in through the provider picker must link the provider of
    * every app with its own `auth`: the picker shows them checked and required,
@@ -874,7 +886,8 @@ export const incrementalAuthConfigSchema = z.object({
   /**
    * Opening an "authorize this app" link asks for a sign-in as the user it was made for; `true` is the default in 2.0.
    * The sign-in must give a user the same subject every time: with `authenticate()`, return `sub` or use
-   * `login.subject` with `strategy: 'per-account'`.
+   * `login.subject` with `strategy: 'per-account'`. In `remote` mode the link always signs the user in at the provider,
+   * and this option has no effect.
    * @default false
    */
   requireSignIn: z.boolean().optional(),
@@ -907,6 +920,14 @@ export const tenantResolverSchema = z.custom<TenantResolver>(
   (value) => (typeof value === 'string' && value !== '') || typeof value === 'function',
   { message: 'auth.tenant must be a claim name or a function of the claims' },
 );
+
+/** `auth.issuerTenants`: the tenants another issuer than the server's own may name, as a list per issuer or a function. */
+export const issuerTenantsSchema = z.union([
+  z.record(z.string().min(1), z.array(z.string().min(1))),
+  z.custom<Exclude<IssuerTenants, Record<string, string[]>>>((value) => typeof value === 'function', {
+    message: 'auth.issuerTenants must be a list of tenants per issuer, or a function (issuer, tenant) => boolean',
+  }),
+]);
 
 /** The `principal` resolver of a mode that verifies tokens: a function of the claims and the detected principal. */
 export const principalResolverSchema = z.custom<PrincipalResolver>((value) => typeof value === 'function', {

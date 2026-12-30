@@ -76,6 +76,14 @@ export abstract class ScopeEntry extends BaseEntry<ScopeRecord, unknown, ScopeMe
 
   abstract get auth(): FrontMcpAuth;
 
+  /**
+   * The issuer of this scope's sign-in, on a server whose apps sign users in in another way than the server does: it
+   * qualifies this scope's own users in what is kept per caller. Undefined where the subject alone names them.
+   */
+  get signInIssuer(): string | undefined {
+    return undefined;
+  }
+
   abstract get hooks(): HookRegistry;
 
   abstract get authProviders(): AuthRegistry;

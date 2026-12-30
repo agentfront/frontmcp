@@ -1,7 +1,7 @@
 /**
- * E2E: with `auth.tenant`, a job run and a job registered at runtime belong to the tenant of the caller who started or
- * registered them. The same user (same issuer and `sub`) signed in under another tenant cannot read, cancel, update or
- * remove them.
+ * E2E: with `auth.tenant`, a job run and a workflow registered at runtime belong to the tenant of the caller who started or
+ * registered them. The same user (same issuer and `sub`) signed in under another tenant cannot read, cancel, list,
+ * run, update or remove them.
  */
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 
@@ -62,18 +62,33 @@ describe('Jobs with auth.tenant E2E', () => {
     expect(own.isError).toBeFalsy();
   });
 
-  it('keeps a job registered at runtime to the tenant that registered it', async () => {
+  it('keeps a workflow registered at runtime to the tenant that registered it', async () => {
     const acme = await clientAt('acme');
     const globex = await clientAt('globex');
-    const registered = await acme.tools.call('register_job', {
+    const registered = await acme.tools.call('register_workflow', {
       name: 'acme-note',
-      script: 'export default async () => ({ note: "acme" });',
+      steps: [{ id: 'open', jobName: 'open' }],
     });
     expect(registered.isError).toBeFalsy();
 
-    expect((await globex.tools.call('update_job', { name: 'acme-note', description: 'globex' })).isError).toBe(true);
-    expect((await globex.tools.call('remove_job', { name: 'acme-note' })).isError).toBe(true);
+    expect((await acme.tools.call('list_workflows', {})).text()).toContain('acme-note');
+    expect((await globex.tools.call('list_workflows', {})).text()).not.toContain('acme-note');
+    const run = await globex.tools.call('execute_workflow', { name: 'acme-note' });
+    expect(run.text()).toContain('not found or not permitted');
 
-    expect((await acme.tools.call('remove_job', { name: 'acme-note' })).isError).toBeFalsy();
+    expect((await globex.tools.call('update_workflow', { name: 'acme-note', description: 'globex' })).isError).toBe(
+      true,
+    );
+    expect((await globex.tools.call('remove_workflow', { name: 'acme-note' })).isError).toBe(true);
+
+    expect((await acme.tools.call('remove_workflow', { name: 'acme-note' })).isError).toBeFalsy();
+  });
+
+  it('refuses a script job, and says how to declare one', async () => {
+    const acme = await clientAt('acme');
+    const refused = await acme.tools.call('register_job', { name: 'scripted', script: 'return {};' });
+
+    expect(refused.isError).toBe(true);
+    expect(refused.text()).toContain('FrontMCP runs only jobs declared in code');
   });
 });

@@ -1,6 +1,6 @@
 import { getMetadata, isClass, type Type } from '@frontmcp/di';
 import type { GetPromptResult, ReadResourceResult } from '@frontmcp/protocol';
-import { isProduction, runSharedWork } from '@frontmcp/utils';
+import { isProduction, runSharedWork, SharedRun } from '@frontmcp/utils';
 
 import type AdapterRegistry from '../../adapter/adapter.registry';
 import {
@@ -96,7 +96,9 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
   /** What the manifest lists for the app, while its entries are listed from it. */
   private listed?: ListedApp;
   private loaded?: AppLocalInstance;
-  private loading?: Promise<void>;
+  private readonly loading = new SharedRun<void>(runSharedWork);
+  /** What an import registered before it ended, for the import that follows one the platform cut off. */
+  private unfinished?: { app: AppLocalInstance; hooksBefore: ReadonlySet<HookEntry> };
   /** A failure the next call does not retry, answered to every call. */
   private failure?: unknown;
 
@@ -156,14 +158,12 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
     if (this.failure) return Promise.reject(this.failure);
     // Only a call holds the turn `runSharedWork()` needs in a browser build: a server starts beside other requests
     const byCall = this.listed !== undefined;
-    this.loading ??= (byCall ? runSharedWork(() => this.importApp()) : this.importApp()).finally(() => {
-      this.loading = undefined;
-    });
-    return this.loading;
+    return byCall ? this.loading.join(() => this.importApp()) : this.importApp();
   }
 
   private async importApp(): Promise<void> {
     const scope = this.scope;
+    if (this.unfinished) await this.discard(this.unfinished.app, this.unfinished.hooksBefore);
     const hooksBefore = new Set(scope.hooks.getHooks());
     let app: AppLocalInstance | undefined;
     try {
@@ -179,6 +179,7 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
       if (reasons.length > 0) throw cannotBeLazy(this.id, reasons);
       this.assertServing();
       app = new AppLocalInstance(record, this.scopeProviders);
+      this.unfinished = { app, hooksBefore };
       await app.ready;
       this.assertCanBeLazy(app, hooksBefore);
       const recorded = recordedListsOfApp(app);
@@ -189,6 +190,7 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
       }
       this.assertServing();
       this.useLoaded(app, imported, recorded);
+      this.unfinished = undefined;
     } catch (error) {
       if (app) await this.discard(app, hooksBefore);
       this.retryable = !(error instanceof LazyAppConfigurationError || error instanceof UnenforcedMetadataError);
@@ -245,6 +247,7 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
   /** Undo a failed load: its hooks are unregistered and its providers shut down, so a retry starts clean. */
   private async discard(app: AppLocalInstance, hooksBefore: ReadonlySet<HookEntry>): Promise<void> {
     const scope = this.scope;
+    this.unfinished = undefined;
     scope.hooks.removeHooks(this.hooksRegisteredBy(app, hooksBefore));
     const providers = app.providers as ProviderRegistry | undefined;
     await providers?.runShutdownHooks(scope.logger);

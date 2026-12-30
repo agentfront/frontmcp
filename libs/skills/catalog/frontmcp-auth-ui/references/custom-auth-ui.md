@@ -39,13 +39,13 @@ Absolute paths pass through unchanged. If the declaring file's directory can't b
 
 ### Slots
 
-| Slot          | Replaces the built-in…                      | Key fields the component receives                                                   |
-| ------------- | ------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `login`       | Local sign-in page                          | `clientName`, `scopes`, `redirectUri`                                               |
-| `consent`     | Tool-consent screen                         | `tools[]` (selectable tool cards)                                                   |
-| `incremental` | Single-app incremental authorization screen | `extras.appId` / `extras.appName`                                                   |
-| `federated`   | Multi-provider selection                    | `providers[]` (selectable provider cards), `extras.step` on the step-by-step picker |
-| `error`       | OAuth error page                            | `error` text                                                                        |
+| Slot          | Replaces the built-in…                       | Key fields the component receives                                                   |
+| ------------- | -------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `login`       | Local sign-in page                           | `clientName`, `scopes`, `redirectUri`                                               |
+| `consent`     | Tool-consent screen                          | `tools[]` (selectable tool cards)                                                   |
+| `incremental` | Single-app authorization screen (local mode) | `extras.appId` / `extras.appName`                                                   |
+| `federated`   | Multi-provider selection                     | `providers[]` (selectable provider cards), `extras.step` on the step-by-step picker |
+| `error`       | OAuth error page                             | `error` text                                                                        |
 
 Map only the slots you want to customize — the rest keep their built-in pages.
 

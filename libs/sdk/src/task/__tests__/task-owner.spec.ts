@@ -1,5 +1,5 @@
 import { STATELESS_SESSION_ID } from '../../transport/transport.types';
-import { taskOwnerOf } from '../task-owner';
+import { sessionIdOfRun, taskOwnerOf } from '../task-owner';
 
 const ISSUER = 'https://idp.example';
 
@@ -16,6 +16,25 @@ function statelessCaller(sub: string, tenant?: string) {
 describe('the owner of a task', () => {
   it('is the session a request is served in', () => {
     expect(taskOwnerOf({ sessionId: 'session-a', clientId: 'nour' })).toBe('session-a');
+  });
+
+  it('names the server where a part for it is given, but not for a session', () => {
+    const owner = taskOwnerOf(statelessCaller('nour'), 'server-a');
+
+    expect(owner).not.toBe(taskOwnerOf(statelessCaller('nour'), 'server-b'));
+    expect(owner).not.toBe(taskOwnerOf(statelessCaller('nour')));
+    expect(taskOwnerOf({ sessionId: 'session-a', clientId: 'nour' }, 'server-a')).toBe('session-a');
+    expect(sessionIdOfRun(taskOwnerOf(statelessCaller('auth0|nour'), 'server-a'))).toBeUndefined();
+  });
+
+  it('is the session id of its run, except where no session id has such characters', () => {
+    const plain = taskOwnerOf(statelessCaller('nour-1'));
+
+    expect(sessionIdOfRun(plain)).toBe(plain);
+    expect(sessionIdOfRun('session-a')).toBe('session-a');
+    expect(sessionIdOfRun('a session of a client')).toBe('a session of a client');
+    expect(sessionIdOfRun(taskOwnerOf(statelessCaller('auth0|nour')))).toBeUndefined();
+    expect(sessionIdOfRun(undefined)).toBeUndefined();
   });
 
   it('is the signed-in caller on the stateless transport, never the shared stateless id', () => {

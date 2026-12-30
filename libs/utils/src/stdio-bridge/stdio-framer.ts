@@ -42,7 +42,7 @@ export const MAX_STDIO_FRAME_CHARS = 10 * 1024 * 1024;
 
 export interface StdioFramer {
   start(): void;
-  /** Write a single frame as a newline-terminated JSON line. Resolves on `'drain'` when backpressure kicks in. */
+  /** Write a single frame as a newline-terminated JSON line. Resolves on `'drain'` when backpressure kicks in, at once after `stop()`. */
   write(frame: JsonRpcFrame): Promise<void>;
   stop(): void;
 }
@@ -66,6 +66,8 @@ export function createStdioFramer(options: StdioFramerOptions): StdioFramer {
   // outbound side can't keep up.
   let paused = false;
   let drainResolvers: Array<() => void> = [];
+  // After stop() no 'drain' listener is attached, so a write must not wait for one.
+  let stopped = false;
 
   function flushBuffer(): void {
     let nl: number;
@@ -147,7 +149,7 @@ export function createStdioFramer(options: StdioFramerOptions): StdioFramer {
     return new Promise<void>((resolve) => {
       const line = JSON.stringify(frame) + '\n';
       const ok = output.write(line);
-      if (ok) return resolve();
+      if (ok || stopped) return resolve();
       // Backpressure: pause inbound parsing AND the input stream so we
       // stop accumulating frames in `buffer` until drain. `input.pause()`
       // is a no-op on streams that don't support flow-mode pausing.
@@ -179,6 +181,7 @@ export function createStdioFramer(options: StdioFramerOptions): StdioFramer {
     },
     write,
     stop: () => {
+      stopped = true;
       input.off('data', onData);
       input.off('end', onInputClosed);
       input.off('close', onInputClosed);

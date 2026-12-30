@@ -5,19 +5,37 @@
  *
  * Only the highest stable version takes `latest` (and GitHub's Latest release). The highest of an older major takes
  * `latest-<major>`, any older line `latest-<major>.<minor>` (npm refuses range-like tags such as `1.x`). An rc or beta
- * keeps `rc` or `beta`. The stable versions are origin's `vX.Y.Z` tags and the package's versions on the npm registry,
- * read when the script runs, so a re-run or a higher release published without its tag is seen.
+ * takes `rc` or `beta` on the newest line, `rc-<major>` on the newest line of an older major, and `rc-<major>.<minor>`
+ * on any older line; the lines are those with a stable version or a pre-release of the same kind. The versions are
+ * origin's `v` tags and the package's versions on the npm registry, read when the script runs, so a re-run or a higher
+ * release published without its tag is seen.
  */
 import { spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const STABLE = /^(\d+)\.(\d+)\.(\d+)$/;
-const PRERELEASE = /^\d+\.\d+\.\d+-(rc|beta)\.\d+$/;
+const PRERELEASE = /^(\d+)\.(\d+)\.\d+-(rc|beta)\.\d+$/;
 
 function parseStable(version) {
   const match = STABLE.exec(version);
   return match ? match.slice(1, 4).map(Number) : undefined;
+}
+
+function parsePrerelease(version) {
+  const match = PRERELEASE.exec(version);
+  return match ? { line: match.slice(1, 3).map(Number), kind: match[3] } : undefined;
+}
+
+function prereleaseTag({ line, kind }, versions) {
+  const stableLines = versions.map(parseStable).filter(Boolean);
+  const sameKind = versions.map(parsePrerelease).filter((other) => other?.kind === kind);
+  const lines = [...stableLines, ...sameKind.map((other) => other.line)];
+  const [major, minor] = line;
+  const isNewestOf = (others) => others.every((other) => (major - other[0] || minor - other[1]) >= 0);
+
+  if (isNewestOf(lines)) return kind;
+  return isNewestOf(lines.filter((other) => other[0] === major)) ? `${kind}-${major}` : `${kind}-${major}.${minor}`;
 }
 
 function compare(left, right) {
@@ -26,14 +44,15 @@ function compare(left, right) {
 
 /** The tags `version` is published with, given the repository's tag names and the versions on the npm registry. */
 export function releaseDistTag(version, tags, publishedVersions = []) {
-  const prerelease = PRERELEASE.exec(version);
-  if (prerelease) return { isPrerelease: true, npmTag: prerelease[1], makeLatest: false };
+  const tagVersions = tags.filter((tag) => tag.startsWith('v')).map((tag) => tag.slice(1));
+  const versions = [...tagVersions, ...publishedVersions];
+  const prerelease = parsePrerelease(version);
+  if (prerelease) return { isPrerelease: true, npmTag: prereleaseTag(prerelease, versions), makeLatest: false };
 
   const current = parseStable(version);
   if (!current) throw new Error(`Expected a version like 1.2.3, 1.2.3-rc.1 or 1.2.3-beta.1, got "${version}"`);
 
-  const tagVersions = tags.filter((tag) => tag.startsWith('v')).map((tag) => tag.slice(1));
-  const stableVersions = [...tagVersions, ...publishedVersions].map(parseStable).filter(Boolean);
+  const stableVersions = versions.map(parseStable).filter(Boolean);
   const isHighestOf = (versions) => versions.every((other) => compare(current, other) >= 0);
   const [major, minor] = current;
 

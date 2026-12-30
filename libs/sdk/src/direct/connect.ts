@@ -102,7 +102,13 @@ export function joinInstance(
     if (remaining > 0) return;
     if (instanceCache.get(cacheKey) === instancePromise) instanceCache.delete(cacheKey);
     const instance = await instancePromise;
-    await startSharedWork(() => Promise.all((instance.getScopes() as Scope[]).map((scope) => scope.dispose())));
+    await startSharedWork(async () => {
+      try {
+        await Promise.all((instance.getScopes() as Scope[]).map((scope) => scope.dispose()));
+      } finally {
+        await instance.closeLogs();
+      }
+    });
   };
   return { instancePromise, release };
 }

@@ -6,7 +6,7 @@
  * derivation, and the raw-adapter vs NamespacedStorage key branches.
  */
 
-import { createNamespacedStorage, MemoryStorageAdapter, randomBytes } from '@frontmcp/utils';
+import { createNamespacedStorage, MemoryStorageAdapter, randomBytes, StorageNotSupportedError } from '@frontmcp/utils';
 
 import { createFederatedAuthSession, type FederatedAuthSession } from '../federated-auth.session';
 import { StorageFederatedAuthSessionStore } from '../storage-federated-auth.session';
@@ -79,11 +79,52 @@ describe('StorageFederatedAuthSessionStore', () => {
     expect(retrieved?.providerQueue).toEqual(['google']);
   });
 
+  it('does not bring back a session that a claim removed, so a stale copy cannot be claimed again', async () => {
+    const session = makeSession();
+    await store.store(session);
+    const staleCopy = (await store.get(session.id)) as FederatedAuthSession;
+
+    expect(await store.delete(session.id)).toBe(true);
+    await store.update(staleCopy);
+
+    expect(await adapter.exists(`fed:${session.id}`)).toBe(false);
+    expect(await store.delete(session.id)).toBe(false);
+  });
+
+  it('updates only a stored session on a store without conditional writes', async () => {
+    const plainSet = adapter.set.bind(adapter);
+    jest.spyOn(adapter, 'set').mockImplementation(async (key, value, options) => {
+      if (options?.ifExists) throw new StorageNotSupportedError('conditional set (ifNotExists/ifExists)', 'test');
+      return plainSet(key, value, options);
+    });
+    const removed = makeSession();
+    const kept = makeSession();
+    await store.store(removed);
+    await store.store(kept);
+    await store.delete(removed.id);
+
+    kept.currentProviderId = 'github';
+    await store.update(removed);
+    await store.update(kept);
+
+    expect(await store.get(removed.id)).toBeNull();
+    expect((await store.get(kept.id))?.currentProviderId).toBe('github');
+  });
+
   it('deletes a session', async () => {
     const session = makeSession();
     await store.store(session);
     await store.delete(session.id);
     expect(await store.get(session.id)).toBeNull();
+  });
+
+  it('answers true only to the first of concurrent deletes, so one caller claims the session', async () => {
+    const session = makeSession();
+    await store.store(session);
+
+    const claims = await Promise.all([store.delete(session.id), store.delete(session.id)]);
+
+    expect(claims.sort()).toEqual([false, true]);
   });
 
   it('expires a session lazily on read and removes the key', async () => {

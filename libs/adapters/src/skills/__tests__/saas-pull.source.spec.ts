@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { inspect } from 'node:util';
 
 import type { FrontMcpLogger } from '@frontmcp/sdk';
 
@@ -276,6 +277,22 @@ describe('SaasPullSource', () => {
       ['pull responded 502', undefined],
       [expect.stringContaining('[saas-source] pull token rejected:'), 'unknown_key'],
     ]);
+  });
+
+  it('names the endpoint of a pull that fails by its host alone', async () => {
+    const endpoint = 'https://cloud.example.dev/bundles/made-up-key?token=made-up-token';
+    const source = new (class extends SaasPullSource {
+      protected override async httpGet(url: string) {
+        if (url !== endpoint) return { status: 200, body: JSON.stringify(issuer.jwks) };
+        throw new TypeError(`Failed to parse URL from ${url}`, { cause: { input: url } });
+      }
+    })(baseOptions({ endpoint }), tmpDir, fakeLogger);
+
+    const error = await source.start().catch((reason: unknown) => reason as Error);
+    await source.stop();
+
+    expect((error as Error).message).toContain('Failed to parse URL from https://cloud.example.dev');
+    expect(inspect(error, { depth: 9 })).not.toContain('made-up');
   });
 
   it('hands a pulled bundle to its listeners with no origin', async () => {

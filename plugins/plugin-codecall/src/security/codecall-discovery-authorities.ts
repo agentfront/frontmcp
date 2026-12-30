@@ -91,6 +91,12 @@ function requestContextOf(scope: unknown): FrontMcpContext | undefined {
   }
 }
 
+/** Whether a tool's `enabled` is off for the request the scope serves now. */
+export async function isSwitchedOffNow(scope: unknown, tool: ToolEntry): Promise<boolean> {
+  const switches = switchesOf((scope ?? {}) as SwitchesScope, 'tools', tool as SwitchedEntry);
+  return !(await isEntryEnabled(switches, requestContextOf(scope)));
+}
+
 /** The names and full names of the scope's tools whose `enabled` is off for the request the scope serves now. */
 export function toolsSwitchedOffNow(scope: unknown): Promise<Set<string>> {
   return toolsSwitchedOff(scope, requestContextOf(scope));

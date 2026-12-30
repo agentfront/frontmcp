@@ -3,6 +3,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import { Tool, ToolContext } from '../../common';
 import { type JobEntry } from '../../common/entries/job.entry';
 import { JobPermissionGuard } from '../job-permission.guard';
+import { isEntryOfCaller } from '../job-run-access';
 
 @Tool({
   name: 'list_jobs',
@@ -64,7 +65,10 @@ export default class ListJobsTool extends ToolContext {
    * a run of it (`create` and `execute`). Checking those too keeps the listing
    * honest: showing a job the caller can never run is the disclosure this closes.
    */
-  private maySee(job: JobEntry): Promise<boolean> {
-    return JobPermissionGuard.maySee(job.metadata.permissions, this.authInfo, this.scope.authoritiesContextBuilder);
+  private async maySee(job: JobEntry): Promise<boolean> {
+    const { authInfo } = this;
+    const { authoritiesContextBuilder } = this.scope;
+    if (!isEntryOfCaller(this.scope, job, authInfo, authoritiesContextBuilder)) return false;
+    return JobPermissionGuard.maySee(job.metadata.permissions, authInfo, authoritiesContextBuilder);
   }
 }

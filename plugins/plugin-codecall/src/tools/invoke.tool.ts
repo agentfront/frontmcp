@@ -29,7 +29,7 @@ import { ApprovalServiceViewToken } from '../review/review-approvals';
 import { invocationScriptOf, reviewInvocation } from '../review/review-invocation';
 import { reviewResultOf, type CodeCallReviewResult } from '../review/review-result';
 import CodeCallReviewService from '../review/review.service';
-import type { PendingApproval, RunReview } from '../review/run-review';
+import { becameDestructiveError, type PendingApproval, type RunReview } from '../review/run-review';
 import {
   asCodeCallDispatch,
   checkCodeCallToolAccess,
@@ -182,8 +182,15 @@ export default class InvokeTool extends ToolContext {
       authInfo: this.authInfo,
       surface,
       ...budgetedCall?.dispatch,
-      ...(this.reviewed?.refusedAtReview() && {
-        beforeExecute: () => Promise.reject(new ToolNotFoundError(toolName)),
+      ...(this.reviewed && {
+        beforeExecute: async () => {
+          if (this.reviewed?.refusedAtReview()) throw new ToolNotFoundError(toolName);
+          const toolNow = this.checkAccess(toolName, surface);
+          if (toolNow.allowed && this.reviewed?.becameDestructive(toolNow.entry.metadata)) {
+            throw becameDestructiveError(toolName);
+          }
+          await budgetedCall?.dispatch.beforeExecute();
+        },
       }),
     });
 

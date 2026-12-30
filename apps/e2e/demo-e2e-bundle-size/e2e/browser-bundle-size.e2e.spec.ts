@@ -134,8 +134,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +11,793 and +11,803: large inputs name their first problems only, plus 600 bytes of room
   // Then +600 and +600: a validator for the output schemas of each list of tools a client gets
   // Then +1,041 and +1,041: the functions of a schema run as often for a large input as for a small one
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_437_772 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_445_340 },
+  // Then +1,603 and +1,601: the 1.15.14 fixes, measured together (+1,206 and +1,203), with 600 bytes of room
+  // Then +63,500 and +63,500: the second part of the 1.15.14 fixes and its settings, measured together
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_502_875 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_510_441 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -182,7 +184,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +11,585: large inputs name their first problems only, plus 600 bytes of room
 // Then +600: a validator for the output schemas of each list of tools a client gets
 // Then +846: the functions of a schema run as often for a large input as for a small one
-const VITE_INITIAL_CHUNK_MAX_BYTES = 843_017;
+// Then +2,670: the 1.15.14 fixes, measured together (+2,492), with 600 bytes of room
+const VITE_INITIAL_CHUNK_MAX_BYTES = 845_687;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

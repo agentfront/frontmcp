@@ -74,16 +74,16 @@ export interface HandleUIResourceOptions {
  * @param toolName - The name of the tool
  * @returns HTML string with a dynamic widget that renders toolOutput
  */
-function generatePlaceholderWidget(toolName: string): string {
-  return createDefaultBaseTemplate({ toolName });
+function generatePlaceholderWidget(toolName: string, serverName?: string): string {
+  return createDefaultBaseTemplate({ toolName, serverName });
 }
 
 /**
  * The page a tool's widget is: the one compiled at startup, or a placeholder that reads the
  * host's result at runtime when none was. Neither holds a call's data.
  */
-export function widgetPageOf(registry: ToolUIRegistry, toolName: string): string {
-  return registry.getStaticWidget(toolName) ?? generatePlaceholderWidget(toolName);
+export function widgetPageOf(registry: ToolUIRegistry, pageName: string, toolName = pageName): string {
+  return registry.getStaticWidget(pageName) ?? generatePlaceholderWidget(toolName, registry.serverName);
 }
 
 /**
@@ -101,10 +101,10 @@ export function widgetPageOf(registry: ToolUIRegistry, toolName: string): string
  */
 function buildResourceMetaForWidget(
   registry: ToolUIRegistry,
-  toolName: string,
+  pageName: string,
   frameOrigin?: string,
 ): Record<string, unknown> | undefined {
-  const configured = registry.getResourceMeta(toolName);
+  const configured = registry.getResourceMeta(pageName);
   const meta = frameOrigin ? { ...configured, csp: withFrameOrigin(configured?.csp, frameOrigin) } : configured;
   if (!meta) return undefined;
   const ui: Record<string, unknown> = {};
@@ -173,6 +173,7 @@ function toMcpAppsCsp(csp: NonNullable<UIResourceMeta['csp']>): Record<string, u
  * @param uri - The UI resource URI
  * @param registry - The ToolUIRegistry containing cached HTML
  * @param platformType - Optional platform type for dynamic MIME type selection
+ * @param pageName - The page the URI names for the caller, when it is known already (see `findServedWidget`)
  * @returns Handle result with content or error
  */
 export function handleUIResourceRead(
@@ -180,6 +181,7 @@ export function handleUIResourceRead(
   registry: ToolUIRegistry,
   platformType?: AIPlatformType,
   serverUrl?: string,
+  pageName?: string,
 ): UIResourceHandleResult {
   // Check if this is a UI resource URI
   if (!isUIResourceUri(uri)) {
@@ -191,29 +193,31 @@ export function handleUIResourceRead(
 
   // A custom `ui.resourceUri` is advertised verbatim by tools/list, so resolve it back to its tool.
   // Otherwise the standard `ui://widget/{toolName}.html` form.
-  const customTool = registry.resolveCustomUri(uri);
-  const widgetParsed = customTool ? { toolName: customTool } : parseWidgetUri(uri);
-  if (widgetParsed) {
+  const customPage = registry.resolveCustomUri(uri);
+  const name = customPage ?? parseWidgetUri(uri)?.toolName;
+  if (name !== undefined) {
     // Only tools that declared a UI have a widget. Anything else is not a resource, rather than
     // a placeholder for a tool that does not exist.
-    if (!registry.hasTool(widgetParsed.toolName)) {
+    if (!registry.hasTool(name)) {
       return { handled: true, error: `No UI widget is registered for ${uri}` };
     }
 
-    const widgetUrl = registry.getWidgetUrl(widgetParsed.toolName);
+    const page = pageName ?? registry.pagesOf(name)[0] ?? name;
+    const toolName = customPage ? registry.toolNameOf(page) : name;
+    const widgetUrl = registry.getWidgetUrl(page);
     if (widgetUrl) {
-      return readUrlWidgetResource(uri, mimeType, registry, widgetParsed.toolName, widgetUrl, serverUrl);
+      return readUrlWidgetResource(uri, mimeType, registry, { pageName: page, toolName }, widgetUrl, serverUrl);
     }
 
     // Per-resource `_meta` (CSP / permissions). Claude only honors CSP
     // declared on the resource content item, not on the tool's
     // `_meta.ui.csp` — see issue #455.
-    const resourceMeta = buildResourceMetaForWidget(registry, widgetParsed.toolName);
+    const resourceMeta = buildResourceMetaForWidget(registry, page);
 
     // The developer's compiled template (includes the FrontMCP Bridge for runtime data access),
     // or, when none was pre-compiled, a placeholder that reads `window.openai.toolOutput` at
     // runtime — OpenAI caches this HTML, so it must not embed data.
-    const html = widgetPageOf(registry, widgetParsed.toolName);
+    const html = widgetPageOf(registry, page, toolName);
 
     return {
       handled: true,
@@ -245,7 +249,7 @@ function readUrlWidgetResource(
   uri: string,
   mimeType: string,
   registry: ToolUIRegistry,
-  toolName: string,
+  { pageName, toolName }: { pageName: string; toolName: string },
   source: WidgetUrlSource,
   serverUrl: string | undefined,
 ): UIResourceHandleResult {
@@ -265,7 +269,7 @@ function readUrlWidgetResource(
   } catch {
     return { handled: true, error: `The widget URL of tool "${toolName}" is not a valid http(s) URL` };
   }
-  const resourceMeta = buildResourceMetaForWidget(registry, toolName, origin);
+  const resourceMeta = buildResourceMetaForWidget(registry, pageName, origin);
   return {
     handled: true,
     result: {
@@ -273,7 +277,11 @@ function readUrlWidgetResource(
         {
           uri,
           mimeType,
-          text: buildUrlWidgetShell({ url, title: toolName }),
+          text: buildUrlWidgetShell({
+            url,
+            title: toolName,
+            sandboxed: source.servingMode === 'direct-url' && registry.sandboxedPages,
+          }),
           ...(resourceMeta ? { _meta: resourceMeta } : {}),
         },
       ],

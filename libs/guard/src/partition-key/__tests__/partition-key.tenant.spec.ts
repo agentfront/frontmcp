@@ -14,6 +14,13 @@ describe('resolvePartitionKey with a tenant (#1630)', () => {
     expect(acme).not.toBe('alice');
   });
 
+  it('counts the same user in two tenants apart where no address is known, and one without a tenant as before', () => {
+    const partitionOf = (tenant?: string) => resolvePartitionKey('ip', { sessionId: 's', userId: 'alice', tenant });
+
+    expect(new Set([partitionOf('acme'), partitionOf('globex'), partitionOf()]).size).toBe(3);
+    expect(partitionOf()).toBe('user:alice');
+  });
+
   it("partitions by the caller's tenant, and puts callers without one in one shared partition", () => {
     expect(resolvePartitionKey('tenant', { sessionId: 's', userId: 'alice', tenant: 'acme' })).toBe('tenant:acme');
     expect(resolvePartitionKey('tenant', { sessionId: 's', userId: 'bob', tenant: 'acme' })).toBe('tenant:acme');

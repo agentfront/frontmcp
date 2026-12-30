@@ -113,7 +113,8 @@ config values, credentials, or environment variables, and no skill instructions 
 A lazy app (`apps: [{ name, lazy: () => import('./billing.app') }]`) is listed from the manifest until its first call
 imports it, so the manifest is part of what you deploy: keep it next to the server's entry (`dist/<target>/`, the
 `mcpb` archive's `server/`), or pass `@FrontMcp({ manifest })` (a path, or the manifest object a Worker or browser
-build imports). Production refuses to start a lazy app no manifest lists. The build itself imports lazy apps, so the
+build imports). From 1.15.14 the `vercel`, `lambda` and `cloudflare` builds put the manifest of a server
+with lazy apps into their bundle, so there is nothing to ship beside it. Production refuses to start a lazy app no manifest lists. The build itself imports lazy apps, so the
 manifest has their entries. See `frontmcp-setup` → `multi-app-composition`.
 
 ## The Lint

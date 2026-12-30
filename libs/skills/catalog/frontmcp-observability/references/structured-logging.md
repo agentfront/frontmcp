@@ -104,7 +104,7 @@ logging: {
 }
 ```
 
-Redaction is recursive (nested objects, and objects in lists, lists of lists included), five levels deep, and case-insensitive. A list counts as a level, as an object does, and an object or list nested deeper than that becomes `'[TRUNCATED]'` (up to 1.12.0 it was passed on unchecked). `redactFields()` is exported from `@frontmcp/utils` (and still from `@frontmcp/observability`); `CallRecorderPlugin` uses the same redaction, at any depth.
+Redaction is recursive (nested objects, and objects in lists, lists of lists included), five levels deep, and case-insensitive. A list counts as a level, as an object does, and an object or list nested deeper than that becomes `'[TRUNCATED]'` (up to 1.12.0 it was passed on unchecked). `redactFields()` is exported from `@frontmcp/utils` (and still from `@frontmcp/observability`); `CallRecorderPlugin` uses the same redaction, at any depth. A class instance with such a field is written as a plain object, and an object with a `toJSON()` as that returns it.
 
 ## CodeCall Audit Events
 

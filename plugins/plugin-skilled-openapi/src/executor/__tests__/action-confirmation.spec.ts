@@ -99,14 +99,24 @@ describe('askingBeforeEachCall', () => {
     );
   });
 
-  it('cuts a long input in the question', async () => {
+  it('shows the whole input, and says how much of a very long one it does not show', async () => {
     const askUser = jest.fn(accepted);
 
     await asking(askUser, { entry: voidInvoice, input: { note: 'x'.repeat(2000) } });
+    await asking(askUser, { entry: voidInvoice, input: { note: 'x'.repeat(9000) } });
 
-    const [question] = askUser.mock.calls[0];
-    expect(question.length).toBeLessThan(1200);
-    expect(question).toMatch(/x…\?$/);
+    const [[whole], [cut]] = askUser.mock.calls;
+    expect(whole).toContain(`{"note":"${'x'.repeat(2000)}"}?`);
+    // {"note":""} is 11 characters
+    expect(cut).toMatch(/x… \(819 more characters of the input are not shown\)\?$/);
+  });
+
+  it('writes characters that do not show as escapes', async () => {
+    const askUser = jest.fn(accepted);
+
+    await asking(askUser, { entry: voidInvoice, input: { note: 'for\u200b you\u{e0001}\u00e9' } });
+
+    expect(askUser).toHaveBeenCalledWith(expect.stringContaining('{"note":"for\\u200b you\\u{e0001}\u00e9"}'));
   });
 
   it.each([

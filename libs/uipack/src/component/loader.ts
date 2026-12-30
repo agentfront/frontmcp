@@ -10,6 +10,7 @@
 import { createEsmShResolver } from '../resolver/esm-sh.resolver';
 import { getPackageName, parseImports } from '../resolver/import-parser';
 import type { ImportResolver, ResolvedImport } from '../resolver/types';
+import type { FileBundleOptions } from '../types/ui-config';
 import { safeJsonForScript } from '../utils';
 import { renderFileSourceOnServer, widgetProps } from './server-render';
 import { bundleFileSource, extractDefaultExportName, transpileReactSource } from './transpiler';
@@ -72,6 +73,8 @@ export function resolveUISource(
      * data (`serverHtml`), and its mount hydrates that markup.
      */
     hydrate?: boolean;
+    /** `ui.fileBundleOptions`. */
+    bundleOptions?: FileBundleOptions;
   },
 ): ResolvedComponent {
   // `inlineReact` (bundle React in) and `transformOnly` (single-file transform,
@@ -96,6 +99,7 @@ export function resolveUISource(
       inlineReact: options?.inlineReact,
       transformOnly: options?.transformOnly,
       hydrate: options?.hydrate,
+      bundleOptions: options?.bundleOptions,
       input: options?.input,
       output: options?.output,
     });
@@ -203,6 +207,7 @@ function resolveFileSource(
     inlineReact?: boolean;
     transformOnly?: boolean;
     hydrate?: boolean;
+    bundleOptions?: FileBundleOptions;
     input?: unknown;
     output?: unknown;
   } = {},
@@ -265,6 +270,7 @@ function resolveFileSource(
     const bundled = bundleFileSource(rawSource, source.file, path.dirname(filePath), componentName, {
       bundleReact: options.inlineReact === true,
       hydrate,
+      bundleOptions: options.bundleOptions,
     });
     const serverHtml = hydrate
       ? renderFileSourceOnServer(filePath, rawSource, source.exportName, widgetProps(options.input, options.output))

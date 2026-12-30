@@ -94,6 +94,37 @@ describe('McpClientService — remote app fixes', () => {
     expect(setIntervalSpy).not.toHaveBeenCalled();
   });
 
+  it.each([undefined, '2026-07-28'] as const)(
+    'leaves the path of a remote that no longer serves it out of its errors (%s)',
+    async (protocolVersion) => {
+      const url = 'http://remote.test/teams/crm-eu/mcp';
+      let isServed = true;
+      const served = fakeRemote();
+      const serve = served.getMockImplementation();
+      served.mockImplementation(async (...request) => {
+        const answer = isServed ? await serve?.(...request) : undefined;
+        return answer ?? new Response('Cannot POST /teams/crm-eu/mcp', { status: 404 });
+      });
+      service = new McpClientService(logger, { enableHealthCheck: true, enableAutoReconnect: false });
+      await service.connect(connectRequest({ url, transportOptions: { protocolVersion, retryAttempts: 0 } }));
+      isServed = false;
+
+      const failures = await Promise.all(
+        [service.callTool('upstream', 'echo', {}), service.getPrompt('upstream', 'greet', {})].map((call) =>
+          call.catch((error: unknown) => error as Error),
+        ),
+      );
+      await service.forceHealthCheck('upstream');
+
+      const texts = [
+        ...failures.map((failure) => (failure as Error).message),
+        service.getHealthStatus('upstream')?.error,
+      ];
+      expect(texts).toHaveLength(3);
+      for (const text of texts) expect(text).toMatch(/Cannot POST <path>$/);
+    },
+  );
+
   it('limits connecting to the timeout', async () => {
     fakeRemote({ hang: ['initialize'] });
 

@@ -94,7 +94,7 @@ function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
 // Project tools
 // ---------------------------------------------------------------------------
 
-function findPackageDir(pkg: string, from: string, host: ToolHost): string | undefined {
+export function findPackageDir(pkg: string, from: string, host: ToolHost = defaultHost()): string | undefined {
   const p = pathFor(host.platform);
   const manifest = host.resolveFrom(`${pkg}/package.json`, from);
   if (manifest) return p.dirname(manifest);
@@ -162,6 +162,12 @@ export function projectToolCommand(
   const binPath = resolvePackageBin(spec.package, bin, options.from ?? [process.cwd()], h);
   if (binPath) return { label: bin, command: h.execPath, args: [binPath, ...args] };
   return packageManagerCommand('npx', [...spec.npx, ...args], h);
+}
+
+/** What to say when `command`, which runs a TypeScript entry, is npx because the project has no tsx. */
+export function missingTsxNotice(command: ToolCommand): string | undefined {
+  if (command.label !== 'npx') return undefined;
+  return 'tsx, which runs the TypeScript entry, is not installed, so npx downloads it. Install it: npm install -D tsx';
 }
 
 // ---------------------------------------------------------------------------
@@ -319,11 +325,12 @@ export function spawnTool(tool: ToolCommand, options: Omit<SpawnOptions, 'shell'
 
 /**
  * Run a resolved tool with inherited stdio and wait for it. Rejects when it
- * exits non-zero, naming the tool rather than `node.exe` or `cmd.exe`.
+ * exits non-zero, naming the tool rather than `node.exe` or `cmd.exe`. When
+ * `signal` aborts, the tool is stopped and the call settles once it has exited.
  */
 export async function runTool(
   tool: ToolCommand,
-  options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+  options: { cwd?: string; env?: NodeJS.ProcessEnv; signal?: AbortSignal } = {},
 ): Promise<void> {
   try {
     await runCmd(tool.command, tool.args, {

@@ -11,7 +11,7 @@ import type { SkillInstance } from '../../skill.instance';
 import {
   assertSkillReadable,
   findAndLoadSkillByPath,
-  findSkillByPath,
+  findSkillOfFile,
   getSepVisibleSkills,
   readSkillFileByPath,
 } from '../sep-2640.resource-helpers';
@@ -91,23 +91,23 @@ export class Sep2640SkillFileResource extends ResourceContext<Params> {
 
     // Find the instance to read from. We don't go through findAndLoadSkillByPath
     // because we don't need the SkillContent — only the base directory.
-    const entry = findSkillByPath(this.scope, params.skillPath);
+    const { skill: entry, filePath } = findSkillOfFile(this.scope, params);
     if (!entry) {
       // Fallback: attempt a load to surface the same error users see for SKILL.md
       await findAndLoadSkillByPath(this.scope, params.skillPath);
       throw new ResourceNotFoundError(uri);
     }
+    // A skill the caller may not know of answers as an unknown skill's files do: not found, naming its SKILL.md
+    const skillMdUri = `skill://${params.skillPath}/SKILL.md`;
     if (!(await isSkillServable(this.scope, entry))) {
-      throw new ResourceNotFoundError(uri);
+      throw new ResourceNotFoundError(skillMdUri);
     }
 
     const instance = entry as SkillInstance;
     // Deny reads of files inside an authority-gated skill the caller can't
     // access (mirrors a denied tool call: AuthorityDeniedError, code -32003).
-    // A hidden skill the caller may not use answers as an unknown skill's files do: not found, naming its SKILL.md
-    const skillMdUri = `skill://${params.skillPath}/SKILL.md`;
     await assertSkillReadable(this.scope, instance, this.getAuthInfo() as Record<string, unknown>, skillMdUri);
-    const result = await readSkillFileByPath(instance, params.filePath);
+    const result = await readSkillFileByPath(instance, filePath);
 
     // Emit the MCP `TextResourceContents` branch for text files and the
     // `BlobResourceContents` branch for binary assets (PNG, JPEG,

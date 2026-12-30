@@ -1,4 +1,5 @@
 import { PublicMcpError } from '../../errors';
+import { textForLog } from '../../scope/flows/log-text';
 import type { SkillsExtensionEntry } from '../../skill/sep-2640/sep-2640.skill-entry';
 import { assertSkillCatalogLoaded } from '../../skill/skill-catalog-source';
 import { toSdkMcpError } from './mcp-error.utils';
@@ -53,7 +54,7 @@ export default function skillsGetRequestHandler({
     responseSchema: SkillsGetResultSchema,
     handler: async (request: SkillsGetRequest, ctx) => {
       const { uri } = request.params;
-      logger.verbose(`skills/get: ${uri}`);
+      logger.verbose(`skills/get: ${textForLog(uri)}`);
       try {
         await assertSkillCatalogLoaded(scope);
         const skill = await findEntry(uri, ctx);

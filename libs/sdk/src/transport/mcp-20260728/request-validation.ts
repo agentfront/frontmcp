@@ -17,6 +17,7 @@ import {
   LEGACY_PROTOCOL_VERSIONS,
   MCP_HEADERS,
   NAME_FROM_PARAMS_NAME,
+  NAME_FROM_PARAMS_TASK_ID,
   NAME_FROM_PARAMS_URI,
   PROTOCOL_20260728_ONLY_METHODS,
 } from './protocol-20260728.constants';
@@ -30,6 +31,13 @@ export interface JsonRpcErrorPayload {
 export type ValidationFailure = { ok: false; status: number; error: JsonRpcErrorPayload };
 export type ValidationSuccess = { ok: true; version: string };
 export type ValidationResult = ValidationSuccess | ValidationFailure;
+
+/** The field of the request's params that its `Mcp-Name` header mirrors, for a method that has one. */
+function nameSourceOf(method: string): { key: 'name' | 'uri' | 'taskId'; isOptional?: boolean } | undefined {
+  if (NAME_FROM_PARAMS_NAME.includes(method)) return { key: 'name' };
+  if (NAME_FROM_PARAMS_URI.includes(method)) return { key: 'uri' };
+  return NAME_FROM_PARAMS_TASK_ID.includes(method) ? { key: 'taskId', isOptional: true } : undefined;
+}
 
 /** Case-insensitive header read across the shapes Node/Express/Web produce. */
 export function readHeader(headers: Record<string, unknown> | undefined, name: string): string | undefined {
@@ -255,15 +263,15 @@ export function validate20260728Request(options: Validate20260728Options): Valid
 
   const params = (body['params'] as Record<string, unknown> | undefined) ?? {};
 
-  const expectsName = NAME_FROM_PARAMS_NAME.includes(method) || NAME_FROM_PARAMS_URI.includes(method);
-  if (expectsName) {
-    const sourceKey = NAME_FROM_PARAMS_URI.includes(method) ? 'uri' : 'name';
-    const bodyValue = params[sourceKey];
+  const nameSource = nameSourceOf(method);
+  if (nameSource) {
+    const bodyValue = params[nameSource.key];
     const rawHeader = readHeader(headers, MCP_HEADERS.name);
 
     if (bodyValue !== undefined) {
       if (rawHeader === undefined) {
-        if (!strictHeaders) return { ok: true, version: declaredVersion ?? IMPLEMENTED_PROTOCOL_VERSION };
+        if (!strictHeaders || nameSource.isOptional)
+          return { ok: true, version: declaredVersion ?? IMPLEMENTED_PROTOCOL_VERSION };
         return headerMismatch(`the ${MCP_HEADERS.name} header is required for ${method}`);
       }
       if (hasInvalidHeaderChars(rawHeader)) {

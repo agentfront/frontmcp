@@ -38,6 +38,8 @@ export type { ChangeFeed, ChangeFeedKind, ChangeFeedOptions, PublishOptions } fr
 export { attachRedisErrorListener, DEFAULT_REDIS_ERROR_LOG_INTERVAL_MS } from './redis-error-listener';
 export type { RedisErrorListenerOptions, ErrorEmitterClient } from './redis-error-listener';
 
+export { hidingCommandsInErrors } from './utils/client-errors';
+
 export { mergeRedisUrlFields, describeRedisUrlConflicts } from './redis-url';
 export type { RedisUrlConnection, RedisUrlMerge, RedisUrlSiblingFields } from './redis-url';
 

@@ -8,6 +8,9 @@ import SearchTool from '../tools/search.tool';
 
 // Mock the SDK
 jest.mock('@frontmcp/sdk', () => ({
+  // Names are found, and tools for the app page only told apart, as the SDK does it
+  lookupTool: jest.requireActual('@frontmcp/sdk').lookupTool,
+  isAppOnlyTool: jest.requireActual('@frontmcp/sdk').isAppOnlyTool,
   // The caller's surface CodeCall passes on; these specs run tools outside a tool call.
   getCallSurface: () => undefined,
   // Every tool is on: these specs set no `enabled`.
@@ -197,6 +200,22 @@ describe('SearchTool', () => {
   });
 
   describe('Warnings', () => {
+    it('looks for excluded tools in the index the first search fills', async () => {
+      let isIndexed = false;
+      mockSearchService.hasTool.mockImplementation(() => isIndexed);
+      mockSearchService.search.mockImplementation(async () => {
+        isIndexed = true;
+        return [];
+      });
+
+      const result: SearchToolOutput = await tool.execute({
+        queries: ['find users'],
+        excludeToolNames: ['users:list'],
+      });
+
+      expect(result.warnings.map(({ type }) => type)).not.toContain('excluded_tool_not_found');
+    });
+
     it('should warn when excluded tools are not found', async () => {
       mockSearchService.hasTool.mockImplementation((name: string) => name !== 'nonexistent:tool');
       mockSearchService.search.mockResolvedValue([]);

@@ -10,6 +10,7 @@ import type { Credential } from '../../session';
 import type { AuthProvidersRegistry, NormalizedProviderConfig } from '../auth-providers.registry';
 import type { CredentialFactoryContext, ResolvedCredential } from '../auth-providers.types';
 import { CredentialCache } from '../credential-cache';
+import { logCredentialError } from '../credential-error-log';
 import { extractCredentialExpiry } from '../credential-helpers';
 
 /**
@@ -83,7 +84,7 @@ export class EagerCredentialLoader {
         const providerName = (result.reason as { providerName?: string })?.providerName || 'unknown';
         const error = result.reason instanceof Error ? result.reason : new Error(String(result.reason));
         failed.set(providerName, error);
-        this.logger?.warn(`Failed to load eager credential "${providerName}":`, error.message);
+        logCredentialError(this.logger, `Failed to load eager credential "${providerName}"`, error);
       }
     }
 

@@ -107,12 +107,31 @@ test('pre-release tags do not count as a newer release', () => {
   assert.deepEqual(releaseDistTag('1.15.6', ['v1.15.5', 'v2.0.0-rc.1', 'v2.0.0-beta.2']), latest);
 });
 
-test('pre-releases keep the rc and beta tags and are never the GitHub latest release', () => {
+test('pre-releases of the newest line take the rc and beta tags and are never the GitHub latest release', () => {
   const rc = { isPrerelease: true, npmTag: 'rc', makeLatest: false };
   const beta = { isPrerelease: true, npmTag: 'beta', makeLatest: false };
   assert.deepEqual(releaseDistTag('2.0.0-rc.1', ['v1.15.5']), rc);
-  assert.deepEqual(releaseDistTag('1.15.7-rc.2', ['v1.15.6', 'v2.0.0']), rc);
+  assert.deepEqual(releaseDistTag('2.0.0-rc.4', ['v1.15.13', 'v2.0.0-rc.3', 'v1.15.14-rc.1']), rc);
+  assert.deepEqual(releaseDistTag('2.0.1-rc.1', ['v2.0.0', 'v2.0.0-rc.3']), rc);
+  assert.deepEqual(releaseDistTag('1.15.7-rc.2', ['v1.15.6', 'v1.15.7-rc.1']), rc);
   assert.deepEqual(releaseDistTag('2.1.0-beta.1', ['v2.0.0']), beta);
+});
+
+test('a pre-release of an older major leaves rc on the newest one', () => {
+  const rcOfMajorOne = { isPrerelease: true, npmTag: 'rc-1', makeLatest: false };
+  assert.deepEqual(releaseDistTag('1.15.14-rc.1', ['v1.15.13', 'v2.0.0-rc.3']), rcOfMajorOne);
+  assert.deepEqual(releaseDistTag('1.15.14-rc.1', ['v1.15.13'], ['1.15.13', '2.0.0-rc.3']), rcOfMajorOne);
+  assert.deepEqual(releaseDistTag('1.15.14-rc.2', ['v1.15.13', 'v2.0.0']), rcOfMajorOne);
+  assert.equal(releaseDistTag('1.15.14-beta.1', ['v1.15.13', 'v2.0.0-beta.1']).npmTag, 'beta-1');
+});
+
+test('a pre-release of an older line of a major names the line', () => {
+  assert.equal(releaseDistTag('2.0.6-rc.1', ['v2.0.5', 'v2.1.0']).npmTag, 'rc-2.0');
+  assert.equal(releaseDistTag('1.9.1-rc.1', ['v1.10.0', 'v2.0.0']).npmTag, 'rc-1.9');
+});
+
+test('a pre-release of one kind does not hold the tag of the other', () => {
+  assert.equal(releaseDistTag('1.15.14-beta.1', ['v1.15.13', 'v2.0.0-rc.3']).npmTag, 'beta');
 });
 
 test('a re-run after a higher release shipped takes latest-<major>', () => {
@@ -133,13 +152,8 @@ test('the newest stable release takes latest when the registry already has it', 
   assert.deepEqual(releaseDistTag('2.0.1', ['v2.0.0'], ['1.15.6', '2.0.0', '2.0.1']), latest);
 });
 
-test('pre-releases on the registry do not count, and pre-releases keep their tags', () => {
+test('pre-releases on the registry do not count for a stable release', () => {
   assert.deepEqual(releaseDistTag('1.15.6', ['v1.15.5'], ['1.15.5', '2.0.0-rc.1', '2.0.0-beta.1']), latest);
-  assert.deepEqual(releaseDistTag('1.15.7-rc.1', ['v1.15.6'], ['2.0.0']), {
-    isPrerelease: true,
-    npmTag: 'rc',
-    makeLatest: false,
-  });
 });
 
 test('rejects a version that is neither stable, rc nor beta', () => {
@@ -158,6 +172,13 @@ test("reads origin's tags and the package's registry versions, and prints GITHUB
 
   const newest = run(checkout, npm, ['2.0.1', '@frontmcp/sdk']);
   assert.equal(newest.stdout, 'is_prerelease=false\nnpm_tag=latest\nmake_latest=true\n');
+});
+
+test('a pre-release of an older major is printed with the tag of its major', async () => {
+  const checkout = await releaseCheckout(['v1.15.13', 'v2.0.0-rc.3']);
+  const res = run(checkout, { versions: ['1.15.13', '2.0.0-rc.3'] }, ['1.15.14-rc.1', '@frontmcp/sdk']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout, 'is_prerelease=true\nnpm_tag=rc-1\nmake_latest=false\n');
 });
 
 test("a re-run reads origin's tags again, though the checkout has none", async () => {

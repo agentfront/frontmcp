@@ -3,9 +3,9 @@
  *
  * The CRM app configures `includeTools: (tool) => !tool.name.startsWith('admin:')` and
  * `directCalls.allowedTools: ['users-list', 'users-get', 'users-create', 'activities-list', 'activities-stats']`,
- * and registers three tools the policy
- * withholds: `admin:purge-users`, `system:wipe-config` and `users-export`
- * (`enabledInCodeCall: false`). The app id is `CRM`, so the SDK also knows the first one as
+ * and registers four tools the policy
+ * withholds: `admin:purge-users`, `system:wipe-config`, `users-export` (`enabledInCodeCall: false`) and
+ * `users-confirm-export` (for its MCP Apps page only). The app id is `CRM`, so the SDK also knows the first one as
  * `CRM:admin:purge-users`, which is the spelling execution used to judge.
  */
 import { expect, test } from '@frontmcp/testing';
@@ -28,7 +28,13 @@ interface SearchResult {
   tools: Array<{ name: string }>;
 }
 
-const WITHHELD_TOOLS = ['admin:purge-users', 'CRM:admin:purge-users', 'system:wipe-config', 'users-export'];
+const WITHHELD_TOOLS = [
+  'admin:purge-users',
+  'CRM:admin:purge-users',
+  'system:wipe-config',
+  'users-export',
+  'users-confirm-export',
+];
 
 test.describe('CodeCall access control E2E (GHSA-6w3j-82v5-6qrr)', () => {
   test.use({

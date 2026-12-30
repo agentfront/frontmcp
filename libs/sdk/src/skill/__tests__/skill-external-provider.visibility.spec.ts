@@ -188,3 +188,17 @@ describe('skills served by an external provider', () => {
     expect((await admin.request('skills/load', { skillIds: ['admin-notes'] })).error).toBeUndefined();
   });
 });
+
+describe('skills of an external provider on a server without `authorities`', () => {
+  it('are served over HTTP where they have no rule, and one with a rule is not found', async () => {
+    const { handler } = await createTestFetchServer({
+      info: { name: 'external-without-authorities', version: '1.0.0' },
+      apps: [DeskApp],
+      skillsConfig: { enabled: true, externalProvider: new StoredSkillsProvider({ mode: 'read-only' }) },
+    });
+    const get = (id: string) => handler(new Request(`http://localhost/skills/${id}`));
+
+    expect((await get('open-notes')).status).toBe(200);
+    expect((await get('admin-notes')).status).toBe(404);
+  });
+});

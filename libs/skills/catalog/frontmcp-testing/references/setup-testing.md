@@ -310,7 +310,7 @@ test('prompts return well-formed messages', async ({ mcp }) => {
 
 For more control, use `McpTestClient` and `TestServer` directly:
 
-> **Note:** `TestServer.start({ command })` accepts any command that boots your server — your `dev` npm script, the built artifact (e.g. `node dist/main.js`), or `npx tsx src/main.ts` for unbuilt sources. The example below uses `npx tsx`; substitute whatever you use to start the server in development.
+> **Note:** `TestServer.start({ command })` accepts any command that boots your server — your `dev` npm script, the built artifact (e.g. `node dist/node/<name>.bundle.js`), or `npx tsx src/main.ts` for unbuilt sources. The example below uses `npx tsx`; substitute whatever you use to start the server in development.
 
 ```typescript
 // advanced.e2e.spec.ts
@@ -543,10 +543,10 @@ export default {
     '^.+\\.[tj]sx?$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.spec.json' }],
   },
   // ESM-only deps (jose, reached via @frontmcp/sdk) must be transpiled, not
-  // ignored. Skipping the `.pnpm` segment re-anchors the regex on the inner
-  // `node_modules/`, so this holds under npm, yarn AND pnpm's symlinked store;
+  // ignored. The regex matches at the last `node_modules/` of a path only, so
+  // this holds for a nested package and under pnpm's symlinked store too;
   // the trailing character classes cover Windows separators.
-  transformIgnorePatterns: ['node_modules[/\\\\](?!\\.pnpm[/\\\\])(?!(jose)[/\\\\])'],
+  transformIgnorePatterns: ['node_modules[/\\\\](?!.*node_modules[/\\\\])(?!(jose)[/\\\\])'],
   coverageThreshold: {
     global: {
       statements: 95,

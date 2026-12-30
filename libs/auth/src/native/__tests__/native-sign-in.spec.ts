@@ -81,6 +81,12 @@ describe('authorizationServerMetadataUrls', () => {
 });
 
 describe('discoverAuthorizationServer', () => {
+  it('leaves out a document larger than 1 MiB', async () => {
+    serve({ [RFC8414_URL]: metadata({ padding: 'x'.repeat(1_048_576) }) });
+
+    await rejection(discoverAuthorizationServer(ISSUER));
+  });
+
   it('takes the document whose issuer is the issuer, as written', async () => {
     serve({ [RFC8414_URL]: metadata() });
 

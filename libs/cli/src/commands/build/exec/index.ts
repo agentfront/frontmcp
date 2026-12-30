@@ -4,6 +4,7 @@
  * Output (server-only mode):
  *   dist/{name}.bundle.js       — esbuild single-file bundle
  *   dist/{name}.manifest.json   — app metadata (runtime reqs, setup questions)
+ *   dist/package.json           — marks the bundles as CommonJS and lists the packages they load
  *   dist/{name}                 — bash runner script
  *   dist/install-{name}.sh      — bash installer script
  *
@@ -29,6 +30,13 @@ import { ensureDir, fileExists } from '@frontmcp/utils';
 import { resolveEmittedEntry } from '../../../shared/emitted-entry';
 import { runTsc } from '../../../shared/tsc';
 import { cleanIntermediateFiles } from './clean-intermediates';
+import {
+  claimOutputPackage,
+  isEsModuleFolder,
+  markCompiledFilesCommonJs,
+  outputDependencies,
+  writeOutputPackage,
+} from './output-package';
 import { REQUIRED_DECORATOR_FIELDS } from '../../../core/tsconfig';
 import { serverBundleBanner } from '../../../config/deployment-env';
 import type { CliTargetConfig, ServerDefaults } from '../../../config/frontmcp-config.types';
@@ -137,6 +145,13 @@ export async function buildExec(
   // 4. Compile TypeScript
   console.log(`${c('cyan', '[build:exec]')} compiling TypeScript...`);
   await ensureDir(outDir);
+  const writesPackage = await claimOutputPackage(outDir);
+  if (!writesPackage && (await isEsModuleFolder(outDir))) {
+    console.warn(
+      `${c('yellow', '[build:exec]')} ${path.join(outDir, 'package.json')} sets "type": "module", and this target writes ` +
+        'CommonJS files next to it, which Node.js cannot run there. Build into a folder of its own, such as the default "dist" (--out-dir).',
+    );
+  }
   // Slack covers coarse filesystem mtime granularity.
   const buildStartedAt = Date.now() - 2000;
   const entriesBeforeBuild = new Set(fs.readdirSync(outDir));
@@ -164,6 +179,7 @@ export async function buildExec(
   // 5. Bundle with esbuild
   console.log(`${c('cyan', '[build:exec]')} bundling with esbuild...`);
   const { compiledEntry, emittedEntryDir } = resolveEmittedEntry(outDir, entry);
+  if (writesPackage) await markCompiledFilesCommonJs(outDir, emittedEntryDir);
 
   // Always build non-self-contained first (schema extraction needs host SDK).
   // A `--target node` bundle also runs on its own (`node <name>.bundle.js`, the generated
@@ -209,6 +225,7 @@ export async function buildExec(
 
   // 7. CLI build step (if enabled)
   let cliBundlePath: string | undefined;
+  const externalImports = [...bundleResult.externalImports];
   if (cliEnabled) {
     console.log(`${c('cyan', '[build:exec]')} extracting schemas for CLI...`);
 
@@ -367,6 +384,7 @@ export async function buildExec(
       selfContained: !!seaEnabled,
     });
     cliBundlePath = cliResult.bundlePath;
+    externalImports.push(...cliResult.externalImports);
     console.log(
       `${c('green', '[build:exec]')} CLI bundle: ${path.relative(cwd, cliResult.bundlePath)} (${formatSize(cliResult.bundleSize)})`,
     );
@@ -445,6 +463,12 @@ export async function buildExec(
     `${c('green', '[build:exec]')} manifest: ${path.relative(cwd, manifestPath)}`,
   );
 
+  // A single executable holds its packages; the bundles beside it only need the CommonJS mark.
+  if (writesPackage) {
+    const dependencies = seaEnabled ? {} : await outputDependencies(cwd, externalImports);
+    await writeOutputPackage(outDir, config.version, dependencies);
+  }
+
   // 10. Generate runner script (dispatches to CLI bundle or SEA binary)
   const runnerContent = generateRunnerScript(config, !!cliEnabled, !!seaEnabled);
   const runnerPath = path.join(outDir, config.name);
@@ -469,6 +493,7 @@ export async function buildExec(
     `${config.name}.bundle.js`,
     `${config.name}-cli.bundle.js`,
     `${config.name}.manifest.json`,
+    'package.json',
     config.name,
     `install-${config.name}.sh`,
     `${config.name}-bin`,
@@ -528,6 +553,7 @@ export async function buildExec(
     console.log(`  ${path.relative(cwd, seaCliResult.executablePath)}  ${c('gray', `(${formatSize(seaCliResult.executableSize)})`)}`);
   }
   console.log(`  ${path.relative(cwd, manifestPath)}`);
+  if (writesPackage) console.log(`  ${path.relative(cwd, path.join(outDir, 'package.json'))}`);
   console.log(`  ${path.relative(cwd, runnerPath)}`);
   console.log(`  ${path.relative(cwd, installerPath)}`);
 

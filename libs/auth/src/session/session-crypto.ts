@@ -10,9 +10,9 @@
  */
 
 import {
-  getEnv,
   isProduction,
   isSignedData,
+  secretFromEnv,
   signData,
   verifyData,
   verifyOrParseData,
@@ -46,7 +46,7 @@ export interface SessionSigningConfig {
  * Throws if no secret is available in production.
  */
 function getSigningSecret(config?: SessionSigningConfig): string {
-  const secret = config?.secret || getEnv('MCP_SESSION_SECRET');
+  const secret = config?.secret || secretFromEnv('MCP_SESSION_SECRET');
 
   if (!secret) {
     if (isProduction()) {

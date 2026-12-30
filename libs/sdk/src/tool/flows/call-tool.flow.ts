@@ -1,6 +1,7 @@
 // tools/flows/call-tool.flow.ts
 import {
   AuthorityDeniedError,
+  grantStartOfClaims,
   resolveRequiredScopes,
   signInClaimsOf,
   signIncrementalAuthTicket,
@@ -35,7 +36,12 @@ import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
 import { getAuthorizedAppIds, incrementalTicketAudience } from '../../auth/authorized-apps.utils';
 import { getConsentedToolIds, isToolConsented } from '../../auth/consent.utils';
 import { enforcePublicAccess, publicAccessFor } from '../../auth/public-access.utils';
-import { argumentsAsParsed } from '../../builtin/authorities/authorities-input';
+import {
+  argumentsAsParsed,
+  isStillSettled,
+  settledArgumentsOf,
+  type SettledArguments,
+} from '../../builtin/authorities/authorities-input';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
 import {
   acquireConcurrencySlots,
@@ -44,7 +50,6 @@ import {
   FlowBase,
   FlowControl,
   FlowHooksOf,
-  GLOBAL_RATE_LIMIT_CHECKED,
   isOrchestratedMode,
   resolveAllowNonFinite,
   resolveOutputBudget,
@@ -62,6 +67,7 @@ import {
 import { callSurfaceOf, entryUnavailableError, isOfferedOnSurface } from '../../common/availability';
 import { resolveInputUndeclaredKeysPolicy } from '../../common/metadata/input-policy';
 import { normalizeToolAuthProviders, resolveToolVisibility } from '../../common/metadata/tool.metadata';
+import { ownStorePart } from '../../common/utils/server-keys.utils';
 import {
   lookupTool,
   ownerQualifiedName,
@@ -83,7 +89,6 @@ import {
   InvalidOutputError,
   isClientFacingError,
   MissingClientCapabilityError,
-  RateLimitError,
   StaleToolListError,
   TaskAugmentationNotSupportedError,
   TaskAugmentationRequiredError,
@@ -93,25 +98,28 @@ import {
   ToolNotConsentedError,
   ToolNotFoundError,
 } from '../../errors';
+import { shortenZodMessage } from '../../errors/validation-issues';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
 import { hooksBoundTo } from '../../hooks/hooks.utils';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
 import { type Scope } from '../../scope';
+import { textForLog } from '../../scope/flows/log-text';
 import { isSkillsOnlyRequest } from '../../skill/skill-mode.utils';
 import { assertEntryEnabled, isEntryEnabled, SURFACE_META_KEY, switchesOf } from '../../surface';
 import { generateTaskId } from '../../task/helpers/task-id';
 import { TaskNotifier } from '../../task/helpers/task-notifier';
 import { isTaskRunContext } from '../../task/helpers/task-run-context';
-import { taskOwnerOf } from '../../task/task-owner';
+import { sessionIdOfRun, taskOwnerOf } from '../../task/task-owner';
 import { TASK_DEFAULTS, toWireShape, type TaskRecord } from '../../task/task.types';
 import { linkedAbortController } from '../../utils/abort.utils';
 import { appOwnerIdOf, hookOwnerIdOf, isServerEntryOwner } from '../../utils/lineage.utils';
+import { takeRateLimits } from '../tool-limits.utils';
 import { resolveStructuredContentValidation, toolInputPolicies, toolOutputPolicies } from '../tool-output-policy';
 import { asElicitationFallback, isReturnedCallToolResult } from '../tool.utils';
 import { isAppOnlyTool, knownPlatformOf, rendersAppPages } from '../ui/app-only-tools';
 import { toolServingMode } from '../ui/serving-mode-default';
-import { hasUIConfig, WIDGET_CALL_META_KEY } from '../ui/ui-shared';
+import { hasUIConfig, WIDGET_CALL_META_KEY, widgetToolOf } from '../ui/ui-shared';
 import { findUndeclaredArguments, formatKeyPath, shortenedKeyPath } from '../undeclared-arguments';
 import { askToOpenConnectPages, credentialsRequiredErrorOf, evaluateToolCredentialGate } from './tool-credentials.gate';
 
@@ -416,7 +424,9 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     if (!this.isClientCall()) return;
     if (!isSkillsOnlyRequest(this.state.authInfo, this.tryGetContext())) return;
     const { name } = this.state.required.input;
-    this.logger.verbose(`checkSkillsOnlyMode: refusing tool "${escapeControlCharacters(name)}" in skills-only mode`);
+    this.logger.verbose(
+      `checkSkillsOnlyMode: refusing tool "${textForLog(escapeControlCharacters(name))}" in skills-only mode`,
+    );
     throw new ToolNotFoundError(name);
   }
 
@@ -463,7 +473,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const currentSurface = listedSurface === undefined ? undefined : await this.currentToolSurface();
     if (currentSurface !== undefined ? currentSurface === listedSurface : !staleHere) return;
     this.logger.verbose(
-      `checkSurface: "${escapeControlCharacters(name)}" is not in the tool list that replaced the caller's`,
+      `checkSurface: "${textForLog(escapeControlCharacters(name))}" is not in the tool list that replaced the caller's`,
     );
     if (sessionId) surface?.refreshSession(sessionId);
     throw new StaleToolListError(name);
@@ -531,7 +541,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         );
         throw error;
       }
-      this.logger.warn(`findTool: tool "${escapeControlCharacters(name)}" not found`);
+      this.logger.warn(`findTool: tool "${textForLog(escapeControlCharacters(name))}" not found`);
       throw new ToolNotFoundError(name);
     }
 
@@ -561,7 +571,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       isAppOnlyTool(tool.metadata) &&
       this.isClientCall() &&
       !this.isTaskRun() &&
-      !rendersAppPages(this.appPagePlatform())
+      !rendersAppPages(this.appPagePlatform(), this.state.authInfo)
     ) {
       this.logger.warn(`findTool: rejecting tools/call of "${name}", a tool for the MCP Apps page only`);
       throw new ToolNotFoundError(name);
@@ -655,7 +665,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       throw new TaskStoreNotInitializedError();
     }
 
-    const sessionId = taskOwnerOf(this.state.authInfo);
+    const sessionId = taskOwnerOf(this.state.authInfo, ownStorePart(this.scope.metadata));
     if (!sessionId) {
       // Anonymous callers cannot be safely bound — task records must be session-scoped.
       throw new InternalMcpError('Task-augmented tools/call requires an identified session', 'TASK_SESSION_REQUIRED');
@@ -724,7 +734,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     // Emit the initial `working` status notification on the same SSE stream as
     // the CreateTaskResult response so clients that don't maintain a long-lived
     // GET stream still observe the task coming to life. Best-effort per spec.
-    notifier.sendStatus(record);
+    notifier.sendStatus(record, registry.connectionOf(record, this.state.authInfo));
 
     // Delegate execution to the configured runner (in-process for long-lived
     // Node servers, CLI-spawned child for `__cliMode`). The runner handles
@@ -737,8 +747,9 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       );
     }
     try {
-      await runner.run(record, { cleanedRequestParams: cleanedParams, ctx: this.input.ctx });
+      await runner.run(record, { cleanedRequestParams: cleanedParams, ctx: this.input.ctx, tool });
     } catch (err) {
+      registry.forgetConnection(taskId);
       this.logger.error('createTaskIfRequested: runner.run threw', {
         taskId,
         error: err instanceof Error ? err.message : String(err),
@@ -1018,6 +1029,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     // Only a server with a signing secret verified this token with its own key, so its `sub_id` is its own claim.
     const subjectIssuer = subjectIdIssuerOf(user as Record<string, unknown>);
     const subjectOrigin = subjectIdOriginOf(user as Record<string, unknown>);
+    const grantStartedAt = grantStartOfClaims(user as Record<string, unknown>);
 
     return signIncrementalAuthTicket(
       {
@@ -1028,12 +1040,23 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         toolId,
         audience: incrementalTicketAudience(this.scope),
         ...(priorAppIds && priorAppIds.size > 0 ? { priorAppIds: [...priorAppIds] } : {}),
+        ...(grantStartedAt !== undefined && { grantStartedAt }),
         ...(typeof user.email === 'string' ? { email: user.email } : {}),
         ...(typeof user.name === 'string' ? { name: user.name } : {}),
         claims: signInClaimsOf(user as Record<string, unknown>),
       },
       secret,
     );
+  }
+
+  /** The arguments `checkEntryAuthorities` parsed, which `validateInput` hands the tool unless a hook changed them. */
+  private settledArguments?: SettledArguments;
+
+  /** The tool's `inputSchema` result for the call, kept for `validateInput`, so its functions run once. */
+  private settleArguments(tool: CallToolEntry, input: Parameters<CallToolEntry['parseInput']>[0]): unknown {
+    const parsed = tool.parseInput(input);
+    this.settledArguments = settledArgumentsOf(tool, input, parsed);
+    return parsed;
   }
 
   /**
@@ -1071,7 +1094,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       unknown
     >;
     // Rules on `input.*` decide on the arguments the tool receives; sent ones that do not parse fail validateInput
-    const input = argumentsAsParsed(() => tool.parseInput(stateInput as never), sent);
+    const input = argumentsAsParsed(() => this.settleArguments(tool, stateInput as never), sent);
 
     const evalCtx = ctxBuilder.build(authInfo as Record<string, unknown>, input);
     const result = await engine.evaluate(authorities as import('@frontmcp/auth').AuthoritiesMetadata, evalCtx);
@@ -1111,7 +1134,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
     try {
       // The tool's own provider hierarchy wins over the scope-level instances in the flow deps.
-      const sessionKey = authInfo?.sessionId ?? 'anonymous';
+      const sessionKey = sessionIdOfRun(authInfo?.sessionId) ?? 'anonymous';
       const toolViews = await tool.providers.buildViews(sessionKey, new Map(this.deps), this.scope.providers);
       const contextProviders = new FlowContextProviders(tool.providers, toolViews.context);
       const executionAbort = linkedAbortController((ctx as { signal?: AbortSignal }).signal);
@@ -1162,6 +1185,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       this.logger.verbose('createToolCallContext:done');
     } catch (error) {
       if (error instanceof FlowControl || isClientFacingError(error)) throw error;
+      shortenZodMessage(error);
       this.logger.error('createToolCallContext: failed to create context', error);
       throw new ToolExecutionError(tool.metadata.name, error instanceof Error ? error : undefined);
     }
@@ -1278,30 +1302,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       return;
     }
 
-    const { tool } = this.state.required;
-    const context = this.tryGetContext();
-    const partitionCtx = buildPartitionContext(context);
-
-    // Check global rate limit first, unless http:request already counted this request
-    if (!context?.has(GLOBAL_RATE_LIMIT_CHECKED)) {
-      const globalResult = await manager.checkGlobalRateLimit(partitionCtx);
-      if (!globalResult.allowed) {
-        this.logger.warn('acquireQuota: global rate limit exceeded', {
-          retryAfterMs: globalResult.retryAfterMs,
-        });
-        throw new RateLimitError(Math.ceil((globalResult.retryAfterMs ?? 60_000) / 1000));
-      }
-    }
-
-    // Check per-tool rate limit
-    const result = await manager.checkRateLimit(tool.metadata.name, tool.metadata.rateLimit, partitionCtx);
-    if (!result.allowed) {
-      this.logger.warn('acquireQuota: tool rate limit exceeded', {
-        tool: tool.metadata.name,
-        retryAfterMs: result.retryAfterMs,
-      });
-      throw new RateLimitError(Math.ceil((result.retryAfterMs ?? 60_000) / 1000));
-    }
+    const { name, rateLimit } = this.state.required.tool.metadata;
+    await takeRateLimits(manager, name, rateLimit, this.tryGetContext(), this.logger);
 
     this.state.toolContext?.mark('acquireQuota');
     this.logger.verbose('acquireQuota:done');
@@ -1345,7 +1347,10 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     toolContext.mark('validateInput');
 
     try {
-      toolContext.input = tool.parseInput(input);
+      const settled = this.settledArguments;
+      toolContext.input = isStillSettled(settled, tool, input)
+        ? (settled.parsed as typeof toolContext.input)
+        : tool.parseInput(input);
     } catch (err) {
       if (err instanceof z.ZodError) {
         throw new InvalidInputError('Invalid tool input', err.issues);
@@ -1418,6 +1423,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       if (error instanceof InputRequiredSignal || error instanceof MissingClientCapabilityError) {
         throw error;
       }
+      shortenZodMessage(error);
       // Re-throw timeout errors without wrapping, after telling the still-running execute() to stop
       if (error instanceof ExecutionTimeoutError) {
         this.logger.warn('execute: tool execution timed out', {
@@ -1663,6 +1669,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         // For hybrid mode: build the component payload
         const componentPayload = scope.toolUI.buildHybridComponentPayload({
           toolName: tool.metadata.name,
+          pageName: tool.fullName,
           template: tool.metadata.ui?.template,
           uiConfig: tool.metadata.ui,
         });
@@ -1686,6 +1693,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         // For inline mode (default): render HTML with data embedded
         const uiRenderResult = await scope.toolUI.renderAndRegisterAsync({
           toolName: tool.metadata.name,
+          pageName: tool.fullName,
+          ownsPage: widgetToolOf(scope.tools, tool.fullName) === tool,
           requestId,
           input:
             input?.arguments && typeof input.arguments === 'object' && !Array.isArray(input.arguments)
@@ -1790,6 +1799,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     if (html === undefined) {
       const rendered = await this.scope.toolUI.renderAndRegisterAsync({
         toolName: tool.metadata.name,
+        pageName: tool.fullName,
+        ownsPage: widgetToolOf(this.scope.tools, tool.fullName) === tool,
         input:
           input?.arguments && typeof input.arguments === 'object' && !Array.isArray(input.arguments)
             ? input.arguments

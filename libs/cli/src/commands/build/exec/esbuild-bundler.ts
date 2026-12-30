@@ -67,6 +67,16 @@ export function missingOptionalPeers(
 export interface BundleResult {
   bundlePath: string;
   bundleSize: number;
+  /** What the bundle imports at run time instead of containing it. */
+  externalImports: string[];
+}
+
+/** The external imports esbuild left in the output files of a build. */
+export function externalImportsOf(result: { metafile?: import('esbuild').Metafile }): string[] {
+  return Object.values(result.metafile?.outputs ?? {})
+    .flatMap((output) => output.imports)
+    .filter((imported) => imported.external)
+    .map((imported) => imported.path);
 }
 
 /**
@@ -137,7 +147,7 @@ export async function bundleWithEsbuild(
         ...(config.esbuild?.external || []),
       ];
 
-  await esbuild.build({
+  const result = await esbuild.build({
     entryPoints: [entryPath],
     bundle: true,
     platform: 'node',
@@ -163,6 +173,7 @@ export async function bundleWithEsbuild(
   return {
     bundlePath,
     bundleSize: stat.size,
+    externalImports: externalImportsOf(result),
   };
 }
 

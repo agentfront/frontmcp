@@ -229,6 +229,14 @@ test.describe('SEP-2640 Skills Resources E2E', () => {
       expect(text).toContain('Basic Setup');
     });
 
+    test('should not serve a file whose name begins with a dot', async ({ mcp }) => {
+      const loaded = await mcp.resources.read('skill://docs-skill/SKILL.md');
+
+      expect(extractResourceText(loaded)).not.toContain('.draft');
+      expect(await mcp.resources.read('skill://docs-skill/references/.draft.md')).toBeError();
+      expect(await mcp.resources.read('skill://docs-skill/references/.draft')).toBeError();
+    });
+
     test('should return error for missing sub-file', async ({ mcp }) => {
       const result = await mcp.resources.read('skill://docs-skill/references/nonexistent.md');
       expect(result).toBeError();

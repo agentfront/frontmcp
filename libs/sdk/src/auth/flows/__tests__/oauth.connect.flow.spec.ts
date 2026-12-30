@@ -111,6 +111,18 @@ describe('OAuth Connect Flow (Checkpoint 3b)', () => {
     await adapter.disconnect();
   });
 
+  it('GET opens the page of a link that names the server', async () => {
+    const { scope, adapter } = await makeScope({ seedSub: 'user-1' });
+    Object.assign(scope.metadata, { info: { name: 'desk', version: '1.0.0' } });
+    const link = signCredentialResumeToken({ sub: 'user-1', key: 'acme', server: 'desk' }, SECRET);
+
+    expect(await connect(scope, { method: 'GET', query: { token: link } })).toMatchObject({
+      kind: 'html',
+      status: 200,
+    });
+    await adapter.disconnect();
+  });
+
   it('GET renders the single-field connect page for a valid token', async () => {
     const { scope, adapter } = await makeScope({
       seedSub: 'user-1',
@@ -128,6 +140,22 @@ describe('OAuth Connect Flow (Checkpoint 3b)', () => {
     expect(html).toContain('name="token"');
     expect(html).toContain('name="apiKey"');
     expect(html).toContain('Connect');
+    await adapter.disconnect();
+  });
+
+  it.each([
+    ['at the root, not under the entry path', { fullPath: '/mcp', routeBase: '' }, '/oauth/connect'],
+    [
+      'under the path of an app that signs in by itself',
+      { fullPath: '/mcp/crm', routeBase: '/crm' },
+      '/mcp/crm/oauth/connect',
+    ],
+  ])('sends its form %s', async (_label, paths, action) => {
+    const { scope, adapter } = await makeScope({ seedSub: 'user-1' });
+    Object.assign(scope, paths);
+
+    const output = await connect(scope, { method: 'GET', query: { token: token('user-1', 'acme') } });
+    expect(String(output?.body)).toContain(`action="${action}"`);
     await adapter.disconnect();
   });
 

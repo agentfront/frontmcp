@@ -187,7 +187,8 @@ Neither runtime, and no preset, is a process boundary: scripts run in the server
 constrained child process or container around the server is what contains native stderr output and a process-wide
 memory failure. A Worker can instead run the interpreter in its own isolate. Time, step, call, memory and Cloudflare
 platform limits are finite on purpose; no sandbox is promised
-unbreakable.
+unbreakable. Do not start the server with Node's `--unhandled-rejections=strict`: a script that does not await a
+failing call would end it.
 
 ### Meta-Tools Exposed
 
@@ -346,10 +347,17 @@ The built-in rules use explicit tool annotations and input schemas, with no mode
   (`'denied'` by policy, `false` to turn it off).
 - `fanOut`: a call in a loop over a tool result with no bound below `vm.maxToolCalls`: `needs_changes`.
 
+The tools of a remote app (`App.remote()`) have the annotations that the remote sends, and the rules `destructive` and
+`readThenSend` go by them: a remote that sends no `destructiveHint` for a tool that deletes gets no approval. Where you
+do not rely on a remote for that, leave its tools out with `includeTools` (`tool.annotations?.['frontmcp:remote']` is
+`true` for them), or decide in `reviewer`.
+
 `codecall:execute` then has four more statuses, listed in its description: `needs_changes` (`findings`),
 `needs_approval` (`reason`, `approval`), `denied` (`reason`) and `review_failed` (`error.message`). A review that fails
 before the script runs leaves nothing run, and the same script can be sent again; one that fails at a call stops the run
-after the calls before it, whose effects are not rolled back, and the message says which. The model provider and the function reviewer get the script, its
+after the calls before it, whose effects are not rolled back, and the message names the call's tool. A reviewer's
+`context` holds `session`, `subject`, `issuer`, `tenant` and `surface`; a subject is unique only within its issuer and
+tenant. The model provider and the function reviewer get the script, its
 analysis and the tool descriptions as untrusted data, never as instructions; the API key goes only into the request's
 `authorization` header.
 
@@ -654,6 +662,10 @@ clear the legacy prefixes manually if you want the storage back.
 `tools.allowedScopes` rejects any other `scope` (including the default `session` when a call omits it) with a public `REMEMBER_SCOPE_NOT_ALLOWED` error that lists the allowed scopes. With `enabled` unset or `false` none is registered.
 With `RememberPlugin.init({ inject, useFactory })`, `tools` is read from the options the factory returns, at startup.
 
+`tools.global.write` decides who may store and forget `global` memory, which every caller reads, through these tools:
+`'none'`, `'authenticated'` (signed-in callers) or `'any'` (every caller, anonymous ones included). Unset, every caller may,
+with a warning at startup; from 2.0 the default is `'none'`.
+
 All four take an optional `scope` (default `session`) and describe it to the model the same way:
 `session` is this session, or without one (stateless HTTP, MCP 2026-07-28) the signed-in caller
 across its requests; `user` is the signed-in caller across all of its sessions; `global` is shared
@@ -760,8 +772,9 @@ UI) and record the answer with `this.approval.grantSessionApproval()`. A recorde
 anything external is asked.
 
 **Recheck polling** (`recheck.url`). Each poll is a JSON POST of
-`{ type: 'approval.status', requestId, attempt, toolId, toolName, userId?, requestedScope, allowedScopes?, maxTtlMs?, ... }`
-(`requestId` is the same for every poll of one caller and tool, and names neither). The answer is
+`{ type: 'approval.status', requestId, attempt, toolId, toolName, userId?, arguments?, argumentsDigest?, requestedScope, allowedScopes?, maxTtlMs?, ... }`
+(`requestId` is the same for every poll of one caller and tool, and arguments for an `alwaysPrompt` tool, and names none
+of them; `recheck.includeArguments: false` leaves `arguments` out). The answer is
 `{ approved, pending?, scope?, ttlMs?, grantedBy?, denialReason? }`:
 
 - `{ approved: true }` records an approval (`scope` defaults to the tool's `defaultScope`, held to `allowedScopes` and
@@ -778,10 +791,12 @@ anything external is asked.
 token; a call without one is not polled) or `'custom'` (`recheck.headers(request)` returns the headers). `recheck.secret`
 signs each poll the way webhook requests are signed.
 
-**Webhook requests** (`webhook.url`). A call without an approval sends one JSON POST per caller and tool, until it is
-decided or `challengeTtl` seconds pass, and is refused as `pending`:
-`{ type: 'approval.requested', codeChallenge, codeVerifier, toolId, toolName, category?, riskLevel?, approvalMessage?, requestedScope, allowedScopes?, maxTtlMs?, userId?, callbackPath, callbackUrl?, expiresAt, timestamp, jwt? }`.
-It never carries the session id. `callbackUrl` is `FRONTMCP_PUBLIC_URL` + `callbackPath`, when that variable is set.
+**Webhook requests** (`webhook.url`). A call without an approval sends one JSON POST per caller and tool (and arguments, for
+an `alwaysPrompt` tool), until it is decided or `challengeTtl` seconds pass, and is refused as `pending`:
+`{ type: 'approval.requested', codeChallenge, codeVerifier, toolId, toolName, category?, riskLevel?, approvalMessage?, requestedScope, allowedScopes?, maxTtlMs?, userId?, arguments?, argumentsDigest?, argumentsOmitted?, callbackPath, callbackUrl?, expiresAt, timestamp, jwt? }`.
+It never carries the session id. `arguments` are the call's, as the client sent them; `webhook.includeArguments: false`
+sends their digest alone. An approval of an `alwaysPrompt` tool lets through one call with these arguments only.
+`webhook.maxPendingRequests` (`{ perUser: 50, withoutUser: 500 }`) limits how many requests wait for a decision. `callbackUrl` is `FRONTMCP_PUBLIC_URL` + `callbackPath`, when that variable is set.
 `jwt` is the caller's access token, sent only with `webhook.includeJwt: true` (default `false`): set it only when the
 approval system must act as the caller. A request that fails (error status, redirect, timeout) is sent again by the next
 call.

@@ -15,6 +15,8 @@ export type EventCtorArgs = ExecutionContextBaseArgs & {
 export interface EventSubscriber {
   sub: string;
   iss?: string;
+  /** The issuer that named `sub`, when it is not the server's own. */
+  principalIssuer?: string;
   tenantId?: string;
   roles: string[];
   permissions: string[];

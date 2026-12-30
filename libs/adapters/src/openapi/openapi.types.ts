@@ -762,6 +762,10 @@ interface BaseOptions {
    * With an `authProviderMapper`, it fills every credential no mapper function returned (a mapped
    * value wins), so the caller's token (`passthroughCallerToken`) is never used alongside it.
    *
+   * `apiKey` fills an operation with one API key scheme. For one with several, `apiKeys` has each key under the header,
+   * query parameter or cookie it is sent in: `{ 'X-App-Key': appKey, 'X-Org-Key': orgKey }`. For digest and other
+   * schemes whose `Authorization` header is made for each request, `customResolver` is a function that returns it.
+   *
    * @example
    * ```typescript
    * staticAuth: {
@@ -788,6 +792,22 @@ interface BaseOptions {
    * @default false
    */
   passthroughCallerToken?: boolean;
+
+  /**
+   * Whether a call goes out only when it has every credential of one alternative of the operation's `security`.
+   * Without it, a request with a part of them is sent too, as in earlier versions, and the server warns at startup when
+   * the document has an operation that needs several. `false` keeps that and leaves out the warning.
+   *
+   * An alternative with a client certificate counts only with `staticAuth.clientCertificate` or a `securityResolver`.
+   */
+  requireAllCredentials?: boolean;
+
+  /**
+   * Whether the credential of a cookie security scheme is sent as it is given. Without it, the value is percent-encoded
+   * (`a=b` as `a%3Db`), as in earlier versions, and a warning says so when that changes a credential. `false` keeps that
+   * and leaves out the warning. With `true`, a call whose credential a cookie can't carry fails.
+   */
+  rawCookieCredentials?: boolean;
 
   /**
    * Options for loading the OpenAPI specification.

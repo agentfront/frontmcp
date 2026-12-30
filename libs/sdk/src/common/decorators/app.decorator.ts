@@ -138,6 +138,10 @@ function esmApp(specifier: string, options?: EsmAppOptions): RemoteAppMetadata {
     packageConfig.importMap = options.importMap;
     hasPackageConfig = true;
   }
+  if (options?.applyDeclaredFields !== undefined) {
+    packageConfig.applyDeclaredFields = options.applyDeclaredFields;
+    hasPackageConfig = true;
+  }
 
   return {
     name: options?.name ?? parsed.fullName,

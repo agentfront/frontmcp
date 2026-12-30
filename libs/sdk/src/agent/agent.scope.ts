@@ -22,6 +22,8 @@ import { FlowExitedWithoutOutputError } from '../errors';
 import FlowRegistry from '../flows/flow.registry';
 import { checkHookOrder, hookRunsOf } from '../hooks/hook-order';
 import HookRegistry from '../hooks/hook.registry';
+import { declaredProviderHooks } from '../hooks/hooks.utils';
+import { labelsOf, reportIdleHooks } from '../hooks/provider-class-hooks';
 import PluginRegistry from '../plugin/plugin.registry';
 import GetPromptFlow from '../prompt/flows/get-prompt.flow';
 import PromptsListFlow from '../prompt/flows/prompts-list.flow';
@@ -202,6 +204,7 @@ export class AgentScope {
       id: this.id,
       ref: this.agentOwner.ref,
     };
+    await this.registerProviderHooks(pluginOwner);
     this.agentPlugins = new PluginRegistry(this.agentProviders, this.metadata.plugins ?? [], pluginOwner);
     await this.agentPlugins.ready;
 
@@ -261,6 +264,19 @@ export class AgentScope {
 
   get hooks(): HookRegistry {
     return this.agentHooks;
+  }
+
+  /** The hooks of the agent's own providers, before plugins load: those a plugin exports hook through the plugin. */
+  private async registerProviderHooks(owner: EntryOwnerRef): Promise<void> {
+    const hooks = declaredProviderHooks(this.agentProviders, this.metadata.providers, owner);
+    if (hooks.length === 0) return;
+    const rules = this.agentProviders.hookRules;
+    if (rules.strict) {
+      await this.agentHooks.registerHooks(false, ...hooks);
+      return;
+    }
+    const labels = labelsOf(hooks.map(({ metadata }) => metadata));
+    reportIdleHooks(`The providers of the agent "${this.id}" declare hooks that never run: ${labels}.`, rules);
   }
 
   get providers(): ProviderRegistry {

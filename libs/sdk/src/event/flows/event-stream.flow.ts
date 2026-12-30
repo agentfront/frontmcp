@@ -23,7 +23,7 @@ import {
   readerSubscriptionOf,
   type EventReader,
 } from '../event-gates';
-import { reauthorizeSubscriber } from '../event-reauthorization';
+import { namedSubscriber, reauthorizeSubscriber } from '../event-reauthorization';
 import type EventRegistry from '../event.registry';
 import { EventStream } from '../stream/event-stream';
 import { type EventStreams } from '../stream/event-streams';
@@ -177,6 +177,7 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
       context,
       reader,
       subscription,
+      namedReader: namedSubscriber(this.scope, reader),
       arguments: subscriptionArguments,
       cursor: this.input.request.params.cursor,
       maxAgeMs: this.input.request.params.maxAgeMs,

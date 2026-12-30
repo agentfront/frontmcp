@@ -7,6 +7,7 @@ import {
   createGlobMatcher,
   escapeGlob,
   globToRegex,
+  literalPrefixOf,
   matchesPattern,
   validatePattern,
 } from '../utils/pattern';
@@ -294,6 +295,19 @@ describe('Pattern Matching Utilities', () => {
       expect(escaped).toBe('user\\*123\\?');
       expect(matchesPattern(id, escaped)).toBe(true);
       expect(matchesPattern('userX123Y', escaped)).toBe(false);
+    });
+  });
+
+  describe('literalPrefixOf', () => {
+    it.each([
+      ['user:*:profile', 'user:'],
+      ['user:a?', 'user:a'],
+      ['user:42', 'user:42'],
+      ['*', ''],
+      [`user:${escapeGlob('a*b?')}:*`, 'user:a*b?:'],
+      ['user:a\\', 'user:a\\'],
+    ])('reads the text every key of "%s" starts with as "%s"', (pattern, prefix) => {
+      expect(literalPrefixOf(pattern)).toBe(prefix);
     });
   });
 });

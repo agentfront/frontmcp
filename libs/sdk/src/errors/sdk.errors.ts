@@ -1,3 +1,5 @@
+import { shownAddress, withoutAddress } from '@frontmcp/utils';
+
 import { InternalMcpError, PublicMcpError } from './mcp.error';
 
 /**
@@ -111,7 +113,7 @@ export class InvalidSkillError extends InternalMcpError {
 export class SkillInstructionFetchError extends InternalMcpError {
   constructor(url: string, status: number, statusText: string) {
     super(
-      `Failed to fetch skill instructions from "${url}": ${status} ${statusText}`,
+      `Failed to fetch skill instructions from "${shownAddress(url)}": ${status} ${withoutAddress(statusText, url)}`,
       'SKILL_INSTRUCTION_FETCH_FAILED',
     );
   }
@@ -220,6 +222,15 @@ export class VercelKvAsyncInitRequiredError extends InternalMcpError {
       message || 'Vercel KV requires async initialization. Call init() before use.',
       'VERCEL_KV_ASYNC_INIT_REQUIRED',
     );
+  }
+}
+
+/**
+ * Thrown when `fetch.egress` refuses a request of `this.fetch()`.
+ */
+export class EgressDeniedError extends InternalMcpError {
+  constructor(destination: string, reason: string) {
+    super(`this.fetch() refused ${destination}: ${reason}`, 'EGRESS_DENIED');
   }
 }
 

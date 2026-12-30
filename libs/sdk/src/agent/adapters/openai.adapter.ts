@@ -276,6 +276,7 @@ export type OpenAIAdapterConfig =
 // ============================================================================
 
 export class OpenAIAdapter extends BaseLlmAdapter implements AgentLlmAdapter {
+  readonly needsProviderToolNames = true;
   private client: OpenAIClient | undefined;
   private readonly providedClient: OpenAIClient | undefined;
   private readonly apiMode: OpenAIApiMode;

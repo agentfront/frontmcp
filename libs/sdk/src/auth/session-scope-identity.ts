@@ -4,6 +4,7 @@
 
 import { idTextOf, isAnonymousSubject, normalizeIssuer } from '@frontmcp/auth/schemas';
 
+import type { Authorization } from '../common';
 import {
   callerOf,
   FILLED_IN_ISSUERS,
@@ -53,8 +54,16 @@ export function principalScopeIdentity(
   return tenant === undefined ? identity : `tenant-principal:${encodeURIComponent(tenant)}:${identity}`;
 }
 
+/** An authorization of `scope`, with the issuer of its sign-in (`ScopeEntry.signInIssuer`) for a signed-in caller. */
+export function withSignInIssuer(scope: { signInIssuer?: string }, authorization: Authorization): Authorization {
+  const { signInIssuer } = scope;
+  if (signInIssuer === undefined || isAnonymousSubject(authorization.user?.sub)) return authorization;
+  return { ...authorization, signInIssuer };
+}
+
 /** The parts of a scope that say which issuer names its own users. */
 interface HostedScope {
+  signInIssuer?: string;
   auth?: { issuer?: string; ownSubjectIssuer?(): string | undefined };
 }
 
@@ -63,8 +72,9 @@ interface HostedScope {
  * with an `iss` that is not the scope's own is not the one the scope knows by the same subject, as a caller with
  * `extra.principalIssuer` is not: what is kept per user is kept with that issuer, as `extra.signInIssuer`. Authority
  * rules read `principalIssuer` alone, so they see the subject the host gave. An `extra.signInIssuer` the host gives
- * counts where the claims do not name the subject (`issuerOfSubject()`). Auth info made for a request (it has
- * `principalIssuer`, if only as undefined) keeps the issuer it has.
+ * counts where the claims do not name the subject (`issuerOfSubject()`). A user of the scope's own has the issuer of the
+ * scope's sign-in (`ScopeEntry.signInIssuer`), as over HTTP. Auth info made for a request (it has `principalIssuer`, if
+ * only as undefined) keeps the issuer it has.
  *
  * Exported for the official plugins that run flows for such a caller. It is no API to build on: it may change or go in
  * any release.
@@ -74,12 +84,20 @@ export function withHostIssuer<Info extends HostAuthInfo>(scope: HostedScope, gi
   const { extra } = authInfo;
   const { sub, issuer = '' } = callerOf(authInfo) ?? {};
   const isDecided = extra !== undefined && 'principalIssuer' in extra;
-  if (isDecided || isAnonymousSubject(sub) || FILLED_IN_ISSUERS.includes(issuer)) return authInfo;
+  if (isDecided || isAnonymousSubject(sub)) return authInfo;
+  if (FILLED_IN_ISSUERS.includes(issuer)) return withScopeSignIn(scope, authInfo);
   const signInIssuer = normalizeIssuer(issuer);
-  const own = [scope.auth?.issuer, scope.auth?.ownSubjectIssuer?.()].map(normalizeIssuer);
+  const own = [scope.auth?.issuer, scope.auth?.ownSubjectIssuer?.(), scope.signInIssuer].map(normalizeIssuer);
   if (!['', ...own].includes(signInIssuer)) return { ...authInfo, extra: { ...extra, signInIssuer } };
   // An issuer the host gives beside claims that name the user, one of the scope's own, does not count
   const isNamedByClaims = hostSubjectOf(authInfo) === undefined && resolveIssuer({ user: authInfo.user }) === issuer;
-  if (!extra?.['signInIssuer'] || !isNamedByClaims) return authInfo;
-  return { ...authInfo, extra: { ...extra, signInIssuer: undefined } };
+  if (!extra?.['signInIssuer']) return withScopeSignIn(scope, authInfo);
+  if (!isNamedByClaims) return authInfo;
+  return { ...authInfo, extra: { ...extra, signInIssuer: scope.signInIssuer } };
+}
+
+/** The auth info of a user a host names without another issuer: one of the scope's own sign-in, if the server has several. */
+function withScopeSignIn<Info extends HostAuthInfo>({ signInIssuer }: HostedScope, authInfo: Info): Info {
+  if (signInIssuer === undefined || authInfo.extra?.['signInIssuer']) return authInfo;
+  return { ...authInfo, extra: { ...authInfo.extra, signInIssuer } };
 }

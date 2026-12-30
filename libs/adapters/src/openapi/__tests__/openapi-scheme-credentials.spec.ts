@@ -574,4 +574,88 @@ describe('OpenAPI adapter - a credential for the operation’s own scheme (regre
       expect(received).toHaveLength(0);
     });
   });
+
+  describe('requireAllCredentials', () => {
+    const alternativesSpec = (security: OpenAPIV3.SecurityRequirementObject[]): OpenAPIV3.Document => {
+      const spec = hybridSpec(baseUrl);
+      const operation = { operationId: 'hybridReport', security, responses: { '200': { description: 'ok' } } };
+      return { ...spec, paths: { '/reports/hybrid': { get: operation } } };
+    };
+    const both = [{ DeskToken: [], ReportsKey: [] }];
+    const names = (logger: ReturnType<typeof createMockLogger>) => warningsOf(logger).includes('requireAllCredentials');
+
+    it('sends no request with a part of the credentials, and names the missing scheme', async () => {
+      const { tool, logger } = await startAdapter(
+        { requireAllCredentials: true, staticAuth: { jwt: 'desk-token' } },
+        alternativesSpec(both),
+      );
+
+      await expect(tool('hybridReport')({}, callerContext)).rejects.toThrow(
+        /Required security schemes: ReportsKey \(apiKey\)/,
+      );
+      expect(received).toEqual([]);
+      expect(names(logger)).toBe(false);
+    });
+
+    it('sends a request with every credential of one alternative, from any source', async () => {
+      const options = { requireAllCredentials: true, staticAuth: { jwt: 'desk-token' } };
+      const headers = await startAdapter(
+        { ...options, additionalHeaders: { 'X-Reports-Key': 'reports-key' } },
+        alternativesSpec(both),
+      );
+      const otherAlternative = await startAdapter(
+        options,
+        alternativesSpec([{ ReportsKey: [], ExportKey: [] }, { DeskToken: [] }]),
+      );
+      const optional = await startAdapter({ requireAllCredentials: true }, alternativesSpec([...both, {}]));
+
+      await headers.tool('hybridReport')({}, callerContext);
+      await otherAlternative.tool('hybridReport')({}, callerContext);
+      await optional.tool('hybridReport')({}, callerContext);
+
+      expect(received.map(({ authorization, reportsKey }) => [authorization, reportsKey])).toEqual([
+        ['Bearer desk-token', 'reports-key'],
+        ['Bearer desk-token', undefined],
+        [undefined, undefined],
+      ]);
+    });
+
+    it('counts an alternative with a client certificate only where the server has one', async () => {
+      const spec = alternativesSpec([{ DeskCertificate: [] }, { ReportsKey: [], DeskToken: [] }]);
+      Object.assign(spec, { openapi: '3.1.0' });
+      spec.components = {
+        securitySchemes: {
+          ...spec.components?.securitySchemes,
+          DeskCertificate: { type: 'mutualTLS' } as unknown as OpenAPIV3.SecuritySchemeObject,
+        },
+      };
+      const options = { requireAllCredentials: true, staticAuth: { jwt: 'desk-token' } };
+      const without = await startAdapter(options, spec);
+      const clientCertificate = { cert: 'made-up', key: 'made-up' };
+      const withCertificate = await startAdapter(
+        { ...options, staticAuth: { ...options.staticAuth, clientCertificate } },
+        spec,
+      );
+
+      await expect(without.tool('hybridReport')({}, callerContext)).rejects.toThrow(/Authentication required/);
+      await withCertificate.tool('hybridReport')({}, callerContext);
+
+      expect(received).toHaveLength(1);
+    });
+
+    it('is off without the option: a part is sent, and the start names the option once', async () => {
+      const unset = await startAdapter({ staticAuth: { jwt: 'desk-token' } }, alternativesSpec(both));
+      const off = await startAdapter(
+        { requireAllCredentials: false, staticAuth: { jwt: 'desk-token' } },
+        alternativesSpec(both),
+      );
+      const single = await startAdapter({ staticAuth: { jwt: 'desk-token' } }, reportsOnlySpec(baseUrl));
+
+      await unset.tool('hybridReport')({}, callerContext);
+
+      expect(received).toHaveLength(1);
+      expect([names(unset.logger), names(off.logger), names(single.logger)]).toEqual([true, false, false]);
+      expect(warningsOf(unset.logger)).toContain('need several credentials: 1, such as hybridReport.');
+    });
+  });
 });

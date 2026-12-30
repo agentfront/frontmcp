@@ -197,4 +197,16 @@ describe('getCookie', () => {
   it('should return undefined for undefined header', () => {
     expect(getCookie(undefined, 'name')).toBeUndefined();
   });
+
+  it.each([
+    ['an escaped name', '__Host-%73ession=other; __Host-session=mine'],
+    ['a name with a no-break space', '\u00a0__Host-session=other; __Host-session=mine'],
+    ['a second cookie of the name', '__Host-session=mine; __Host-session=other'],
+  ])('reads the cookie of exactly that name beside %s', (_label, header) => {
+    expect(getCookie(header, '__Host-session')).toBe('mine');
+  });
+
+  it('finds a cookie as buildSetCookie writes its name', () => {
+    expect(getCookie('my%20cookie=val%3Due', 'my cookie')).toBe('val=ue');
+  });
 });

@@ -7,7 +7,7 @@ import 'reflect-metadata';
 
 import { SignJWT } from 'jose';
 
-import { type CredentialProviderConfig } from '@frontmcp/auth';
+import { browserSigninCookieName, browserSigninCookieValue, type CredentialProviderConfig } from '@frontmcp/auth';
 import { MemoryStorageAdapter } from '@frontmcp/utils';
 
 import {
@@ -18,7 +18,7 @@ import {
   type TestFetchServer,
   type TestJwtIssuer,
 } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
-import { disposeServers, httpGet, postForm } from '../../../__test-utils__/helpers/oauth-flow.helpers';
+import { CookieJar, disposeServers, httpGet, postForm } from '../../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../../common';
 import { type LocalPrimaryAuth } from '../../instances/instance.local-primary-auth';
 
@@ -98,19 +98,29 @@ async function serverWith(
   return server;
 }
 
-async function callContact(server: TestFetchServer, token: string, tool = 'crm_contact'): Promise<JsonRpcMessage> {
+async function callContact(
+  server: TestFetchServer,
+  token: string,
+  tool = 'crm_contact',
+  path = '/',
+): Promise<JsonRpcMessage> {
   const { message } = await rpc20260728(
     server.handler,
     'tools/call',
     { name: tool, arguments: {} },
-    { headers: { host: HOST, authorization: `Bearer ${token}` } },
+    { path, headers: { host: HOST, authorization: `Bearer ${token}` } },
   );
   return message;
 }
 
 /** The link a refused call carries, as a path and query on the server. */
-async function connectPathFrom(server: TestFetchServer, token: string, tool = 'crm_contact'): Promise<string> {
-  const message = await callContact(server, token, tool);
+async function connectPathFrom(
+  server: TestFetchServer,
+  token: string,
+  tool = 'crm_contact',
+  path = '/',
+): Promise<string> {
+  const message = await callContact(server, token, tool, path);
   expect(message.error?.code).toBe(-32001);
   const authUrl = String((message.error?.data as { authUrl?: unknown }).authUrl);
   expect(authUrl.startsWith(`${RESOURCE}/oauth/connect?token=`)).toBe(true);
@@ -341,5 +351,65 @@ describe('connect on a provider whose scope is not user', () => {
         authProvidersVault: { providers: [{ ...crm, scope: 'session' }] },
       }),
     ).rejects.toThrow(/connect is for a provider whose scope is user/);
+  });
+});
+
+describe('the connect link of a server with an entry path', () => {
+  it('opens at the root, where the page is, and its form goes there too', async () => {
+    const issuer = await createTestJwtIssuer();
+    const server = await createTestFetchServer({
+      info: { name: 'desk-entry-path', version: '1.0.0' },
+      apps: [DeskApp],
+      http: { entryPath: '/mcp' },
+      auth: {
+        mode: 'transparent',
+        provider: issuer.issuer,
+        providerConfig: { jwks: issuer.jwks },
+        expectedAudience: RESOURCE,
+      } as AuthConfig,
+      authProvidersVault: { providers: [crm] },
+    });
+    servers.push(server);
+
+    const token = await issuer.sign({ aud: RESOURCE }, 'alice');
+    const connectPath = await connectPathFrom(server, token, 'crm_contact', '/mcp');
+
+    const page = await httpGet(server.handler, connectPath, HOST);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain('action="/oauth/connect"');
+  });
+});
+
+describe('auth.connect.requireSignedInBrowser', () => {
+  const remote = {
+    mode: 'remote',
+    provider: 'https://idp.example.com',
+    clientId: 'desk-upstream',
+    clientSecret: 'upstream-secret',
+    expectedAudience: RESOURCE,
+  };
+  const authOf = (server: TestFetchServer) => server.instance.getScopes()[0].auth as unknown as LocalPrimaryAuth;
+
+  it('opens a link in the browser its user signed in with, and in no other', async () => {
+    const server = await serverWith({ ...remote, connect: { requireSignedInBrowser: true } } as AuthConfig);
+    const auth = authOf(server);
+    const token = await auth.signAccessToken({ sub: 'alice' }, ['openid'], RESOURCE, undefined, auth.issuer);
+    const connectPath = await connectPathFrom(server, token);
+    const cookieOf = (sub: string) => `${browserSigninCookieName()}=${browserSigninCookieValue([], sub, SECRET)}`;
+    const openWith = (cookie: string) => httpGet(server.handler, connectPath, HOST, { cookie }, new CookieJar());
+
+    expect((await openWith(cookieOf('alice'))).status).toBe(200);
+    expect((await openWith(cookieOf('bob'))).status).toBe(403);
+    const refused = await openWith('');
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).toContain('signed_in_browser_required');
+  });
+
+  it('is named once by a server that makes links and does not set it', async () => {
+    const auth = authOf(await serverWith(remote as AuthConfig));
+    const decided = authOf(await serverWith({ ...remote, connect: { requireSignedInBrowser: false } } as AuthConfig));
+
+    expect(auth).toHaveProperty('notedUnboundConnectLinks', true);
+    expect(decided).toHaveProperty('notedUnboundConnectLinks', false);
   });
 });

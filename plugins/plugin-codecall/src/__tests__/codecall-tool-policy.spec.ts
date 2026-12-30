@@ -56,6 +56,16 @@ function scopeWith(entries: AppEntry[]): ScopeEntry {
   return { tools } as unknown as ScopeEntry;
 }
 
+describe('a name two tools share up to - and _', () => {
+  it('is judged by the tool the call reaches: the one of the exact name', () => {
+    const scope = scopeWith([appEntry('close_order'), appEntry('close-order')]);
+
+    const access = checkCodeCallToolAccess(scope, configReader({ mode: 'codecall_only' }), 'close-order');
+
+    expect(access).toMatchObject({ allowed: true, entry: { name: 'close-order' } });
+  });
+});
+
 function configReader(values: Record<string, unknown>) {
   return { get: (key: string) => values[key] };
 }

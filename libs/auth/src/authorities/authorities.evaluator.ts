@@ -4,10 +4,12 @@
  * Pure functions for evaluating RBAC, ABAC, and ReBAC policies.
  */
 
-import { isPatternSafe } from '@frontmcp/utils';
+import { isPatternSafe, matchLimitCheck } from '@frontmcp/utils';
 
 import { isAnonymousSubject, noopRelationshipResolver, resolveDotPath } from './authorities.context';
 import type {
+  AbacCondition,
+  AbacOperator,
   AbacPolicy,
   AuthoritiesEvaluationContext,
   AuthoritiesResult,
@@ -123,6 +125,15 @@ function resolveValue(value: unknown, ctx: AuthoritiesEvaluationContext): unknow
   return value;
 }
 
+const TEXT_OPERATORS: ReadonlySet<AbacOperator> = new Set(['contains', 'startsWith', 'endsWith', 'matches']);
+
+/** The expected value of a condition; an empty text from the input or a claim, which every text contains, is missing. */
+function resolveOperand({ op, value }: AbacCondition, actual: unknown, ctx: AuthoritiesEvaluationContext): unknown {
+  const expected = resolveValue(value, ctx);
+  const isInEveryText = expected === '' && TEXT_OPERATORS.has(op) && !Array.isArray(actual);
+  return isInEveryText && value !== '' ? undefined : expected;
+}
+
 /** How a denial names the input field or claim that a missing expected value refers to. */
 function describeMissingValue(value: unknown): string {
   const reference = (value ?? {}) as Record<string, unknown>;
@@ -161,6 +172,7 @@ export function unmatchableReason(actual: unknown, pattern: unknown): string | u
   if (typeof actual === 'string' && actual.length > MAX_MATCHED_LENGTH) {
     return `the value is longer than ${MAX_MATCHED_LENGTH} characters`;
   }
+  if (matchLimitCheck({ pattern })?.(actual)) return 'the pattern can take too long to match the value';
   return undefined;
 }
 
@@ -241,7 +253,7 @@ export function evaluateAbac(policy: AbacPolicy, ctx: AuthoritiesEvaluationConte
       const condition = policy.conditions[i];
       const denialPath = `attributes.conditions[${i}]`;
       const actual = resolveDotPath(envelope, condition.path);
-      const expected = resolveValue(condition.value, ctx);
+      const expected = resolveOperand(condition, actual, ctx);
       const reported = reportableActual(condition.path, actual);
       const unmatchable = condition.op === 'matches' ? unmatchableReason(actual, expected) : undefined;
       if (expected === undefined) {

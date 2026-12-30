@@ -8,6 +8,8 @@
 import { getEnv } from '@frontmcp/utils';
 
 import { detectPrincipal, isAuthPrincipal, type PrincipalKind } from '../session/utils/principal';
+import { mayIssuerNameTenant, type IssuerTenants } from '../utils/issuer-tenants';
+import { qualifiedSubject } from '../utils/principal-identity';
 import type { AuthoritiesClaimsMapping } from './authorities.profiles';
 import type { AuthoritiesEvaluationContext, RelationshipResolver } from './authorities.types';
 
@@ -111,16 +113,35 @@ export function idTextOf(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined;
 }
 
+/** The auth options {@link tokenTenantOf} reads. */
+export interface TokenTenantOptions {
+  tenant?: TenantResolver;
+  tenantRequired?: boolean;
+  issuerTenants?: IssuerTenants;
+}
+
 /**
  * The tenant a verified token names by `auth.tenant` (undefined without it), and whether the server accepts the token:
- * not with `auth.tenantRequired` when it names none.
+ * not with `auth.tenantRequired` when it names none, and not when another issuer than the server's own
+ * (`principalIssuer`) names one that `auth.issuerTenants` does not list for it, unless `tenantRequired: false` serves
+ * that caller without a tenant; `unlistedTenant` is that one.
  */
 export function tokenTenantOf(
   claims: Record<string, unknown>,
-  options: { tenant?: TenantResolver; tenantRequired?: boolean } | undefined,
-): { tenant: string | undefined; accepted: boolean } {
+  options: TokenTenantOptions | undefined,
+  principalIssuer?: string,
+): { tenant: string | undefined; accepted: boolean; unlistedTenant?: string } {
   const tenant = options?.tenant !== undefined ? resolveTenant(claims, options.tenant) : undefined;
+  if (tenant !== undefined && principalIssuer !== undefined && !mayIssuerNameTenant(options, principalIssuer, tenant)) {
+    return { tenant: undefined, accepted: options?.tenantRequired === false, unlistedTenant: tenant };
+  }
   return { tenant, accepted: options?.tenantRequired !== true || tenant !== undefined };
+}
+
+/** The issuer that named the caller's subject when it is not the server's own (`authInfo.extra.principalIssuer`). */
+function principalIssuerOf(authInfo: Partial<AuthInfoLike> | undefined): string | undefined {
+  const issuer = authInfo?.extra?.['principalIssuer'];
+  return typeof issuer === 'string' ? issuer : undefined;
 }
 
 /** The caller's tenant, which session verification puts on its auth info when the server sets `auth.tenant`. */
@@ -186,6 +207,10 @@ export interface AuthoritiesContextBuilderOptions {
   claimsMapping?: AuthoritiesClaimsMapping;
   claimsResolver?: ClaimsResolverFn;
   relationshipResolver?: RelationshipResolver;
+  /** `future.qualifiedSubjects`: `user.sub` names the issuer of a user whom another issuer than the server's own named. */
+  qualifiesSubjects?: boolean;
+  /** Whether an issuer other than the server's own may place its users in a tenant. @default every one may */
+  mayIssuerNameTenant?: (issuer: string, tenant: string) => boolean;
 }
 
 /**
@@ -196,7 +221,7 @@ export class AuthoritiesContextBuilder {
   private readonly claimsResolver: ClaimsResolverFn | undefined;
   private readonly relationshipResolver: RelationshipResolver;
 
-  constructor(options: AuthoritiesContextBuilderOptions = {}) {
+  constructor(private readonly options: AuthoritiesContextBuilderOptions = {}) {
     this.claimsMapping = options.claimsMapping;
     this.claimsResolver = options.claimsResolver;
     this.relationshipResolver = options.relationshipResolver ?? noopRelationshipResolver;
@@ -205,6 +230,26 @@ export class AuthoritiesContextBuilder {
   /** Whether a relationship resolver was configured; without one every relationship check denies as unresolved. */
   get hasRelationshipResolver(): boolean {
     return this.relationshipResolver !== noopRelationshipResolver;
+  }
+
+  /** This builder with what the server's auth says about users of other issuers. */
+  forServer(
+    naming: Pick<AuthoritiesContextBuilderOptions, 'qualifiesSubjects' | 'mayIssuerNameTenant'>,
+  ): AuthoritiesContextBuilder {
+    return new AuthoritiesContextBuilder({ ...this.options, ...naming });
+  }
+
+  /** How rules name a caller: the subject, and the issuer that named it when it is not the server's own. */
+  callerNamed(
+    subject: string | undefined,
+    issuer: string | undefined,
+  ): Pick<AuthoritiesEvaluationContext['user'], 'sub' | 'subject' | 'principalIssuer'> {
+    const isQualified = this.options.qualifiesSubjects === true && subject !== undefined;
+    return {
+      sub: isQualified ? qualifiedSubject(subject, { issuer }) : subject,
+      subject,
+      ...(issuer !== undefined && { principalIssuer: issuer }),
+    };
   }
 
   /**
@@ -223,7 +268,7 @@ export class AuthoritiesContextBuilder {
       const tenantId = tenantOf(authInfo);
       return {
         user: {
-          sub,
+          ...this.callerNamed(sub, principalIssuerOf(authInfo)),
           roles: resolved.roles,
           permissions: resolved.permissions,
           claims: resolved.claims,
@@ -267,23 +312,30 @@ export class AuthoritiesContextBuilder {
 
     // Anonymous callers have no sub, so `user.sub exists` excludes them
     const mappedSub = this.claimsMapping?.userId ? resolveDotPath(rawClaims, this.claimsMapping.userId) : undefined;
-    const mappedTenantId = this.claimsMapping?.tenantId
-      ? resolveDotPath(rawClaims, this.claimsMapping.tenantId)
-      : undefined;
-
     const sub = signedInSubject(user.sub, mappedSub);
     return {
       user: {
-        sub,
+        ...this.callerNamed(sub, principalIssuerOf(authInfo)),
         roles,
         permissions,
         claims: rawClaims,
-        tenantId: idTextOf(mappedTenantId) ?? tenantOf(authInfo),
+        tenantId: this.mappedTenantOf(rawClaims, authInfo) ?? tenantOf(authInfo),
         principal: principalKindOf(authInfo, rawClaims, sub),
       },
       input,
       env,
       relationships: this.relationshipResolver,
     };
+  }
+  /** The tenant the claim `claimsMapping.tenantId` names, when the issuer that named the user may name it. */
+  private mappedTenantOf(
+    claims: Record<string, unknown>,
+    authInfo: Partial<AuthInfoLike> | undefined,
+  ): string | undefined {
+    const claim = this.claimsMapping?.tenantId;
+    const tenant = claim ? idTextOf(resolveDotPath(claims, claim)) : undefined;
+    const issuer = principalIssuerOf(authInfo);
+    if (tenant === undefined || issuer === undefined) return tenant;
+    return (this.options.mayIssuerNameTenant?.(issuer, tenant) ?? true) ? tenant : undefined;
   }
 }

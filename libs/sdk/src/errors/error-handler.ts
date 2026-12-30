@@ -2,6 +2,7 @@
 import { escapeControlCharacters, isProduction } from '@frontmcp/utils';
 
 import { FlowControl } from '../common/interfaces/flow.interface';
+import { errorTextForLog, stackForLog } from '../scope/flows/log-text';
 import { McpError, toMcpError } from './mcp.error';
 
 /**
@@ -70,18 +71,20 @@ export class ErrorHandler {
       ...context,
       errorId: error instanceof McpError ? error.errorId : undefined,
       code: error instanceof McpError ? error.code : undefined,
-      stack: this.isDevelopment ? error.stack : undefined,
+      stack: this.isDevelopment ? stackForLog(error.stack) : undefined,
     };
 
     // An error's message can carry a caller's or a remote server's text: it stays on one line of the log
+    const internalMessage = error instanceof McpError ? error.getInternalMessage() : error.message || String(error);
+    const message = errorTextForLog(escapeControlCharacters(internalMessage));
     if (error instanceof McpError) {
       if (error.isPublic) {
-        this.logger.warn(`Public error: ${escapeControlCharacters(error.getInternalMessage())}`, meta);
+        this.logger.warn(`Public error: ${message}`, meta);
       } else {
-        this.logger.error(`Internal error: ${escapeControlCharacters(error.getInternalMessage())}`, meta);
+        this.logger.error(`Internal error: ${message}`, meta);
       }
     } else {
-      this.logger.error(`Unexpected error: ${escapeControlCharacters(error.message || String(error))}`, meta);
+      this.logger.error(`Unexpected error: ${message}`, meta);
     }
   }
 

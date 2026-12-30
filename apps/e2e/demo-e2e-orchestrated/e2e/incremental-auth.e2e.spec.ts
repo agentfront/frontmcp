@@ -185,6 +185,16 @@ async function callTool(
   name: string,
   args: Record<string, unknown>,
 ): Promise<any> {
+  return sendRpc(baseUrl, token, session, 'tools/call', { name, arguments: args });
+}
+
+async function sendRpc(
+  baseUrl: string,
+  token: string,
+  session: McpSession,
+  method: string,
+  params: Record<string, unknown>,
+): Promise<any> {
   const res = await browserFetch(`${baseUrl}/`, {
     method: 'POST',
     headers: {
@@ -196,8 +206,8 @@ async function callTool(
     body: JSON.stringify({
       jsonrpc: '2.0',
       id: 2,
-      method: 'tools/call',
-      params: { name, arguments: args },
+      method,
+      params,
     }),
   });
   const text = await res.text();
@@ -309,5 +319,43 @@ describe('Progressive/Incremental Authorization E2E (orchestrated/local)', () =>
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).not.toContain('Authorization Required');
+  });
+});
+
+describe.each([
+  { name: 'left out', env: {}, covered: false },
+  { name: 'set to true', env: { COVER_ALL_ENTRIES: '1' }, covered: true },
+])('incrementalAuth.coverAllEntries $name', ({ env, covered }) => {
+  let server: TestServer;
+
+  beforeAll(async () => {
+    server = await TestServer.start({
+      command: `npx tsx ${SERVER_ENTRY}`,
+      project: 'demo-e2e-orchestrated',
+      startupTimeout: 60000,
+      env,
+    });
+  }, 90000);
+
+  afterAll(async () => {
+    if (server) await server.stop();
+  });
+
+  it(`${covered ? 'asks' : 'does not ask'} for the grant of the app of a resource and a prompt`, async () => {
+    const { baseUrl } = server.info;
+    const token = await authorizeForApps(baseUrl, [APP_NOTES]);
+    const session = await initSession(baseUrl, token);
+    const read = (uri: string) => sendRpc(baseUrl, token, session, 'resources/read', { uri });
+    const prompt = await sendRpc(baseUrl, token, session, 'prompts/get', { name: 'prioritize-tasks' });
+
+    expect((await read('notes://all')).result?.contents).toHaveLength(1);
+    const answers = [await read('tasks://all'), prompt];
+    if (covered) {
+      for (const { error } of answers) expect(error?.message).toContain(`Authorization required for ${APP_TASKS}`);
+    } else {
+      for (const { error } of answers) expect(error).toBeUndefined();
+    }
+    const warnings = server.getLogs().filter((line) => line.includes('incrementalAuth.coverAllEntries'));
+    expect(warnings).toHaveLength(covered ? 0 : 1);
   });
 });

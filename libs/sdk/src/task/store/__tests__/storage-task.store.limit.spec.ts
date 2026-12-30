@@ -52,10 +52,11 @@ class FakeRedisClient {
     return this.read(key) === null ? 0 : 1;
   }
 
-  async eval(script: string, _keyCount: number, key: string, expected: string, ttlSeconds?: string): Promise<number> {
+  async eval(script: string, _keyCount: number, key: string, expected: string, argument?: string): Promise<number> {
     await Promise.resolve();
     if (script.startsWith(EXTEND_TTL_PREFIX)) return this.extendTtl(key, Number(expected));
-    if (script.includes("'EXPIRE'")) return this.read(key) === expected ? this.expire(key, Number(ttlSeconds)) : 0;
+    if (script.includes("'EXPIRE'")) return this.read(key) === expected ? this.expire(key, Number(argument)) : 0;
+    if (script.includes("redis.call('SET'")) return this.setIfEquals(key, expected, String(argument));
     if (!script.startsWith(COMPARE_AND_DELETE_PREFIX)) throw new Error('unexpected script');
     if (this.failNextCompareAndDelete) {
       this.failNextCompareAndDelete = false;
@@ -63,6 +64,13 @@ class FakeRedisClient {
     }
     if (this.read(key) !== expected) return 0;
     this.entries.delete(key);
+    return 1;
+  }
+
+  /** As the compare-and-set script: the key has no TTL afterwards. */
+  private setIfEquals(key: string, expected: string, value: string): number {
+    if (this.read(key) !== expected) return 0;
+    this.entries.set(key, { value });
     return 1;
   }
 
@@ -299,6 +307,14 @@ describe.each(backends)('StorageTaskStore.createWithinLimit (%s)', (_name, openB
     await store.update(running.taskId, 'owner-A', { executor: { host: 'cli', pid: process.pid } });
 
     expect(await store.createWithinLimit(newTask(), 1)).toBe(false);
+  });
+
+  it('keeps the slot of a task that waits for input, whose CLI worker ended', async () => {
+    const paused = newTask({ status: 'input_required', executor: { host: 'cli', pid: DEAD_WORKER_PID } });
+    await store.createWithinLimit(paused, 1);
+
+    expect(await store.createWithinLimit(newTask(), 1)).toBe(false);
+    expect((await store.get(paused.taskId, paused.sessionId))?.status).toBe('input_required');
   });
 
   it('keeps the slot of a task that runs in process', async () => {

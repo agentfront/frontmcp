@@ -3,7 +3,7 @@
  * @description Core health and readiness orchestrator.
  */
 
-import { getRuntimeContext, sha256Hex } from '@frontmcp/utils';
+import { getRuntimeContext, isEdgeRuntime, sha256Hex, startSharedWork } from '@frontmcp/utils';
 
 import type { HealthOptionsInterface, HealthProbeDefinition, ServerInfoOptions } from '../common';
 import { createRemoteAppProbe, createTransportSessionProbe, type HealthResultProvider } from './health.probes';
@@ -55,6 +55,7 @@ export class HealthService {
   private readonly config: HealthOptionsInterface;
   private readonly serverInfo: ServerInfoOptions;
   private scopeView?: HealthScopeView;
+  private runningCheck?: Promise<ReadyzResponse>;
 
   constructor(config: HealthOptionsInterface, serverInfo: ServerInfoOptions) {
     this.config = config;
@@ -162,9 +163,18 @@ export class HealthService {
   // ============================================
 
   /**
-   * Get readiness response. Runs all probes in parallel with per-probe timeout.
+   * Get readiness response. Runs all probes in parallel with per-probe timeout; requests that come while they run
+   * share the answer, except on an edge runtime, where a request cannot wait for the work of another.
    */
-  async getReadyz(): Promise<ReadyzResponse> {
+  getReadyz(): Promise<ReadyzResponse> {
+    if (isEdgeRuntime()) return this.checkReadiness();
+    this.runningCheck ??= startSharedWork(() => this.checkReadiness()).finally(() => {
+      this.runningCheck = undefined;
+    });
+    return this.runningCheck;
+  }
+
+  private async checkReadiness(): Promise<ReadyzResponse> {
     const start = Date.now();
     const timeoutMs = this.config.readyz?.timeoutMs ?? 5000;
     const includeDetails = this.resolveIncludeDetails();

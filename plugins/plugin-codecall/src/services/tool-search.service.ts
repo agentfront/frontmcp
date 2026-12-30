@@ -2,7 +2,7 @@
 
 import { VectoriaDB, type DocumentMetadata } from 'vectoriadb';
 
-import { type ScopeEntry, type ToolEntry } from '@frontmcp/sdk';
+import { isAppOnlyTool, type ScopeEntry, type ToolEntry } from '@frontmcp/sdk';
 
 import type {
   ToolSearchOptions as SymbolToolSearchOptions,
@@ -344,6 +344,7 @@ export class ToolSearchService implements ToolSearch {
   private subscriptionReject: ((reason?: Error) => void) | null = null;
   private retryTimeoutId: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
+  private readonly pageOnlyToolsTold = new Set<string>();
   /** `availableWhen` of each indexed tool, by indexed name, for per-caller surface filtering. */
   private availabilityByTool = new Map<string, ToolAvailability>();
 
@@ -421,7 +422,17 @@ export class ToolSearchService implements ToolSearch {
     if (this.subscriptionResolved) {
       return; // Already subscribed
     }
+    if (this.scope.tools && !this.disposed) {
+      this.clearRetry();
+      this.subscribeToToolChanges();
+      return;
+    }
     await this.subscriptionPromise;
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimeoutId !== null) clearTimeout(this.retryTimeoutId);
+    this.retryTimeoutId = null;
   }
 
   /**
@@ -452,10 +463,8 @@ export class ToolSearchService implements ToolSearch {
     const nextDelay = Math.min(delayMs * 2, ToolSearchService.MAX_RETRY_DELAY_MS);
     this.retryTimeoutId = setTimeout(() => {
       this.retryTimeoutId = null;
-      // Check if service was disposed during the timeout to prevent continuing after disposal
-      if (this.disposed) {
-        return;
-      }
+      // Disposed, or subscribed by a search, since the retry was set
+      if (this.disposed || this.subscriptionResolved) return;
       this.setupSubscription(retryCount + 1, nextDelay);
     }, delayMs);
   }
@@ -496,6 +505,18 @@ export class ToolSearchService implements ToolSearch {
     }
   }
 
+  /** Says once per tool that `enabledInCodeCall: true` offers the model a tool meant for its MCP Apps page only. */
+  private warnIfPageOnly({ metadata, fullName }: ToolEntry<any, any>): void {
+    if (metadata?.codecall?.enabledInCodeCall !== true || !isAppOnlyTool(metadata)) return;
+    if (this.pageOnlyToolsTold.has(fullName)) return;
+    this.pageOnlyToolsTold.add(fullName);
+    this.scope.logger.warn(
+      `CodeCall offers "${fullName}" to the model because of codecall.enabledInCodeCall: true, though its ` +
+        "_meta.ui.visibility names the app page only. 2.0 does not: add 'model' to the visibility to keep it, or " +
+        'remove enabledInCodeCall.',
+    );
+  }
+
   /**
    * Handles tool change events by reindexing all tools from the snapshot. The new index replaces the
    * current one only once it is built, and a tool that can't be read is skipped, so the other tools
@@ -523,6 +544,7 @@ export class ToolSearchService implements ToolSearch {
   /** The tool's search document, or none when CodeCall may not execute it or it can't be read. */
   private toDocuments(tool: ToolEntry<any, any>, availabilityByTool: Map<string, ToolAvailability>): ToolDocument[] {
     try {
+      this.warnIfPageOnly(tool);
       if (!this.shouldIndexTool(tool)) return [];
       const toolName = tool.name;
       const document: ToolDocument = {

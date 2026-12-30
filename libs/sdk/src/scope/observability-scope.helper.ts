@@ -1,4 +1,4 @@
-import { getRuntimeContext } from '@frontmcp/utils';
+import { getRuntimeContext, shownAddress } from '@frontmcp/utils';
 
 import { type FrontMcpLogger, type PluginType } from '../common';
 import { type ObservabilityOptionsInput } from '../common/types/options/observability/schema';
@@ -60,11 +60,20 @@ function registerOtlpTracerProvider(observability: unknown, endpoint: string, lo
     logger.warn(
       'observability: tracing.exportFromEnv is set, but the OTLP exporter could not be set up, so no traces are ' +
         'exported. It needs @opentelemetry/exporter-trace-otlp-http and @opentelemetry/sdk-trace-base installed.',
-      { error: e instanceof Error ? e.message : String(e) },
+      { error: shownReason(e) },
     );
     return;
   }
-  logger.info(`observability: exporting traces over OTLP to ${endpoint}`);
+  logger.info(`observability: exporting traces over OTLP to ${shownAddress(endpoint)}`);
+}
+
+/** Why the exporter could not be set up: only the message about a missing package cannot hold a key. */
+function shownReason(error: unknown): string {
+  if (!(error instanceof Error)) return '(not shown: it can repeat the address or the headers)';
+  const isMissingPackage = /^(ERR_)?MODULE_NOT_FOUND$/.test(String((error as NodeJS.ErrnoException).code));
+  return isMissingPackage
+    ? error.message
+    : `${error.name} (message not shown: it can repeat the address or the headers)`;
 }
 
 /** The ObservabilityPlugin `observability` asks for, wired to the SDK logger and tracing; none if it fails to load. */
@@ -174,7 +183,8 @@ export function observabilityPlugins({
                 ?.get(Symbol.for('frontmcp:observability:request-log-collector'));
               (requestLog as { addEntry?: (logged: unknown) => void } | undefined)?.addEntry?.(entry);
             };
-            loggerRegistry.addTransport(transport);
+            // An earlier @frontmcp/observability has no close()
+            loggerRegistry.addTransport(transport, async () => transport.close?.());
             loggerRegistry._hasStructuredTransport = true;
             logger.verbose('observability: wired StructuredLogTransport into SDK logger');
           }

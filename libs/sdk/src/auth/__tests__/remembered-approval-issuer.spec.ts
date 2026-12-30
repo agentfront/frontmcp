@@ -159,7 +159,7 @@ describe('remembered client approval with a provider of more than one issuer', (
 
     expect(isCodeRedirect(await approveClient(scope, await signIn(scope, server, clientId, IDP), HOST))).toBe(true);
 
-    expect(await localAuthOf(scope).clientApprovalStore.get(SUBJECT, clientId)).toEqual(
+    expect(await localAuthOf(scope).clientApprovalStore.get(SUBJECT, clientId, 'loopback')).toEqual(
       expect.objectContaining({ userSub: SUBJECT, clientId }),
     );
     expect(isCodeRedirect(await signIn(scope, server, clientId, IDP))).toBe(true);
@@ -172,6 +172,7 @@ describe('remembered client approval with a provider of more than one issuer', (
     await localAuthOf(scope).clientApprovalStore.set({
       userSub: SUBJECT,
       clientId,
+      destination: 'loopback',
       selectedToolIds: [],
       seenToolIds: [],
       updatedAt: Date.now(),
@@ -190,10 +191,10 @@ describe('remembered client approval with a provider of more than one issuer', (
     await approveClient(scope, await signIn(scope, server, clientId, PARTNER), HOST);
 
     const partnerUser = credentialUserOwner({ sub: SUBJECT, principalIssuer: PARTNER });
-    expect(await localAuthOf(scope).clientApprovalStore.get(partnerUser, clientId)).toEqual(
+    expect(await localAuthOf(scope).clientApprovalStore.get(partnerUser, clientId, 'loopback')).toEqual(
       expect.objectContaining(consentRecordUser(partnerUser)),
     );
-    expect(await localAuthOf(scope).clientApprovalStore.get(SUBJECT, clientId)).toBeNull();
+    expect(await localAuthOf(scope).clientApprovalStore.get(SUBJECT, clientId, 'loopback')).toBeNull();
   });
 });
 
@@ -244,7 +245,7 @@ describe('a sign-in kept from before the issuer was recorded, with a provider of
 
     expect(submitted.status).toBe(400);
     expect(await submitted.text()).toContain('Sign in again');
-    expect(await localAuthOf(scope).clientApprovalStore.get(SUBJECT, clientId)).toBeNull();
+    expect(await localAuthOf(scope).clientApprovalStore.get(SUBJECT, clientId, 'loopback')).toBeNull();
     const ownIssuerUser = await signIn(scope, server, clientId, IDP);
     expect(await ownIssuerUser.text()).toContain('Approve this app');
   });
@@ -258,7 +259,7 @@ describe('a sign-in kept from before the issuer was recorded, with a provider of
 
     expect(submitted.status).toBe(400);
     expect(await submitted.text()).toContain('Sign in again');
-    expect(await localAuthOf(scope).consentStore.get(SUBJECT, clientId)).toBeNull();
-    expect(await localAuthOf(scope).clientApprovalStore.get(SUBJECT, clientId)).toBeNull();
+    expect(await localAuthOf(scope).consentStore.get(SUBJECT, clientId, 'loopback')).toBeNull();
+    expect(await localAuthOf(scope).clientApprovalStore.get(SUBJECT, clientId, 'loopback')).toBeNull();
   });
 });

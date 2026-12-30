@@ -4,7 +4,7 @@
  * {@link ConsentStore} backed by a `@frontmcp/utils` `StorageAdapter`
  * (memory / Redis / SQLite). Parallel to {@link StorageFederatedAuthSessionStore}:
  * it stores the {@link RememberedConsentRecord} as a JSON blob keyed by
- * `consent:{userSub}:{clientId}`.
+ * {@link consentRecordKey}.
  *
  * Unlike federated sessions (short-lived flow state), a remembered consent
  * selection is intentionally long-lived — it survives restarts so a returning
@@ -46,23 +46,23 @@ export class StorageConsentStore implements ConsentStore {
     this.storage = new TypedStorage<RememberedConsentRecord>(namespacedStorage);
   }
 
-  async get(user: UserStoreOwner, clientId: string): Promise<RememberedConsentRecord | null> {
-    const record = await this.storage.get(this.key(user, clientId));
-    // A record stored under the earlier, unescaped key may belong to another (user, client) pair.
-    if (!record || !isConsentRecordOf(record, user, clientId)) return null;
+  async get(user: UserStoreOwner, clientId: string, destination?: string): Promise<RememberedConsentRecord | null> {
+    const record = await this.storage.get(this.key(user, clientId, destination));
+    // A record names its user, client and destination
+    if (!record || !isConsentRecordOf(record, user, clientId, destination)) return null;
     return record;
   }
 
   async set(record: RememberedConsentRecord): Promise<void> {
-    await this.storage.set(this.key(consentRecordOwner(record), record.clientId), record);
+    await this.storage.set(this.key(consentRecordOwner(record), record.clientId, record.destination), record);
   }
 
-  async delete(user: UserStoreOwner, clientId: string): Promise<void> {
-    await this.storage.delete(this.key(user, clientId));
+  async delete(user: UserStoreOwner, clientId: string, destination?: string): Promise<void> {
+    await this.storage.delete(this.key(user, clientId, destination));
   }
 
-  private key(user: UserStoreOwner, clientId: string): string {
-    const base = consentRecordKey(user, clientId);
+  private key(user: UserStoreOwner, clientId: string, destination: string | undefined): string {
+    const base = consentRecordKey(user, clientId, destination);
     return this.storageIsNamespaced ? base : `${this.namespace}:${base}`;
   }
 
