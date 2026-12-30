@@ -115,7 +115,18 @@ vercel env add LOG_LEVEL info
 A server that signs people in must know its own address. A production deployment takes the one Vercel names
 (`VERCEL_PROJECT_PRODUCTION_URL`: the shortest custom domain, else `<project>.vercel.app`) for signed client logins, as
 ChatGPT sends them, for the address a sign-in provider sends people back to, and for the audience of a provider's tokens.
-Set `FRONTMCP_PUBLIC_URL` when clients use another domain of the project, or on a preview deployment they sign in to.
+It names itself with `https://`.
+
+Set `FRONTMCP_PUBLIC_URL`:
+
+- when clients use another domain of the project: with `example.com` and `www.example.com`, Vercel names `example.com`, so
+  clients of the other one need `FRONTMCP_PUBLIC_URL=https://www.example.com`;
+- on a preview deployment people sign in to;
+- when "Enable access to System Environment Variables" is off in the project's settings (**Environment Variables**): the
+  server does not know its address then.
+
+Keep `VERCEL`, `VERCEL_ENV` and `VERCEL_PROJECT_PRODUCTION_URL` on Vercel. A server elsewhere that gets all three, from an
+env file copied from Vercel, takes that address for its own.
 
 ## Step 4: Deploy
 

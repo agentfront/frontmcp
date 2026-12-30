@@ -2260,11 +2260,12 @@ under a name other than loopback, and sets none of `FRONTMCP_PUBLIC_URL`, `FRONT
 `http.security.dnsRebindingProtection.allowedHosts` or `FRONTMCP_ALLOWED_HOSTS` (with or without
 `auth.expectedAudience`). 1.15.9 logs `Auth takes client assertions (private_key_jwt) for the address each request
 names` at startup on such a server.
-Also applies when the config sets `future.strictRequestHost` (1.15.9), for BC2-210, BC2-211 and BC2-212 alike:
+Also applies when the config sets `future.strictRequestHost` (1.15.9), for BC2-210, BC2-211 and BC2-212 alike, and to a
+server deployed with `frontmcp build --target vercel` that checks tokens and sets no `FRONTMCP_PUBLIC_URL`:
 
 ```bash
 rg -n -uu -g '!node_modules' 'strictRequestHost'
-rg -n -uu -g '!node_modules' 'private_key_jwt|client_assertion|jwks_uri|clientCredentials|cimd'
+rg -n -uu -g '!node_modules' 'private_key_jwt|client_assertion|jwks_uri|clientCredentials|cimd|target\W+vercel'
 rg -n -uu -g '!node_modules' 'FRONTMCP_PUBLIC_URL|FRONTMCP_PUBLIC_HOST|issuer|expectedAudience|allowedHosts|FRONTMCP_ALLOWED_HOSTS'
 ```
 
@@ -2283,6 +2284,21 @@ whatever the Host: list each URL clients address assertions to, or set one of th
 
 A production deployment on Vercel needs no setting for its production address (`VERCEL_PROJECT_PRODUCTION_URL`). Set
 `FRONTMCP_PUBLIC_URL` when clients use another domain.
+
+Such a deployment now names itself with `https://`. The function that `frontmcp build --target vercel` writes named
+itself with `http://`, unless `FRONTMCP_PUBLIC_URL` or `FRONTMCP_TRUST_PROXY` was set. Tell the owner of such a server
+before the update:
+
+- People sign in once more: a token for the `http://` address gets 401, also after a refresh. In transparent mode with
+  allowed hosts, the provider's tokens have to name the `https://` address.
+- What the server kept under the `http://` issuer of its tokens is not found under the new one: user memory of
+  `RememberPlugin`, webhook subscriptions (clients subscribe again, and the old ones end when they expire), job runs,
+  tasks of callers without a session, stored results of `idempotent` tools and, with `auth.tenant`, the credentials
+  people connected.
+
+To keep that data, set `auth.local.issuer` to the old issuer, the `issuer` in the server's metadata before the update,
+such as `http://desk.example.com/mcp`. People still sign in once more. The address a sign-in provider sends people back to
+then starts with `http://` too, and a client that accepts only an `https://` issuer refuses the server.
 
 **Verify:** a client assertion whose `aud` is `https://mcp.example.com/oauth/token` gets a token. Without the address,
 the token endpoint answers `invalid_client` and the server log says `client assertion refused`. With only
