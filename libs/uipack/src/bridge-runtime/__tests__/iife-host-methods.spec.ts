@@ -211,6 +211,29 @@ describe('bridge requests to an MCP Apps host', () => {
         [{ privateContent: { zoom: 2 }, modelContent: 'The user picked Oslo' }],
       ]);
     });
+
+    it.each([
+      ['adds to an object', { city: 'Oslo' }, { city: 'Oslo', unit: 'C' }],
+      ['replaces a text', 'The user picked Oslo', { unit: 'C' }],
+      ['does not need anything', undefined, { unit: 'C' }],
+    ])('%s the model was told before the page was loaded again', async (_case, before, after) => {
+      const setWidgetState = jest.fn();
+      frame = await connectToChatGpt({ setWidgetState, widgetState: { modelContent: before } });
+
+      await frame.bridge.updateModelContext({ unit: 'C' });
+
+      expect(setWidgetState).toHaveBeenCalledWith({ modelContent: after });
+    });
+
+    it('forgets what the model was told before the page was loaded again once it is replaced', async () => {
+      const setWidgetState = jest.fn();
+      frame = await connectToChatGpt({ setWidgetState, widgetState: { modelContent: { city: 'Oslo' } } });
+
+      await frame.bridge.updateModelContext('The user picked nothing');
+      await frame.bridge.updateModelContext({ unit: 'C' });
+
+      expect(setWidgetState).toHaveBeenLastCalledWith({ modelContent: { unit: 'C' } });
+    });
   });
 
   it('sends none of the earlier method names', async () => {

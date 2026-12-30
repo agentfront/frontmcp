@@ -17,7 +17,7 @@ import type { TrustedHtml } from '../shell/trusted-html';
  * How the page of a `{ file }` `.tsx` / `.jsx` widget is bundled.
  */
 export interface FileBundleOptions {
-  /** Minify the page. Default `true`. */
+  /** Minify the page. Default `true`; `false` also puts the paths of the source files into the page. */
   minify?: boolean;
   /** Put a source map into the page, with the widget's source code, for debugging. Default `false`. */
   sourceMaps?: boolean;

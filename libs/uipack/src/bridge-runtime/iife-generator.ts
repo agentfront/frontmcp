@@ -503,10 +503,11 @@ var OpenAIAdapter = {
     if (typeof context.sdk.setWidgetState !== 'function') {
       return Promise.reject(new Error('Model context update not supported'));
     }
-    // ChatGPT shows the model the \`modelContent\` of the widget state.
-    var isObject = data !== null && typeof data === 'object' && !Array.isArray(data);
-    var modelContent = isObject && merge !== false ? Object.assign({}, this.modelContext, data) : data;
-    this.modelContext = isObject ? modelContent : null;
+    // ChatGPT shows the model the \`modelContent\` of the widget state, and keeps it when the page is loaded again.
+    var isObject = function(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); };
+    var last = this.modelContext === undefined ? (context.sdk.widgetState || {}).modelContent : this.modelContext;
+    var modelContent = isObject(data) && merge !== false ? Object.assign({}, isObject(last) && last, data) : data;
+    this.modelContext = isObject(data) ? modelContent : null;
     context.sdk.setWidgetState(Object.assign({}, context.sdk.widgetState, { modelContent: modelContent }));
     return Promise.resolve();
   },
