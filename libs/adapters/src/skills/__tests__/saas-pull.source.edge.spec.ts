@@ -178,10 +178,16 @@ describe('SaasPullSource — edge (worker-safe + Cron-refreshable)', () => {
       const src = new EdgeFakeSource(options(), ok, { cache: memoryCache(), disablePolling: true });
       const seen: ResolvedBundle[] = [];
       let hangs = true;
-      src.onChange((bundle) => (hangs ? new Promise<void>(() => undefined) : void seen.push(bundle)));
+      const firstPull = new Promise<void>((reached) => {
+        src.onChange((bundle) => {
+          if (!hangs) return void seen.push(bundle);
+          reached();
+          return new Promise<void>(() => undefined);
+        });
+      });
       jest.spyOn(globalThis, 'setInterval').mockReturnValueOnce({} as ReturnType<typeof setInterval>);
       runWithPlatformContext({}, () => void src.refresh());
-      await jest.advanceTimersByTimeAsync(100);
+      await firstPull;
       hangs = false;
 
       const again = runWithPlatformContext({}, () => src[method]());

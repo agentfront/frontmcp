@@ -43,7 +43,7 @@ export function reasonOf(error: unknown): unknown {
 }
 
 /** Tells of a failure once per outage, and at most once a minute, so one that comes and goes doesn't fill the log. */
-export class OutageLog<Kind extends string> {
+class OutageLog<Kind extends string> {
   /** The kinds told of since they last worked. */
   private readonly told = new Set<Kind>();
   private readonly toldAt = new Map<Kind, number>();
