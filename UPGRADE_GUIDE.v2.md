@@ -2285,20 +2285,28 @@ whatever the Host: list each URL clients address assertions to, or set one of th
 A production deployment on Vercel needs no setting for its production address (`VERCEL_PROJECT_PRODUCTION_URL`). Set
 `FRONTMCP_PUBLIC_URL` when clients use another domain.
 
-Such a deployment now names itself with `https://`. The function that `frontmcp build --target vercel` writes named
-itself with `http://`, unless `FRONTMCP_PUBLIC_URL` or `FRONTMCP_TRUST_PROXY` was set. Tell the owner of such a server
-before the update:
+On Vercel, a production deployment names itself with `https://` in 2.0. The function that
+`frontmcp build --target vercel` writes named itself with `http://`, unless `FRONTMCP_PUBLIC_URL` or
+`FRONTMCP_TRUST_PROXY` was set. After the update of such a server:
 
 - People sign in once more: a token for the `http://` address gets 401, also after a refresh. In transparent mode with
   allowed hosts, the provider's tokens have to name the `https://` address.
-- What the server kept under the `http://` issuer of its tokens is not found under the new one: user memory of
-  `RememberPlugin`, webhook subscriptions (clients subscribe again, and the old ones end when they expire), job runs,
-  tasks of callers without a session, stored results of `idempotent` tools and, with `auth.tenant`, the credentials
-  people connected.
+- Data kept under the `http://` issuer of a token is not found again: user memory of `RememberPlugin`, webhook
+  subscriptions (clients subscribe again, and the old ones end when they expire), job runs, tasks of callers without a
+  session, persistent questions and their answers, and stored results of `idempotent` tools.
+- User credentials (`authProvidersVault`, `this.credentials`, `this.secureStore`) stay, except with `auth.tenant`: then
+  they are not found again either.
 
-To keep that data, set `auth.local.issuer` to the old issuer, the `issuer` in the server's metadata before the update,
-such as `http://desk.example.com/mcp`. People still sign in once more. The address a sign-in provider sends people back to
-then starts with `http://` too, and a client that accepts only an `https://` issuer refuses the server.
+To keep the data that is not found again, set `auth.local.issuer` to the old issuer, the `issuer` in the server's
+metadata before the update, such as `http://desk.example.com/mcp`. The owner of the server has to choose, because of
+what comes with it:
+
+- Without `auth.tenant`, the setting moves the user credentials instead, so people connect their accounts again. On a
+  server whose apps have different sign-ins, it moves approvals too.
+- Use it only with a `JWT_SECRET` that no other server uses: a server with `auth.local.issuer` accepts a token another
+  server with the same key issued for that issuer (BC2-211).
+- People still sign in once more. A sign-in provider sends them back to an `http://` address, and a client that accepts
+  only an `https://` issuer refuses the server.
 
 **Verify:** a client assertion whose `aud` is `https://mcp.example.com/oauth/token` gets a token. Without the address,
 the token endpoint answers `invalid_client` and the server log says `client assertion refused`. With only
