@@ -11,7 +11,7 @@ function scopeWith(tools: string[], toolsInScope = [tool('desk', 'search'), tool
   return {
     auth: { options: { publicAccess: { tools, prompts: [] } } },
     tools: { getTools: () => toolsInScope },
-    toolUI: { widgetToolName: () => 'search' },
+    toolUI: { widgetToolName: () => 'search', ownerNameOf: () => undefined },
     logger: { warn: jest.fn() },
     publicAccessGuard: undefined,
   } as unknown as ScopeEntry;
