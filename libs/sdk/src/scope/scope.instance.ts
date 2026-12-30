@@ -972,6 +972,17 @@ export class Scope extends ScopeEntry {
       await this.registerSendElicitationResultTool(scopeRef);
     }
 
+    if (skillsConfig?.tool) {
+      const { registerReadSkillTool } = await import('../skill/read-skill/register-read-skill.js');
+      await registerReadSkillTool({
+        scope: this,
+        toolRegistry: this.scopeTools,
+        hookRegistry: this.scopeHooks,
+        skillRegistry: this.scopeSkills,
+        providers: this.scopeProviders,
+      });
+    }
+
     // Create UI import resolver with CDN overrides if configured
     // In CLI mode, skip UI widget compilation entirely — not needed for tool calls
     let uiResolver: import('@frontmcp/uipack/resolver').ImportResolver | undefined;
@@ -2413,6 +2424,10 @@ export class Scope extends ScopeEntry {
     const problems = findUnenforcedMetadata({ hooks, tools, resources, prompts, agents, skills });
     if (problems.length > 0) throw new UnenforcedMetadataError(problems);
     this.scopeSkills.assertNoCollision();
+    if (this.metadata.skillsConfig?.tool) {
+      const { assertReadSkillNameIsFree } = await import('../skill/read-skill/read-skill.name.js');
+      assertReadSkillNameIsFree(tools.getTools(true));
+    }
     // Their order is checked with the hooks of every loading app: the check of the last one sees a cycle of both
     checkHookOrder(hookRunsOf(this.scopeHooks.withHeldHooks()), (message) => this.logger.warn(message));
     // One at a time: lazy apps loading at once must not each set up a guard manager, the last one replacing the others

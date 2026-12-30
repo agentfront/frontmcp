@@ -164,6 +164,7 @@ export const skillsConfigOptionsSchema = z.object({
   llmFullTxt: skillsConfigEndpointInputSchema.optional().default(true),
   api: skillsConfigEndpointInputSchema.optional().default(true),
   mcpResources: z.boolean().optional().default(true),
+  tool: z.boolean().optional().default(false),
   resourceAnnotations: z.enum(['full', 'no-priority', 'off']).optional().default('no-priority'),
   sep2640InInstructions: z.boolean().optional().default(false),
   cache: skillsConfigCacheOptionsSchema.optional(),

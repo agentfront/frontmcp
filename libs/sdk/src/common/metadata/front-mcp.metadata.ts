@@ -336,6 +336,11 @@ export interface FrontMcpBaseMetadata {
    *   mcpResources: false,  // No skill:// MCP resources
    * }
    * ```
+   *
+   * @example Serve the skills through a `read_skill` tool too, for apps that only give their model tools
+   * ```typescript
+   * skillsConfig: { tool: true }
+   * ```
    */
   skillsConfig?: SkillsConfigOptionsInput;
 

@@ -96,6 +96,13 @@ loaded with `skillDir()` serves its files byte-for-byte, `SKILL.md` included. A
 
 Both resource templates support auto-complete for `skillPath` and `filePath` parameters.
 
+**The `read_skill` tool (`skillsConfig.tool`, off by default):**
+
+- **read-skill/read-skill.tool.ts** - The tool. It runs `resources:read-resource` for the `skill://` file, or `sep-2640/sep-2640.read.ts` directly when `mcpResources` is `false`, so the resources and the tool share one resolver and one set of checks. A failed read answers the same for an unknown skill and one the caller may not read
+- **read-skill/read-skill.listing.ts** - Hooks on `tools:list-tools` and `tools:filter`: a per-request view of the tool whose description names the caller's skills, and no tool for a caller who may see none. The tool's own metadata names no skill, since every caller shares it
+- **read-skill/listed-skills.ts** - The skills a caller may discover, as `skills/list` has them
+- **read-skill/register-read-skill.ts** - Registration, and `notifications/tools/list_changed` when the skills change
+
 **MCP Flows (internal):**
 
 - **flows/search-skills.flow.ts** - `skills:search` MCP flow for skill discovery

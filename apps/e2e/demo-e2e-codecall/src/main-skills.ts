@@ -31,6 +31,7 @@ class CrmWithSkillsApp {}
   apps: [CrmWithSkillsApp],
   logging: { level: LogLevel.Warn },
   http: { port },
+  skillsConfig: { tool: true },
   auth: { mode: 'public', sessionTtl: 3600, anonymousScopes: ['anonymous'] },
 })
 export default class Server {}

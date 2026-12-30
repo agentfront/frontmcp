@@ -39,6 +39,7 @@ class SupportApp {}
   },
   http: { entryPath: '/mcp' },
   tasks: { enabled: false },
+  skillsConfig: { tool: true },
 })
 class CfWorkerFilesServer {}
 

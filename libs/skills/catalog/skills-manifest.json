@@ -1153,7 +1153,7 @@
         },
         {
           "name": "configure-skills-http",
-          "description": "Full reference for skillsConfig — HTTP catalog endpoints, auth, caching, instructions injection, SKILL.md resource annotations, and tamper-evident audit log.",
+          "description": "Full reference for skillsConfig — HTTP catalog endpoints, auth, caching, instructions injection, the read_skill tool, SKILL.md resource annotations, and tamper-evident audit log.",
           "examples": [
             {
               "name": "audit-log-basic",

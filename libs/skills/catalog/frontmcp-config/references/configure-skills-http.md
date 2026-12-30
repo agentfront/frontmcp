@@ -1,6 +1,6 @@
 ---
 name: configure-skills-http
-description: Full reference for skillsConfig — HTTP catalog endpoints, auth, caching, instructions injection, SKILL.md resource annotations, and tamper-evident audit log.
+description: Full reference for skillsConfig — HTTP catalog endpoints, auth, caching, instructions injection, the read_skill tool, SKILL.md resource annotations, and tamper-evident audit log.
 tags: [config, skills, skills-http, llm-txt, instructions, audit, injection, annotations]
 ---
 
@@ -22,6 +22,7 @@ tags: [config, skills, skills-http, llm-txt, instructions, audit, injection, ann
   skillsConfig: {
     enabled: true, // turn on /skills, /llm.txt, skill:// resources
     mcpResources: true, // expose skills as MCP resources (skill://<skillPath>/SKILL.md) and the skills/list request
+    tool: false, // true: also serve the skills through a `read_skill` tool, see below
     resourceAnnotations: 'no-priority', // 'no-priority' (default) | 'full' | 'off'
     llmTxt: true, // serve /llm.txt
     llmFullTxt: false, // serve /llm_full.txt (full SKILL.md bodies)
@@ -120,6 +121,30 @@ The catalog summary is built by `composeInitializeInstructions(...)` and `buildS
 > **Dynamic skills:** because the composer recomputes the summary on every `initialize` request, skills registered after server boot **are** picked up automatically. A skill registered with a `bundleVersion` (`registerSkillContent({ ..., bundleVersion })`, a Skilled OpenAPI bundle skill) carries it in `skills/list` and `skills/search` results; other skills' results have no such field (up to 1.11.0 neither method sent it). Their `skill://<skillPath>/SKILL.md` resources follow too: a skill registered or removed after boot (`this.scope.skills.registerSkillContent()` / `unregisterSkill()`, a skill-bundle plugin) is added to or dropped from `resources/list`, and clients get `notifications/resources/list_changed`. Up to 1.9.4 `resources/list` named only the skills present at startup.
 
 > **Per caller:** the compact line or the summary (and the SEP-2640 `skill://` hints under `sep2640InInstructions`) is composed for the client that initializes, like `skills/list`: it only counts or names skills whose `authorities` that caller satisfies and that the hookable `skills:filter` flow keeps, so a flag-disabled skill's name and description are left out. With nothing gating a skill the instructions are unchanged. Transports use `composeCallerInstructions(scope, { ctx })`, exported from `@frontmcp/sdk` for custom transports.
+
+## Serving Skills Through a Tool (`tool`)
+
+`@Skill` adds no tool: a client finds the skills with `skills/list` and reads them as `skill://` resources. An app that only gives its model tools never shows them. `tool: true` (off by default, 2.0.x) adds one read-only tool for such apps:
+
+```typescript
+skillsConfig: {
+  tool: true,
+}
+```
+
+| `read_skill` input | Description                                                                                                                                           |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`             | The skill, as the tool's description names it: its name, or its path when it has a nested `skillPath` (`acme/billing/refunds`)                        |
+| `file`             | Optional. Another file of the skill, as its text links to it (`references/oven.md`). By default `SKILL.md`, whose frontmatter comes with the markdown |
+
+- **The description names the skills.** `tools/list` gives each caller a description with the name and description of every skill that caller may see, up to 16,000 characters. `authorities`, `availableWhen`, `visibility: 'http'`, `hideFromDiscovery` and the `skills:filter` flow keep a skill out of it, as out of `skills/list`. A caller who may see no skill is not listed the tool. A skill added or removed at runtime sends `notifications/tools/list_changed`.
+- **It answers what `resources/read` answers** for the same `skill://` file and caller, with the same checks and hooks: text as text, a picture as an image, and one line with the type and size for any other binary file. It works with `mcpResources: false` too.
+- **Refusals name what the caller can read.** A skill that doesn't exist and one the caller may not read get the same error (`_meta.code: 'SKILL_NOT_FOUND'`) with the names of the caller's skills. A file the skill doesn't have gets `SKILL_FILE_NOT_FOUND` with the skill's files.
+- **The instructions send the model to the tool:** ``This server has 3 skills: before a task, read the one that fits it with the `read_skill` tool.``
+- **Its name is reserved while the option is on.** A tool of yours named `read_skill`, or with that alias, stops the start with an `EntryValidationError`. Rename it, or leave the option off.
+- Anonymous callers need `read_skill` in `publicAccess.tools` when that is a list. A strict skill session allows it only when the active skill lists it. `?mode=skills_only` gives no tools, this one included. `@frontmcp/plugin-cache` never caches its answers.
+- With **CodeCall** in `codecall_only`, `read_skill` is hidden from `tools/list` as any other tool: `codecall.search` finds it, and `codecall.invoke` and scripts run it. A direct call by name is answered too.
+- With **Skilled OpenAPI**, the plugin's `search_skill` and `load_skill` stay the way in: the instructions and the description of `read_skill` point to them and don't list the skills a second time. You rarely need the option there. It adds the files of a skill (`references/`), which `load_skill` doesn't read.
 
 ## SKILL.md Resource Annotations
 
@@ -312,6 +337,7 @@ See [`skill-audit-log`](../../frontmcp-extensibility/references/skill-audit-log.
 | Public server, hand-curated server prompt | `instructions: '...'`, `injectInstructions: 'off'`                                                    |
 | Server with many dynamic skills           | `injectInstructions: 'compact'` (default): clients call `skills/list` when they need a skill          |
 | Clients must see every skill up front     | `injectInstructions: 'append'`, or `'prepend'` if skill guidance must lead the prompt                 |
+| Apps that only give their model tools     | `tool: true`: the `read_skill` tool names the skills and reads them                                   |
 | Client that relies on resource `priority` | `resourceAnnotations: 'full'`                                                                         |
 | Multi-pod production                      | `cache: { enabled: true, redis: {...} }`, `audit: { signer: Rs256, store: StorageAdapterAuditStore }` |
 | Compliance / forensic requirements        | RS256 signer + persistent store + scheduled `verifyChain(...)` in CI                                  |

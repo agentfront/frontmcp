@@ -295,6 +295,29 @@ export interface SkillsConfigOptions {
   mcpResources?: boolean;
 
   /**
+   * Add one tool, `read_skill`, that reads the skills for an app that only gives its model tools: such an app sends
+   * no `skills/list` request and reads no `skill://` resource.
+   *
+   * - Input: `name`, a skill, and an optional `file`, another file of it as its text links to it
+   *   (`references/oven.md`); by default its `SKILL.md`.
+   * - The tool's description in `tools/list` names each skill the caller may see, with its description (up to 16,000
+   *   characters). A caller who may see none is not listed the tool.
+   * - It answers what `resources/read` of the same `skill://` file gives the caller, also when `mcpResources` is false.
+   * - The skills line of the `initialize` instructions sends the model to the tool.
+   *
+   * A tool of the server named `read_skill` stops the start. With `publicAccess.tools`, list `read_skill` for
+   * anonymous callers.
+   *
+   * @default false
+   *
+   * @example
+   * ```typescript
+   * skillsConfig: { tool: true }
+   * ```
+   */
+  tool?: boolean;
+
+  /**
    * Which annotations each `skill://<skillPath>/SKILL.md` resource carries in `resources/list`.
    *
    * - `'no-priority'` (default): `audience: ['assistant']`, plus `lastModified` for file-backed

@@ -610,6 +610,10 @@ The extension is declared at initialize time under both
 for SEP-2133). All wiring lives in `libs/sdk/src/skill/sep-2640/`. To
 disable the resources entirely, set `skillsConfig.mcpResources: false`.
 
+`skillsConfig: { tool: true }` (off by default) also serves the skills through
+one `read_skill` tool, for apps that only give their model tools. It lives in
+`libs/sdk/src/skill/read-skill/` and reads through the same resolver and checks.
+
 ### Keep scope.instance.ts Lean
 
 Use helper functions for feature-specific registration logic:

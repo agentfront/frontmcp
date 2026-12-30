@@ -5,17 +5,10 @@ import { type ReadResourceResult } from '@frontmcp/protocol';
 import { ResourceTemplate } from '../../../common';
 import { ResourceContext, type ResourceCompletionResult } from '../../../common/interfaces';
 import { serveOnly } from '../../../resource/resource-precedence';
-import { SkillResourceNotFoundError } from '../../errors/skill-resource-not-found.error';
 import { filterSkillsByAuthorities } from '../../skill-authorities.helper';
-import { filterServableSkills, isSkillServable } from '../../skill-filter.helper';
-import type { SkillInstance } from '../../skill.instance';
-import {
-  assertSkillReadable,
-  findAndLoadSkillByPath,
-  findSkillByPath,
-  getSepVisibleSkills,
-  readSkillFileByPath,
-} from '../sep-2640.resource-helpers';
+import { filterServableSkills } from '../../skill-filter.helper';
+import { readSkillFile } from '../sep-2640.read';
+import { findSkillOfFile, getSepVisibleSkills } from '../sep-2640.resource-helpers';
 
 type Params = { skillPath: string; filePath: string };
 
@@ -83,44 +76,10 @@ export class Sep2640SkillFileResource extends ResourceContext<Params> {
   }
 
   async execute(uri: string, params: Params): Promise<ReadResourceResult> {
-    // SKILL.md is served by a different (more specific) template. If a
-    // request slips through here for SKILL.md, defer rather than serve the
-    // wrong content.
-    if (params.filePath === 'SKILL.md' || params.filePath.endsWith('/SKILL.md')) {
-      throw new SkillResourceNotFoundError(uri);
-    }
-
-    // Find the instance to read from. We don't go through findAndLoadSkillByPath
-    // because we don't need the SkillContent — only the base directory.
-    const entry = findSkillByPath(this.scope, params.skillPath);
-    if (!entry) {
-      // Fallback: attempt a load to surface the same error users see for SKILL.md
-      await findAndLoadSkillByPath(this.scope, params.skillPath);
-      throw new SkillResourceNotFoundError(uri);
-    }
-    if (!(await isSkillServable(this.scope, entry))) {
-      throw new SkillResourceNotFoundError(uri);
-    }
-
-    const instance = entry as SkillInstance;
-    // A skill the caller may not use answers as an unknown skill's files do: not found, naming its SKILL.md
-    const skillMdUri = `skill://${params.skillPath}/SKILL.md`;
-    await assertSkillReadable(this.scope, instance, this.getAuthInfo() as Record<string, unknown>, skillMdUri);
-    const result = await readSkillFileByPath(instance, params.filePath);
-
-    // Emit the MCP `TextResourceContents` branch for text files and the
-    // `BlobResourceContents` branch for binary assets (PNG, JPEG,
-    // archives) so consumers can rebuild the original bytes.
-    return {
-      contents: [
-        result.kind === 'text'
-          ? { uri, mimeType: result.mimeType, text: result.content }
-          : { uri, mimeType: result.mimeType, blob: result.blob },
-      ],
-    };
+    return readSkillFile(this.scope, uri, params, this.getAuthInfo() as Record<string, unknown>);
   }
 }
 
 serveOnly(Sep2640SkillFileResource, {
-  serves: (scope, _uri, { skillPath }) => findSkillByPath(scope, skillPath) !== undefined,
+  serves: (scope, _uri, { skillPath, filePath }) => findSkillOfFile(scope, { skillPath, filePath }).skill !== undefined,
 });

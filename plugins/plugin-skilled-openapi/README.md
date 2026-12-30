@@ -87,6 +87,10 @@ script:
 | `execute_action` | `actionId`, `input?`                                 | Runs one action, with no script and no sandbox, and answers with its data. A failure is an error result (`isError: true`) whose text says why, and whose structured content is `{ ok: false, status, data?, error? }`.                                                                                                                                                                                                                                                           |
 | `run_workflow`   | `script`                                             | Runs an AgentScript program (a subset of JavaScript) in the `@enclave-vm` sandbox. Each `await callTool(actionId, input)` calls an operation, and `callTool(actionId, input, { throwOnError: false })` returns `{ ok, status, data }` instead of throwing; the script's `return` value is the result.                                                                                                                                                                            |
 
+`skillsConfig: { tool: true }` of the server adds `read_skill` beside these four. With this plugin you rarely need it: its
+description and the server's instructions keep pointing to `search_skill` and `load_skill`. It adds the files of a skill
+(`references/`), which `load_skill` doesn't read. Like `resources/read`, it writes no audit record.
+
 For each `callTool`, and for each `execute_action` call, the plugin checks the caller against the operation's and
 skill's `requiredAuthorities`, validates the input against the operation's `inputSchema`, asks the user when
 [`confirm`](#asking-the-user-before-an-action) names the action, sends the request with the credential from the

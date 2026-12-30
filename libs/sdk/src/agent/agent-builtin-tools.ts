@@ -280,7 +280,8 @@ function promptContentToText(content: PromptMessage['content']): string {
   }
 }
 
-function describeBinary(uri: string, mimeType: string | undefined, base64: string): string {
+/** The line that stands for binary content a model can't read: its URI, MIME type and size. */
+export function describeBinary(uri: string, mimeType: string | undefined, base64: string): string {
   const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
   const bytes = Math.max(0, Math.floor((base64.length * 3) / 4) - padding);
   return `[binary content omitted: ${uri} (${mimeType ?? 'application/octet-stream'}, ${bytes} bytes)]`;

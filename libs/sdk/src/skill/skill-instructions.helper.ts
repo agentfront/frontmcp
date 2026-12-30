@@ -37,6 +37,9 @@ import { readySkillCatalog, type SkillCatalogPointers } from './skill-catalog-so
 import { filterServableSkills } from './skill-filter.helper';
 import type { SkillRegistryInterface } from './skill.registry';
 
+/** The tool `skillsConfig.tool` adds, which reads the skills for an app that only knows tools. */
+export const READ_SKILL_TOOL_NAME = 'read_skill';
+
 export type InjectInstructionsPolicy = 'off' | 'compact' | 'append' | 'prepend' | 'replace';
 
 const DEFAULT_POLICY: InjectInstructionsPolicy = 'compact';
@@ -46,7 +49,7 @@ const DEFAULT_POLICY: InjectInstructionsPolicy = 'compact';
  * single MCP message and stays well under most LLM context budgets even when
  * combined with user-provided server instructions.
  */
-const MAX_SKILL_CATALOG_CHARS = 16_000;
+export const MAX_SKILL_CATALOG_CHARS = 16_000;
 
 /**
  * Maximum overhead reserved for the truncation footer (worst-case length of
@@ -104,6 +107,13 @@ const METHOD_POINTERS: CatalogPointers = {
   header: 'Available skills (load full content with the `skills/load` request, or find others with `skills/search`):',
   truncationHint: 'use `skills/search` to find the rest',
   compact: 'find one with the `skills/search` request and load it with `skills/load`.',
+};
+
+/** With `skillsConfig.tool`: an app that only knows tools can send neither request, but can call the tool. */
+export const READ_SKILL_POINTERS: CatalogPointers = {
+  header: `Available skills (read one by name with the \`${READ_SKILL_TOOL_NAME}\` tool):`,
+  truncationHint: `\`${READ_SKILL_TOOL_NAME}\` answers an unknown name with the names of all`,
+  compact: `before a task, read the one that fits it with the \`${READ_SKILL_TOOL_NAME}\` tool.`,
 };
 
 /** The skills the instructions count or list; `visibility: 'mcp'` matches both `'mcp'` and `'both'` (see `getSkills`). */
@@ -194,10 +204,17 @@ export function buildSkillsCatalogSummary(
   skillRegistry: SkillRegistryInterface | undefined,
   options: SkillsCatalogSummaryOptions = {},
 ): string {
-  const skills = listedSkills(skillRegistry, options);
+  return catalogOf(listedSkills(skillRegistry, options), pointersFor(options), (skill) => skill.metadata.name);
+}
+
+/** The catalog of `skills`, each under the name `nameOf` gives it; empty without skills. */
+export function catalogOf(
+  skills: readonly SkillEntry[],
+  pointers: SkillCatalogPointers,
+  nameOf: (skill: SkillEntry) => string,
+): string {
   if (skills.length === 0) return '';
 
-  const pointers = pointersFor(options);
   const lines: string[] = [pointers.header, ''];
 
   let truncated = false;
@@ -207,7 +224,7 @@ export function buildSkillsCatalogSummary(
   // (including the footer) never exceeds MAX_SKILL_CATALOG_CHARS.
   const effectiveCap = MAX_SKILL_CATALOG_CHARS - TRUNCATION_FOOTER_RESERVE;
   for (const skill of skills) {
-    const name = sanitizeName(skill.metadata.name);
+    const name = sanitizeName(nameOf(skill));
     const description = sanitizeDescription(skill.getDescription());
     const line = description ? `- **${name}**: ${description}` : `- **${name}**`;
     if (charCount + line.length + 1 > effectiveCap) {
@@ -230,7 +247,7 @@ export function buildSkillsCatalogSummary(
 }
 
 /** The `'compact'` line: how many skills there are and where to read them. Empty when there are none. */
-function buildCompactSkillsLine(
+export function buildCompactSkillsLine(
   skillRegistry: SkillRegistryInterface | undefined,
   options: SkillsCatalogSummaryOptions,
 ): string {
@@ -424,7 +441,7 @@ export async function composeCallerInstructions(
     skillRegistry: scope.skills,
     policy: instructionsPolicyFor(scope, options.clientName),
     mcpResources: skillsConfig?.mcpResources,
-    pointers: source?.pointers,
+    pointers: source?.pointers ?? (skillsConfig?.tool ? READ_SKILL_POINTERS : undefined),
     skillsNotLoaded: notLoadedReason,
   };
   const withUriHints = options.skillUriHints === true && notLoadedReason === undefined && skillUriHintsEnabled(scope);
@@ -482,9 +499,16 @@ function includesSkillCatalog(options: ComposeOptions): boolean {
   return !(policy === 'replace' && (options.userInstructions ?? '').trim().length > 0);
 }
 
-/** The MCP-visible skills the skill authorities and the `skills:filter` flow let the caller see. */
-async function skillsVisibleTo(scope: InstructionsScope, ctx?: { authInfo?: unknown }): Promise<SkillEntry[]> {
-  const visible = scope.skills?.getSkills({ visibility: 'mcp' }) ?? [];
+/**
+ * The MCP-visible skills the skill authorities and the `skills:filter` flow let the caller see, of the registered ones
+ * unless `candidates` names others.
+ */
+export async function skillsVisibleTo(
+  scope: InstructionsScope,
+  ctx?: { authInfo?: unknown },
+  candidates?: readonly SkillEntry[],
+): Promise<SkillEntry[]> {
+  const visible = candidates ?? scope.skills?.getSkills({ visibility: 'mcp' }) ?? [];
   if (visible.length === 0) return [];
   const authInfo = (ctx?.authInfo ?? {}) as Record<string, unknown>;
   const authorized = await filterSkillsByAuthorities(scope, visible, authInfo);

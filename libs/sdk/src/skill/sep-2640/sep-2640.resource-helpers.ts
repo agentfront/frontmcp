@@ -135,6 +135,25 @@ export function findSkillByPath(scope: ScopeEntry, skillPath: string): SkillEntr
 }
 
 /**
+ * The skill a `skill://` file URI names, with its path and the file's path inside it. The URI template gives the first
+ * segment as the skill's path, while a nested skill's path has several: the skill with the longest matching path wins.
+ */
+export function findSkillOfFile(
+  scope: ScopeEntry,
+  { skillPath, filePath }: { skillPath: string; filePath: string },
+): { skill?: SkillEntry; skillPath: string; filePath: string } {
+  const fullPath = `${skillPath}/${filePath}`;
+  let found: SkillEntry | undefined;
+  for (const skill of getSepServedSkills(scope)) {
+    const path = skill.getSkillPath();
+    if (fullPath.startsWith(`${path}/`) && path.length > (found?.getSkillPath().length ?? 0)) found = skill;
+  }
+  if (!found) return { skillPath, filePath };
+  const foundPath = found.getSkillPath();
+  return { skill: found, skillPath: foundPath, filePath: fullPath.slice(foundPath.length + 1) };
+}
+
+/**
  * Load a skill addressed by its `<skill-path>`, asserting MCP visibility and that the
  * `skills:filter` flow lets the caller see it. It waits for a plugin's runtime skills first, and a
  * path that names no skill while they haven't loaded answers the retryable {@link SkillBundleNotLoadedError}.

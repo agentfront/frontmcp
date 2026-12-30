@@ -105,6 +105,10 @@ A client that calls a tool CodeCall takes out of `tools/list` gets `Tool "…" n
 from the server, through CodeCall's own tools or `this.callTool()`, still reach it. In `codecall_only`, a tool a
 client or widget calls directly needs `visibleInListTools: true`.
 
+`read_skill`, the tool `skillsConfig: { tool: true }` adds, follows the mode as any other tool: in `codecall_only`
+`tools/list` leaves it out, `codecall.search` finds it, and `codecall.invoke` and scripts run it. It is the server's own
+tool, so a direct `tools/call` is answered too.
+
 CodeCall's tools are the model's, so a tool for the MCP Apps page only (`_meta: { ui: { visibility: ['app'] } }`) isn't
 searched, described or called through CodeCall in any mode, also with `enabledInCodeCall: true`, and
 `codecall.searchSkills` leaves it out of a skill's `tools`. Name both to offer it to both: `visibility: ['model', 'app']`.

@@ -416,7 +416,7 @@ A skill's `id` (its `name`, when it sets none) names one skill of the whole serv
 
 ## Installing a Project's `@Skill` on a User's Machine
 
-A `@Skill` registered on your server is reachable two ways:
+A `@Skill` registered on your server is reachable three ways:
 
 1. **Over MCP** — clients that speak the SEP-2640 `skill://` URI scheme
    (Claude Desktop, custom MCP clients) discover registered skills
@@ -426,12 +426,16 @@ A `@Skill` registered on your server is reachable two ways:
    gets no tools: `tools/list` is empty and `tools/call` is answered as for
    an unknown tool. Resources (including `skill://`), prompts and the
    `skills/*` methods are not affected.
-2. **On the filesystem** — Claude Code's plugin/filesystem loader looks
+2. **Through a tool** — an app that only gives its model tools reads no
+   `skill://` resource. `skillsConfig: { tool: true }` adds a `read_skill`
+   tool whose description names the skills each caller may see. See
+   `frontmcp-config` → `configure-skills-http`.
+3. **On the filesystem** — Claude Code's plugin/filesystem loader looks
    for `SKILL.md` files under `.claude/skills/<name>/`. Decorator-only
    registration is **not enough**; the SKILL.md (and any
    `references/` / `examples/` directories) has to be copied to disk.
 
-The `frontmcp` CLI bridges the two via `frontmcp skills install
+The `frontmcp` CLI bridges the first and the last via `frontmcp skills install
 --from-entry` / `--from-package`. The command bundles the entry file,
 boots the SDK in-memory, enumerates every `@Skill` you registered, and
 writes a Claude-Code-loadable `SKILL.md` for each (synthesizing

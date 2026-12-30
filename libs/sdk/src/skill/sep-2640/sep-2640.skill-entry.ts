@@ -271,6 +271,12 @@ async function otherFilesOf(skill: SkillEntry): Promise<ServedSkillFile[]> {
   return files;
 }
 
+/** The paths of the files `resources/read` serves of a registered skill, its `SKILL.md` first. */
+export async function servedFilePathsOf(skill: SkillEntry): Promise<string[]> {
+  const otherFiles = await otherFilesOf(skill);
+  return ['SKILL.md', ...otherFiles.map(({ path }) => path)];
+}
+
 /**
  * A registered skill as this caller reads it: the `SKILL.md` rendered for `authInfo` (a plugin's skill source may
  * list only the actions the caller may run), digested on each request, and its other files from the cache.

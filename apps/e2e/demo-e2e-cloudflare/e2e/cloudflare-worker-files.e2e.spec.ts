@@ -427,6 +427,23 @@ describe('the widget and skill files of a server on Cloudflare Workers (workerd)
       expect(await worker.read('skill://handbook/LICENSE')).toEqual(onDisk('LICENSE'));
     });
 
+    it('serves the same files through the read_skill tool', async () => {
+      const readSkill = async (args: Record<string, string>) =>
+        (await worker.rpc('tools/call', { name: 'read_skill', arguments: args })).result?.content?.[0];
+      const onDisk = (file: string) => fs.readFileSync(path.join(SKILLS_DIR, 'handbook', file));
+
+      expect((await readSkill({ name: 'handbook' }))?.text).toBe(onDisk('SKILL.md').toString());
+      expect((await readSkill({ name: 'handbook', file: 'references/style.md' }))?.text).toBe(
+        onDisk('references/style.md').toString(),
+      );
+      expect(await readSkill({ name: 'handbook', file: 'assets/logo.png' })).toEqual({
+        type: 'image',
+        data: onDisk('assets/logo.png').toString('base64'),
+        mimeType: 'image/png',
+      });
+      expect((await readSkill({ name: 'handbook', file: '../review/review.md' }))?.text).toContain('has no file');
+    });
+
     it('serves the instructions, references and scripts of a skill declared in code', async () => {
       const skillMd = await worker.read('skill://review/SKILL.md');
 

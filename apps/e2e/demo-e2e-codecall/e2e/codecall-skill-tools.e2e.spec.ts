@@ -36,4 +36,17 @@ test.describe('CodeCall on a server with skills', () => {
       'leaver-policy',
     ]);
   });
+
+  test('hides read_skill as any other tool, finds it and runs it', async ({ mcp }) => {
+    const names = (await mcp.tools.list()).map((tool) => tool.name);
+    const found = await mcp.tools.call('codecall.search', { queries: ['read a skill'], minRelevanceScore: 0 });
+    const input = { name: 'leaver-policy' };
+    const script = `return await callTool('read_skill', { name: 'leaver-policy' });`;
+
+    expect(names).not.toContain('read_skill');
+    expect(found.text()).toContain('read_skill');
+    expect((await mcp.tools.call('codecall.invoke', { tool: 'read_skill', input })).text()).toContain('within a day');
+    expect((await mcp.tools.call('codecall.execute', { script })).text()).toContain('within a day');
+    expect((await mcp.tools.call('read_skill', input)).text()).toContain('within a day');
+  });
 });
