@@ -5008,7 +5008,8 @@ rg -n "mode: 'remote'|providers: \[|FRONTMCP_PUBLIC_URL|entryPath|issuer:" -g '!
 ```
 
 **Change:** set `FRONTMCP_PUBLIC_URL` to the server's public address. `local.issuer`, where it is set, counts before it.
-In this order people can sign in at any time:
+In this order the provider accepts the old and the new version, but a sign-in under way during the update may have to be
+started again:
 
 1. Allow `<public address>/oauth/provider/<id>/callback` at the provider, without the entry path, beside the old address.
 2. Update all instances of the server.
