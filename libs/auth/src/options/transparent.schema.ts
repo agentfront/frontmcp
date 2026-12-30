@@ -32,8 +32,8 @@ export const transparentAuthOptionsSchema = z.object({
 
   /**
    * Expected token audience. If not set, the server's address: `FRONTMCP_PUBLIC_URL`, else the request's host when
-   * the allowed hosts name it and name no other host. A server whose allowed hosts name several hosts (loopback names
-   * aside) needs it, or `FRONTMCP_PUBLIC_URL`, to start.
+   * the allowed hosts name it and name no other host, else, in production on Vercel, `VERCEL_PROJECT_PRODUCTION_URL`.
+   * A server whose allowed hosts name several hosts (loopback names aside) needs it, or `FRONTMCP_PUBLIC_URL`, to start.
    */
   expectedAudience: z.union([z.string(), z.array(z.string())]).optional(),
 

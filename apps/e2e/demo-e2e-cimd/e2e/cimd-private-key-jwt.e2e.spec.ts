@@ -160,33 +160,33 @@ function assertionFor(clientId: string, tokenEndpoint: string): Promise<string> 
     .sign(privateKey);
 }
 
-/** POST a form to `/oauth/token` on `port`, naming `host` in the Host header. */
-function tokenRequestUnder(
+interface HostRequest {
+  method: 'GET' | 'POST';
+  path: string;
+  headers?: Record<string, string>;
+  body?: string;
+}
+
+/** Send a request to `port`, naming `host` in the Host header. */
+function requestUnder(
   port: number,
   host: string,
-  form: Record<string, string>,
-): Promise<{ status: number; body: Record<string, unknown> }> {
-  const body = new URLSearchParams(form).toString();
+  { method, path, headers, body = '' }: HostRequest,
+): Promise<{ status: number; headers: http.IncomingHttpHeaders; text: string }> {
   return new Promise((resolve, reject) => {
     const request = http.request(
       {
         host: '127.0.0.1',
         port,
-        path: '/oauth/token',
-        method: 'POST',
-        headers: {
-          host,
-          'content-type': 'application/x-www-form-urlencoded',
-          'content-length': Buffer.byteLength(body),
-        },
+        path,
+        method,
+        headers: { host, ...headers, 'content-length': Buffer.byteLength(body) },
       },
       (response) => {
         let text = '';
         response.setEncoding('utf8');
         response.on('data', (chunk: string) => (text += chunk));
-        response.on('end', () =>
-          resolve({ status: response.statusCode ?? 0, body: JSON.parse(text || '{}') as Record<string, unknown> }),
-        );
+        response.on('end', () => resolve({ status: response.statusCode ?? 0, headers: response.headers, text }));
         response.on('error', reject);
       },
     );
@@ -195,29 +195,46 @@ function tokenRequestUnder(
   });
 }
 
-/** Sign in at `baseUrl` and return the authorization code. */
-async function codeFor(baseUrl: string, clientId: string, codeVerifier: string): Promise<string> {
-  const authorizeUrl = new URL(`${baseUrl}/oauth/authorize`);
-  authorizeUrl.search = new URLSearchParams({
+/** POST a form to `/oauth/token` on `port`, naming `host` in the Host header. */
+async function tokenRequestUnder(
+  port: number,
+  host: string,
+  form: Record<string, string>,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const { status, text } = await requestUnder(port, host, {
+    method: 'POST',
+    path: '/oauth/token',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(form).toString(),
+  });
+  return { status, body: JSON.parse(text || '{}') as Record<string, unknown> };
+}
+
+/** Sign in at `baseUrl`, naming `host` in the Host header, and return the authorization code. */
+async function codeFor(
+  baseUrl: string,
+  clientId: string,
+  codeVerifier: string,
+  host = new URL(baseUrl).host,
+): Promise<string> {
+  const port = Number(new URL(baseUrl).port);
+  const query = new URLSearchParams({
     response_type: 'code',
     client_id: clientId,
     redirect_uri: REDIRECT_URI,
     code_challenge: sha256Base64url(codeVerifier),
     code_challenge_method: 'S256',
     state: 'e2e',
-  }).toString();
-  const loginPage = await fetch(authorizeUrl, { redirect: 'manual' });
+  });
+  const loginPage = await requestUnder(port, host, { method: 'GET', path: `/oauth/authorize?${query}` });
   expect(loginPage.status).toBe(200);
-  const pendingAuthId = (await loginPage.text()).match(/name="pending_auth_id"\s+value="([^"]+)"/)?.[1] ?? '';
-  const cookie = loginPage.headers
-    .getSetCookie()
-    .map((setCookie) => setCookie.split(';')[0])
-    .join('; ');
-  const callbackUrl = new URL(`${baseUrl}/oauth/callback`);
-  callbackUrl.search = new URLSearchParams({ pending_auth_id: pendingAuthId, email: 'e2e@example.com' }).toString();
-  const callback = await fetch(callbackUrl, { redirect: 'manual', headers: { cookie } });
+  const pendingAuthId = loginPage.text.match(/name="pending_auth_id"\s+value="([^"]+)"/)?.[1] ?? '';
+  const cookie = (loginPage.headers['set-cookie'] ?? []).map((setCookie) => setCookie.split(';')[0]).join('; ');
+  const callbackQuery = new URLSearchParams({ pending_auth_id: pendingAuthId, email: 'e2e@example.com' });
+  const path = `/oauth/callback?${callbackQuery}`;
+  const callback = await requestUnder(port, host, { method: 'GET', path, headers: { cookie } });
   expect([302, 303]).toContain(callback.status);
-  return new URL(callback.headers.get('location') ?? baseUrl).searchParams.get('code') ?? '';
+  return new URL(callback.headers.location ?? baseUrl).searchParams.get('code') ?? '';
 }
 
 /**
@@ -336,5 +353,88 @@ test.describe('CIMD private_key_jwt on a server whose only address is expectedAu
 
     expect(issued.status).toBe(200);
     expect(issued.body['access_token']).toEqual(expect.any(String));
+  });
+});
+
+/** On Vercel, a server with no configured address knows its production address from the platform. */
+test.describe('CIMD private_key_jwt on a production deployment on Vercel', () => {
+  const PRODUCTION_HOST = 'desk.example.com';
+
+  test.use({
+    server: 'apps/e2e/demo-e2e-cimd/src/main.ts',
+    project: 'demo-e2e-cimd',
+    env: {
+      DNS_REBINDING_PROTECTION: 'off',
+      VERCEL: '1',
+      VERCEL_ENV: 'production',
+      VERCEL_PROJECT_PRODUCTION_URL: PRODUCTION_HOST,
+    },
+  });
+
+  test.beforeAll(startKeyedCimdServer);
+
+  test.afterAll(async () => {
+    await cimdServer?.stop();
+  });
+
+  async function exchangeUnder(baseUrl: string, port: number, host: string, audience: string) {
+    const clientId = registerKeyClient(`vercel-desk-${crypto.randomUUID()}`);
+    const codeVerifier = generateCodeVerifier();
+    const code = await codeFor(baseUrl, clientId, codeVerifier, host);
+    return tokenRequestUnder(port, host, {
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: REDIRECT_URI,
+      code_verifier: codeVerifier,
+      client_id: clientId,
+      client_assertion_type: ASSERTION_TYPE,
+      client_assertion: await assertionFor(clientId, audience),
+    });
+  }
+
+  async function documentUnder(port: number, path: string): Promise<Record<string, unknown>> {
+    const { status, text } = await requestUnder(port, PRODUCTION_HOST, { method: 'GET', path });
+    expect(status).toBe(200);
+    return JSON.parse(text) as Record<string, unknown>;
+  }
+
+  function openSession(port: number, headers: Record<string, string> = {}) {
+    const clientInfo = { name: 'e2e-client', version: '1.0.0' };
+    const params = { protocolVersion: '2025-11-25', capabilities: {}, clientInfo };
+    return requestUnder(port, PRODUCTION_HOST, {
+      method: 'POST',
+      path: '/',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...headers },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params }),
+    });
+  }
+
+  test('names itself with https, and accepts what it names', async ({ server }) => {
+    const { baseUrl, port } = server.info;
+    const refused = await openSession(port);
+    const { resource, authorization_servers } = await documentUnder(port, '/.well-known/oauth-protected-resource');
+    const { issuer, token_endpoint } = await documentUnder(port, '/.well-known/oauth-authorization-server');
+
+    expect(refused.status).toBe(401);
+    expect(refused.headers['www-authenticate']).toContain(`resource_metadata="https://${PRODUCTION_HOST}/`);
+    expect([resource, authorization_servers, issuer]).toEqual([
+      `https://${PRODUCTION_HOST}`,
+      [`https://${PRODUCTION_HOST}`],
+      `https://${PRODUCTION_HOST}`,
+    ]);
+
+    for (const audience of [String(issuer), String(token_endpoint)]) {
+      const issued = await exchangeUnder(baseUrl, port, PRODUCTION_HOST, audience);
+      expect(issued.status).toBe(200);
+      const opened = await openSession(port, { authorization: `Bearer ${issued.body['access_token']}` });
+      expect(opened.status).toBe(200);
+    }
+  });
+
+  test('refuses an assertion for another host the request names', async ({ server }) => {
+    const { baseUrl, port } = server.info;
+    const refused = await exchangeUnder(baseUrl, port, OTHER_HOST, `https://${OTHER_HOST}/oauth/token`);
+
+    expect([refused.status, refused.body['error']]).toEqual([400, 'invalid_client']);
   });
 });
