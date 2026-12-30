@@ -155,6 +155,7 @@ import {
 import { installContextExtensions } from '../../context/context-extension';
 import { requestClientIp } from '../../context/frontmcp-context-storage';
 import { AuthConfigurationError, JwtSecretRequiredError, JwtSecretWeakError } from '../../errors';
+import { addressPathEndsWith, oauthBasePath } from '../../flows/flow.http-path';
 import { FrontMcpConfig } from '../../front-mcp/front-mcp.tokens';
 import { isManifestMode } from '../../front-mcp/manifest-mode.flag';
 import type ProviderRegistry from '../../provider/provider.registry';
@@ -1447,7 +1448,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // by the connect flow). Reuse the exact bytes the access tokens are signed
     // with so the trust root is identical.
     const signingSecret = this.signingSecret;
-    const basePath = this.issuer;
+    const basePath = this.oauthAddress();
 
     await this.providers.addDynamicProviders(
       createCredentialsProviders({
@@ -3144,7 +3145,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * For each declared provider we map the ergonomic `authorizeUrl`/`tokenUrl`
    * aliases onto the canonical `authorizationEndpoint`/`tokenEndpoint`, default
    * `name`/`scopes`, and compute the per-provider callback URL from the issuer
-   * (`${issuer}/oauth/provider/${id}/callback`). No-op when not local mode or
+   * ({@link providerCallbackUrl}). No-op when not local mode or
    * when no providers are declared, so existing configs are unaffected.
    *
    * Security: only non-PII provider metadata is read here; client secrets are
@@ -3186,11 +3187,34 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         clientId: p.clientId,
         clientSecret: p.clientSecret,
         scopes: p.scopes ?? [],
-        callbackUrl: `${this.issuer}/oauth/provider/${p.id}/callback`,
+        callbackUrl: this.providerCallbackUrl(p.id),
         issuer: p.issuer,
         additionalIssuers: p.additionalIssuers,
       });
     }
+  }
+
+  /**
+   * The address the OAuth endpoints (`/oauth/...`) are under, for a link made without a request: the issuer
+   * ({@link issuerFor}) without the entry path, which they are not under.
+   */
+  private oauthAddress(): string {
+    const issuer = this.issuerFor();
+    const entryPath = oauthBasePath(this.scope) ? '' : this.scope.fullPath;
+    return entryPath && addressPathEndsWith(issuer, entryPath) ? issuer.slice(0, -entryPath.length) : issuer;
+  }
+
+  /** Where a provider sends people back to. A provider must know this address beforehand, so no request changes it. */
+  private providerCallbackUrl(providerId: string): string {
+    const callbackUrl = `${this.oauthAddress()}/oauth/provider/${providerId}/callback`;
+    const namesPublicUrl = this.configuredIssuer(this.options) !== undefined || getPinnedPublicUrl() !== undefined;
+    if (isProduction() && !namesPublicUrl && !this.isStartedToBeRead()) {
+      this.logger.warn(
+        `The provider "${providerId}" sends people back to ${callbackUrl}. Set FRONTMCP_PUBLIC_URL to the public ` +
+          `address of this server, and allow it at the provider with the path ${new URL(callbackUrl).pathname}`,
+      );
+    }
+    return callbackUrl;
   }
 
   /**
@@ -3227,7 +3251,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     const id = cfg?.id ?? this.deriveRemoteProviderId(options.provider);
     this.remoteProviderIdImpl = id;
 
-    const callbackUrl = `${this.issuer}/oauth/provider/${id}/callback`;
+    const callbackUrl = this.providerCallbackUrl(id);
     const scopes = options.scopes ?? ['openid'];
     this.assertProviderAddress(id, 'issuer (auth.provider)', options.provider);
     if (this.isStartedToBeRead()) return;

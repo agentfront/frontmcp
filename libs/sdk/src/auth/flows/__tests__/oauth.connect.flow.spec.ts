@@ -131,6 +131,22 @@ describe('OAuth Connect Flow (Checkpoint 3b)', () => {
     await adapter.disconnect();
   });
 
+  it.each([
+    ['at the root, not under the entry path', { fullPath: '/mcp', routeBase: '' }, '/oauth/connect'],
+    [
+      'under the path of an app that signs in by itself',
+      { fullPath: '/mcp/crm', routeBase: '/crm' },
+      '/mcp/crm/oauth/connect',
+    ],
+  ])('sends its form %s', async (_label, paths, action) => {
+    const { scope, adapter } = await makeScope({ seedSub: 'user-1' });
+    Object.assign(scope, paths);
+
+    const output = await connect(scope, { method: 'GET', query: { token: token('user-1', 'acme') } });
+    expect(String(output?.body)).toContain(`action="${action}"`);
+    await adapter.disconnect();
+  });
+
   it('POST with a live vault adds the credential via authenticate({ resume })', async () => {
     const authenticate = jest.fn().mockResolvedValue({ ok: true, credentials: [{ key: 'acme', secret: 'sk-new' }] });
     const { scope, vault, adapter } = await makeScope({ seedSub: 'user-1', authenticate });

@@ -28,7 +28,7 @@ import {
   isOrchestratedMode,
   isRemoteMode,
   isTransparentMode,
-  makeWellKnownPaths,
+  normalizeEntryPrefix,
   StageHookOf,
   type FlowPlan,
   type FlowRunOptions,
@@ -36,8 +36,9 @@ import {
   type ServerRequest,
 } from '../../common';
 import { FlowInputMissingError } from '../../errors/sdk.errors';
-import { oauthBasePath } from '../../flows/flow.http-path';
+import { addressPathEndsWith, oauthBasePath } from '../../flows/flow.http-path';
 import { dpopAlgorithmsOf, dpopOptionsOf } from '../dpop-binding';
+import { asksForAuthorizationServer } from './well-known-flows';
 
 /**
  * Resolve whether the local-AS Dynamic Client Registration endpoint is active
@@ -166,7 +167,7 @@ const Stage = StageHookOf(name);
 })
 export default class WellKnownAsFlow extends FlowBase<typeof name> {
   static canActivate(request: ServerRequest, scope: ScopeEntry) {
-    return makeWellKnownPaths('oauth-authorization-server', scope.entryPath, scope.routeBase).has(request.path);
+    return asksForAuthorizationServer(request, scope);
   }
 
   @Stage('checkIpFilter')
@@ -264,10 +265,14 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
       // RFC 9449 §5.1: the token endpoint binds tokens to a DPoP key with `auth.dpop`
       const dpop = dpopOptionsOf(this.scope.auth?.options);
       const baseIssuer = issuer ?? baseUrl;
+      const { fullPath } = this.scope;
+      const entryPath = normalizeEntryPrefix(this.scope.entryPath);
+      const pathInIssuer = [fullPath, entryPath].find((path) => path && addressPathEndsWith(baseIssuer, path)) ?? '';
+      const keysBaseUrl = `${baseIssuer}${fullPath.slice(pathInIssuer.length)}`;
       // OAuth endpoints live at the ROOT origin (oauthBaseUrl), not under the
       // entryPath-carrying issuer base — their flows register literal
-      // `/oauth/*` paths at root (#467). The issuer + jwks_uri stay on
-      // baseUrl: jwks.json is matched under the entryPath variant too.
+      // `/oauth/*` paths at root (#467). jwks.json is under the scope's own path, which
+      // `local.issuer` can leave out.
       this.respond({
         kind: 'json',
         contentType: 'application/json; charset=utf-8',
@@ -281,7 +286,7 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
           authorization_endpoint: `${oauthBaseUrl}/oauth/authorize`,
           token_endpoint: `${oauthBaseUrl}/oauth/token`,
           userinfo_endpoint: `${oauthBaseUrl}/oauth/userinfo`,
-          jwks_uri: `${baseIssuer}/.well-known/jwks.json`,
+          jwks_uri: `${keysBaseUrl}/.well-known/jwks.json`,
           // #462 — only advertise registration when DCR is active. When it is
           // disabled, omitting the endpoint signals "no DCR" to clients.
           // Dynamic Client Registration is DEPRECATED as of MCP 2026-07-28 in

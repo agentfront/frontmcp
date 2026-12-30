@@ -264,7 +264,7 @@ with that client. It registers at `providerConfig.registrationEndpoint`, or at t
 (`/.well-known/oauth-authorization-server`, then `/.well-known/openid-configuration`,
 whose `issuer` must be `provider`). The provider must allow open registration (no
 initial access token). The redirect URI it registers is
-`<issuer>/oauth/provider/<id>/callback`, so set `local.issuer` to your public URL.
+`<public address>/oauth/provider/<id>/callback`, so set `FRONTMCP_PUBLIC_URL` (or `local.issuer`) to your public URL.
 With a persistent `tokenStorage` the client is kept there (secret encrypted with
 `JWT_SECRET`) and every instance and restart reuses it; with memory storage the
 server registers again on each start. A refused or failed registration fails
