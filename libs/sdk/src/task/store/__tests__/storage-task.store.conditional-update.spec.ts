@@ -108,6 +108,26 @@ describe('StorageTaskStore.update(), conditional on the stored status', () => {
     expect(updated).toMatchObject({ statusMessage: 'halfway', executor: { host: 'in-process' } });
   });
 
+  it('keeps a record that another write renewed after an update found it expired', async () => {
+    const start = Date.now();
+    const deleteIfEquals = storage.root.deleteIfEquals?.bind(storage.root) as NonNullable<
+      typeof storage.root.deleteIfEquals
+    >;
+    const now = jest.spyOn(Date, 'now');
+    jest.spyOn(storage.root, 'deleteIfEquals').mockImplementationOnce(async (...args) => {
+      now.mockReturnValue(start);
+      await store.update('task-1', 'session-A', { status: 'completed', expiresAt: start + 600_000 });
+      now.mockReturnValue(start + 60_500);
+      return deleteIfEquals(...args);
+    });
+    await store.update('task-1', 'session-A', { expiresAt: start + 60_400 });
+    now.mockReturnValue(start + 60_500);
+
+    await expect(store.update('task-1', 'session-A', { statusMessage: 'late' })).resolves.toBeNull();
+
+    await expect(store.get('task-1', 'session-A')).resolves.toMatchObject({ status: 'completed' });
+  });
+
   describe('ending a task whose server stopped saying that it runs it', () => {
     const lost = { host: 'in-process' as const, endsBy: Date.now() - 120_000 };
     const renewed = { host: 'in-process' as const, endsBy: Date.now() + 30_000 };

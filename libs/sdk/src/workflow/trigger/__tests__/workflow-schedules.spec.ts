@@ -263,6 +263,111 @@ describe('WorkflowSchedules', () => {
     expect(restarted.runs).toEqual([]);
   });
 
+  describe('a time still owed under the key all apps shared', () => {
+    const daily = () => scheduled('digest', '0 9 * * *');
+    const nineToday = '2026-11-10T09:00:00Z';
+
+    /** The process from before the update dies at nine, once its run exists or before that. */
+    async function diesAtNine(hasRun: boolean): Promise<void> {
+      const view = freezable(store);
+      jest.mocked(createStorage).mockResolvedValueOnce(view.storage);
+      const before = processWith([daily()]);
+      before.startWorkflowRunOnce.mockImplementationOnce(async (_workflow: WorkflowEntry, _jobs, runId: string) => {
+        if (hasRun) jobStore.add(runId);
+        dies(before, view);
+        return new Promise(() => undefined);
+      });
+      await before.schedules.onReady();
+      await jest.advanceTimersByTimeAsync(5 * MINUTE);
+    }
+
+    it("starts no second run in the app's schedule when the run exists, in two processes and after a restart", async () => {
+      await diesAtNine(true);
+      const apps = [0, 1].map(() => processWith([daily()], undefined, 'sales'));
+      for (const app of apps) await app.schedules.onReady();
+      await jest.advanceTimersByTimeAsync(5 * MINUTE);
+      for (const app of apps) await app.schedules.stop();
+      const restarted = processWith([daily()], undefined, 'sales');
+      await restarted.schedules.onReady();
+      await jest.advanceTimersByTimeAsync(5 * MINUTE);
+
+      expect([...jobStore]).toEqual([runIdAt('digest', nineToday)]);
+
+      await jest.advanceTimersByTimeAsync(24 * 60 * MINUTE);
+      const appKey = `${leaseKey('digest', 'workspace', 'reports')}:app:sales`;
+      expect(restarted.runIds).toEqual([scheduledRunId(appKey, new Date('2026-11-11T09:00:00Z').getTime())]);
+    });
+
+    it('starts the run once when it does not exist, also when the process that starts it dies before recording it', async () => {
+      await diesAtNine(false);
+      const view = freezable(store);
+      jest.mocked(createStorage).mockResolvedValueOnce(view.storage);
+      const app = processWith([daily()], undefined, 'sales');
+      app.startWorkflowRunOnce.mockImplementationOnce(async (_workflow: WorkflowEntry, _jobs, runId: string) => {
+        jobStore.add(runId);
+        dies(app, view);
+        return true;
+      });
+      await app.schedules.onReady();
+      await jest.advanceTimersByTimeAsync(5 * MINUTE);
+      const restarted = processWith([daily()], undefined, 'sales');
+      await restarted.schedules.onReady();
+      await jest.advanceTimersByTimeAsync(5 * MINUTE);
+
+      expect(app.startWorkflowRunOnce).toHaveBeenCalledTimes(1);
+      expect(restarted.startWorkflowRunOnce).toHaveBeenCalledTimes(1);
+      expect([...jobStore]).toEqual([runIdAt('digest', nineToday)]);
+    });
+  });
+
+  describe('a last time under the key all apps shared that cannot be read at first', () => {
+    const serverLedger = () => `${leaseKey('digest', 'workspace', 'reports')}:ran`;
+
+    /** Each read of the server's ledger fails until the returned function is called. */
+    function failReads(): () => void {
+      let fails = true;
+      const get = store.get.bind(store);
+      jest.spyOn(store, 'get').mockImplementation((key) => {
+        if (fails && key === serverLedger()) return Promise.reject(new Error('database is locked'));
+        return get(key);
+      });
+      return () => (fails = false);
+    }
+
+    it('is read again until it can be, said once, and the missed run starts then', async () => {
+      await store.set(serverLedger(), String(START - 2 * MINUTE));
+      const readsAgain = failReads();
+      const app = processWith([scheduled('digest', '59 8 * * *'), scheduled('rollup')], undefined, 'sales');
+      await app.schedules.onReady();
+      await jest.advanceTimersByTimeAsync(MINUTE);
+
+      expect(app.runs.map(({ workflow, at }) => [workflow, at])).toEqual([['rollup', '09:00:00']]);
+      expect(await store.get(`${leaseKey('digest', 'workspace', 'reports')}:app:sales:ran`)).toBeNull();
+
+      readsAgain();
+      await jest.advanceTimersByTimeAsync(21_000);
+
+      expect(app.runs.map((run) => run.workflow)).toEqual(['rollup', 'digest']);
+      expect(app.logger.error.mock.calls).toEqual([
+        ['The schedule of workflow "digest" did not start: database is locked'],
+      ]);
+    });
+
+    it('is not read again once the schedules stop', async () => {
+      failReads();
+      const app = processWith([scheduled('digest')], undefined, 'sales');
+      await app.schedules.onReady();
+      const reads = jest.mocked(store.get).mock.calls.length;
+
+      await app.schedules.stop();
+      expect(jest.getTimerCount()).toBe(0);
+      await jest.advanceTimersByTimeAsync(2 * MINUTE);
+
+      expect(store.get).toHaveBeenCalledTimes(reads);
+      expect(app.runs).toEqual([]);
+    });
+  });
+
   it('starts one run at a takeover for the scheduled times that passed while no process held the schedule', async () => {
     const first = processWith([scheduled('digest')]);
     await first.schedules.onReady();

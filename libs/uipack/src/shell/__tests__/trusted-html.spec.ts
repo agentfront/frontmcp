@@ -95,6 +95,8 @@ describe('trustedHtml / isTrustedHtml', () => {
 
 describe('a value that fills a URL attribute', () => {
   const link = 'https://example.com/?a=1&b=2';
+  // Prettier would rewrite the markup of an `html` template
+  const asWritten = html;
 
   it.each([
     ['an https link', html`<a href="${link}">x</a>`, '<a href="https://example.com/?a=1&amp;b=2">x</a>'],
@@ -103,6 +105,23 @@ describe('a value that fills a URL attribute', () => {
     ['a relative link', html`<a href="${'docs'}/${'a b'}">x</a>`, '<a href="docs/a b">x</a>'],
     ['a trusted value', html`<a href="${trustedHtml('javascript:go()')}">x</a>`, '<a href="javascript:go()">x</a>'],
     ['text of the page', html`<p>${'javascript:go()'}</p>`, '<p>javascript:go()</p>'],
+    [
+      'a value the template begins',
+      asWritten`<a href="/docs/${'a b'}\t${'c'}#top">x</a>`,
+      '<a href="/docs/a b\tc#top">x</a>',
+    ],
+    ['code of the template', asWritten`<a href="javascript:go(${1})">x</a>`, '<a href="javascript:go(1)">x</a>'],
+    [
+      'a search',
+      asWritten`<a href="/find?q='${'javascript:go()'}'">x</a>`,
+      `<a href="/find?q='javascript:go()'">x</a>`,
+    ],
+    ['text after a link', asWritten`<a href="/a">x</a> ${'javascript:go()'}`, '<a href="/a">x</a> javascript:go()'],
+    [
+      'another attribute after a link',
+      asWritten`<a href="${'/a'}" title="${'javascript:go()'}">x</a>`,
+      '<a href="/a" title="javascript:go()">x</a>',
+    ],
     ['another attribute', html`<p title="${'javascript:go()'}">x</p>`, '<p title="javascript:go()">x</p>'],
   ])('keeps %s', (_label, markup, expected) => {
     expect(String(markup)).toBe(expected);
@@ -112,8 +131,53 @@ describe('a value that fills a URL attribute', () => {
     ['quoted', html`<a href="${'javascript:go()'}">x</a>`, '<a href="#">x</a>'],
     ['unquoted', html`<a class="b" href=${'javascript:go()'}>x</a>`, '<a class="b" href=#>x</a>'],
     ['in two parts', html`<form action="${'java'}${'script:go()'}">x</form>`, '<form action="#">x</form>'],
+    ['with a tab between its parts', asWritten`<a href="${'java'}\t${'script:go()'}">x</a>`, '<a href="#">x</a>'],
+    [
+      'with a line break between its parts',
+      asWritten`<a href="${'java'}\r\n${'script:go()'}">x</a>`,
+      '<a href="#">x</a>',
+    ],
+    [
+      'with a tab entity between its parts',
+      asWritten`<a href="${'java'}&Tab;${'script:go()'}">x</a>`,
+      '<a href="#">x</a>',
+    ],
+    ['with an entity in two parts', asWritten`<a href="${'java'}&${'#9;script:go()'}">x</a>`, '<a href="#">x</a>'],
+    ['after a control character', asWritten`<a href=" ${'\u0001java'}${'script:go()'}">x</a>`, '<a href="#">x</a>'],
+    ['that the template begins', asWritten`<a href="java${'script:go()'}">x</a>`, '<a href="#">x</a>'],
+    ['that the template begins, unquoted', asWritten`<a href=java${'script:go()'}>x</a>`, '<a href=#>x</a>'],
+    [
+      'that the template begins with an entity',
+      asWritten`<a href="&#106;ava${'script:go()'}">x</a>`,
+      '<a href="#">x</a>',
+    ],
+    [
+      'after an empty trusted value',
+      asWritten`<a href="${trustedHtml('')}${'javascript:go()'}">x</a>`,
+      '<a href="#">x</a>',
+    ],
+    ['in single quotes', asWritten`<a href='${'java'}\n${'script:go("a")'}'>x</a>`, "<a href='#'>x</a>"],
+    [
+      'in the second link',
+      asWritten`<a href="${'/a'}">x</a><a href="${'java'}\t${'script:go()'}">y</a>`,
+      '<a href="/a">x</a><a href="#">y</a>',
+    ],
+    ['that nothing closes', asWritten`<a href="${'java'}\t${'script:go()'}`, '<a href="#'],
   ])('writes # for a javascript: URL, %s', (_label, markup, expected) => {
     expect(String(markup)).toBe(expected);
+  });
+
+  it('reads long values in linear time', () => {
+    const strings = Object.assign(['<a href="', ...Array.from({ length: 20_000 }, () => ' '.repeat(50)), '">x</a>'], {
+      raw: [],
+    });
+    const values = Array.from({ length: 20_001 }, () => 'java\t');
+    const start = performance.now();
+
+    html(strings, ...values);
+    asWritten`<a ${' href ='.repeat(100_000)} href="${'='.repeat(100_000)}">x</a>`;
+
+    expect(performance.now() - start).toBeLessThan(2_000);
   });
 });
 

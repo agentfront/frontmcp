@@ -16,6 +16,8 @@
  *                                         authorize WITHOUT a DCR round-trip
  *   - TOKEN_STORAGE_SQLITE_PATH=file    → SQLite `tokenStorage`, which keeps
  *                                         registered clients across a restart
+ *   - SERVER_NAME=name                 → another `info.name`, for two servers on
+ *                                         one tokenStorage
  *   - REQUIRE_REGISTERED_CLIENTS=true   → refuse unregistered client ids, the
  *                                         framework default
  *   - DCR_MACHINE_CLIENT_SECRET=value   → enable the client_credentials grant
@@ -78,7 +80,7 @@ if (machineClientSecret) {
 }
 
 @FrontMcp({
-  info: { name: 'Demo E2E Local Auth DCR', version: '0.1.0' },
+  info: { name: process.env['SERVER_NAME'] ?? 'Demo E2E Local Auth DCR', version: '0.1.0' },
   apps: [NotesApp],
   logging: { level: LogLevel.Warn },
   http: { port },

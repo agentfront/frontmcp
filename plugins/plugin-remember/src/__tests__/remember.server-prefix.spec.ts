@@ -203,6 +203,94 @@ describe('Remember with a prefix per server', () => {
     await expect(new RememberReindex(store, options).reindex()).resolves.toMatchObject({ alreadyDone: true });
   });
 
+  describe('with a quota', () => {
+    const bounded = (quota: object, extra: object = {}) =>
+      new RememberAccessor(store, alice, optionsOf('desk', { quota, ...extra }));
+    const refused = { code: 'REMEMBER_QUOTA_EXCEEDED' };
+
+    /** Values as before the prefixes, with the index entries that a reindex gives them. */
+    async function storedEarlier(...keys: string[]): Promise<void> {
+      for (const key of keys) await before.set(key, 'earlier', { scope: 'user' });
+      await new RememberReindex(store, optionsOf('desk', { quota: { maxEntries: 1 } })).reindex();
+    }
+
+    it('counts an earlier value that is still read, and frees its place once it is forgotten', async () => {
+      await storedEarlier('note');
+      const accessor = bounded({ maxEntries: 1 });
+
+      await expect(accessor.set('other', 'new', { scope: 'user' })).rejects.toMatchObject(refused);
+      await expect(accessor.list({ scope: 'user' })).resolves.toEqual(['note']);
+      await accessor.forget('note', { scope: 'user' });
+      await accessor.set('other', 'new', { scope: 'user' });
+
+      await expect(accessor.list({ scope: 'user' })).resolves.toEqual(['other']);
+    });
+
+    it('counts a key once when a new value replaces the earlier one', async () => {
+      await storedEarlier('note', 'draft');
+      const accessor = bounded({ maxEntries: 2 });
+
+      await accessor.set('note', 'new', { scope: 'user' });
+      await accessor.update('note', 'newer', { scope: 'user' });
+
+      await expect(accessor.set('third', 'new', { scope: 'user' })).rejects.toMatchObject(refused);
+      await expect(accessor.get('note', { scope: 'user' })).resolves.toBe('newer');
+    });
+
+    it('counts the bytes of the earlier values', async () => {
+      await storedEarlier('note');
+      const [indexKey] = await store.keys('remember:v2:owner:*');
+      const { bytes } = JSON.parse(String(await store.getValue(indexKey))) as { bytes: number };
+
+      await expect(bounded({ maxBytes: bytes + 10 }).set('other', 'new', { scope: 'user' })).rejects.toMatchObject(
+        refused,
+      );
+      await expect(bounded({ maxBytes: bytes * 2 + 10 }).set('other', 'new', { scope: 'user' })).resolves.toBeDefined();
+    });
+
+    it('does not count an earlier value past its retention', async () => {
+      await storedEarlier('note');
+      jest.setSystemTime(Date.now() + 61_000);
+      const accessor = bounded({ maxEntries: 1 }, { retention: { user: 60 } });
+
+      await expect(accessor.set('other', 'new', { scope: 'user' })).resolves.toBeDefined();
+    });
+
+    it('counts what a tool stored in 1.x under its earlier name once, after it is replaced', async () => {
+      runningTool = { name: 'notes', fullName: 'notebook:notes' };
+      await before.set('note', 'from 1.x', { scope: 'tool' });
+      await new RememberReindex(store, optionsOf('desk', { quota: { maxEntries: 1 } })).reindex();
+      runningTool = { name: 'notes', fullName: 'notebook.notes' };
+      const session = { ...alice, authInfo: { sessionId: 'session-a', clientId: 'anon:a', extra: {} } };
+      const accessor = new RememberAccessor(
+        store,
+        session as unknown as FrontMcpContext,
+        optionsOf('desk', { quota: { maxEntries: 1 } }),
+      );
+
+      await expect(accessor.set('other', 'new', { scope: 'tool' })).rejects.toMatchObject(refused);
+      await expect(accessor.set('note', 'new', { scope: 'tool' })).resolves.toBeDefined();
+      await expect(accessor.set('note', 'newer', { scope: 'tool' })).resolves.toBeDefined();
+    });
+
+    it('lists the earlier values once a minute, not at each write, and finds what a reindex adds', async () => {
+      const accessor = bounded({ maxEntries: 10 });
+      const keys = jest.spyOn(store, 'keys');
+      const earlierListings = () =>
+        keys.mock.calls.filter(([pattern]) => pattern?.includes('remember:v2:owner:')).length;
+
+      for (const key of ['a', 'b', 'c']) await accessor.set(key, 'new', { scope: 'user' });
+      expect(earlierListings()).toBe(1);
+      expect(keys).toHaveBeenCalledTimes(4);
+
+      await storedEarlier('note');
+      keys.mockClear();
+      jest.setSystemTime(Date.now() + 60_000);
+      await expect(bounded({ maxEntries: 4 }).set('d', 'new', { scope: 'user' })).rejects.toMatchObject(refused);
+      expect(earlierListings()).toBe(1);
+    });
+  });
+
   it('reads nothing else with a prefix of the host', async () => {
     await before.set('note', 'earlier', { scope: 'user' });
     const own = new RememberAccessor(store, alice, {

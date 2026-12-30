@@ -1,6 +1,7 @@
 // `http.maxPendingBodies` and `http.maxConnections`: what a host holds open at once.
 import * as http from 'node:http';
 import * as net from 'node:net';
+import { gzipSync, type Gunzip } from 'node:zlib';
 
 import { ExpressHostAdapter } from '@frontmcp/host-express';
 
@@ -82,6 +83,68 @@ describe.each(HOSTS)('open requests on %s', (_name, createHost) => {
     expect(refused.statusCode).toBe(503);
     expect(refused.headers['retry-after']).toBe('1');
     expect((await second.answer).statusCode).toBe(200);
+  });
+
+  describe('an upload behind an open stream of the same connection', () => {
+    const FIRST_BYTES = '{"text":"first bytes';
+
+    /** Asks for a stream that stays open, then starts an upload on the same connection without ending it. */
+    async function uploadBehindStream(encoding: 'identity' | 'gzip') {
+      const stream = sdkHttpHandler(async (_req: unknown, res: http.ServerResponse) => void res.write('open'));
+      host.registerRoute('GET', '/stream', stream as never);
+      let decoder: Gunzip | undefined;
+      const arrived = new Promise<http.IncomingMessage>((resolve) => {
+        serverOf(host).prependListener('request', (req) => {
+          if (req.method !== 'POST' || decoder) return;
+          const pipe = req.pipe.bind(req);
+          req.pipe = (to) => pipe((decoder = to as never));
+          resolve(req);
+        });
+      });
+      const client = net.connect(portOf(host), '127.0.0.1').on('error', () => undefined);
+      const head = 'Host: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 1000000\r\n';
+      client.write('GET /stream HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n');
+      client.write(`POST /mcp HTTP/1.1\r\n${head}Content-Encoding: ${encoding}\r\n\r\n`);
+      client.write(encoding === 'gzip' ? gzipSync(FIRST_BYTES.repeat(100)).subarray(0, -8) : FIRST_BYTES);
+      const upload = await arrived;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return { client, upload, decoder };
+    }
+
+    it.each(['identity', 'gzip'] as const)('is read no longer once it is refused (%s)', async (encoding) => {
+      await start({ maxPendingBodies: 1 });
+      const { client, upload: refused, decoder } = await uploadBehindStream(encoding);
+      const isReading = () => refused.listenerCount('data') > 0;
+      expect(isReading()).toBe(true);
+      const left = new Promise((resolve) => client.once('close', resolve));
+
+      const later = await send(portOf(host), { method: 'POST', path: '/mcp', headers: JSON_BODY, body: '{"b":2}' });
+      const decodedAtRefusal = decoder?.bytesWritten;
+      client.write(Buffer.alloc(500_000, 'x'));
+      await left;
+
+      expect(later.status).toBe(200);
+      expect(refused.destroyed).toBe(true);
+      expect(refused.complete).toBe(false);
+      if (encoding === 'identity') expect(isReading()).toBe(false);
+      expect(decoder?.bytesWritten).toBe(decodedAtRefusal);
+    });
+  });
+
+  it('cuts off a refused request whose client does not take the answer', async () => {
+    await start({ maxPendingBodies: 1 });
+    const arrived = new Promise<http.IncomingMessage>((resolve) => serverOf(host).once('request', resolve));
+    const stalled = openRequest();
+    stalled.answer.catch(() => undefined);
+    const refused = await arrived;
+    const closed = new Promise((resolve) => refused.once('close', resolve));
+    jest.spyOn(refused.socket, 'write').mockReturnValue(false);
+
+    await send(portOf(host), { method: 'POST', path: '/mcp', headers: JSON_BODY, body: '{"b":2}' });
+    expect(refused.destroyed).toBe(false);
+    await closed;
+
+    expect(refused.listenerCount('data')).toBe(0);
   });
 
   it('counts a request no longer once its body has arrived', async () => {

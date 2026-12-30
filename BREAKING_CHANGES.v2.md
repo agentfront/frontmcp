@@ -6963,7 +6963,7 @@ What to know before the update:
 - **Earlier values of the Remember plugin and of `this.secureStore`** are read by every server on the store that has no prefix of its own set, while it has no newer value for the key. Once a server sets or deletes the key, the earlier value no longer counts there; the other servers still read it. `forgetAll()`, the eraser and `retention` of the Remember plugin delete the earlier values themselves. 3.0 no longer reads them. To end it before, once all servers are updated and have stored what they need, set `keyPrefix` to the prefix of 2.0, with the hash.
 - **Servers of different names** can be updated one after another, except those that share a job store (BC2-322), a cache with `invalidation` (BC2-248) or an `auth.tokenStorage` (BC2-376): update these together. Servers on 1.15.14 name the server in a stored sign-in already, so for an `auth.tokenStorage` they can be updated one after another from there. Until a server is updated, what it stores with the Remember plugin or `this.secureStore` counts as an earlier value for the updated ones, and `forgetAll()`, the eraser and `retention` of the Remember plugin there delete it.
 - **Erasing a person** from the Remember plugin: call `eraseOwner()` at each server on the store. A call erases what its server keeps and what is from before 2.0, and returns how many values these were: a number above 0 does not say that the other servers have none. The same holds for `forgetAll()`.
-- **`quota` of the Remember plugin** counts what its server keeps. Earlier values are read and not counted, so for a while a person can have more than `maxEntries`.
+- **`quota` of the Remember plugin** counts what its server keeps and the earlier values that it still reads, each key once. As before, a value from before 2.0 counts once `reindex` has gone over it; until then a person can have more than `maxEntries`.
 - **Approvals:** a tool that was denied before asks again, also in a context of `preApprovedContexts`, until it is approved or the denial expires. Update every server on the store: when a server of 1.x clears the approvals and denials of a session, or the expired ones, it clears those of the other servers too.
 - **CodeCall:** let paused runs end first. What `review` stores stays under `codecall-approvals:` for all servers: these are marks with ids of their own, which make a run that a person approved start only once, also when a client sends its request again to an updated instance. The marks of used assertions (`auth.assertionGrants`) stay where they are for the same reason.
 - **Tasks:** let them end first. After the update `tasks/get`, `tasks/result` and `tasks/cancel` answer for them as for an unknown task.
@@ -7369,7 +7369,7 @@ localStorage.getItem('frontmcp:widget@billing:search'); // the state of the tool
 
 **Package:** `@frontmcp/uipack` | **Category:** change | **Severity:** low
 
-A value that fills a URL attribute (`href`, `src`, `action` and the like) in the `` html`…` `` tag of a widget template, or in `ctx.helpers.html`, is written as `#` when it is a `javascript:` or `vbscript:` URL. Before, it was escaped and kept, so a click ran it in the page of the widget. Other URLs, and what the literal parts of the template hold, stay as they are.
+A value that fills a URL attribute (`href`, `src`, `action` and the like) in the `` html`…` `` tag of a widget template, or in `ctx.helpers.html`, is written as `#` when it is a `javascript:` or `vbscript:` URL. An attribute with several parts is checked as a whole, up to its closing quote, and tabs and line breaks between the parts don't matter: `` html`<a href="${a}${b}">` `` writes `#` when `a` and `b` together make such a URL. Before, it was escaped and kept, so a click ran it in the page of the widget. Other URLs stay as they are, and so does one that the literal part of the template begins with `javascript:`.
 
 To change: write such code into the literal part of the template, or wrap a value you wrote yourself in `trustedHtml()`.
 
@@ -7610,9 +7610,11 @@ To change: nothing in most servers. A client or a test of yours that expects `40
 Two new options, both without a limit by default, as in 1.15.14:
 
 - **`http.maxConnections`**: the connections the listener holds at once. It closes one more without an answer. An open SSE or Streamable HTTP stream holds its connection.
-- **`http.maxPendingBodies`**: the JSON and form requests whose body may still be arriving at the same time. One more answers the request that has waited longest with `503` and `Retry-After`.
+- **`http.maxPendingBodies`**: the JSON and form requests whose body may still be arriving at the same time. One more answers the request that has waited longest with `503` and `Retry-After`, and closes its connection. While an earlier answer on that connection is still open, it closes without the `503`.
 
 A production server that other machines can reach, and that sets neither, logs one warning at startup (`OPEN_REQUESTS_UNLIMITED`).
+
+A shared local server (`runShared()`) applies both, and now `headersTimeout`, `requestTimeout` and `landingPage` of `http` too.
 
 To change: set both options above what your clients need, or keep such limits at your proxy.
 
@@ -7641,9 +7643,9 @@ http: {
 
 This concerns servers with `splitByApp` or standalone apps, where an app has an endpoint of its own. The lease of a `trigger: 'schedule'` workflow of such an app now names the app: its key ends in `:app:<app id>`. Before, two such apps with a workflow of the same name shared one lease, and only one of them ran. On a Cloudflare Worker with a clock each ran already. 1.15.14 does the same.
 
-The schedule goes on from its last run under the old key. While instances of the old and the new version run side by side, a scheduled time can start one run in each.
+The schedule goes on from its last run under the old key. A scheduled time whose run was still owed there gets one run, not two. While the old key cannot be read, the schedule waits, logs one error and tries again every 20 seconds. While instances of the old and the new version run side by side, a scheduled time can start one run in each.
 
-To change: nothing in most servers. A Redis user (ACL) that names the lease keys one by one needs the new ones. A server with one endpoint is not affected.
+To change: nothing in most servers. A Redis user (ACL) that names the lease keys one by one needs the new ones, and still has to read the old ones. A server with one endpoint is not affected.
 
 **Before:**
 

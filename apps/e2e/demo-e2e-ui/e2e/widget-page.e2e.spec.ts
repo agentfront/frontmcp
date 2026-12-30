@@ -15,4 +15,20 @@ test.describe('Widget page E2E', () => {
 
     expect(page).toMatch(/window\.__mcpServerName = "[^"]+";/);
   });
+
+  test('the page of a chart names its server and its tool too', async ({ server }) => {
+    const client = await server.createClient({
+      transport: 'streamable-http',
+      clientInfo: { name: 'ChatGPT', version: '1.0.0' },
+    });
+    try {
+      const page = String((await client.tools.call('sales-chart', {})).raw._meta?.['ui/html']);
+
+      expect(page).toContain('new Chart(');
+      expect(page).toMatch(/window\.__mcpServerName = "[^"]+";/);
+      expect(page).toContain('window.__mcpToolName = "sales-chart";');
+    } finally {
+      await client.disconnect();
+    }
+  });
 });

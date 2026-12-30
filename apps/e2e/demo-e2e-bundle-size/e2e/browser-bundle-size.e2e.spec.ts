@@ -293,10 +293,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +184 and +184: pages of tools that share a name
   // Then +1,560 and +1,561: background tasks that finish or say why, with 512 bytes to spare
   // Then +600 and +600: a widget page belongs to the tool that clients can call, with 512 bytes to spare
-  // Then +7,683 and +7,683: the repairs for 2.0.0-rc.4 (state per server name, limits on what the server reads,
+  // Then +8,025 and +8,025: the repairs for 2.0.0-rc.4 (state per server name, limits on what the server reads,
   // approvals per call, remote tools, sessions, jobs and widgets), with 512 bytes to spare
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_643_613 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_651_494 },
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_643_955 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_651_836 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

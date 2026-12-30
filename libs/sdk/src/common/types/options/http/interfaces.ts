@@ -265,7 +265,8 @@ export interface HttpOptionsInterface {
 
   /**
    * JSON and form requests whose body may still be arriving at the same time. One more answers the
-   * request that has waited longest with `503` and `Retry-After`. A body arrives before the caller
+   * request that has waited longest with `503` and `Retry-After`, and closes its connection; while an
+   * earlier answer on that connection is still open, it closes without the `503`. A body arrives before the caller
    * is signed in, so `maxPendingBodies` times `bodyLimit` (or a larger `urlencodedLimit`) is the most memory these
    * bodies hold.
    *

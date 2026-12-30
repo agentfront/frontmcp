@@ -417,7 +417,7 @@ export function renderToolTemplate(options: RenderToolTemplateOptions): RenderTo
       size = shellResult.size;
     } else {
       // Auto-detect the result type and wrap accordingly; trusted markup is always an HTML body
-      const wrapped = isTrustedHtml(rawResult) ? undefined : wrapDetectedContent(rawResult);
+      const wrapped = isTrustedHtml(rawResult) ? undefined : wrapDetectedContent(rawResult, shellConfig);
       if (wrapped) {
         html = wrapped;
       } else {

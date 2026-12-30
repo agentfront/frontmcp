@@ -7,6 +7,7 @@
  */
 
 import { buildShell } from '../shell/builder';
+import type { ShellConfig } from '../shell/types';
 import { escapeHtml, safeJsonForScript } from '../utils';
 import { detectContentType } from './content-detector';
 
@@ -16,10 +17,18 @@ const MERMAID_CDN = 'https://esm.sh/mermaid@12/dist/mermaid.esm.min.mjs';
 const PDF_MAX_PAGE_PIXELS = 2 ** 24;
 const PDF_MAX_TOTAL_PIXELS = 2 ** 27;
 
+/** The tool a page belongs to, and its server: with `serverName`, the page keeps its saved state under both names. */
+export type ContentPageOwner = Pick<ShellConfig, 'toolName' | 'serverName'>;
+
+/** The names a page is built with; without a server's name, `contentType` stands for the tool, as in 1.x. */
+function pageNames(contentType: string, owner: ContentPageOwner | undefined): ContentPageOwner {
+  return owner?.serverName ? { toolName: owner.toolName, serverName: owner.serverName } : { toolName: contentType };
+}
+
 /**
  * Build HTML for a Chart.js chart.
  */
-export function buildChartHtml(chartJson: Record<string, unknown>): string {
+export function buildChartHtml(chartJson: Record<string, unknown>, owner?: ContentPageOwner): string {
   const chartData = safeJsonForScript(chartJson);
 
   const content = `
@@ -31,7 +40,7 @@ new Chart(ctx, ${chartData});
 </script>`;
 
   const result = buildShell(content, {
-    toolName: 'chart',
+    ...pageNames('chart', owner),
     csp: {
       resourceDomains: ['https://esm.sh'],
       connectDomains: ['https://esm.sh'],
@@ -44,7 +53,7 @@ new Chart(ctx, ${chartData});
 /**
  * Build HTML for a Mermaid diagram.
  */
-export function buildMermaidHtml(mermaidCode: string): string {
+export function buildMermaidHtml(mermaidCode: string, owner?: ContentPageOwner): string {
   const escaped = escapeHtml(mermaidCode);
 
   const content = `
@@ -55,7 +64,7 @@ mermaid.initialize({ startOnLoad: true, theme: 'default', look: 'classic', layou
 </script>`;
 
   const result = buildShell(content, {
-    toolName: 'mermaid',
+    ...pageNames('mermaid', owner),
     csp: {
       resourceDomains: ['https://esm.sh'],
       connectDomains: ['https://esm.sh'],
@@ -68,7 +77,7 @@ mermaid.initialize({ startOnLoad: true, theme: 'default', look: 'classic', layou
 /**
  * Build HTML for a PDF rendered via PDF.js canvas (sandbox-safe).
  */
-export function buildPdfHtml(base64: string): string {
+export function buildPdfHtml(base64: string, owner?: ContentPageOwner): string {
   const content = `
 <div id="pdf-container" style="width:100%;overflow:auto;text-align:center;"></div>
 <script type="module">
@@ -105,7 +114,7 @@ for (let i = 1; i <= pdf.numPages; i++) {
 </script>`;
 
   const result = buildShell(content, {
-    toolName: 'pdf',
+    ...pageNames('pdf', owner),
     csp: {
       resourceDomains: ['https://esm.sh'],
       connectDomains: ['https://esm.sh'],
@@ -119,18 +128,19 @@ for (let i = 1; i <= pdf.numPages; i++) {
  * Auto-detect content type and wrap in appropriate HTML.
  *
  * @param value - The raw template output
+ * @param owner - The tool that rendered it, and its server
  * @returns HTML string or undefined if value is plain text/json (no wrapping needed)
  */
-export function wrapDetectedContent(value: unknown): string | undefined {
+export function wrapDetectedContent(value: unknown, owner?: ContentPageOwner): string | undefined {
   const contentType = detectContentType(value);
 
   switch (contentType) {
     case 'chart':
-      return buildChartHtml(value as Record<string, unknown>);
+      return buildChartHtml(value as Record<string, unknown>, owner);
     case 'mermaid':
-      return buildMermaidHtml(value as string);
+      return buildMermaidHtml(value as string, owner);
     case 'pdf':
-      return buildPdfHtml(value as string);
+      return buildPdfHtml(value as string, owner);
     case 'html':
       // Return undefined so the caller wraps HTML fragments in buildShell
       // (chart/mermaid/pdf already include buildShell wrapping)

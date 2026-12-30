@@ -89,6 +89,8 @@ export function createBridgeStateMachine(options: BridgeStateMachineOptions): Br
   // child (now being killed), producing stranded inflight entries and
   // potentially duplicate responses.
   let readyGen = 0;
+  /** Bumped when a child is gone, so a drain that began for it knows that its answers go to no one. */
+  let childGen = 0;
 
   function transition(next: BridgeState, info?: Record<string, unknown>): void {
     if (state === next) return;
@@ -108,8 +110,8 @@ export function createBridgeStateMachine(options: BridgeStateMachineOptions): Br
       const f = buffer.shift();
       if (!f) break;
       const id = f.id ?? null;
-      // Notifications (no id) can't get a response — drop with a log line.
-      if (id === null) {
+      // Notifications (no id) and answers can't get a response — drop with a log line.
+      if (id === null || isAnswer(f)) {
         log.warn('drop-notification', { method: f.method, reason });
         continue;
       }
@@ -127,6 +129,7 @@ export function createBridgeStateMachine(options: BridgeStateMachineOptions): Br
 
   /** Forget the questions of a child that is gone, and the answers that wait for the next one. */
   function forgetQuestions(): void {
+    childGen++;
     openQuestions.clear();
     const kept = buffer.filter((frame) => !isAnswer(frame));
     buffer.splice(0, buffer.length, ...kept);
@@ -150,15 +153,17 @@ export function createBridgeStateMachine(options: BridgeStateMachineOptions): Br
       const drain = [...buffer];
       buffer.length = 0;
       const drainGen = readyGen;
+      const drainChild = childGen;
       void (async () => {
         for (const [index, f] of drain.entries()) {
           // Bail out if the FSM left Ready (watcher event, child exit,
           // or stop()) — otherwise this drain would forward into a
           // child that's already being killed and duplicate responses
           // already sent by `failInflightAsResponses`. The frames it had
-          // not sent yet go back to the buffer, or are answered when stopping.
+          // not sent yet go back to the buffer, or are answered when stopping;
+          // answers to a child that is gone are left out.
           if (readyGen !== drainGen) {
-            await keepUnsent(drain.slice(index));
+            await keepUnsent(drain.slice(index).filter((frame) => childGen === drainChild || !isAnswer(frame)));
             return;
           }
           const hasRequestId = (typeof f.id === 'string' || typeof f.id === 'number') && !isAnswer(f);
@@ -328,7 +333,10 @@ export function createBridgeStateMachine(options: BridgeStateMachineOptions): Br
   /** Frames taken from the buffer but not sent: sent when ready again, buffered, or answered once nothing will send them. */
   async function keepUnsent(frames: JsonRpcFrame[]): Promise<void> {
     if (state === 'Ready') {
-      for (const frame of frames) await machine.enqueue(frame);
+      for (const frame of frames) {
+        if (isAnswer(frame)) openQuestions.add(frame.id as string | number);
+        await machine.enqueue(frame);
+      }
       return;
     }
     let at = 0;
@@ -351,7 +359,7 @@ export function createBridgeStateMachine(options: BridgeStateMachineOptions): Br
             const f = buffer.shift();
             if (!f) break;
             const id = f.id ?? null;
-            if (id === null) {
+            if (id === null || isAnswer(f)) {
               log.warn('drop-notification', { method: f.method, reason: 'deadline' });
               continue;
             }

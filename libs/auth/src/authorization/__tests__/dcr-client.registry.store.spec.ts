@@ -136,6 +136,30 @@ describe('DcrClientRegistry — clients kept in the token storage', () => {
     expect(await storage.ttl('oauth:client:a')).toBeGreaterThan(590);
   });
 
+  it.each([
+    ['another server registered', 'desk', 'support', false],
+    ['this server registered, and memory lost', 'desk', 'desk', true],
+    ['was registered before clients named their server', undefined, 'support', true],
+  ])(
+    'a token grant to a client that %s: renewed only by its server',
+    async (_client, registeredAt, grantedAt, renewed) => {
+      const storage = await memoryStorage();
+      const registryOf = (serverName?: string) => {
+        const registry = new DcrClientRegistry({});
+        registry.useStore(storage, { serverName, ttlSeconds: 600 });
+        return registry;
+      };
+      await registerAndPersist(registryOf(registeredAt), dynamicClient('c1'));
+      await storage.expire('oauth:client:c1', 60);
+
+      await registryOf(grantedAt).touch('c1');
+
+      const ttl = await storage.ttl('oauth:client:c1');
+      expect(ttl).toBeGreaterThan(renewed ? 590 : 0);
+      expect(ttl).toBeLessThanOrEqual(renewed ? 600 : 60);
+    },
+  );
+
   it('keeps a registration no token was issued to for an hour, and for a refresh token lifetime after a grant', async () => {
     const storage = await memoryStorage();
     const registry = registryOn(storage);

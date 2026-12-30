@@ -2,6 +2,7 @@
  * What the HTTP host of a running server does with requests that never finish, clients that come back, a session store
  * that is away, and its own end.
  */
+import { once } from 'node:events';
 import * as http from 'node:http';
 import * as net from 'node:net';
 import { join } from 'node:path';
@@ -69,6 +70,29 @@ describe('the HTTP host of a running server', () => {
     expect(await waiting[0].status).toBe(503);
     expect(await openSession()).not.toBe('');
     for (const { leave } of waiting) leave();
+  });
+
+  it('ends an upload behind an open stream of its connection once it waits longest', async () => {
+    const sessionId = await openSession();
+    const headOf = (method: string, headers: Record<string, string>) =>
+      [`${method} / HTTP/1.1`, ...Object.entries(headers).map((header) => header.join(': ')), '\r\n'].join('\r\n');
+    const connection = net.connect(port, '127.0.0.1').on('error', () => undefined);
+    const ended = new Promise((resolve) => connection.once('close', resolve));
+    const listening = { host: `127.0.0.1:${port}`, accept: 'text/event-stream', 'mcp-session-id': sessionId };
+    connection.write(headOf('GET', listening));
+    const [answer] = (await once(connection, 'data')) as [Buffer];
+    connection.write(headOf('POST', { host: `127.0.0.1:${port}`, ...JSON_HEADERS, 'content-length': '1000' }) + '{');
+
+    const later: Array<ReturnType<typeof unfinished>> = [];
+    for (let open = 0; open < 3; open++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      later.push(unfinished());
+    }
+    await ended;
+
+    expect(answer.toString()).toContain('HTTP/1.1 200');
+    expect(await openSession()).not.toBe('');
+    for (const { leave } of later) leave();
   });
 
   it('lets a client go on listening after an event the server does not know', async () => {

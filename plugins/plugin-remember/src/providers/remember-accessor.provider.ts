@@ -21,12 +21,14 @@ import type {
   RememberGetOptions,
   RememberKnowsOptions,
   RememberListOptions,
+  RememberQuotaOptions,
   RememberScope,
   RememberSearchOptions,
   RememberSearchResult,
   RememberServerOptions,
   RememberSetOptions,
 } from '../remember.types';
+import { cachedEarlierIndex, keepEarlierIndex } from './remember-earlier-index';
 import { callerErasure, RememberEraser } from './remember-eraser.provider';
 import { signedInIdentityOf, userIdentityOf, userIdOf, verifiedSessionIdOf } from './remember-identity';
 import {
@@ -36,6 +38,7 @@ import {
   leftKey,
   ownerIndex,
   ownerIndexKey,
+  ownerIndexPrefix,
   readIndexEntry,
   STORAGE_LAYOUT_VERSION,
   type RememberIndexEntry,
@@ -53,6 +56,21 @@ function publicEntry<T>({ embedding: _embedding, ...entry }: StoredEntry<T>): Re
 
 /** The owner the retention sweep finds `global` values under: they belong to no caller. */
 const GLOBAL_OWNER = 'global';
+
+interface ExceededLimit {
+  limit: 'maxEntries' | 'maxBytes';
+  value: number;
+}
+
+/** The limit of `quota` that `entries` exceed, if any. */
+function exceededLimit(
+  { maxEntries, maxBytes }: RememberQuotaOptions,
+  entries: RememberIndexEntry[],
+): ExceededLimit | undefined {
+  if (maxEntries !== undefined && entries.length > maxEntries) return { limit: 'maxEntries', value: maxEntries };
+  const bytes = entries.reduce((sum, { bytes }) => sum + bytes, 0);
+  return maxBytes !== undefined && bytes > maxBytes ? { limit: 'maxBytes', value: maxBytes } : undefined;
+}
 
 function byteLength(text: string): number {
   return new TextEncoder().encode(text).byteLength;
@@ -540,7 +558,7 @@ export class RememberAccessor {
       const reservation = reservationSeconds(ttlSeconds, previous, Date.now());
       try {
         if (indexKey) await this.store.setValue(indexKey, written, reservation);
-        await this.assertWithinQuota(entry);
+        await this.assertWithinQuota(key, entry);
         const sessionIndexKey = this.sessionIndexKeyOfUserValue(entry);
         if (sessionIndexKey) await this.store.delete(sessionIndexKey);
         await this.store.setValue(entry.key, serialized, ttlSeconds);
@@ -619,9 +637,9 @@ export class RememberAccessor {
 
   /**
    * Refuse a write that takes the caller past `quota`. The owner index already holds `entry` (it replaced the entry of
-   * the value it replaces), and expired entries do not count.
+   * the value it replaces), and expired entries do not count. Values under the earlier prefix count while they are read.
    */
-  private async assertWithinQuota(entry: RememberIndexEntry): Promise<void> {
+  private async assertWithinQuota(key: string, entry: RememberIndexEntry): Promise<void> {
     const quota = this.config.quota;
     const owner = entry.scope === 'global' ? undefined : this.owner;
     if (!quota || !owner) return;
@@ -633,13 +651,46 @@ export class RememberAccessor {
     );
     // A store whose listing lags (Cloudflare KV) may not list the entry just written yet.
     index.set(ownerIndexKey(this.keyPrefix, owner, entry.key), entry);
-    if (quota.maxEntries !== undefined && index.size > quota.maxEntries) {
-      throw new RememberQuotaExceededError('maxEntries', quota.maxEntries);
-    }
-    const bytes = [...index.values()].reduce((sum, indexed) => sum + indexed.bytes, 0);
-    if (quota.maxBytes !== undefined && bytes > quota.maxBytes) {
-      throw new RememberQuotaExceededError('maxBytes', quota.maxBytes);
-    }
+    const own = [...index.values()];
+    const exceeded = exceededLimit(quota, own) ?? (await this.limitExceededWithEarlier(quota, owner, own, key, entry));
+    if (exceeded) throw new RememberQuotaExceededError(exceeded.limit, exceeded.value);
+  }
+
+  /**
+   * The limit that `own` exceeds together with the owner's values under the earlier prefix. Their index is listed at
+   * most once a minute on this instance, and again before a write is refused because of them.
+   */
+  private async limitExceededWithEarlier(
+    quota: RememberQuotaOptions,
+    owner: string,
+    own: RememberIndexEntry[],
+    key: string,
+    entry: RememberIndexEntry,
+  ): Promise<ExceededLimit | undefined> {
+    const { earlierKeyPrefix } = this.config;
+    if (earlierKeyPrefix === undefined) return undefined;
+    const now = Date.now();
+    const replaced = new Set([
+      ...own.map((indexed) => earlierKeyPrefix + indexed.key.slice(this.keyPrefix.length)),
+      ...this.earlierToolNames(entry.scope).map((tool) =>
+        this.buildStorageKey(key, entry.scope, tool, earlierKeyPrefix),
+      ),
+    ]);
+    const exceededWith = (earlier: RememberIndexEntry[]) => {
+      const counting = earlier.filter((indexed) => {
+        const expiresAt = this.expiryWithinRetention(indexed.scope, indexed.createdAt, indexed.expiresAt);
+        return !replaced.has(indexed.key) && (expiresAt === undefined || expiresAt > now);
+      });
+      return exceededLimit(quota, [...own, ...counting]);
+    };
+    const ownerKey = ownerIndexPrefix(this.keyPrefix, owner);
+    const cached = cachedEarlierIndex(this.store, ownerKey, now);
+    if (cached && !exceededWith(cached)) return undefined;
+    const listed = [...(await ownerIndex(this.store, earlierKeyPrefix, owner)).values()];
+    const left = await Promise.all(listed.map((indexed) => this.isLeft(indexed.key)));
+    const earlier = listed.filter((_, position) => !left[position]);
+    keepEarlierIndex(this.store, ownerKey, earlier, now);
+    return exceededWith(earlier);
   }
 
   private async deleteIndexEntry(scope: RememberScope, storageKey: string): Promise<void> {

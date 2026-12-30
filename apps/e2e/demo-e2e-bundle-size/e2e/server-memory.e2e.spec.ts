@@ -65,11 +65,11 @@ import { workspaceRoot } from './helpers/browser-bundle';
 // Then +36 KB: work that the clock of a Worker does in each part of a server, and messages for a session held elsewhere
 // Then +110 KB: the same, as Linux CI measures 250 KB more than a Mac: 60 KB of headroom over its highest value,
 // 26,058,704, and 2 KB for work of the clock that fails
-// Then +62 KB: work that goes on after the request that started it, links of remote apps, and state kept per server name
-// Then +16 KB: changes that go to the open streams of other isolates, and addresses that logs name by their host
 // Then +9 KB: changes that go to the open streams of other isolates
 // Then +25 KB: a server or a request without sessions, which needs no session secret
-const LIVE_HEAP_MAX_BYTES = 26_155_000;
+// Then +76 KB: work that goes on after the request that started it, links of remote apps, and state kept per server name:
+// 60 KB of headroom over the highest value of Linux CI, 26,170,568
+const LIVE_HEAP_MAX_BYTES = 26_231_000;
 // 16 MiB, the official SDK's and V8's default, after the full GC of this measurement too: since the GC that grows
 // the young generation to 8 MiB semi-spaces, 6.3 MB survives, under the 8 MiB that would double it again (#948)
 // Then 32 MiB: what survives that GC now sits at the 8 MiB edge, so V8 doubles it on some runs (2 of 6 on main)
@@ -132,9 +132,9 @@ const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // Then +35 KB: the same (+5 KB), while the clock and the sender of those messages load on first use, and headroom: some
 // runs measure 30 KB more than others
 // Then +20 KB: 60 KB of headroom over the highest value of Linux CI, 20,243,008
-// Then +46 KB: work that goes on after the request that started it, links of remote apps, and state kept per server name
-// Then +13 KB: changes that go to the open streams of other isolates, and addresses that logs name by their host
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 20_364_000;
+// Then +138 KB: work that goes on after the request that started it, links of remote apps, and state kept per server
+// name: 60 KB of headroom over the highest value of Linux CI, 20,383,032
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 20_443_000;
 // The modules each loads, measured: one more eager package or chunk fails here (#1623). Then 25 and 29: the MCP SDK
 // and zod run from bundles, and the Node server from @frontmcp/protocol's own transport (#948, #951)
 const REQUIRE_MODULES_MAX = 25;
