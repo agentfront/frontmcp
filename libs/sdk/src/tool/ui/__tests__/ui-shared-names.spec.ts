@@ -76,6 +76,14 @@ describe('the pages of the tools in tools/list', () => {
       [appOf('sales', page('A')), appOf('support', page('B'), { visibility: 'internal' })],
       { report: 'A' },
     ],
+    [
+      'a second tool of the name for another surface',
+      [
+        appOf('sales', page('A'), { availableWhen: { surface: ['mcp'] } }),
+        appOf('support', page('B'), { availableWhen: { surface: ['job'] } }),
+      ],
+      { report: 'A' },
+    ],
   ])('are read by the addresses there, with %s', async (_label, apps, pages) => {
     expect(await listedPages(await serve(...apps))).toEqual(pages);
   });

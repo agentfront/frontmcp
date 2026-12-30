@@ -521,10 +521,16 @@ var OpenAIAdapter = {
     var isObject = function(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); };
     var last = this.modelContext === undefined ? (context.sdk.widgetState || {}).modelContent : this.modelContext;
     var modelContent = isObject(data) && merge !== false ? Object.assign({}, isObject(last) && last, data) : data;
-    this.modelContext = isObject(data) ? modelContent : null;
-    return Promise.resolve(
-      context.sdk.setWidgetState(Object.assign({}, context.sdk.widgetState, { modelContent: modelContent }))
-    );
+    var self = this;
+    var contextBefore = this.modelContext;
+    var newContext = isObject(data) ? modelContent : null;
+    this.modelContext = newContext;
+    return new Promise(function(resolve) {
+      resolve(context.sdk.setWidgetState(Object.assign({}, context.sdk.widgetState, { modelContent: modelContent })));
+    }).catch(function(err) {
+      if (self.modelContext === newContext) self.modelContext = contextBefore;
+      throw err;
+    });
   },
   openLink: function(context, url) {
     window.open(url, '_blank', 'noopener,noreferrer');
@@ -778,7 +784,8 @@ var ExtAppsAdapter = {
 
       self.pendingRequests[id] = {
         resolve: function(result) {
-          if (!isRecord(result) || !isRecord(result.hostCapabilities || {})) return endRefused();
+          var isValid = isRecord(result) && isRecordOrMissing(result.hostCapabilities) && isRecordOrMissing(result.hostContext);
+          if (!isValid) return endRefused();
           window.__frontmcpHandshake = { origin: self.trustedOrigin, result: result };
           self.acceptHost(context, result);
           // Send ui/notifications/initialized to tell the host the view is ready.
@@ -1134,6 +1141,10 @@ var ADAPTERS = [${adapterVars.join(', ')}].sort(function(a, b) { return b.priori
 
 function isRecord(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isRecordOrMissing(value) {
+  return value === undefined || isRecord(value);
 }
 
 // Only for a host that has not answered the MCP Apps handshake, not even with a refusal

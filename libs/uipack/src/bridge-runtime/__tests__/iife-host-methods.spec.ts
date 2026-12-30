@@ -236,11 +236,22 @@ describe('bridge requests to an MCP Apps host', () => {
       expect(setWidgetState).toHaveBeenLastCalledWith({ modelContent: { unit: 'C' } });
     });
 
-    it('fails when ChatGPT does not keep the widget state', async () => {
-      const setWidgetState = jest.fn().mockRejectedValue(new Error('State not saved'));
+    it.each([
+      ['answers with a failure', () => Promise.reject(new Error('State not saved'))],
+      [
+        'throws',
+        () => {
+          throw new Error('State not saved');
+        },
+      ],
+    ])('fails when setWidgetState %s, and does not send that context again', async (_case, failOnce) => {
+      const setWidgetState = jest.fn().mockImplementationOnce(failOnce);
       frame = await connectToChatGpt({ setWidgetState });
 
       await expect(frame.bridge.updateModelContext({ city: 'Oslo' })).rejects.toThrow('State not saved');
+      await frame.bridge.updateModelContext({ unit: 'C' });
+
+      expect(setWidgetState).toHaveBeenLastCalledWith({ modelContent: { unit: 'C' } });
     });
   });
 

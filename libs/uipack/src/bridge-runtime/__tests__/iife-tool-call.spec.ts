@@ -90,6 +90,8 @@ describe('bridge tool calls through window.openai', () => {
     ['refuses the handshake', (host: BridgeFrame) => host.fail('ui/initialize', 'Not allowed', -32000)],
     ['gives an invalid answer', (host: BridgeFrame) => host.answer('ui/initialize', null)],
     ['gives capabilities that are none', (host: BridgeFrame) => host.answer('ui/initialize', { hostCapabilities: 1 })],
+    ['gives null as capabilities', (host: BridgeFrame) => host.answer('ui/initialize', { hostCapabilities: null })],
+    ['gives a list as context', (host: BridgeFrame) => host.answer('ui/initialize', { hostContext: [] })],
   ])('when the host %s', (_label, answer) => {
     beforeEach(() => answer(frame));
 

@@ -45,7 +45,7 @@ export interface ExtAppsAdapterConfig extends AdapterConfig {
     appName?: string;
     /** Application version for handshake */
     appVersion?: string;
-    /** Protocol version (defaults to '2024-11-05') */
+    /** Protocol version (defaults to '2026-01-26') */
     protocolVersion?: string;
     /** Timeout for initialization handshake (ms) */
     initTimeout?: number;
