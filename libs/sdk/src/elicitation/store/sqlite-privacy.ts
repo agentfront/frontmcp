@@ -6,7 +6,7 @@ const GROUP_OR_OTHER_ACCESS = 0o077;
 const GROUP_OR_OTHER_WRITE = 0o022;
 const MEMORY_PATH = ':memory:';
 
-interface SqliteFile {
+export interface SqliteFile {
   path?: string;
   encryption?: { secret: string };
 }
