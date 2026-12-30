@@ -264,7 +264,8 @@ export class FrontMcpBridge implements FrontMcpBridgeInterface {
    * @param cap - Capability key to check
    */
   hasCapability(cap: keyof AdapterCapabilities): boolean {
-    return this._adapter?.capabilities[cap] === true;
+    if (this._adapter?.capabilities[cap] === true) return true;
+    return cap === 'canCallTools' && this._initialized && this._findOpenAiAdapter() !== undefined;
   }
 
   // ============================================
@@ -338,10 +339,12 @@ export class FrontMcpBridge implements FrontMcpBridgeInterface {
    */
   async callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
     const adapter = this._ensureInitialized();
-    if (!this.hasCapability('canCallTools')) {
+    // An MCP Apps host that offers no tool calls, as it may be in ChatGPT, still has them in `window.openai`
+    const callingAdapter = adapter.capabilities.canCallTools ? adapter : this._findOpenAiAdapter();
+    if (!callingAdapter) {
       throw new Error('Tool calls are not supported by the current adapter');
     }
-    return adapter.callTool(name, args);
+    return callingAdapter.callTool(name, args);
   }
 
   /**

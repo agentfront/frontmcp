@@ -1372,11 +1372,14 @@ export class Scope extends ScopeEntry {
    */
   private async compileUIWidgets(): Promise<void> {
     const allTools = this.scopeTools.getTools(true);
-    const toolsWithUI = allTools.filter((t) => hasUIConfig(t.metadata));
-    if (toolsWithUI.length === 0) return;
     const listedTools = this.scopeTools.getTools();
+    // Two versions of a tool for different surfaces share a full name, and with it a page: that of the listed one
+    const isBehindListedOne = (tool: ToolEntry): boolean =>
+      !listedTools.includes(tool) && listedTools.some((other) => other.fullName === tool.fullName);
+    const toolsWithUI = allTools.filter((t) => hasUIConfig(t.metadata) && !isBehindListedOne(t));
+    if (toolsWithUI.length === 0) return;
     const sharesName = (tool: ToolEntry, tools: readonly ToolEntry[]): boolean =>
-      tools.some((other) => other !== tool && other.name === tool.name);
+      tools.some((other) => other !== tool && [other.name, other.fullName].includes(tool.name));
     // A widget is kept under the name its tool is found by: its own one, or the full name where another tool has it too
     const widgetNameOf = (tool: ToolEntry): string => (sharesName(tool, allTools) ? tool.fullName : tool.name);
     const listedNameOf = (tool: ToolEntry): string =>

@@ -13,7 +13,9 @@ import { App, Tool, ToolContext } from '../../../common';
 
 const HOST = { capabilities: { extensions: { 'io.modelcontextprotocol/ui': {} } } };
 
-function appOf(id: string, ui: { template: string | (() => string) }, options: Record<string, unknown> = {}) {
+type ReportUi = { template: string | (() => string) };
+
+function reportOf(id: string, ui: ReportUi, options: Record<string, unknown> = {}) {
   @Tool({
     name: 'report',
     inputSchema: {},
@@ -25,9 +27,17 @@ function appOf(id: string, ui: { template: string | (() => string) }, options: R
       return { from: id };
     }
   }
-  @App({ id, name: id, tools: [ReportTool] })
+  return ReportTool;
+}
+
+function appWith(id: string, ...tools: ReturnType<typeof reportOf>[]) {
+  @App({ id, name: id, tools })
   class ReportApp {}
   return ReportApp;
+}
+
+function appOf(id: string, ui: ReportUi, options: Record<string, unknown> = {}) {
+  return appWith(id, reportOf(id, ui, options));
 }
 
 async function serve(...apps: ReturnType<typeof appOf>[]): Promise<TestFetchServer> {
@@ -96,6 +106,32 @@ describe('the pages of the tools in tools/list', () => {
 
     expect((await read(server, 'sales.report'))?.text).toContain('<p>A</p>');
     expect((await read(server, 'summary'))?.text).toContain('<p>B</p>');
+  });
+
+  describe('beside a tool for jobs only', () => {
+    const forClients = { availableWhen: { surface: ['mcp'] } };
+    const forJobs = { availableWhen: { surface: ['job'] }, visibility: 'internal' };
+
+    it('are those of the listed tool, when both are one name in one app', async () => {
+      const server = await serve(
+        appWith('sales', reportOf('sales', page('A'), forClients), reportOf('sales', page('B'), forJobs)),
+      );
+
+      expect(await listedPages(server)).toEqual({ report: 'A' });
+      expect((await read(server, 'sales.report'))?.text).toContain('<p>A</p>');
+    });
+
+    it('are those of the listed tool, when the other one has its full name', async () => {
+      const server = await serve(
+        appOf('sales', page('A'), forClients),
+        appOf('support', page('C'), { availableWhen: { surface: ['job'] } }),
+        appOf('ops', page('B'), { name: 'sales.report', ...forJobs }),
+      );
+
+      expect(await listedPages(server)).toEqual({ report: 'A' });
+      expect((await read(server, 'sales.report'))?.text).toContain('<p>A</p>');
+      expect(await read(server, 'ops.sales.report')).toBeUndefined();
+    });
   });
 });
 

@@ -28,6 +28,7 @@ export interface BridgeGlobal {
   onContextChange(callback: (changes: Record<string, unknown>) => void): () => void;
   getTheme(): string;
   getHostContext(): Record<string, unknown>;
+  hasCapability(name: string): boolean;
   getToolOutput(): unknown;
   getStructuredContent(): unknown;
   onToolResult(callback: (result: unknown) => void): () => void;
@@ -78,6 +79,7 @@ export interface BridgeFrameOptions {
   /** Markup appended to the frame's `<head>` before the bridge runs. */
   headHtml?: string;
   minify?: boolean;
+  trustedOrigins?: string[];
   /** Runs on the frame window just before the bridge IIFE, e.g. to define `window.openai`. */
   beforeBridge?: (win: FrameWindow) => void;
 }
@@ -241,6 +243,6 @@ export function createBridgeFrame(options: BridgeFrameOptions = {}): BridgeFrame
   });
 
   options.beforeBridge?.(win);
-  win.eval(generateBridgeIIFE({ minify: options.minify ?? true }));
+  win.eval(generateBridgeIIFE({ minify: options.minify ?? true, trustedOrigins: options.trustedOrigins }));
   return frame;
 }

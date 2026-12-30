@@ -6,7 +6,7 @@
  * FrontMCP server answers it with the tool's data and not a new page for a widget already on screen.
  */
 import { generateBridgeIIFE, WIDGET_CALL_META_KEY } from '../iife-generator';
-import { createBridgeFrame, type BridgeFrame, type FrameWindow } from './bridge-frame';
+import { createBridgeFrame, HOST_ORIGIN, type BridgeFrame, type FrameWindow } from './bridge-frame';
 
 describe('bridge tool calls through an MCP Apps host', () => {
   let frame: BridgeFrame | undefined;
@@ -27,6 +27,16 @@ describe('bridge tool calls through an MCP Apps host', () => {
     expect(frame.requests('tools/call').map((request) => request.params)).toEqual([
       { name: 'close_ticket', arguments: { id: 'T-1' }, _meta: { [WIDGET_CALL_META_KEY]: true } },
     ]);
+  });
+
+  it('go to the origin of the host, the second of two trusted ones', async () => {
+    frame = createBridgeFrame({ trustedOrigins: ['https://first.example', HOST_ORIGIN] });
+    await frame.settle();
+    await frame.answer('ui/initialize', { hostCapabilities: { serverTools: {} }, hostContext: {} });
+
+    void frame.bridge.callTool('close_ticket', { id: 'T-1' });
+
+    expect(jest.mocked(window.postMessage).mock.lastCall?.[1]).toBe(HOST_ORIGIN);
   });
 });
 
@@ -70,6 +80,7 @@ describe('bridge tool calls through window.openai', () => {
       ['hold', {}],
       ['hold', {}],
     ]);
+    expect(frame.bridge.hasCapability('canCallTools')).toBe(true);
   });
 
   it('are made while the host has not answered', async () => {
@@ -105,6 +116,7 @@ describe('bridge tool calls through window.openai', () => {
 
       expect(frame.bridge.initialized).toBe(true);
       expect(errors).toEqual(['hold']);
+      expect(frame.bridge.hasCapability('canCallTools')).toBe(false);
       expect(callTool).not.toHaveBeenCalled();
       logged.mockRestore();
     });

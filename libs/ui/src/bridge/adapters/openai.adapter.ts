@@ -11,12 +11,24 @@
 import type { DisplayMode, HostContext, WidgetSize } from '../types';
 import { BaseAdapter, DEFAULT_CAPABILITIES } from './base-adapter';
 
+/** The values of `window.openai`, which ChatGPT also sends with `openai:set_globals` when they change. */
+interface OpenAIGlobals {
+  theme?: string;
+  displayMode?: string;
+  toolInput?: Record<string, unknown> | null;
+  toolOutput?: unknown;
+}
+
 /**
  * OpenAI SDK global interface (simplified type).
  */
-interface OpenAISDK {
-  toolInput?: Record<string, unknown> | null;
-  toolOutput?: unknown;
+interface OpenAISDK extends OpenAIGlobals {
+  callTool?(name: string, args: Record<string, unknown>): Promise<unknown>;
+  sendFollowUpMessage?(message: { prompt: string }): Promise<void>;
+  openExternal?(link: { href: string }): void;
+  requestDisplayMode?(request: { mode: DisplayMode }): Promise<{ mode?: DisplayMode } | undefined>;
+  notifyIntrinsicHeight?(height: number): void;
+  requestClose?(): Promise<void> | void;
   canvas?: {
     getTheme(): string;
     getDisplayMode(): string;
@@ -55,7 +67,7 @@ export class OpenAIAdapter extends BaseAdapter {
   readonly name = 'OpenAI ChatGPT';
   readonly priority = 100;
 
-  private _openai: OpenAISDK | undefined;
+  private _unsubscribeGlobals: (() => void) | undefined;
   private _unsubscribeContext: (() => void) | undefined;
   private _unsubscribeToolResult: (() => void) | undefined;
 
@@ -77,10 +89,11 @@ export class OpenAIAdapter extends BaseAdapter {
    * Check if OpenAI Apps SDK is available.
    */
   canHandle(): boolean {
-    if (typeof window === 'undefined') return false;
+    return Boolean(this._openai?.canvas) || typeof this._openai?.callTool === 'function';
+  }
 
-    const win = window as any;
-    return Boolean(win.openai?.canvas);
+  private get _openai(): OpenAISDK | undefined {
+    return typeof window === 'undefined' ? undefined : (window as { openai?: OpenAISDK }).openai;
   }
 
   /**
@@ -89,16 +102,13 @@ export class OpenAIAdapter extends BaseAdapter {
   override async initialize(): Promise<void> {
     if (this._initialized) return;
 
-    // Get OpenAI SDK reference
-
-    this._openai = (window as any).openai as OpenAISDK;
-
     // Call base initialization (loads widget state, reads injected data)
     await super.initialize();
 
     // Get initial context from OpenAI SDK
     this._syncContextFromSDK();
-    this._syncDataFromSDK();
+    this._syncData(this._openai ?? {});
+    this._listenToGlobals();
 
     // Subscribe to context changes
     if (this._openai?.canvas?.onContextChange) {
@@ -119,6 +129,8 @@ export class OpenAIAdapter extends BaseAdapter {
    * Dispose adapter resources.
    */
   override dispose(): void {
+    this._unsubscribeGlobals?.();
+    this._unsubscribeGlobals = undefined;
     if (this._unsubscribeContext) {
       this._unsubscribeContext();
       this._unsubscribeContext = undefined;
@@ -127,7 +139,6 @@ export class OpenAIAdapter extends BaseAdapter {
       this._unsubscribeToolResult();
       this._unsubscribeToolResult = undefined;
     }
-    this._openai = undefined;
     super.dispose();
   }
 
@@ -159,28 +170,37 @@ export class OpenAIAdapter extends BaseAdapter {
   // ============================================
 
   override async callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
+    if (this._openai?.callTool) return this._openai.callTool(name, args);
     if (!this._openai?.canvas?.callServerTool) {
-      throw new Error('callServerTool not available in OpenAI SDK');
+      throw new Error('callTool not available in OpenAI SDK');
     }
     return this._openai.canvas.callServerTool(name, args);
   }
 
   override async sendMessage(content: string): Promise<void> {
+    if (this._openai?.sendFollowUpMessage) return this._openai.sendFollowUpMessage({ prompt: content });
     if (!this._openai?.canvas?.sendMessage) {
-      throw new Error('sendMessage not available in OpenAI SDK');
+      throw new Error('sendFollowUpMessage not available in OpenAI SDK');
     }
     await this._openai.canvas.sendMessage(content);
   }
 
   override async openLink(url: string): Promise<void> {
-    if (!this._openai?.canvas?.openLink) {
-      // Fallback to window.open
-      return super.openLink(url);
+    if (this._openai?.openExternal) {
+      this._openai.openExternal({ href: url });
+    } else if (this._openai?.canvas?.openLink) {
+      await this._openai.canvas.openLink(url);
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
     }
-    await this._openai.canvas.openLink(url);
   }
 
   override async requestDisplayMode(mode: DisplayMode): Promise<void> {
+    if (this._openai?.requestDisplayMode) {
+      const answer = await this._openai.requestDisplayMode({ mode });
+      this._hostContext = { ...this._hostContext, displayMode: answer?.mode ?? mode };
+      return;
+    }
     if (!this._openai?.canvas?.setDisplayMode) {
       return super.requestDisplayMode(mode);
     }
@@ -191,11 +211,11 @@ export class OpenAIAdapter extends BaseAdapter {
   /**
    * Report a desired widget size to ChatGPT.
    *
-   * The Apps SDK normally measures DOM height itself, so this forwards to the
-   * SDK's sizing API only when one is exposed (`setWidgetHeight`) and otherwise
-   * no-ops. A `displayMode` hint is forwarded to `setDisplayMode`.
+   * The height goes to `notifyIntrinsicHeight`, or to `canvas.setWidgetHeight`, where one of
+   * them exists. A `displayMode` hint is forwarded to `canvas.setDisplayMode`.
    */
   override async setSize(size: WidgetSize): Promise<void> {
+    if (typeof size.height === 'number') this._openai?.notifyIntrinsicHeight?.(size.height);
     const canvas = this._openai?.canvas;
     if (!canvas) return;
     if (size.displayMode && canvas.setDisplayMode) {
@@ -207,7 +227,9 @@ export class OpenAIAdapter extends BaseAdapter {
   }
 
   override async requestClose(): Promise<void> {
-    if (this._openai?.canvas?.close) {
+    if (this._openai?.requestClose) {
+      await this._openai.requestClose();
+    } else if (this._openai?.canvas?.close) {
       await this._openai.canvas.close();
     }
   }
@@ -217,19 +239,39 @@ export class OpenAIAdapter extends BaseAdapter {
   // ============================================
 
   /** The call's data, which may have come while the MCP Apps handshake was waited for. */
-  private _syncDataFromSDK(): void {
-    const { toolInput, toolOutput } = this._openai ?? {};
+  private _syncData({ toolInput, toolOutput }: OpenAIGlobals): void {
     if (toolInput) this._toolInput = toolInput;
     if (toolOutput !== undefined && toolOutput !== null) {
-      this._toolOutput = toolOutput;
       this._structuredContent = toolOutput;
+      this._notifyToolResult(toolOutput);
     }
+  }
+
+  private _listenToGlobals(): void {
+    const onGlobals = (event: Event): void => {
+      const globals = (event as CustomEvent<{ globals?: OpenAIGlobals } | undefined>).detail?.globals ?? {};
+      this._syncData(globals);
+      const changes = this._contextOf(globals);
+      if (Object.keys(changes).length > 0) this._notifyContextChange(changes);
+    };
+    window.addEventListener('openai:set_globals', onGlobals);
+    this._unsubscribeGlobals = () => window.removeEventListener('openai:set_globals', onGlobals);
+  }
+
+  private _contextOf({ theme, displayMode }: OpenAIGlobals): Partial<HostContext> {
+    const context: Partial<HostContext> = {};
+    if (theme === 'dark' || theme === 'light') context.theme = theme;
+    if (displayMode === 'fullscreen' || displayMode === 'pip' || displayMode === 'inline') {
+      context.displayMode = displayMode;
+    }
+    return context;
   }
 
   /**
    * Sync context from OpenAI SDK.
    */
   private _syncContextFromSDK(): void {
+    this._hostContext = { ...this._hostContext, ...this._contextOf(this._openai ?? {}) };
     if (!this._openai?.canvas) return;
 
     // Update theme

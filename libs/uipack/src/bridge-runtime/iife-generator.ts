@@ -692,6 +692,9 @@ var ExtAppsAdapter = {
         window.dispatchEvent(new CustomEvent('tool:result', { detail: params }));
         break;
       case 'ui/notifications/host-context-changed':
+        // Also for the page of a later call, which takes the context from the handshake
+        var handshake = (window.__frontmcpHandshake || {}).result;
+        if (handshake) handshake.hostContext = Object.assign({}, handshake.hostContext, params);
         Object.assign(context.hostContext, params);
         context.notifyContextChange(params);
         break;
@@ -703,7 +706,9 @@ var ExtAppsAdapter = {
   },
   isOriginTrusted: function(origin) {
     if (this.trustedOrigins.length > 0) {
-      return this.trustedOrigins.indexOf(origin) !== -1;
+      var isTrusted = this.trustedOrigins.indexOf(origin) !== -1;
+      if (isTrusted && !this.trustedOrigin) this.trustedOrigin = origin;
+      return isTrusted;
     }
     // Trust-on-first-use: trust first message origin.
     // SECURITY WARNING: For production, always configure trustedOrigins.
@@ -1264,7 +1269,10 @@ FrontMcpBridge.prototype.getToolOutput = function() { return this._context.toolO
 FrontMcpBridge.prototype.getStructuredContent = function() { return this._context.structuredContent; };
 FrontMcpBridge.prototype.getWidgetState = function() { return this._context.widgetState; };
 FrontMcpBridge.prototype.getHostContext = function() { return Object.assign({}, this._context.hostContext); };
-FrontMcpBridge.prototype.hasCapability = function(cap) { return this._adapter && this._adapter.capabilities[cap] === true; };
+FrontMcpBridge.prototype.hasCapability = function(cap) {
+  if (cap === 'canCallTools' && canCallThroughOpenAi()) return true;
+  return this._adapter && this._adapter.capabilities[cap] === true;
+};
 
 // Get tool response metadata (platform-agnostic)
 // Used by inline mode widgets to detect when ui/html arrives

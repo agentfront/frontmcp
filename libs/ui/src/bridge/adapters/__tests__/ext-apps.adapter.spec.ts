@@ -259,12 +259,19 @@ describe('ExtAppsAdapter', () => {
     });
 
     describe('in a page with window.openai', () => {
+      const callTool = jest.fn();
+
+      beforeEach(() => {
+        callTool.mockReset().mockResolvedValue({ result: 'held' });
+        Object.assign(window, { openai: { callTool } });
+      });
+
+      afterEach(() => delete (window as { openai?: unknown }).openai);
+
       function bridgeWithBoth(): FrontMcpBridge {
         const registry = new AdapterRegistry();
         registry.register('ext-apps', () => Object.assign(new ExtAppsAdapter(), { canHandle: () => true }));
-        registry.register('openai', () =>
-          Object.assign(new OpenAIAdapter(), { canHandle: () => true, initialize: async () => undefined }),
-        );
+        registry.register('openai', () => new OpenAIAdapter());
         return new FrontMcpBridge({}, registry);
       }
 
@@ -272,8 +279,32 @@ describe('ExtAppsAdapter', () => {
         const bridge = bridgeWithBoth();
 
         await shakeHands(bridge, { error: { code: -32601, message: 'Method not found' } });
+        await bridge.callTool('hold', {});
 
         expect(bridge.adapterId).toBe('openai');
+        expect(callTool.mock.calls).toEqual([['hold', {}]]);
+      });
+
+      it('calls tools through window.openai when the handshake offers none', async () => {
+        const bridge = bridgeWithBoth();
+
+        await shakeHands(bridge, { result: { hostCapabilities: {}, hostContext: {} } });
+        await bridge.callTool('hold', {});
+
+        expect(bridge.adapterId).toBe('ext-apps');
+        expect(bridge.hasCapability('canCallTools')).toBe(true);
+        expect(callTool.mock.calls).toEqual([['hold', {}]]);
+      });
+
+      it('leaves the tool calls to the host that offers them', async () => {
+        const bridge = bridgeWithBoth();
+
+        await shakeHands(bridge, { result: { hostCapabilities: { serverTools: {} }, hostContext: {} } });
+        void bridge.callTool('hold', {}).catch(() => undefined);
+        bridge.dispose();
+
+        expect(posted.mock.calls.map(([message]) => (message as { method: string }).method)).toContain('tools/call');
+        expect(callTool).not.toHaveBeenCalled();
       });
 
       it('fails when the host refuses', async () => {
@@ -281,7 +312,10 @@ describe('ExtAppsAdapter', () => {
         const refused = shakeHands(bridge, { error: { code: -32600, message: 'no' } });
 
         await expect(refused).rejects.toThrow('handshake failed');
+        await expect(bridge.callTool('hold', {})).rejects.toThrow('not initialized');
         expect(bridge.adapterId).toBe('ext-apps');
+        expect(bridge.hasCapability('canCallTools')).toBe(false);
+        expect(callTool).not.toHaveBeenCalled();
       });
     });
   });
