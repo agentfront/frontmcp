@@ -762,6 +762,7 @@ describe('the issuer an assertion names', () => {
     'JWT_SECRET',
     'FRONTMCP_PUBLIC_URL',
     'FRONTMCP_ALLOWED_HOSTS',
+    'VERCEL',
     'VERCEL_ENV',
     'VERCEL_PROJECT_PRODUCTION_URL',
   ] as const;
@@ -786,22 +787,30 @@ describe('the issuer an assertion names', () => {
     await expect(serverWith({ local: undefined })).rejects.toThrow(/FRONTMCP_PUBLIC_URL/);
   });
 
-  it('starts in production on Vercel, and takes an ID-JAG only at the production address Vercel names', async () => {
+  it.each([
+    ['no allowed hosts', undefined],
+    ['an empty list of allowed hosts', []],
+  ])('with %s in production on Vercel, takes an ID-JAG only for the issuer it names', async (_case, allowedHosts) => {
     delete process.env['FRONTMCP_PUBLIC_URL'];
     delete process.env['FRONTMCP_ALLOWED_HOSTS'];
     Object.assign(process.env, {
       NODE_ENV: 'production',
       JWT_SECRET: 's'.repeat(32),
+      VERCEL: '1',
       VERCEL_ENV: 'production',
       VERCEL_PROJECT_PRODUCTION_URL: HOST,
     });
-    const server = await serverWith({
-      local: undefined,
-      authenticate: async () => ({ ok: true, sub: 'dana' }),
-    });
+    const server = await serverWith(
+      { local: undefined, authenticate: async () => ({ ok: true, sub: 'dana' }) },
+      undefined,
+      { http: { security: { dnsRebindingProtection: { allowedHosts } } } },
+    );
+    const metadata = await httpGet(server.handler, '/.well-known/oauth-authorization-server', HOST);
+    const { issuer } = (await metadata.json()) as { issuer: string };
 
-    expect((await redeem(server, await idJag(), {}, {}, HOST)).status).toBe(200);
-    const elsewhere = await redeem(server, await idJag({ aud: 'http://other.example' }), {}, {}, 'other.example');
+    expect(issuer).toBe(`https://${HOST}`);
+    expect((await redeem(server, await idJag({ aud: issuer }))).status).toBe(200);
+    const elsewhere = await redeem(server, await idJag({ aud: 'https://other.example' }), {}, {}, 'other.example');
     expect(elsewhere.body['error']).toBe('invalid_grant');
   });
 

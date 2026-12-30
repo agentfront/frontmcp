@@ -220,7 +220,11 @@ describe('SessionVerifyFlow — transparent audience validation (GHSA-hvvp-67p3-
 
   it('accepts a token for the production address Vercel names when nothing configures the audience', async () => {
     const savedEnv = { ...process.env };
-    Object.assign(process.env, { VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'mcp.example' });
+    Object.assign(process.env, {
+      VERCEL: '1',
+      VERCEL_ENV: 'production',
+      VERCEL_PROJECT_PRODUCTION_URL: 'mcp.example',
+    });
     try {
       const forProduction = await mint({ sub: 'user123', aud: 'https://mcp.example' });
       const accepted = await runVerify({ jwt: forProduction, providerJwks });

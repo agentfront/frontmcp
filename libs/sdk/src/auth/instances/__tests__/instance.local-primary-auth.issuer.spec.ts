@@ -68,10 +68,11 @@ const ENV_KEYS = [
   'FRONTMCP_PUBLIC_HOST',
   'PORT',
   'JWT_SECRET',
+  'VERCEL',
   'VERCEL_ENV',
   'VERCEL_PROJECT_PRODUCTION_URL',
 ];
-const VERCEL = { VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'desk.example.org' };
+const VERCEL = { VERCEL: '1', VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'desk.example.org' };
 const savedEnv: Record<string, string | undefined> = {};
 
 beforeEach(() => {
@@ -104,6 +105,7 @@ describe('the address a provider sends people back to', () => {
     ['the public host', { FRONTMCP_PUBLIC_HOST: 'desk.example.com' }, {}, 'http://desk.example.com:3001'],
     ['nothing', {}, {}, 'http://localhost:3001'],
     ["Vercel's production address", VERCEL, {}, 'https://desk.example.org'],
+    ['nothing off Vercel, with its variables', { ...VERCEL, VERCEL: undefined }, {}, 'http://localhost:3001'],
     ['nothing on a Vercel preview', { ...VERCEL, VERCEL_ENV: 'preview' }, {}, 'http://localhost:3001'],
     [
       'the public URL before the address of Vercel',

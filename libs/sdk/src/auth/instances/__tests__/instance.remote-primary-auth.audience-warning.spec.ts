@@ -106,14 +106,19 @@ describe('RemotePrimaryAuth — warning for a token audience that is not configu
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('does not warn on Vercel, which names the production address', async () => {
+  it('names the production address instead of warning on Vercel', async () => {
     const savedEnv = { ...process.env };
-    Object.assign(process.env, { VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'mcp.example.com' });
-    const { auth, warn } = startServer();
+    Object.assign(process.env, {
+      VERCEL: '1',
+      VERCEL_ENV: 'production',
+      VERCEL_PROJECT_PRODUCTION_URL: 'mcp.example.com',
+    });
+    const { auth, warn, info } = startServer();
     await auth.ready;
     process.env = savedEnv;
 
     expect(warn).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('this server at https://mcp.example.com,'));
   });
 
   it('does not warn with FRONTMCP_PUBLIC_URL', async () => {

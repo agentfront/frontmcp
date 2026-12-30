@@ -298,6 +298,7 @@ describe('private_key_jwt on Vercel, with no configured address', () => {
 
   beforeEach(() => {
     delete process.env['FRONTMCP_ALLOWED_HOSTS'];
+    process.env['VERCEL'] = '1';
     process.env['VERCEL_ENV'] = 'production';
     process.env['VERCEL_PROJECT_PRODUCTION_URL'] = PRODUCTION;
   });
