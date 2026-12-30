@@ -15,6 +15,7 @@ import {
   WIDGET_CALL_META_KEY,
 } from '@frontmcp/uipack/bridge-runtime';
 
+import { NoAnswerError } from '../core/no-answer.error';
 import type {
   AdapterConfig,
   DisplayMode,
@@ -166,6 +167,9 @@ export class ExtAppsAdapter extends BaseAdapter {
 
       // Perform ui/initialize handshake
       await this._performHandshake();
+
+      // A host sends the tool's result only after this
+      this._sendNotification('ui/notifications/initialized', {});
 
       this._initialized = true;
     } catch (error) {
@@ -558,7 +562,7 @@ export class ExtAppsAdapter extends BaseAdapter {
 
       const timeoutHandle = setTimeout(() => {
         this._pendingRequests.delete(id);
-        reject(new Error(`Request ${method} timed out after ${timeout}ms`));
+        reject(new NoAnswerError(`Request ${method} timed out after ${timeout}ms`));
       }, timeout);
 
       this._pendingRequests.set(id, {
@@ -711,7 +715,9 @@ export class ExtAppsAdapter extends BaseAdapter {
     // Explicit trusted origins from config (preferred for security)
     const trustedOrigins = this._config.options?.trustedOrigins;
     if (trustedOrigins && trustedOrigins.length > 0) {
-      return trustedOrigins.includes(origin);
+      const isTrusted = trustedOrigins.includes(origin);
+      if (isTrusted) this._trustedOrigin ??= origin;
+      return isTrusted;
     }
 
     // Trust-on-first-use: trust the first origin we receive from

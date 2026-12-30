@@ -7,6 +7,8 @@
  * @jest-environment jsdom
  */
 
+import { AdapterRegistry } from '../../core/adapter-registry';
+import { FrontMcpBridge } from '../../core/bridge-factory';
 import { ExtAppsAdapter, ExtAppsNotSupportedError } from '../ext-apps.adapter';
 import { OpenAIAdapter } from '../openai.adapter';
 
@@ -210,6 +212,90 @@ describe('ExtAppsAdapter', () => {
       sibling.remove();
 
       expect(configured.getStructuredContent()).toBeNull();
+    });
+  });
+
+  describe('the handshake', () => {
+    const HOST = 'https://second.example';
+    let posted: jest.SpyInstance;
+
+    beforeEach(() => {
+      posted = jest.spyOn(window.parent, 'postMessage').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => jest.restoreAllMocks());
+
+    /** Starts `started`, and answers its `ui/initialize` as the host. */
+    async function shakeHands(started: ExtAppsAdapter, answer: Record<string, unknown>): Promise<void> {
+      const initialized = started.initialize();
+      await Promise.resolve();
+      const { id } = posted.mock.calls[0][0] as { id: number };
+      window.dispatchEvent(
+        new MessageEvent('message', { data: { jsonrpc: '2.0', id, ...answer }, origin: HOST, source: window.parent }),
+      );
+      await initialized;
+    }
+
+    const sentAfterwards = () => posted.mock.calls.slice(1);
+
+    it.each([
+      ['no configured origin', undefined],
+      ['the origin of the host as the second of two', { trustedOrigins: ['https://first.example', HOST] }],
+    ])('tells the host that the widget is ready, with %s', async (_label, options) => {
+      await shakeHands(new ExtAppsAdapter({ options }), { result: { hostCapabilities: {}, hostContext: {} } });
+
+      const ready = { jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} };
+      expect(sentAfterwards()).toEqual([[ready, HOST]]);
+    });
+
+    it('does not say so when the host refuses it', async () => {
+      const refused = shakeHands(new ExtAppsAdapter(), { error: { code: -32600, message: 'no' } });
+
+      await expect(refused).rejects.toThrow('handshake failed');
+      expect(sentAfterwards()).toEqual([]);
+    });
+  });
+
+  describe('a bridge that waited too long for the handshake', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    it('hears neither a late answer nor another message, and can start again', async () => {
+      const posted = jest.spyOn(window.parent, 'postMessage').mockImplementation(() => undefined);
+      const added = jest.spyOn(window, 'addEventListener');
+      const removed = jest.spyOn(window, 'removeEventListener');
+      const listenersOf = (spy: jest.SpyInstance) => spy.mock.calls.filter(([type]) => type === 'message').length;
+      const registry = new AdapterRegistry();
+      registry.register('ext-apps', () => new ExtAppsAdapter());
+      const bridge = new FrontMcpBridge({ forceAdapter: 'ext-apps', initTimeout: 20 }, registry);
+
+      await expect(bridge.initialize()).rejects.toThrow('timed out');
+      const { id } = posted.mock.calls[0][0] as { id: number };
+      const data = { jsonrpc: '2.0', id, result: { hostCapabilities: {}, hostContext: {} } };
+      window.dispatchEvent(
+        new MessageEvent('message', { data, origin: 'https://host.example', source: window.parent }),
+      );
+      await expect(bridge.initialize()).rejects.toThrow('timed out');
+
+      expect(posted.mock.calls.map(([message]) => (message as { method: string }).method)).toEqual([
+        'ui/initialize',
+        'ui/initialize',
+      ]);
+      expect(listenersOf(added)).toBe(2);
+      expect(listenersOf(removed)).toBe(2);
+    });
+  });
+
+  describe('the result in an older ChatGPT', () => {
+    it('is the one window.openai holds when the adapter starts', async () => {
+      const canvas = { getTheme: () => 'light', getDisplayMode: () => 'inline' };
+      Object.assign(window, { openai: { canvas, toolInput: { city: 'Paris' }, toolOutput: { temp: 18 } } });
+      const openAi = new OpenAIAdapter();
+
+      await openAi.initialize();
+
+      expect(openAi.getToolInput()).toEqual({ city: 'Paris' });
+      expect(openAi.getToolOutput()).toEqual({ temp: 18 });
+      expect(openAi.getStructuredContent()).toEqual({ temp: 18 });
     });
   });
 

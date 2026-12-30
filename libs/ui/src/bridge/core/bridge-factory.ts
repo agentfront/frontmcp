@@ -21,6 +21,7 @@ import type {
   WidgetSize,
 } from '../types';
 import { defaultRegistry, type AdapterRegistry } from './adapter-registry';
+import { NoAnswerError } from './no-answer.error';
 
 /**
  * Default bridge configuration.
@@ -29,6 +30,9 @@ const DEFAULT_CONFIG: BridgeConfig = {
   debug: false,
   initTimeout: 5000,
 };
+
+/** How long a host with `window.openai` may take to answer the MCP Apps handshake: a new ChatGPT answers at once. */
+const OPENAI_HOST_PATIENCE_MS = 1000;
 
 /**
  * Return the ext-apps adapter config limited to the bridge's trusted origins: its own list can narrow them, not widen them.
@@ -195,7 +199,7 @@ export class FrontMcpBridge implements FrontMcpBridgeInterface {
 
     // Initialize adapter with timeout
     try {
-      await this._withTimeout(this._adapter.initialize(), this._config.initTimeout || 5000);
+      await this._startAdapter(this._adapter);
       this._initialized = true;
       this._log(`Bridge initialized with adapter: ${this._adapter.id}`);
       this._emitEvent('bridge:ready', { adapter: this._adapter.id });
@@ -206,6 +210,30 @@ export class FrontMcpBridge implements FrontMcpBridgeInterface {
       });
       throw error;
     }
+  }
+
+  /** Starts `adapter`, or the openai adapter in an older ChatGPT, which leaves the MCP Apps handshake without an answer. */
+  private async _startAdapter(adapter: PlatformAdapter): Promise<void> {
+    const timeout = this._config.initTimeout || 5000;
+    const patience = this._findOpenAiAdapter() ? Math.min(OPENAI_HOST_PATIENCE_MS, timeout) : timeout;
+    try {
+      await this._withTimeout(adapter.initialize(), patience);
+    } catch (error) {
+      adapter.dispose();
+      const reason = error instanceof Error && error.cause ? error.cause : error;
+      const openAiAdapter = reason instanceof NoAnswerError ? this._findOpenAiAdapter() : undefined;
+      if (!openAiAdapter) throw error;
+      this._log('No answer to the MCP Apps handshake, using window.openai');
+      this._adapter = openAiAdapter;
+      await this._withTimeout(openAiAdapter.initialize(), timeout);
+    }
+  }
+
+  /** The openai adapter, where the ext-apps one was detected and the page has `window.openai` too. */
+  private _findOpenAiAdapter(): PlatformAdapter | undefined {
+    if (this._config.forceAdapter || this._adapter?.id !== 'ext-apps') return undefined;
+    const adapter = this._registry.get('openai');
+    return adapter?.canHandle() ? adapter : undefined;
   }
 
   /**
@@ -430,7 +458,7 @@ export class FrontMcpBridge implements FrontMcpBridgeInterface {
   private _withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        reject(new Error(`Operation timed out after ${ms}ms`));
+        reject(new NoAnswerError(`Operation timed out after ${ms}ms`));
       }, ms);
 
       promise

@@ -64,7 +64,11 @@ ${bridgeScript}
   function showPageOfCall(metadata) {
     var result = metadata && (metadata.mcp_tool_result || metadata.call_tool_result);
     var page = (metadata && metadata['ui/html']) || (result && result._meta && result._meta['ui/html']);
-    if (typeof page !== 'string') return;
+    if (typeof page !== 'string' || window.FrontMcpBridge !== bridge) return;
+    if (document.readyState === 'loading') { // a page still being read takes in what is written, and stays
+      document.addEventListener('DOMContentLoaded', function() { showPageOfCall(metadata); });
+      return;
+    }
     window.__mcpAutoResizeInit = false; // the new page reports its own height
     document.open();
     document.write(page);

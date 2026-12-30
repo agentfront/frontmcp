@@ -121,6 +121,7 @@ export function generateBridgeIIFE(options: IIFEGeneratorOptions = {}): string {
   parts.push('var bridge = new FrontMcpBridge();');
   parts.push('bridge.initialize().then(function() {');
   parts.push('  log("Bridge initialized with adapter: " + bridge.adapterId);');
+  parts.push('  if (window.FrontMcpBridge !== bridge) return;');
   parts.push('  window.dispatchEvent(new CustomEvent("bridge:ready", { detail: { adapter: bridge.adapterId } }));');
   // The display mode the tool's `ui.displayMode` asks for, requested only from a host that offers it
   parts.push('  if (window.__mcpDisplayMode) bridge.requestDisplayMode(window.__mcpDisplayMode).catch(function() {});');
@@ -478,9 +479,7 @@ var OpenAIAdapter = {
     if (sdk.displayMode) {
       context.hostContext.displayMode = sdk.displayMode;
     }
-    // The Apps SDK re-dispatches the changed globals in an 'openai:set_globals' event.
-    window.addEventListener('openai:set_globals', function(event) {
-      var globals = (event && event.detail && event.detail.globals) || window.openai || {};
+    function takeData(globals) {
       if (globals.toolInput !== undefined && globals.toolInput !== null) {
         context.toolInput = globals.toolInput;
         window.dispatchEvent(new CustomEvent('tool:input', { detail: { arguments: context.toolInput } }));
@@ -489,6 +488,13 @@ var OpenAIAdapter = {
         context.structuredContent = globals.toolOutput;
         context.notifyToolResult(globals.toolOutput);
       }
+    }
+    // What came while the MCP Apps handshake was waited for
+    takeData(sdk);
+    // The Apps SDK re-dispatches the changed globals in an 'openai:set_globals' event.
+    window.addEventListener('openai:set_globals', function(event) {
+      var globals = (event && event.detail && event.detail.globals) || window.openai || {};
+      takeData(globals);
       if (globals.theme && globals.theme !== context.hostContext.theme) {
         context.notifyContextChange({ theme: globals.theme });
       }
@@ -563,7 +569,6 @@ var ExtAppsAdapter = {
   pendingRequests: {},
   requestId: 0,
   hostCapabilities: {},
-  hostAnswered: false,
   handshakeSettled: false,
   pendingSize: null,
   modelContext: null,
@@ -605,6 +610,7 @@ var ExtAppsAdapter = {
       self.handleMessage(context, event);
     };
     window.addEventListener('message', this.listener);
+    this.acceptEarlierHost(context);
 
     // Defer handshake until after the document is fully loaded.
     // During document.write() (used by the sandbox proxy), postMessage
@@ -633,7 +639,9 @@ var ExtAppsAdapter = {
         clearTimeout(pending.timeout);
         delete this.pendingRequests[data.id];
         if (data.error) {
-          pending.reject(new Error(data.error.message + ' (code: ' + data.error.code + ')'));
+          var error = new Error(data.error.message + ' (code: ' + data.error.code + ')');
+          error.code = data.error.code;
+          pending.reject(error);
         } else {
           pending.resolve(data.result);
         }
@@ -742,12 +750,7 @@ var ExtAppsAdapter = {
     // been established yet. The response from the host will establish
     // TOFU trust via handleMessage → isOriginTrusted.
     var self = this;
-    // A page a call's result brought replaces the one that shook hands, in the same window
-    var earlier = window.__frontmcpHandshake;
-    if (earlier && this.isOriginTrusted(earlier.origin)) {
-      this.acceptHost(context, earlier.result);
-      return Promise.resolve();
-    }
+    if (this.acceptEarlierHost(context)) return Promise.resolve();
     var id = ++this.requestId;
     // A host with window.openai that knows MCP Apps answers at once; an old one never does
     var patience = findOpenAiAdapter() ? 1000 : 10000;
@@ -765,8 +768,16 @@ var ExtAppsAdapter = {
         resolve();
       }, patience);
 
+      // The host knows MCP Apps and said no: the widget goes on without a host, and without its window.openai
+      function endRefused() {
+        window.__frontmcpHandshake = { refused: true };
+        self.settleHandshake();
+        resolve();
+      }
+
       self.pendingRequests[id] = {
         resolve: function(result) {
+          if (!isRecord(result) || !isRecord(result.hostCapabilities || {})) return endRefused();
           window.__frontmcpHandshake = { origin: self.trustedOrigin, result: result };
           self.acceptHost(context, result);
           // Send ui/notifications/initialized to tell the host the view is ready.
@@ -779,7 +790,12 @@ var ExtAppsAdapter = {
           }, targetOrigin);
           resolve();
         },
-        reject: function(err) { self.settleHandshake(); resolve(); }, // Non-fatal
+        reject: function(err) {
+          if (err.code !== -32601) return endRefused();
+          // Method not found: like a host that never answers
+          self.settleHandshake();
+          resolve();
+        },
         timeout: timeout
       };
 
@@ -790,11 +806,17 @@ var ExtAppsAdapter = {
       }, '*');
     });
   },
+  // A page a call's result brought replaces the one that shook hands, in the same window
+  acceptEarlierHost: function(context) {
+    var earlier = window.__frontmcpHandshake;
+    if (!earlier || !this.isOriginTrusted(earlier.origin)) return false;
+    this.acceptHost(context, earlier.result);
+    return true;
+  },
   performHandshake: function(context) {
     return this.sendHandshake(context);
   },
   acceptHost: function(context, result) {
-    this.hostAnswered = true;
     this.hostCapabilities = result.hostCapabilities || {};
     this.capabilities = Object.assign({}, this.capabilities, {
       canCallTools: Boolean(this.hostCapabilities.serverTools || this.hostCapabilities.serverToolProxy),
@@ -1109,8 +1131,20 @@ function generatePlatformDetection(adapters: string[]): string {
   return `
 var ADAPTERS = [${adapterVars.join(', ')}].sort(function(a, b) { return b.priority - a.priority; });
 
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+// Only for a host that has not answered the MCP Apps handshake, not even with a refusal
 function findOpenAiAdapter() {
+  if (window.__frontmcpHandshake) return undefined;
   return ADAPTERS.filter(function(adapter) { return adapter.id === 'openai' && adapter.canHandle(); })[0];
+}
+
+// Also where the handshake offers no serverTools, as it may be in ChatGPT; never after a refusal
+function canCallThroughOpenAi() {
+  var refused = window.__frontmcpHandshake && window.__frontmcpHandshake.refused;
+  return !refused && Boolean(window.openai) && typeof window.openai.callTool === 'function';
 }
 
 function detectPlatform() {
@@ -1193,14 +1227,15 @@ FrontMcpBridge.prototype.initialize = function() {
   this._adapter = detectPlatform();
   return this._adapter.initialize(this._context).then(function() {
     // An older ChatGPT has only window.openai, and leaves the handshake without an answer
-    var unanswered = self._adapter.id === 'ext-apps' && !self._adapter.hostAnswered;
-    var openAiAdapter = unanswered && findOpenAiAdapter();
-    if (!openAiAdapter) return;
+    var openAiAdapter = self._adapter.id === 'ext-apps' && findOpenAiAdapter();
+    // The page of a call may have replaced this one meanwhile, with a bridge of its own
+    if (!openAiAdapter || window.FrontMcpBridge !== self) return;
     self._adapter.leave();
     self._adapter = openAiAdapter;
     return openAiAdapter.initialize(self._context);
   }).then(function() {
     self._initialized = true;
+    if (window.FrontMcpBridge !== self) return;
     // Set up the data-tool-call click handler after initialization
     self._setupDataToolCallHandler();
   });
@@ -1301,8 +1336,7 @@ FrontMcpBridge.prototype.callTool = function(name, args) {
     return this._adapter.callTool(this._context, name, args);
   }
 
-  // Before the handshake, and in a ChatGPT whose handshake offers no tool calls
-  if (typeof window !== 'undefined' && window.openai && typeof window.openai.callTool === 'function') {
+  if (canCallThroughOpenAi()) {
     log('callTool: Using window.openai');
     return window.openai.callTool(name, args);
   }
@@ -1453,8 +1487,7 @@ FrontMcpBridge.prototype._setupDataToolCallHandler = function() {
         // Determine how to call the tool
         var toolCallPromise;
 
-        var hasOpenAiCall = window.openai && typeof window.openai.callTool === 'function';
-        if (self.hasCapability('canCallTools') || hasOpenAiCall) {
+        if (self.hasCapability('canCallTools') || canCallThroughOpenAi()) {
           toolCallPromise = self.callTool(toolName, args);
         }
         // No tool call capability

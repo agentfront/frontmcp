@@ -15,6 +15,8 @@ import { BaseAdapter, DEFAULT_CAPABILITIES } from './base-adapter';
  * OpenAI SDK global interface (simplified type).
  */
 interface OpenAISDK {
+  toolInput?: Record<string, unknown> | null;
+  toolOutput?: unknown;
   canvas?: {
     getTheme(): string;
     getDisplayMode(): string;
@@ -96,6 +98,7 @@ export class OpenAIAdapter extends BaseAdapter {
 
     // Get initial context from OpenAI SDK
     this._syncContextFromSDK();
+    this._syncDataFromSDK();
 
     // Subscribe to context changes
     if (this._openai?.canvas?.onContextChange) {
@@ -212,6 +215,16 @@ export class OpenAIAdapter extends BaseAdapter {
   // ============================================
   // Private Helpers
   // ============================================
+
+  /** The call's data, which may have come while the MCP Apps handshake was waited for. */
+  private _syncDataFromSDK(): void {
+    const { toolInput, toolOutput } = this._openai ?? {};
+    if (toolInput) this._toolInput = toolInput;
+    if (toolOutput !== undefined && toolOutput !== null) {
+      this._toolOutput = toolOutput;
+      this._structuredContent = toolOutput;
+    }
+  }
 
   /**
    * Sync context from OpenAI SDK.

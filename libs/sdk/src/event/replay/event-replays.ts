@@ -12,6 +12,7 @@ import { runDutyIfDue, type ClockedDutyStorage } from '../../duty/clocked-duty';
 import { LeaseHolder } from '../../duty/lease-holder';
 import { outlasts } from '../../provider/provider.lifecycle';
 import { type EventOutbox } from '../delivery/event-outbox';
+import { eventWebhookIdOf } from '../delivery/event-webhook-id';
 import { EVENT_DIALECTS } from '../event-dialect';
 import { newEventId } from '../event-publisher';
 import { type EventReauthorization } from '../event-reauthorization';
@@ -515,6 +516,8 @@ export class EventReplays {
       return undefined;
     }
     const usesEventId = EVENT_DIALECTS[record.dialect].webhookId === 'eventId';
+    // One made anew has the same id, and its replay is no repeat
+    const subscription = `${record.id}\u0000${record.createdAt}`;
     return this.options.outbox.enqueue({
       kind: 'event',
       subscriptionId: record.id,
@@ -522,7 +525,7 @@ export class EventReplays {
       principalKey: record.principalKey,
       eventName: event.name,
       body,
-      webhookId: usesEventId ? eventId : generateWebhookMessageId(),
+      webhookId: usesEventId ? eventId : eventWebhookIdOf(subscription, eventId),
       priority: event.metadata.priority,
     });
   }

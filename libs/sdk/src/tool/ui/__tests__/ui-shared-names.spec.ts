@@ -40,6 +40,57 @@ async function read(server: TestFetchServer, name: string) {
   return (message.result?.['contents'] as Array<{ text: string; _meta?: { ui?: unknown } }> | undefined)?.[0];
 }
 
+/** Every tool of the list, with the page its `ui://` address reads. */
+async function listedPages(server: TestFetchServer): Promise<Record<string, string | undefined>> {
+  const { message } = await rpc20260728(server.handler, 'tools/list', {}, HOST);
+  const tools = message.result?.['tools'] as Array<{ name: string; _meta?: { ui?: { resourceUri: string } } }>;
+  const pages: Record<string, string | undefined> = {};
+  for (const { name, _meta } of tools) {
+    const address = /^ui:\/\/widget\/(.*)\.html$/.exec(_meta?.ui?.resourceUri ?? '')?.[1];
+    if (address) pages[name] = /<p>(.*)<\/p>/.exec((await read(server, address))?.text ?? '')?.[1];
+  }
+  return pages;
+}
+
+describe('the pages of the tools in tools/list', () => {
+  const page = (text: string) => ({ template: `<p>${text}</p>` });
+
+  it.each([
+    [
+      'two ids for one name',
+      [appOf('sales', page('A'), { id: 'report_a' }), appOf('support', page('B'), { id: 'report_b' })],
+      { report_a: 'A', report_b: 'B' },
+    ],
+    [
+      'the name of one tool as the id of another',
+      [appOf('sales', page('A'), { id: 'summary' }), appOf('support', page('B'), { name: 'other', id: 'report' })],
+      { summary: 'A', report: 'B' },
+    ],
+    [
+      'one id for two names',
+      [appOf('sales', page('A'), { id: 'both' }), appOf('support', page('B'), { name: 'other', id: 'both' })],
+      { 'sales.both': 'A', 'support.both': 'B' },
+    ],
+    [
+      'a second tool of the name that is not in the list',
+      [appOf('sales', page('A')), appOf('support', page('B'), { visibility: 'internal' })],
+      { report: 'A' },
+    ],
+  ])('are read by the addresses there, with %s', async (_label, apps, pages) => {
+    expect(await listedPages(await serve(...apps))).toEqual(pages);
+  });
+
+  it('are read by the full name of their tool, when another one has it as its name', async () => {
+    const server = await serve(
+      appOf('sales', page('A')),
+      appOf('support', page('B'), { name: 'sales.report', id: 'summary' }),
+    );
+
+    expect((await read(server, 'sales.report'))?.text).toContain('<p>A</p>');
+    expect((await read(server, 'summary'))?.text).toContain('<p>B</p>');
+  });
+});
+
 describe('tools of one name in two apps', () => {
   it('have a page each, and what it may load', async () => {
     const server = await serve(

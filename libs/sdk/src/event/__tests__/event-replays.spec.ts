@@ -1231,6 +1231,27 @@ describe('EventReplays', () => {
       expect(records.get('sub_a')?.replay?.cursor).toBe('2');
     });
 
+    it('sends an item it queues a second time with the same webhook-id', async () => {
+      const { replays, elsewhere, event, check, records, enqueue } = await harness();
+      records.set('sub_a', subscription({ id: 'sub_a', replay: at('1') }));
+      const items = ['evt_1', 'evt_2'].map((eventId) => ({ eventId, data: { ticketId: 't-1' } }));
+      check.mockResolvedValue({ events: items, cursor: '2' });
+      enqueue
+        .mockImplementationOnce(async () => 'dlv_first')
+        .mockImplementationOnce(() => new Promise<string>(() => undefined));
+
+      const reading = replays.readInTick([event]);
+      await jest.advanceTimersByTimeAsync(TURN_IN_TICK_MS);
+      await reading;
+      jest.setSystemTime(NOW + 60_000);
+      await elsewhere.readInTick([event]);
+
+      const sent = enqueue.mock.calls.map(([{ webhookId }], call) => [bodyOf(enqueue, call)['eventId'], webhookId]);
+      expect(sent.map(([eventId]) => eventId)).toEqual(['evt_1', 'evt_2', 'evt_1', 'evt_2']);
+      expect(sent.slice(2)).toEqual(sent.slice(0, 2));
+      expect(sent[0][1]).not.toBe(sent[1][1]);
+    });
+
     it.each(['is given up', 'fails'])('keeps the gap of events that were too old when queuing then %s', async (how) => {
       const { replays, event, check, records, enqueue } = await harness();
       const replay = { ...at('1'), notBefore: NOW - 1_000 };

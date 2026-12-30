@@ -286,8 +286,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +2,086 and +2,111: a server or a request without sessions, which needs no session secret, with 512 bytes to spare
   // Then +333 and +361: what #2363, #2369, #2371 and #2373 brought, so that 512 bytes are to spare again
   // Then +1,216 and +1,216: widgets that follow the MCP Apps standard by default, with 512 bytes to spare
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_633_254 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_641_134 },
+  // Then +332 and +332: every name a widget is read by, #2395 and #2399, with 512 bytes to spare
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_633_586 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_641_466 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

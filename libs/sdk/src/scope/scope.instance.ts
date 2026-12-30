@@ -1374,10 +1374,18 @@ export class Scope extends ScopeEntry {
     const allTools = this.scopeTools.getTools(true);
     const toolsWithUI = allTools.filter((t) => hasUIConfig(t.metadata));
     if (toolsWithUI.length === 0) return;
-    // A widget is kept under its tool's name, or the full name `tools/list` gives a tool whose name another one shares
-    const widgetNameOf = (tool: ToolEntry): string => {
+    const listedTools = this.scopeTools.getTools();
+    const sharesName = (tool: ToolEntry, tools: readonly ToolEntry[]): boolean =>
+      tools.some((other) => other !== tool && other.name === tool.name);
+    // A widget is kept under the name its tool is found by: its own one, or the full name where another tool has it too
+    const widgetNameOf = (tool: ToolEntry): string => (sharesName(tool, allTools) ? tool.fullName : tool.name);
+    const listedNameOf = (tool: ToolEntry): string =>
+      listedTools.includes(tool) && !sharesName(tool, listedTools) ? tool.name : tool.fullName;
+    // `metadata.name`, by which it is also read, and served from a route, where no other tool has that name
+    const plainNameOf = (tool: ToolEntry): string => {
       const { name } = tool.metadata;
-      return allTools.some((other) => other !== tool && other.metadata.name === name) ? tool.fullName : name;
+      const namesOf = (other: ToolEntry) => [other.name, other.fullName, other.metadata.name];
+      return allTools.some((other) => other !== tool && namesOf(other).includes(name)) ? tool.fullName : name;
     };
 
     const [
@@ -1393,13 +1401,11 @@ export class Scope extends ScopeEntry {
 
     for (const tool of toolsWithUI) {
       const resourceUri = tool.metadata.ui?.resourceUri;
-      const widgetName = widgetNameOf(tool);
-      const listedNames = widgetName === tool.fullName ? [] : [tool.name, tool.fullName];
-      this.toolUIRegistry.registerTool(
-        widgetName,
-        typeof resourceUri === 'string' ? resourceUri : undefined,
-        listedNames,
-      );
+      this.toolUIRegistry.registerTool(widgetNameOf(tool), typeof resourceUri === 'string' ? resourceUri : undefined, [
+        listedNameOf(tool),
+        plainNameOf(tool),
+        tool.fullName,
+      ]);
       this.toolUIRegistry.checkTemplate(tool.metadata.name, tool.metadata.ui?.template, tool.metadata.ui?.uiType);
       await this.toolUIRegistry.checkRenderOptions(
         tool.metadata.name,
@@ -1443,7 +1449,7 @@ export class Scope extends ScopeEntry {
     // A 'custom-url' page is not rendered here, so its resource `_meta` (csp, border, domain) is recorded now
     for (const tool of toolsWithUI) {
       const uiConfig = (tool.metadata.ui ?? {}) as Record<string, unknown>;
-      const source = widgetUrlSourceOf(widgetNameOf(tool), uiConfig, servingModes.get(tool) ?? 'auto');
+      const source = widgetUrlSourceOf(plainNameOf(tool), uiConfig, servingModes.get(tool) ?? 'auto');
       if (!source) continue;
       this.toolUIRegistry.registerWidgetUrl(widgetNameOf(tool), source);
       if (source.servingMode === 'custom-url')

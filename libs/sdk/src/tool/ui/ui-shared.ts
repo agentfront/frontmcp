@@ -104,7 +104,7 @@ export class ToolUIRegistry {
     for (const listedName of listedNames) if (listedName !== toolName) this.listedNames.set(listedName, toolName);
   }
 
-  /** The name `toolName`'s widget is kept under, for any name `tools/list` gives the tool (`billing.report` → `report`). */
+  /** The name `toolName`'s widget is kept under, for any name the tool is read by (`billing.report` → `report`). */
   registeredToolName(toolName: string): string {
     return this.listedNames.get(toolName) ?? toolName;
   }
@@ -205,7 +205,7 @@ export class ToolUIRegistry {
   }
 
   getManifest(toolName: string): Record<string, unknown> | undefined {
-    return this.manifests.get(toolName);
+    return this.manifests.get(this.registeredToolName(toolName));
   }
 
   /**
