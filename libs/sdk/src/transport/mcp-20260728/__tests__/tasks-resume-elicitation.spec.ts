@@ -106,7 +106,7 @@ describe('a task resumed by an unversioned tasks/update', () => {
       { name: 'two_questions', arguments: {} },
       { capabilities: { ...TASKS_EXT, elicitation: { form: {} } }, headers: auth },
     );
-    const taskId = (created.message?.result as { task?: { taskId?: string } } | undefined)?.task?.taskId;
+    const taskId = (created.message?.result as { taskId?: string } | undefined)?.taskId;
     if (!taskId) throw new Error(`no task was created: ${JSON.stringify(created.message)}`);
 
     const paused = await pollUntil(server, taskId, (task) => task.status === 'input_required');

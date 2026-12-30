@@ -1,7 +1,7 @@
+import { LatestValueFlusher } from '../background-run/latest-value-flusher';
 import { type JobEntry } from '../common/entries/job.entry';
 import { type JobCleanup } from '../common/metadata/job.metadata';
 import { InvalidOffloadCallError } from '../errors/offload.errors';
-import { LatestValueFlusher } from '../job/runner/run-flusher';
 import { type WorkerJobAnswer, type WorkerJobProgress } from './offload-worker.globals';
 import { OffloadService } from './offload.service';
 import { workerJobSourceOf } from './worker-jobs';

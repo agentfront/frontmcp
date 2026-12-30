@@ -129,8 +129,8 @@ export class RunsWorker {
 
   async startTask(name: string, args: Record<string, unknown>, options: CallOptions = {}): Promise<string> {
     const answer = await this.rpc('tools/call', { name, arguments: args }, options);
-    const task = answer.result?.['task'] as Task | undefined;
-    if (!task) throw new Error(`${name} started no task: ${JSON.stringify(answer)}\n${this.log.join('')}`);
+    const task = answer.result as Task | undefined;
+    if (!task?.taskId) throw new Error(`${name} started no task: ${JSON.stringify(answer)}\n${this.log.join('')}`);
     return task.taskId;
   }
 

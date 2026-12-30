@@ -49,7 +49,7 @@ describe('tasks/cancel under protocol 2026-07-28', () => {
       { name: 'long_export', arguments: {} },
       { capabilities: TASKS_EXT, headers: auth },
     );
-    const taskId = (created.message.result as { task?: { taskId?: string } } | undefined)?.task?.taskId;
+    const taskId = (created.message.result as { taskId?: string } | undefined)?.taskId;
     if (!taskId) throw new Error(`no task was created: ${JSON.stringify(created.message)}`);
 
     const cancelled = await rpc20260728(
@@ -78,7 +78,7 @@ describe('tasks/cancel under protocol 2026-07-28', () => {
       { name: 'long_export', arguments: {} },
       { capabilities: TASKS_EXT, headers: auth },
     );
-    const taskId = (created.message.result as { task: { taskId: string } }).task.taskId;
+    const taskId = (created.message.result as { taskId: string }).taskId;
     await rpc20260728(server.handler, 'tasks/cancel', { taskId }, { capabilities: TASKS_EXT, headers: auth });
     detachedRunner.cancel.mockClear();
 

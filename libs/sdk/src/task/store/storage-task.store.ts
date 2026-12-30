@@ -157,9 +157,11 @@ export class StorageTaskStore implements TaskStore {
     return (await this.isLost(record)) ? this.records.get(recordKey(sessionId, taskId)) : record;
   }
 
-  /** Whether the task was handed over to a run that can't end itself any more: it has ended then. */
+  /** Whether the task's run can't end itself any more: it has ended then. A run of this process is subscribed to its cancel. */
   private async isLost(record: TaskRecord): Promise<boolean> {
-    if (record.executor?.host !== 'durable-object') return false;
+    const host = record.executor?.host;
+    const isRunElsewhere = host === 'in-process' && !this.cancelCallbacks.has(record.taskId);
+    if (host !== 'durable-object' && !isRunElsewhere) return false;
     const { endIfLost } = await import('../helpers/lost-task.js');
     return endIfLost(this, record);
   }

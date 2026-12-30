@@ -257,6 +257,10 @@ aws cloudformation describe-stacks \
 curl https://abc123.execute-api.us-east-1.amazonaws.com/healthz
 ```
 
+## Background Work
+
+Lambda freezes the function once the call is answered, and the handler that `frontmcp build --target lambda` writes has no `waitUntil` to put that off. A background task, job or workflow stops there, and goes on only while the same instance answers another call; after 30 seconds of silence for a run, about 90 for a task, another instance that reads it ends it. Let the work end within the call and the function's `Timeout`: run jobs and workflows with `background: false`, and leave `execution: { taskSupport }` off the tools. For work that outlives its call, use `deploy-to-node`.
+
 ## Cold Start Mitigation
 
 Lambda cold starts occur when a new execution environment is initialized. Strategies to reduce their impact:

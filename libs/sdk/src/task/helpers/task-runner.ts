@@ -21,6 +21,7 @@
 import type { CallToolResult } from '@frontmcp/protocol';
 import { runRequestExclusive } from '@frontmcp/utils';
 
+import { LatestValueFlusher } from '../../background-run/latest-value-flusher';
 import type { FrontMcpLogger } from '../../common';
 import { runningMrtrExchange } from '../../context/frontmcp-context-storage';
 import { failureOf, isInputRequired } from '../../errors/mcp-answer';
@@ -31,6 +32,9 @@ import { isTerminal, type TaskOutcome, type TaskRecord } from '../task.types';
 import { endOfRun, failedRunOutcome, toJsonRpcError } from './run-outcome';
 import type { TaskNotifier } from './task-notifier';
 import { markTaskRunContext } from './task-run-context';
+
+/** How often a task writes the progress of its tool; a Worker may send a store 10,000 queries for one run (D1). */
+const PROGRESS_FLUSH_MS = 2_000;
 
 /** Narrow interface over scope to avoid circular type import. */
 export interface TaskRunnerScope {
@@ -72,6 +76,9 @@ async function executeTask(params: RunTaskParams): Promise<void> {
   const controller = registry.trackRunning(taskId);
   let unsubscribeCancel: (() => Promise<void>) | undefined;
   let isCancelledElsewhere = false;
+  const progressWrites = new LatestValueFlusher<string>(async (statusMessage) => {
+    await store.update(taskId, sessionId, { statusMessage }, { ifStatus: ['working'] });
+  }, PROGRESS_FLUSH_MS);
 
   // Preserve the original context INSTANCE (not a plain-object spread) so
   // prototype-backed behavior — e.g. plugins that attach `this.remember` to
@@ -80,7 +87,10 @@ async function executeTask(params: RunTaskParams): Promise<void> {
   const taskCtx = ctx as { signal?: AbortSignal; taskId?: string };
   taskCtx.signal = controller.signal;
   taskCtx.taskId = taskId;
-  markTaskRunContext(taskCtx);
+  markTaskRunContext(taskCtx, (progress, total, message) => {
+    const count = total === undefined ? `${progress}` : `${progress} of ${total}`;
+    progressWrites.push(message ? `${count}: ${message}` : count);
+  });
 
   try {
     unsubscribeCancel = await store.subscribeCancel(taskId, sessionId, () => {
@@ -197,6 +207,7 @@ async function executeTask(params: RunTaskParams): Promise<void> {
       // the record failed when the PID probe shows us as gone.
     }
   } finally {
+    progressWrites.stop();
     registry.untrack(taskId);
     if (unsubscribeCancel) {
       try {

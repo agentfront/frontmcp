@@ -170,6 +170,10 @@ Long-running MCP operations should complete within these limits or use streaming
 
 Serverless functions are stateless between invocations. All persistent state must go through Upstash. FrontMCP handles this automatically when `{ provider: 'upstash' }` is configured.
 
+### Background work
+
+The function that `frontmcp build --target vercel` writes has no `waitUntil`: Vercel can stop it once the call is answered, and with it a background task, job or workflow. Let the work end within the call and the function's maximum duration: run jobs and workflows with `background: false`, and leave `execution: { taskSupport }` off the tools. For work that goes on after the answer, mount the server with `createFetchHandler()` in a route of a web framework and pass `waitUntil` of `@vercel/functions` (see `mount-in-web-frameworks`), or use `deploy-to-node`.
+
 ## Common Patterns
 
 | Pattern                 | Correct                                                   | Incorrect                                   | Why                                                                     |

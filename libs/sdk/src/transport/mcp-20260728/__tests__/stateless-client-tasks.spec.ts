@@ -9,7 +9,7 @@ function neverSettlingRemote(handle: Record<string, unknown>): { fetchImpl: type
     if (body.method === 'tasks/get') polls.count++;
     const result =
       body.method === 'tools/call'
-        ? { resultType: 'task', task: { taskId: 't1', status: 'working', ...handle } }
+        ? { resultType: 'task', taskId: 't1', status: 'working', ...handle }
         : { taskId: 't1', status: 'working' };
     return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }), {
       status: 200,
@@ -33,6 +33,19 @@ describe('McpStatelessClient — task polling', () => {
 
     await jest.advanceTimersByTimeAsync(2_000);
     await expect(call).resolves.toBeInstanceOf(McpStatelessError);
+  });
+
+  it('polls a task that a FrontMCP server before 2.0.0 nests in the result', async () => {
+    const { fetchImpl, polls } = neverSettlingRemote({
+      taskId: undefined,
+      task: { taskId: 't1', status: 'working', pollIntervalMs: 100, ttlMs: 1_000 },
+    });
+    const call = new McpStatelessClient({ url: 'http://remote.test/', fetchImpl }).callTool('slow').catch(String);
+
+    await jest.advanceTimersByTimeAsync(2_000);
+
+    await expect(call).resolves.toContain('Task t1 did not settle within 1000ms');
+    expect(polls.count).toBeGreaterThan(5);
   });
 
   it('stops polling at maxTaskWaitMs, though the task handle states no time to live', async () => {

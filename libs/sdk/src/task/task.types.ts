@@ -165,8 +165,8 @@ export interface TaskRecord {
   inputResponses?: Record<string, Record<string, unknown>>;
 
   /**
-   * The keys of what the task asked before it last resumed, answered or not (internal, never sent to clients): a
-   * `tasks/update` with them, sent once more, is acknowledged and changes nothing.
+   * The keys of what the task asked before it last resumed, answered or not (internal, never sent to clients): they
+   * tell the worker that paused the task from the one that went on with it.
    */
   askedInputs?: string[];
 
@@ -189,7 +189,7 @@ export interface TaskRecord {
    * Identifies the runtime executing the task so we can orphan-detect and
    * cross-process cancel.
    *
-   * - `host: 'in-process'` — the same Node server that created the task.
+   * - `host: 'in-process'` — the same Node server that created the task. It moves `endsBy` on while the task runs.
    * - `host: 'cli'`        — a detached child process spawned by `CliTaskRunner`.
    *   `pid` is the child's PID; `spawnedAt` the launch timestamp.
    * - `host: 'durable-object'` — an object the run was handed over to (see {@link handOver}).
@@ -272,7 +272,8 @@ export interface TasksConfig {
   /**
    * Runner selection:
    *  - `'in-process'` (default): tasks run on the current Node event loop.
-   *    Ideal for long-lived servers.
+   *    Ideal for long-lived servers. On a serverless platform the fetch
+   *    handler needs its `waitUntil`, or the task stops with the answer.
    *  - `'cli'`: tasks run in a detached child process spawned by the current
    *    executable. Required when the parent process cannot guarantee it'll
    *    outlive the task (short-lived CLI hosts, per-request serverless with

@@ -163,6 +163,11 @@ export class Server extends V2Server {
       if (validatedRequest.data.params.task) {
         const taskResult = CreateTaskResultSchema.safeParse(result);
         if (!taskResult.success) {
+          const refusal = CallToolResultSchema.safeParse(result);
+          if (refusal.success && refusal.data.isError) {
+            const reason = refusal.data.content.map((block) => (block.type === 'text' ? block.text : '')).join('\n');
+            throw frameworkMcpError(ErrorCode.InvalidParams, reason, refusal.data._meta);
+          }
           throw frameworkMcpError(
             ErrorCode.InvalidParams,
             `Invalid task creation result: ${messageOf(taskResult.error)}`,
