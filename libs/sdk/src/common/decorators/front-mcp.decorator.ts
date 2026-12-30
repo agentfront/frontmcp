@@ -21,6 +21,9 @@ import { captureCallerDir } from '../utils/caller-dir.utils';
 /** Basenames of THIS decorator file, skipped so the captured frame is the user's server module. */
 const FRONT_MCP_DECORATOR_BASENAMES = ['front-mcp.decorator.ts', 'front-mcp.decorator.js'] as const;
 
+/** How long a stdio server that failed to start may take to end by itself. */
+const FAILED_STDIO_START_EXIT_MS = 2_000;
+
 /**
  * Reflect metadata key under which the @FrontMcp() decorator stores the
  * fully-parsed configuration. Treat as a private implementation detail —
@@ -167,7 +170,9 @@ export function FrontMcp(providedMetadata: FrontMcpMetadataInput): ClassDecorato
           .then((FrontMcpInstance) => FrontMcpInstance.runStdio(metadata))
           .catch((err: unknown) => {
             console.error('[FrontMCP] stdio server failed:', err);
-            process.exit(1);
+            // Node 24 can hang in process.exit() (nodejs/node#64274), so it is only the fallback here
+            process.exitCode = 1;
+            setTimeout(() => process.exit(1), FAILED_STDIO_START_EXIT_MS).unref();
           });
       }
     } else if (isServerless) {

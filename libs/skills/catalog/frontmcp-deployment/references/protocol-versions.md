@@ -130,11 +130,13 @@ The fallback also decides what a production server does without
 older revision still gets `500 SESSION_SECRET_REQUIRED` on `initialize`, and
 `/readyz` lists a `degraded` `session-secret` check (the server stays ready).
 
-A server that keeps no sessions never needs it, for clients of any revision: a
-Node server on `transport.protocol: 'stateless-api'`, `createFetchHandler()`
+A server that keeps no sessions needs none for them, for clients of any revision:
+a Node server on `transport.protocol: 'stateless-api'`, `createFetchHandler()`
 (Next.js and other web frameworks) and a Cloudflare Worker without `sessions`.
-stdio, `createDirect()` and `connect()` don't either. An anonymous caller of such
-a server is a new one on each request.
+stdio, `createDirect()` and `connect()` need none either. A Worker with `runs`, or in
+production with `notifications`, needs it also without `sessions`, and does not
+start without it. An anonymous caller of a server without sessions is a new one on
+each request.
 
 `MCP_SESSION_SECRET` is also the fallback for the secrets of what a server stores:
 elicitations (`MCP_ELICITATION_SECRET`), events (`MCP_EVENTS_SECRET`), CodeCall
