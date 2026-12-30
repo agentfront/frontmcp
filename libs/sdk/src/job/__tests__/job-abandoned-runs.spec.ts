@@ -254,6 +254,28 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('a run wh
     expect(cleanups).toEqual(['r7:interrupt']);
   });
 
+  it('is not listed among the running ones once the list ended it', async () => {
+    await store.createRun(abandoned('r1'));
+
+    expect(await isolate().listRuns({ state: 'running' })).toEqual([]);
+    expect(await isolate().listRuns({ state: 'interrupted' })).toEqual([expect.objectContaining({ runId: 'r1' })]);
+  });
+
+  it('is found when its isolate stopped right after it stored the run of a trigger', async () => {
+    const { storage } = store as unknown as { storage: NamespacedStorage };
+    const { set } = storage;
+    const stopping = jest.spyOn(storage, 'set').mockImplementation(async (key, ...rest) => {
+      if (key === 'open:r1') throw new Error('the isolate stopped');
+      return set.call(storage, key, ...rest);
+    });
+    await expect(store.createRunIfAbsent?.(abandoned('r1'))).rejects.toThrow('the isolate stopped');
+    stopping.mockRestore();
+
+    await isolate().endAbandonedRuns();
+
+    expect(await store.getRun('r1')).toMatchObject({ state: 'interrupted' });
+  });
+
   it('is found by its runner of now, until it ended', async () => {
     const { storage } = store as unknown as { storage: NamespacedStorage };
     await store.createRun(abandoned('r8'));

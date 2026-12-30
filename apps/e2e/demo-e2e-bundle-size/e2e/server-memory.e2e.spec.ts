@@ -65,7 +65,9 @@ import { workspaceRoot } from './helpers/browser-bundle';
 // Then +36 KB: work that the clock of a Worker does in each part of a server, and messages for a session held elsewhere
 // Then +110 KB: the same, as Linux CI measures 250 KB more than a Mac: 60 KB of headroom over its highest value,
 // 26,058,704, and 2 KB for work of the clock that fails
-const LIVE_HEAP_MAX_BYTES = 26_121_000;
+// Then +9 KB: changes that go to the open streams of other isolates
+// Then +25 KB: a server or a request without sessions, which needs no session secret
+const LIVE_HEAP_MAX_BYTES = 26_155_000;
 // 16 MiB, the official SDK's and V8's default, after the full GC of this measurement too: since the GC that grows
 // the young generation to 8 MiB semi-spaces, 6.3 MB survives, under the 8 MiB that would double it again (#948)
 // Then 32 MiB: what survives that GC now sits at the 8 MiB edge, so V8 doubles it on some runs (2 of 6 on main)

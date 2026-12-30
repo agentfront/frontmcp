@@ -1,0 +1,64 @@
+{
+  "name": "@frontmcp/skill-bundles",
+  "version": "1.15.13",
+  "description": "Skill bundle tools for FrontMCP: bundle sources and store, schemas, signing, the OpenAPI compiler, the audit log and the deploy manifest",
+  "author": "AgentFront <info@agentfront.dev>",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "keywords": [
+    "frontmcp",
+    "mcp",
+    "model-context-protocol",
+    "skills",
+    "agent-skills",
+    "skill-bundle",
+    "openapi",
+    "audit-log",
+    "agentfront"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/agentfront/frontmcp.git",
+    "directory": "libs/skill-bundles"
+  },
+  "bugs": {
+    "url": "https://github.com/agentfront/frontmcp/issues"
+  },
+  "homepage": "https://frontmcp.dev/reference/plugins/skilled-openapi",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "module": "./dist/esm/index.mjs",
+  "types": "./dist/index.d.ts",
+  "sideEffects": false,
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "development": "./src/index.ts",
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/esm/index.mjs"
+      }
+    }
+  },
+  "dependencies": {
+    "@frontmcp/adapter-openapi": "1.15.13",
+    "@frontmcp/auth": "1.15.13",
+    "@frontmcp/di": "1.15.13",
+    "@frontmcp/sdk": "1.15.13",
+    "@frontmcp/utils": "1.15.13",
+    "mcp-from-openapi": "2.13.1"
+  },
+  "peerDependencies": {
+    "@frontmcp/lazy-zod": "1.15.13"
+  }
+}

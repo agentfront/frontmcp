@@ -460,11 +460,20 @@ export const cloudflareDeploymentSchema = deploymentBaseSchema
         "Run background tasks, jobs and workflows in Durable Objects, one for each run, for at most 14 minutes (needs @frontmcp/edge, tasks.storage or jobs.store in D1 or a Durable Object, the secret MCP_SESSION_SECRET and Cloudflare's paid plan). The build exports the class and writes its binding and migration into wrangler.toml.",
       ),
     notifications: z
-      .object({})
+      .object({
+        binding: z
+          .string()
+          .regex(WORKER_IDENTIFIER)
+          .optional()
+          .describe('Durable Object binding name in wrangler.toml. Defaults to FRONTMCP_HUB.'),
+        className: workerExportName()
+          .optional()
+          .describe('Name the entry exports the Durable Object class under. Defaults to FrontMcpHub.'),
+      })
       .strict()
       .optional()
       .describe(
-        'Pass the status, progress and log lines of background tasks (runs) on to the sessions that started them (sessions), once a second at most while the task runs. Off by default, as each time is a billed request to a Durable Object.',
+        'Tell clients on the streams they have open what happens in other isolates and Durable Objects: changed resources, and the status, progress and log lines of the background tasks (runs) that their session started. Off by default, as each change is a billed request to a Durable Object.',
       ),
     storage: cloudflareStorageSchema
       .optional()

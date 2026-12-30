@@ -7,6 +7,7 @@ import { mkdtemp, rm } from '@frontmcp/utils';
 
 import { pause, type Isolate, type RpcAnswer } from './runs-worker';
 
+const PROTOCOL_20260728 = '2026-07-28';
 const SESSION_SECRET = 'cf-notifications-e2e-secret-0123456789';
 
 export interface Told {
@@ -23,19 +24,20 @@ export class NotificationsWorker {
     readonly log: string[],
   ) {}
 
-  static async start(bundleDir: string): Promise<NotificationsWorker> {
+  static async start(bundleDir: string, compatibilityDate = '2024-11-11'): Promise<NotificationsWorker> {
     const stateDir = await mkdtemp(join(tmpdir(), 'frontmcp-notifications-state-'));
     const log: string[] = [];
     const isolate = (name: Isolate, scriptName?: Isolate) => ({
       name,
       modulesRoot: bundleDir,
       modules: [{ type: 'ESModule' as const, path: join(bundleDir, 'worker.js') }],
-      compatibilityDate: '2024-11-11',
+      compatibilityDate,
       compatibilityFlags: ['nodejs_compat'],
       durableObjects: {
         FRONTMCP_STORE: { className: 'FrontMcpStore', scriptName, useSQLite: true },
         FRONTMCP_RUNS: { className: 'FrontMcpRun', scriptName, useSQLite: true },
         FRONTMCP_SESSIONS: { className: 'FrontMcpSession', scriptName, useSQLite: true },
+        FRONTMCP_HUB: { className: 'FrontMcpHub', scriptName, useSQLite: true },
       },
       bindings: { MCP_SESSION_SECRET: SESSION_SECRET },
     });
@@ -59,6 +61,12 @@ export class NotificationsWorker {
     this.miniflare = await this.open();
   }
 
+  /** Call the Worker as its Cron Trigger does; answers how the platform counts the call. */
+  async tick(isolate: Isolate): Promise<string> {
+    const worker = await this.miniflare.getWorker(isolate);
+    return (await worker.scheduled({ cron: '* * * * *' })).outcome;
+  }
+
   async fetch(isolate: Isolate, init: { method: string; headers: Record<string, string>; body?: string }) {
     return (await this.miniflare.getWorker(isolate)).fetch('http://localhost/mcp', init);
   }
@@ -69,15 +77,119 @@ export class NotificationsWorker {
   }
 }
 
-/** The client of one session, and what it was told on the streams it opened. */
-export class SessionClient {
+/** What a client was told on the streams it opened. */
+class Listener {
   readonly told: Told[] = [];
+  protected reader?: ReadableStreamDefaultReader<Uint8Array>;
+
+  constructor(protected readonly worker: NotificationsWorker) {}
+
+  /** Resolves once the client was told `count` messages. */
+  untilTold = (count: number) => this.until((told) => told.length >= count);
+
+  /** Resolves once what the client was told is as `isDone` wants it. */
+  async until(isDone: (told: Told[]) => boolean, withinMs = 30_000): Promise<Told[]> {
+    const deadline = Date.now() + withinMs;
+    while (!isDone(this.told)) {
+      if (Date.now() > deadline) {
+        throw new Error(`Told only ${JSON.stringify(this.told)}:\n${this.worker.log.join('').slice(-4000)}`);
+      }
+      await pause(100);
+    }
+    return this.told;
+  }
+
+  protected follow(response: { ok: boolean; status: number; body: unknown }): void {
+    if (!response.ok || !response.body) throw new Error(`The stream was answered with HTTP ${response.status}`);
+    this.reader = (response.body as ReadableStream<Uint8Array>).getReader();
+    void this.readAll(this.reader).catch(() => undefined);
+  }
+
+  private async readAll(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
+    const decoder = new TextDecoder();
+    let text = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      const lines = (text + decoder.decode(value, { stream: true })).split('\n');
+      text = lines.pop() ?? '';
+      const messages = lines.filter((line) => line.startsWith('data: {'));
+      this.told.push(...messages.map((line) => JSON.parse(line.slice('data: '.length)) as Told));
+    }
+  }
+}
+
+/** A client on protocol 2026-07-28, which has no session. */
+export class SessionlessClient extends Listener {
+  constructor(
+    worker: NotificationsWorker,
+    private readonly token = 'desk-key',
+  ) {
+    super(worker);
+  }
+
+  /** Opens an `events/stream` for the orders; answers the error of a refused one. */
+  async streamOrders(isolate: Isolate, cursor?: string): Promise<{ code: number; message: string } | undefined> {
+    const response = await this.send(isolate, 'events/stream', { name: 'order.placed', ...(cursor && { cursor }) });
+    if (!response.headers.get('content-type')?.includes('text/event-stream')) {
+      return ((await response.json()) as RpcAnswer).error;
+    }
+    this.follow(response);
+    return undefined;
+  }
+
+  /** The client goes, without a word to the server. */
+  async leave(): Promise<void> {
+    await this.reader?.cancel();
+  }
+
+  /** The orders it was told of. */
+  orders = () =>
+    this.told
+      .filter(({ method }) => method === 'notifications/events/event')
+      .map(({ params }) => (params['data'] as { orderId: string }).orderId);
+
+  /** Opens a `subscriptions/listen` stream for a resource. */
+  async listen(isolate: Isolate, uri = 'desk://board'): Promise<void> {
+    const notifications = { resourceSubscriptions: [uri] };
+    this.follow(await this.send(isolate, 'subscriptions/listen', { notifications }));
+  }
+
+  async callTool(isolate: Isolate, name: string, args: Record<string, unknown> = {}): Promise<string> {
+    return (await this.send(isolate, 'tools/call', { name, arguments: args })).text();
+  }
+
+  private send(isolate: Isolate, method: string, params: Record<string, unknown>) {
+    const _meta = {
+      'io.modelcontextprotocol/protocolVersion': PROTOCOL_20260728,
+      'io.modelcontextprotocol/clientInfo': { name: 'notifications-e2e', version: '1.0.0' },
+      'io.modelcontextprotocol/clientCapabilities': {},
+    };
+    return this.worker.fetch(isolate, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        authorization: `Bearer ${this.token}`,
+        'mcp-protocol-version': PROTOCOL_20260728,
+        'mcp-method': method,
+        ...(typeof params['name'] === 'string' && { 'mcp-name': params['name'] }),
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 'r-1', method, params: { ...params, _meta } }),
+    });
+  }
+}
+
+/** The client of one session. */
+export class SessionClient extends Listener {
   private sessionId = '';
 
   private constructor(
-    private readonly worker: NotificationsWorker,
+    worker: NotificationsWorker,
     private readonly token: string,
-  ) {}
+  ) {
+    super(worker);
+  }
 
   static async open(worker: NotificationsWorker, token = 'desk-key'): Promise<SessionClient> {
     const client = new SessionClient(worker, token);
@@ -90,9 +202,7 @@ export class SessionClient {
 
   /** Open the stream of the session, which stays open until the Worker stops. */
   async listen(isolate: Isolate = 'isolate-1'): Promise<void> {
-    const response = await this.send('GET', isolate);
-    if (!response.ok || !response.body) throw new Error(`The stream was answered with HTTP ${response.status}`);
-    void this.readAll(response.body.getReader()).catch(() => undefined);
+    this.follow(await this.send('GET', isolate));
   }
 
   async request(method: string, params: Record<string, unknown>): Promise<RpcAnswer> {
@@ -109,31 +219,6 @@ export class SessionClient {
     const task = answer.result?.['task'] as { taskId: string } | undefined;
     if (!task) throw new Error(`${name} started no task: ${JSON.stringify(answer)}\n${this.worker.log.join('')}`);
     return task.taskId;
-  }
-
-  /** Resolves once the client was told `count` messages. */
-  async untilTold(count: number, withinMs = 30_000): Promise<Told[]> {
-    const deadline = Date.now() + withinMs;
-    while (this.told.length < count) {
-      if (Date.now() > deadline) {
-        throw new Error(`Told only ${JSON.stringify(this.told)}:\n${this.worker.log.join('').slice(-4000)}`);
-      }
-      await pause(100);
-    }
-    return this.told;
-  }
-
-  private async readAll(reader: { read(): Promise<{ done: boolean; value?: Uint8Array }> }): Promise<void> {
-    const decoder = new TextDecoder();
-    let text = '';
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return;
-      const lines = (text + decoder.decode(value, { stream: true })).split('\n');
-      text = lines.pop() ?? '';
-      const messages = lines.filter((line) => line.startsWith('data: {'));
-      this.told.push(...messages.map((line) => JSON.parse(line.slice('data: '.length)) as Told));
-    }
   }
 
   private send(method: 'GET' | 'POST', isolate: Isolate, body?: unknown) {

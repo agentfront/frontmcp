@@ -98,6 +98,7 @@
       "@frontmcp/auth/testing": ["./libs/auth/src/testing/index.ts"],
       "@frontmcp/guard": ["./libs/guard/src/index.ts"],
       "@frontmcp/observability": ["./libs/observability/src/index.ts"],
+      "@frontmcp/skill-bundles": ["./libs/skill-bundles/src/index.ts"],
       "@frontmcp/skills": ["./libs/skills/src/index.ts"],
       "@frontmcp/storage-sqlite": ["./libs/storage-sqlite/src/index.ts"],
       "@frontmcp/nx": ["./libs/nx-plugin/src/index.ts"],

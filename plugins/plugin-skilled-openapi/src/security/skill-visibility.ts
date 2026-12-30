@@ -11,7 +11,6 @@
 // plugin goes through here instead, and so does every action call, so a skill
 // discovery hides can't be run by naming its actions.
 
-import type { AuthoritiesPolicy, ResolvedBundle } from '@frontmcp/adapters/skills';
 import type { AuthoritiesMetadata } from '@frontmcp/auth';
 import {
   filterServableSkills,
@@ -20,6 +19,7 @@ import {
   type SkillEntry,
   type SkillRegistryInterface,
 } from '@frontmcp/sdk';
+import type { AuthoritiesPolicy, ResolvedBundle } from '@frontmcp/skill-bundles';
 
 import type { HiddenOpEntry, HiddenOpRegistry } from '../registry/hidden-op.registry';
 import type { AuthorityGuard, UnprotectedOpsPolicy } from './authority-guard';

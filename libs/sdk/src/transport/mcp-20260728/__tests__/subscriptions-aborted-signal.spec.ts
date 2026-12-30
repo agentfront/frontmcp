@@ -58,7 +58,7 @@ describe('a subscriptions/listen stream with resource subscriptions', () => {
     const controller = new AbortController();
 
     createSubscriptionStream({
-      scope: { resources } as unknown as Scope,
+      scope: { resources, notifications: {} } as unknown as Scope,
       subscriptionId: 'listen-1',
       requested: { resourceSubscriptions: ['board://status', 'tables://'] },
       signal: controller.signal,

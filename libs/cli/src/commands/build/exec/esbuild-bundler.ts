@@ -28,6 +28,7 @@ const DEFAULT_EXTERNALS = [
   '@frontmcp/auth',
   '@frontmcp/adapter-openapi',
   '@frontmcp/adapters',
+  '@frontmcp/skill-bundles',
   '@frontmcp/lazy-zod',
   'reflect-metadata',
 ];
@@ -42,6 +43,7 @@ export const RUNTIME_PACKAGE_EXTERNALS = [
   '@frontmcp/auth',
   '@frontmcp/adapter-openapi',
   '@frontmcp/adapters',
+  '@frontmcp/skill-bundles',
   '@frontmcp/lazy-zod',
   'reflect-metadata',
 ];

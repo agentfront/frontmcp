@@ -37,6 +37,8 @@ export interface ClockWork {
   label: string;
   /** Does what is due by now. */
   run(tick: ClockTick): Promise<void>;
+  /** Waits for what the works of the tick left on its way, once all of them ended. Never fails. */
+  settle?(): Promise<void>;
 }
 
 const KEY_PREFIX = 'frontmcp:clock:';
@@ -80,11 +82,12 @@ export class ServerClock {
 
   /** Checks the store's options; its binding is looked up once the platform handed the bindings over. */
   constructor({ store }: ServerClockOptions) {
-    const checked = sharedStoreSchema('clock.store').safeParse(store);
-    if (!checked.success) throw new ClockStoreError(checked.error.issues[0].message);
-    if (!isCloudflareStorage(store.type)) {
+    const type: string | undefined = store?.type;
+    if (!isCloudflareStorage(type) && type !== 'cloudflare-kv') {
       throw new ClockStoreError("clock.store.type must be 'cloudflare-d1' or 'cloudflare-durable-object'");
     }
+    const checked = sharedStoreSchema('clock.store').safeParse(store);
+    if (!checked.success) throw new ClockStoreError(checked.error.issues[0].message);
     this.storeOptions = store;
   }
 
@@ -122,6 +125,7 @@ export class ServerClock {
       }
     });
     await Promise.all(doing);
+    await Promise.all([...this.works].map((work) => work.settle?.()));
     if (failed.length > 0) throw new ClockTickError(failed);
   }
 

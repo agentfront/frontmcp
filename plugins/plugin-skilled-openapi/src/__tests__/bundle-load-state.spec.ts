@@ -1,4 +1,4 @@
-import { OverlayParseError } from '@frontmcp/adapters/skills';
+import { OverlayParseError } from '@frontmcp/skill-bundles';
 
 import { bundleHealth, describeLoadError, publicLoadFailureReason } from '../sync/bundle-load-state';
 

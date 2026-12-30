@@ -3,7 +3,14 @@ import 'reflect-metadata';
 import type { PublicAccessConfig } from '@frontmcp/auth';
 import { createGuardManager, type GuardConfig, type GuardManager } from '@frontmcp/guard';
 import { type EventStore } from '@frontmcp/protocol';
-import { getEnvFlag, getMachineId, getRuntimeContext, isEdgeRuntime, mkdir } from '@frontmcp/utils';
+import {
+  acknowledgeMemoryStorage,
+  getEnvFlag,
+  getMachineId,
+  getRuntimeContext,
+  isEdgeRuntime,
+  mkdir,
+} from '@frontmcp/utils';
 
 import AdapterRegistry from '../adapter/adapter.registry';
 import AgentRegistry from '../agent/agent.registry';
@@ -138,6 +145,7 @@ import { eventPublisherProviders } from './event-publisher.providers';
 import { warnIfUnknownFutureFlags } from './future-flags.check';
 import { type InMemoryStore } from './memory-state';
 import { registerServerEntries } from './server-entries.helper';
+import { isRouteRequestWithoutSession } from './sessionless-request';
 import { reportStartup } from './startup-report.helper';
 
 /**
@@ -404,6 +412,7 @@ export class Scope extends ScopeEntry {
 
   protected async initialize(): Promise<void> {
     const startedAt = Date.now();
+    if (this.acceptsMemory) acknowledgeMemoryStorage();
     await this.scopeProviders.ready;
 
     const scopeRef: EntryOwnerRef = { kind: 'scope', id: this.id, ref: Scope };
@@ -516,7 +525,8 @@ export class Scope extends ScopeEntry {
       const protocolCfg = transportConfig?.protocol;
       const hasSSE = typeof protocolCfg === 'string' ? protocolCfg !== 'stateless-api' : protocolCfg?.sse === true;
       if (hasSSE) {
-        this.logger.warn(
+        // 'legacy' is the default: a server that chose no protocol has nothing to be warned of
+        this.logger[protocolCfg === 'legacy' ? 'info' : 'warn'](
           '[Deployment] SSE transport is not supported in serverless deployments. ' +
             'Consider using protocol: "stateless-api" for serverless targets.',
         );
@@ -779,7 +789,7 @@ export class Scope extends ScopeEntry {
     const rateLimitPromise =
       throttleConfig?.enabled && this.holdsLimits
         ? createGuardManager({
-            config: { ...throttleConfig, storage: guardStorageInBrowser(throttleConfig.storage, this.logger) },
+            config: { ...throttleConfig, storage: this.guardStorage(throttleConfig.storage) },
             logger: this.logger,
           }).then((mgr) => {
             this._rateLimitManager = mgr;
@@ -1195,7 +1205,10 @@ export class Scope extends ScopeEntry {
         // `session:verify` input uses a loose passthrough request shape; the
         // ServerRequest class instance satisfies it at runtime.
         verifySession: (request) =>
-          this.runFlow('session:verify', { request: request as unknown as Record<string, unknown> }),
+          this.runFlow('session:verify', {
+            request: request as unknown as Record<string, unknown>,
+            sessionless: isRouteRequestWithoutSession(request, this.metadata.transport),
+          }),
         checkClientIp: (request, response) =>
           this.runFlow('http:ip-filter', {
             request: request as unknown as Record<string, unknown>,
@@ -2305,6 +2318,17 @@ export class Scope extends ScopeEntry {
     return { items, providers };
   }
 
+  /** Whether the server was told that state in memory is fine: `storage: { memory: 'acknowledged' }`. */
+  private get acceptsMemory(): boolean {
+    return this.metadata.storage?.memory === 'acknowledged';
+  }
+
+  /** The storage a guard opens. Accepted memory is named, as a guard warns when it gets no storage. */
+  private guardStorage(storage: GuardConfig['storage']): GuardConfig['storage'] {
+    const opened = guardStorageInBrowser(storage, this.logger);
+    return opened ?? (this.acceptsMemory ? { type: 'memory' } : undefined);
+  }
+
   /**
    * Tools and agents that declare their own `rateLimit` or `concurrency` are guarded even
    * without `throttle.enabled`, unless `throttle.enabled` is explicitly `false`. That includes the
@@ -2331,7 +2355,7 @@ export class Scope extends ScopeEntry {
       config: {
         ...throttleConfig,
         enabled: true,
-        storage: guardStorageInBrowser(throttleConfig?.storage, this.logger),
+        storage: this.guardStorage(throttleConfig?.storage),
       },
       logger: this.logger,
     });
@@ -2345,7 +2369,7 @@ export class Scope extends ScopeEntry {
     const publicAccess = (this.auth.options as { publicAccess?: { rateLimit?: number } } | undefined)?.publicAccess;
     if (!publicAccess?.rateLimit || this._publicAccessGuard) return;
     this._publicAccessGuard = await createGuardManager({
-      config: { enabled: true, storage: guardStorageInBrowser(storage, this.logger) },
+      config: { enabled: true, storage: this.guardStorage(storage) },
       logger: this.logger,
     });
   }

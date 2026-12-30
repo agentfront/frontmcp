@@ -105,7 +105,7 @@ cd "$ROOT_DIR"
 # Get package lists dynamically from Nx
 echo "📋 Discovering packages from Nx..."
 
-# Get libs packages (excludes demo-*, the plugins and adapters meta-packages are handled separately)
+# Get libs packages (excludes demo-*; the plugins and adapters meta-packages and skill-bundles are handled separately)
 LIBS_PACKAGES=($(npx nx show projects --json 2>/dev/null | node --input-type=module -e "
 import fs from 'fs';
 const data = JSON.parse(fs.readFileSync('/dev/stdin', 'utf8'));
@@ -113,7 +113,7 @@ const libs = data.filter(p => {
   if (p.startsWith('demo')) return false;
   if (p.startsWith('plugin-') || p.startsWith('adapter-')) return false;
   if (p.startsWith('@')) return false;
-  if (p === 'plugins' || p === 'adapters') return false;
+  if (p === 'plugins' || p === 'adapters' || p === 'skill-bundles') return false;
   return true;
 });
 console.log(libs.join(' '));
@@ -161,8 +161,8 @@ for pkg in "${LIBS_PACKAGES[@]}"; do
   fi
 done
 
-# Then the adapters and their meta-package, which @frontmcp/plugin-skilled-openapi depends on, then the plugins and theirs
-for dir in "${ADAPTER_PACKAGES[@]/#/adapters/}" libs/adapters "${PLUGIN_PACKAGES[@]/#/plugins/}" libs/plugins; do
+# Then the adapters, skill-bundles, which depends on one, the meta-package of both, and the plugins and theirs
+for dir in "${ADAPTER_PACKAGES[@]/#/adapters/}" libs/skill-bundles libs/adapters "${PLUGIN_PACKAGES[@]/#/plugins/}" libs/plugins; do
   echo "  Publishing $dir..."
   if [ -d "$dir/dist" ]; then
     cd "$dir/dist"

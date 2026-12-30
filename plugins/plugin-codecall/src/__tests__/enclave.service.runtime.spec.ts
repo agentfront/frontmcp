@@ -526,14 +526,16 @@ describe('EnclaveService node-vm preload', () => {
     expect(loader).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves a failed load to the first run, which reports it as it did before the preload', async () => {
+  it('logs a failed load when the server starts, and tries it again on the first run', async () => {
     const loader = jest.fn(() => Promise.reject(new Error('No such module "@enclave-vm/core"')));
-    const service = new EnclaveService(configWith({}), undefined, {
+    const logger = { error: jest.fn() };
+    const service = new EnclaveService(configWith({}), logger as never, {
       'node-vm': createNodeVmRuntime(loader),
       interpreter: unusedRuntime('interpreter'),
     });
     await nextTurn();
     expect(loader).toHaveBeenCalledTimes(1);
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('codecall.execute runs no scripts'));
 
     await expect(service.execute('return 1;', environment())).resolves.toEqual({
       success: false,
@@ -542,8 +544,8 @@ describe('EnclaveService node-vm preload', () => {
         code: 'RUNTIME_UNAVAILABLE',
         runtime: 'node-vm',
         message:
-          "CodeCall vm.runtime 'node-vm' could not load @enclave-vm/core: it runs on Node.js with node:vm and in a " +
-          "browser build. Set vm.runtime: 'interpreter' anywhere else.",
+          "CodeCall vm.runtime 'node-vm' could not load @enclave-vm/core, so codecall.execute runs no scripts. Set " +
+          "vm.runtime: 'interpreter' where a bundler leaves the package out, as Next.js does, or where there is no node:vm.",
       },
       logs: [],
       timedOut: false,

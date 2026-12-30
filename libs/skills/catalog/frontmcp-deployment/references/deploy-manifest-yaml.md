@@ -7,7 +7,7 @@ description: The frontmcp.deploy.yaml v1 schema — declarative manifest of a Cl
 
 This is the declarative manifest of what a Cloudflare Worker serves. The schema is strict — unknown keys fail validation.
 
-> **Status.** `@frontmcp/adapters/skills` has the schema, its validators and `buildFrontMcpConfigFromManifest()`, which maps a manifest onto the config fields of `@FrontMcp` and `createEdgeMcp()`. The GitHub Action that would read the manifest on every push is ROADMAP, and no Worker reads the file itself.
+> **Status.** `@frontmcp/skill-bundles` has the schema, its validators and `buildFrontMcpConfigFromManifest()`, which maps a manifest onto the config fields of `@FrontMcp` and `createEdgeMcp()`. The GitHub Action that would read the manifest on every push is ROADMAP, and no Worker reads the file itself.
 
 For the Worker that serves a bundle, see `deploy-to-cloudflare-skills-only.md` in this same folder.
 For deploying to Cloudflare Workers, see https://frontmcp.dev/reference/deployment/cloudflare-workers.
@@ -262,7 +262,7 @@ All errors aggregate in one report — not throw-on-first.
 ```ts
 import * as YAML from 'yaml';
 
-import { crossValidateManifest, deployManifestSchema } from '@frontmcp/adapters/skills';
+import { crossValidateManifest, deployManifestSchema } from '@frontmcp/skill-bundles';
 
 const parsed = deployManifestSchema.parse(YAML.parse(raw));
 const cross = crossValidateManifest(parsed);
@@ -300,7 +300,7 @@ import {
   renderResourceUri,
   validateOpReferences,
   type DeployManifest,
-} from '@frontmcp/adapters/skills';
+} from '@frontmcp/skill-bundles';
 ```
 
 ## See Also

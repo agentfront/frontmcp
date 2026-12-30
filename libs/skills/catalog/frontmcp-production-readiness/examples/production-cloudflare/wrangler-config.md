@@ -46,7 +46,7 @@ Checklist for verifying the `wrangler.toml` produced by `frontmcp build --target
 ## Secrets & environment
 
 - [ ] No secrets in `wrangler.toml` — all set via `wrangler secret put <NAME>`
-- [ ] The secret `MCP_SESSION_SECRET` is set for clients on a protocol version before 2026-07-28, with or without `sessions`: `wrangler secret put MCP_SESSION_SECRET`
+- [ ] With `deployments[].sessions`, the secret `MCP_SESSION_SECRET` is set for clients on a protocol version before 2026-07-28: `wrangler secret put MCP_SESSION_SECRET`
 - [ ] `[vars]` block contains only non-sensitive config (region names, feature flags)
 - [ ] `compatibility_date` set to a recent date and locked (the build defaults to `2024-11-11`, late enough for `nodejs_compat_v2` and for Upstash; later dates enable more Node.js APIs)
 - [ ] `compatibility_flags` includes `nodejs_compat` — the build emits it automatically; without it the deployed Worker fails to boot (`require()`/`node:*` are unavailable)

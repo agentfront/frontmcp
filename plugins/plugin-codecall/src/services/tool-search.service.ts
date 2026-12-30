@@ -323,6 +323,7 @@ export class ToolSearchService implements ToolSearch {
   private static readonly INITIAL_RETRY_DELAY_MS = 10;
   private static readonly MAX_RETRY_DELAY_MS = 1000;
 
+  /** Told apart by `ToolTfidfIndex`: a bundle for Cloudflare Workers has no `VectoriaDB` class. */
   private vectorDB: ToolTfidfIndex<ToolMetadata> | VectoriaDB<ToolMetadata>;
   private strategy: EmbeddingStrategy;
   private initialized = false;
@@ -375,7 +376,14 @@ export class ToolSearchService implements ToolSearch {
     }
 
     // Initialize the appropriate vector database
-    if (this.strategy === 'ml') {
+    this.vectorDB = this.createTfidfIndex();
+    this.synonymExpansion = config.synonymExpansion ?? embeddingOptions.synonymExpansion;
+    if (this.strategy === 'tfidf') {
+      // Synonyms are for TF-IDF only: ML already handles semantic similarity
+      this.synonymService = this.createSynonymService();
+    } else if (typeof VectoriaDB === 'undefined') {
+      this.fallBackToTfidf(new Error('embeddings are not available in this runtime'));
+    } else {
       this.vectorDB = new VectoriaDB<ToolMetadata>({
         modelName: embeddingOptions.modelName || DEFAULT_EMBEDDING_MODEL,
         cacheDir: embeddingOptions.cacheDir || './.cache/transformers',
@@ -383,14 +391,6 @@ export class ToolSearchService implements ToolSearch {
         defaultSimilarityThreshold: this.config.defaultSimilarityThreshold,
         useHNSW: embeddingOptions.useHNSW || false,
       });
-    } else {
-      this.vectorDB = this.createTfidfIndex();
-    }
-
-    // Initialize synonym expansion for TF-IDF strategy (ML already handles semantic similarity)
-    this.synonymExpansion = config.synonymExpansion ?? embeddingOptions.synonymExpansion;
-    if (this.strategy === 'tfidf') {
-      this.synonymService = this.createSynonymService();
     }
 
     // Create subscription promise - resolves when subscribed to tool changes, rejects on disposal
@@ -417,12 +417,23 @@ export class ToolSearchService implements ToolSearch {
   /**
    * Ensures the service is subscribed to tool changes before proceeding.
    * Public methods should call this before accessing tools.
+   * A search that comes first reads the tools itself instead of waiting for the retry.
    */
   private async ensureSubscribed(): Promise<void> {
     if (this.subscriptionResolved) {
       return; // Already subscribed
     }
+    if (this.scope.tools && !this.disposed) {
+      this.clearRetry();
+      this.subscribeToToolChanges();
+      return;
+    }
     await this.subscriptionPromise;
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimeoutId !== null) clearTimeout(this.retryTimeoutId);
+    this.retryTimeoutId = null;
   }
 
   /**
@@ -453,10 +464,8 @@ export class ToolSearchService implements ToolSearch {
     const nextDelay = Math.min(delayMs * 2, ToolSearchService.MAX_RETRY_DELAY_MS);
     this.retryTimeoutId = setTimeout(() => {
       this.retryTimeoutId = null;
-      // Check if service was disposed during the timeout to prevent continuing after disposal
-      if (this.disposed) {
-        return;
-      }
+      // Disposed, or subscribed by a search, since the retry was set
+      if (this.disposed || this.subscriptionResolved) return;
       this.setupSubscription(retryCount + 1, nextDelay);
     }, delayMs);
   }
@@ -505,7 +514,7 @@ export class ToolSearchService implements ToolSearch {
   private async handleToolChange(tools: ToolEntry<any, any>[]): Promise<void> {
     // Initialize ML model if needed (first time only, and only when we have tools)
     // Deferred initialization avoids async operations when there's nothing to index
-    if (tools.length > 0 && !this.mlInitialized && this.strategy === 'ml' && this.vectorDB instanceof VectoriaDB) {
+    if (tools.length > 0 && !this.mlInitialized && !(this.vectorDB instanceof ToolTfidfIndex)) {
       try {
         await this.vectorDB.initialize();
         this.mlInitialized = true;
@@ -551,7 +560,7 @@ export class ToolSearchService implements ToolSearch {
 
   /** Index `documents` in place of the current contents; embeddings that fail fall back to TF-IDF. */
   private async replaceIndex(documents: ToolDocument[]): Promise<void> {
-    if (this.vectorDB instanceof VectoriaDB) {
+    if (!(this.vectorDB instanceof ToolTfidfIndex)) {
       try {
         this.vectorDB.clear();
         if (documents.length > 0) await this.vectorDB.addMany(documents);
@@ -603,10 +612,7 @@ export class ToolSearchService implements ToolSearch {
     this.disposed = true;
 
     // Clear any pending retry timeout to prevent callbacks after disposal
-    if (this.retryTimeoutId) {
-      clearTimeout(this.retryTimeoutId);
-      this.retryTimeoutId = null;
-    }
+    this.clearRetry();
 
     // Reject the subscription promise if it hasn't resolved yet
     // This prevents callers from waiting indefinitely on a disposed service
@@ -768,11 +774,8 @@ export class ToolSearchService implements ToolSearch {
    * Gets all indexed tool names
    */
   getAllToolNames(): string[] {
-    if (this.vectorDB instanceof VectoriaDB) {
-      return this.vectorDB.getAll().map((doc) => doc.id);
-    } else {
-      return this.vectorDB.getAllDocumentIds();
-    }
+    if (this.vectorDB instanceof ToolTfidfIndex) return this.vectorDB.getAllDocumentIds();
+    return this.vectorDB.getAll().map((doc) => doc.id);
   }
 
   /**
@@ -782,11 +785,7 @@ export class ToolSearchService implements ToolSearch {
     if (surface !== undefined) {
       return this.getAllToolNames().filter((toolName) => this.hasTool(toolName, surface)).length;
     }
-    if (this.vectorDB instanceof VectoriaDB) {
-      return this.vectorDB.size();
-    } else {
-      return this.vectorDB.getDocumentCount();
-    }
+    return this.vectorDB instanceof ToolTfidfIndex ? this.vectorDB.getDocumentCount() : this.vectorDB.size();
   }
 
   /**
@@ -794,7 +793,7 @@ export class ToolSearchService implements ToolSearch {
    */
   hasTool(toolName: string, surface?: string): boolean {
     const indexed =
-      this.vectorDB instanceof VectoriaDB ? this.vectorDB.has(toolName) : this.vectorDB.hasDocument(toolName);
+      this.vectorDB instanceof ToolTfidfIndex ? this.vectorDB.hasDocument(toolName) : this.vectorDB.has(toolName);
     return indexed && isOfferedToCaller(this.availabilityByTool.get(toolName), surface);
   }
 
@@ -802,10 +801,10 @@ export class ToolSearchService implements ToolSearch {
    * Clears the entire index
    */
   clear(): void {
-    if (this.vectorDB instanceof VectoriaDB) {
-      this.vectorDB.clear();
-    } else {
+    if (this.vectorDB instanceof ToolTfidfIndex) {
       this.vectorDB = this.createTfidfIndex();
+    } else {
+      this.vectorDB.clear();
     }
     this.availabilityByTool = new Map();
     this.initialized = false;

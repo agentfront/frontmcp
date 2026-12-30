@@ -115,10 +115,12 @@ export const OPTIONS = GET;
 export { GET, OPTIONS } from '../../../mcp/[[...path]]/route';
 ```
 
+- Set `serverExternalPackages: ['@frontmcp/sdk']` in `next.config.ts`. Without it, `next build` bundles FrontMCP and stops on its optional packages you haven't installed (`Module not found: Can't resolve 'croner'`).
 - Exporting `OPTIONS` lets FrontMCP answer CORS preflights from `http.cors`; without it Next.js answers `OPTIONS` itself with an `Allow` header only.
 - The handler takes only the `Request`: Next.js passes `{ params }` as a second argument, which is not a FrontMCP context.
 - Keep the default `nodejs` runtime (`runtime = 'edge'` is deprecated in Next.js). `export const maxDuration = 60` raises the platform's limit on a long tool call.
 - Folders starting with `_` are private in the App Router; `.well-known` is routed.
+- With CodeCall, set `CodeCallPlugin.init({ vm: { runtime: 'interpreter' } })`: a Next.js build leaves the package of the default runtime out, and `codecall.execute` fails.
 
 ### Hono
 
@@ -207,10 +209,10 @@ The sample uses `transparent` mode: the app's identity provider issues the token
 
 `createFetchHandler()` has no session store: it answers every request on its own, which is what a serverless function or an edge isolate can keep.
 
-| Client                        | What it gets                                                                                                                                                                                                                                                  |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Protocol 2026-07-28           | The stateless protocol: every request carries its version and capabilities in `_meta`, no `initialize`, no session. Nothing to configure.                                                                                                                     |
-| Protocol 2025-11-25 and older | Stateless Streamable HTTP: `initialize` answers with no `Mcp-Session-Id`, each later `POST` stands alone, `GET` (the notification stream) answers `405`. Set `MCP_SESSION_SECRET` in production, or their `initialize` answers `500 SESSION_SECRET_REQUIRED`. |
+| Client                        | What it gets                                                                                                                                                                                                                                                            |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Protocol 2026-07-28           | The stateless protocol: every request carries its version and capabilities in `_meta`, no `initialize`, no session. Nothing to configure.                                                                                                                               |
+| Protocol 2025-11-25 and older | Stateless Streamable HTTP: `initialize` answers with no `Mcp-Session-Id`, each later `POST` stands alone, `GET` (the notification stream) answers `405`. Nothing to configure: with no session there is no session id to encrypt, so no `MCP_SESSION_SECRET` is needed. |
 
 A client that needs a protocol session (server notifications between requests, a resumable stream, a session-scoped state) cannot get one from a route handler. Run FrontMCP as its own Node service (`deploy-to-node`), with `redis` configured when it runs as more than one instance so a session reaches every instance, or use Durable Object sessions on Cloudflare (`deploy-to-cloudflare`).
 
@@ -243,18 +245,18 @@ const response = await handle(
 - [ ] `POST /mcp` with `initialize` answers `200`, and a 2026-07-28 `tools/call` answers with `resultType: "complete"`
 - [ ] A `fetch` route answers through the framework
 - [ ] With auth: `POST /mcp` without a token answers `401`, and the `resource_metadata` URL it names answers `200`
-- [ ] `MCP_SESSION_SECRET` is set in production when clients older than 2026-07-28 connect
 
 ## Troubleshooting
 
-| Problem                                         | Cause                                                                 | Solution                                                                |
-| ----------------------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `404 {"error":"Not Found","entryPaths":["/"]}`  | `http.entryPath` is unset, so the handler serves MCP at `/`           | Set `http.entryPath` to the mounted prefix                              |
-| Nuxt answers `404` at `/mcp` only               | `[...].ts` becomes `/mcp/**`, which needs at least one more segment   | Add `server/routes/mcp/index.ts`                                        |
-| Hono answers `404` under `app.mount('/mcp', …)` | `app.mount()` strips `/mcp` from the URL before FrontMCP sees it      | Use `app.all('/mcp/*', ...)` with `c.req.raw`                           |
-| Client cannot discover auth after `401`         | `/.well-known/oauth-protected-resource/mcp` is not routed to FrontMCP | Add the second route file                                               |
-| A second server starts, or `EADDRINUSE`         | A class decorated with `@FrontMcp` is imported by the app             | Pass the config to `createFetchHandler()` instead of decorating a class |
-| Older client loses state between requests       | The fetch handler keeps no session                                    | See [Sessions](#sessions)                                               |
+| Problem                                                                    | Cause                                                                 | Solution                                                                |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `404 {"error":"Not Found","entryPaths":["/"]}`                             | `http.entryPath` is unset, so the handler serves MCP at `/`           | Set `http.entryPath` to the mounted prefix                              |
+| `next build`: `Can't resolve 'croner'` or `'@modelcontextprotocol/client'` | Next.js bundles FrontMCP, optional packages included                  | Add `serverExternalPackages: ['@frontmcp/sdk']` to `next.config.ts`     |
+| Nuxt answers `404` at `/mcp` only                                          | `[...].ts` becomes `/mcp/**`, which needs at least one more segment   | Add `server/routes/mcp/index.ts`                                        |
+| Hono answers `404` under `app.mount('/mcp', …)`                            | `app.mount()` strips `/mcp` from the URL before FrontMCP sees it      | Use `app.all('/mcp/*', ...)` with `c.req.raw`                           |
+| Client cannot discover auth after `401`                                    | `/.well-known/oauth-protected-resource/mcp` is not routed to FrontMCP | Add the second route file                                               |
+| A second server starts, or `EADDRINUSE`                                    | A class decorated with `@FrontMcp` is imported by the app             | Pass the config to `createFetchHandler()` instead of decorating a class |
+| Older client loses state between requests                                  | The fetch handler keeps no session                                    | See [Sessions](#sessions)                                               |
 
 ## Reference
 

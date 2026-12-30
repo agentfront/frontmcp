@@ -3,7 +3,6 @@
 
 import * as path from 'path';
 
-import { frontmcpConfigSchema } from '../../../../config/frontmcp-config.schema';
 import type { DeploymentTarget } from '../../../../config/frontmcp-config.types';
 import { cloudflareAdapter } from '../cloudflare';
 import { addCpuLimit } from '../wrangler-cpu-limit';
@@ -37,26 +36,6 @@ describe('cloudflare entry with background runs', () => {
     expect(entry).toContain("runs: { binding: 'DESK_RUNS' }");
     expect(entry).toContain('export const DeskRun = worker.RunDurableObject;');
   });
-
-  it('passes what the runs tell their clients on to the sessions when the config asks for it', () => {
-    const deployment = { target: 'cloudflare', sessions: {}, runs: {}, notifications: {} } as DeploymentTarget;
-    const entry = cloudflareAdapter.getEntryTemplate('./main.js', deployment);
-
-    expect(entry).toContain("runs: { binding: 'FRONTMCP_RUNS' }, notifications: {}, ");
-    expect(cloudflareAdapter.getEntryTemplate('./main.js', withRuns)).not.toContain('notifications');
-  });
-});
-
-describe('deployments[].notifications in frontmcp.config', () => {
-  const parse = (notifications: unknown, target = 'cloudflare') =>
-    frontmcpConfigSchema.safeParse({ name: 'desk', deployments: [{ target, notifications }] }).success;
-
-  it('is an empty object, on a Worker alone', () => {
-    expect(parse({})).toBe(true);
-    expect(parse({ everyMs: 100 })).toBe(false);
-    expect(parse(true)).toBe(false);
-    expect(parse({}, 'node')).toBe(false);
-  });
 });
 
 describe('cloudflare wrangler.toml with background runs', () => {
@@ -85,6 +64,10 @@ describe('cloudflare wrangler.toml with background runs', () => {
     'limits.cpu_ms = 60000\n',
   ])('leaves the limits a wrangler.toml declares: %j', (declared) => {
     expect(addCpuLimit(declared, 300000)).toBe(declared);
+  });
+
+  it('writes the limit beside a table whose quoted name only looks like it', () => {
+    expect(addCpuLimit('["lim its"]\ncpu_ms = 60000\n', 300000)).toContain('\n[limits]\ncpu_ms = 300000\n');
   });
 
   it('finds the bindings and migrations of a wrangler.toml whose table names are in quotes', () => {

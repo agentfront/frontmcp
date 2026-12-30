@@ -1,10 +1,32 @@
 // file: libs/cli/src/commands/build/adapters/__tests__/wrangler-durable-objects.spec.ts
 
-import { addDurableObjectBindings, WranglerBindingError } from '../wrangler-durable-objects';
+import { addDurableObjectBindings, readTables, WranglerBindingError } from '../wrangler-durable-objects';
 
 const sessions = { binding: 'FRONTMCP_SESSIONS', className: 'FrontMcpSession' };
 
 const managedKeys = ['name = "desk"', 'main = "dist/cloudflare/index.js"', ''].join('\n');
+
+describe('readTables', () => {
+  it.each([
+    ['["limits"]', 'limits'],
+    ["[ 'limits' ]", 'limits'],
+    ['[ env . "prod" . limits ] # of production', 'env.prod.limits'],
+    ['[[ "durable_objects" . bindings ]]', 'durable_objects.bindings'],
+    ['["lim its"]', '"lim its"'],
+    [`[env.'my "own" one'.limits]`, `env.'my "own" one'.limits`],
+    ['["env.prod"]', '"env.prod"'],
+  ])('reads the name of %s', (header, name) => {
+    expect(readTables(`${header}\n`).tables.map((table) => table.name)).toEqual([name]);
+  });
+
+  it('reads a long header with quotes that nothing closes in no time', () => {
+    const startedAt = performance.now();
+
+    readTables(`[${`"a' `.repeat(50_000)}]\n`);
+
+    expect(performance.now() - startedAt).toBeLessThan(1_000);
+  });
+});
 
 describe('addDurableObjectBindings', () => {
   it('returns the content unchanged when no Durable Object is wanted', () => {

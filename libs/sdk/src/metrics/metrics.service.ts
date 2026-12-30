@@ -3,7 +3,7 @@
  * @description Core service backing the `/metrics` endpoint (issue #397).
  */
 
-import { parseBearerToken, sha256, timingSafeEqual } from '@frontmcp/utils';
+import { parseBearerToken, secretFromEnv, sha256, timingSafeEqual } from '@frontmcp/utils';
 
 import { requireObservability, resolveObservability } from '#observability';
 
@@ -167,7 +167,7 @@ export class MetricsService {
     if (config.auth === undefined) throw new MetricsAuthRequiredError();
     if (config.auth === 'token') {
       const envName = config.tokenEnv ?? 'FRONTMCP_METRICS_TOKEN';
-      const value = process.env[envName];
+      const value = secretFromEnv(envName);
       if (!value) {
         throw new MetricsTokenNotConfiguredError(envName);
       }

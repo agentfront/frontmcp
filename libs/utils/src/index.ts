@@ -394,6 +394,7 @@ export {
   isProduction,
   isDevelopment,
   getEnvFlag,
+  secretFromEnv,
   isDebug,
   setEnv,
   isEdgeRuntime,
@@ -449,6 +450,7 @@ export {
 // Storage utilities (unified key-value storage with pluggable backends)
 export {
   // Factory
+  acknowledgeMemoryStorage,
   createStorage,
   createMemoryStorage,
   getDetectedStorageType,

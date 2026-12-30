@@ -800,9 +800,20 @@
                 "additionalProperties": false
               },
               "notifications": {
-                "description": "Pass the status, progress and log lines of background tasks (runs) on to the sessions that started them (sessions), once a second at most while the task runs. Off by default, as each time is a billed request to a Durable Object.",
+                "description": "Tell clients on the streams they have open what happens in other isolates and Durable Objects: changed resources, and the status, progress and log lines of the background tasks (runs) that their session started. Off by default, as each change is a billed request to a Durable Object.",
                 "type": "object",
-                "properties": {},
+                "properties": {
+                  "binding": {
+                    "description": "Durable Object binding name in wrangler.toml. Defaults to FRONTMCP_HUB.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                  },
+                  "className": {
+                    "description": "Name the entry exports the Durable Object class under. Defaults to FrontMcpHub.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                  }
+                },
                 "additionalProperties": false
               },
               "storage": {

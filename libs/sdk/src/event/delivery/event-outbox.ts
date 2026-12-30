@@ -329,17 +329,7 @@ export class EventOutbox {
    * whose code queued it. Gives its id.
    */
   async enqueue(delivery: NewEventDelivery): Promise<string> {
-    const now = Date.now();
-    const record: EventDeliveryRecord = {
-      ...delivery,
-      id: `dlv_${randomUUID()}`,
-      attempt: 0,
-      nextAttemptAt: now,
-      firstAttemptAt: now,
-      leaseOwner: this.ownerId,
-      leaseUntil: this.leaseEnd(now),
-    };
-    await this.options.storage.set(RECORD_PREFIX + record.id, await this.encode(record));
+    const record = await this.store(delivery, this.leaseEnd(Date.now()));
     const queued = runningAttempts.getStore()?.queued;
     if (this.usesTimers) {
       this.schedule(record.id, 0);
@@ -349,6 +339,26 @@ export class EventOutbox {
       await this.run(record.id);
     }
     return record.id;
+  }
+
+  /** Store a delivery for the next sweep, whoever makes it. Gives its id. */
+  async leaveToSweep(delivery: NewEventDelivery): Promise<string> {
+    return (await this.store(delivery, 0)).id;
+  }
+
+  private async store(delivery: NewEventDelivery, leaseUntil: number): Promise<EventDeliveryRecord> {
+    const now = Date.now();
+    const record: EventDeliveryRecord = {
+      ...delivery,
+      id: `dlv_${randomUUID()}`,
+      attempt: 0,
+      nextAttemptAt: now,
+      firstAttemptAt: now,
+      leaseOwner: this.ownerId,
+      leaseUntil,
+    };
+    await this.options.storage.set(RECORD_PREFIX + record.id, await this.encode(record));
+    return record;
   }
 
   /** Whether a delivery is still stored: neither acknowledged, dropped nor abandoned yet. */

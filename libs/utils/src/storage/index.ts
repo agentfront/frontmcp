@@ -37,7 +37,7 @@ export type {
 } from './types';
 
 // Factory
-export { createStorage, createMemoryStorage, getDetectedStorageType } from './factory';
+export { acknowledgeMemoryStorage, createStorage, createMemoryStorage, getDetectedStorageType } from './factory';
 
 // Change feed
 export { createChangeFeed, DEFAULT_CHANGE_FEED_COALESCE_MS, DEFAULT_CHANGE_FEED_POLL_INTERVAL_MS } from './change-feed';

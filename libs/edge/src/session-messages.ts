@@ -28,16 +28,12 @@ export function createEdgeSessionMessageSender(bindingName: string): SessionMess
   });
 }
 
-/** What a Worker says at its start when sessions and runs are on and `notifications` is not; undefined otherwise. */
-export function noticeWithoutNotifications(options: {
-  sessions?: object;
-  runs?: object;
-  notifications?: object;
-}): string | undefined {
-  if (!options.sessions || !options.runs || options.notifications) return undefined;
+/** What a Worker says at its start when sessions are on and `notifications` is not; undefined otherwise. */
+export function noticeWithoutNotifications(options: { sessions?: object; notifications?: object }): string | undefined {
+  if (!options.sessions || options.notifications) return undefined;
   return (
-    'The status, progress and log lines of background tasks are not passed on to the sessions that started them: their ' +
-    'clients read a task with tasks/get. To pass them on, set deployments[].notifications (or notifications of ' +
-    'createEdgeMcp()) to {}.'
+    "A client's open stream hears of what happens in its own session only: changed resources in other sessions, " +
+    'and the status, progress and log lines of background tasks are not passed on. To pass them on, ' +
+    'set deployments[].notifications (or notifications of createEdgeMcp()) to {}.'
   );
 }

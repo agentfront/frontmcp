@@ -438,7 +438,7 @@ jobs:
 
           Common packages include:
           - **CLI**: \`frontmcp\` (non-scoped, use with \`npx frontmcp\` or \`npm install -g frontmcp\`)
-          - **SDK**: \`@frontmcp/sdk\`, \`@frontmcp/adapters\`, \`@frontmcp/plugins\`, etc.
+          - **SDK**: \`@frontmcp/sdk\`, \`@frontmcp/adapter-openapi\`, \`@frontmcp/plugins\`, etc.
           - **Plugins**: \`@frontmcp/plugin-*\` packages
 
           All published with version \`${{ steps.version.outputs.version }}\`
@@ -563,7 +563,7 @@ jobs:
           echo "# All packages with 'publish' target are available."
           echo "# Common examples:"
           echo "npm install @frontmcp/sdk@$VERSION --registry=$REGISTRY"
-          echo "npm install @frontmcp/adapters@$VERSION --registry=$REGISTRY"
+          echo "npm install @frontmcp/adapter-openapi@$VERSION --registry=$REGISTRY"
           echo "npm install @frontmcp/plugins@$VERSION --registry=$REGISTRY"
           echo ""
           echo "# Plugin packages (all @frontmcp/plugin-* are available):"
@@ -584,7 +584,7 @@ jobs:
           echo ""
           echo "# Then install packages normally:"
           echo "yarn add @frontmcp/sdk@$VERSION"
-          echo "yarn add @frontmcp/adapters@$VERSION"
+          echo "yarn add @frontmcp/adapter-openapi@$VERSION"
           echo ""
           echo "# For the CLI (unscoped), use npm instead:"
           echo "npm install -g frontmcp@$VERSION --registry=$REGISTRY"

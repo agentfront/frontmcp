@@ -7,9 +7,9 @@ import {
   base64urlEncode,
   decryptAesGcm,
   encryptAesGcm,
-  getEnv,
   hkdfSha256,
   randomBytes,
+  secretFromEnv,
 } from '@frontmcp/utils';
 
 import { SessionSecretRequiredError } from '../../errors/auth-internal.errors';
@@ -23,7 +23,7 @@ const TAG_BYTES = 16;
 const textEncoder = new TextEncoder();
 
 function runCallerKey(): Uint8Array {
-  const secret = getEnv('MCP_SESSION_SECRET');
+  const secret = secretFromEnv('MCP_SESSION_SECRET');
   if (!secret) {
     throw new SessionSecretRequiredError(
       'background runs, whose caller is sealed until the run starts: set MCP_SESSION_SECRET (openssl rand -hex 32)',

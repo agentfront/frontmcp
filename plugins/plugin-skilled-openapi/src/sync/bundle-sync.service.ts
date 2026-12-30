@@ -1,6 +1,14 @@
 // file: plugins/plugin-skilled-openapi/src/sync/bundle-sync.service.ts
 
 import {
+  SkillBundleNotLoadedError,
+  type FrontMcpLogger,
+  type ListChangeBatch,
+  type ScopeEntry,
+  type SkillContent,
+  type SkillRegistryInterface,
+} from '@frontmcp/sdk';
+import {
   bundleSkillToActions,
   compareBundleVersions,
   diffBundles,
@@ -23,15 +31,7 @@ import {
   type ResolvedBundle,
   type ServiceDescriptor,
   type SignatureVerifyTelemetry,
-} from '@frontmcp/adapters/skills';
-import {
-  SkillBundleNotLoadedError,
-  type FrontMcpLogger,
-  type ListChangeBatch,
-  type ScopeEntry,
-  type SkillContent,
-  type SkillRegistryInterface,
-} from '@frontmcp/sdk';
+} from '@frontmcp/skill-bundles';
 import { escapeControlCharacters, startSharedWork } from '@frontmcp/utils';
 
 import { slowPatternsOf, uncheckedKeywordsOf } from '../executor/schema-cache';

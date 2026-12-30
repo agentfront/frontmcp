@@ -981,7 +981,8 @@ export class JobExecutionManager {
     limit?: number;
   }): Promise<(JobRunRecord | WorkflowRunRecord)[]> {
     const runs = await this.stateStore.listRuns(opts);
-    return Promise.all(runs.map((run) => this.settled(run)));
+    const settled = await Promise.all(runs.map((run) => this.settled(run)));
+    return opts?.state ? settled.filter(({ state }) => state === opts.state) : settled;
   }
 
   // ---- Private: runs of isolates that stopped ----

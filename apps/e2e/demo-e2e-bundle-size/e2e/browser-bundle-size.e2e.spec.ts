@@ -282,8 +282,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +1,500 and +1,500: the conditions a task handed over to another host is written on, with 512 bytes to spare
   // Then +1,000 and +1,000: work on the clock of a host, and messages for a session that is held elsewhere, with 512
   // bytes to spare
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_628_219 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_636_046 },
+  // Then +1,400 and +1,400: changes that streams in other places hear of, with 512 bytes to spare
+  // Then +2,086 and +2,111: a server or a request without sessions, which needs no session secret, with 512 bytes to spare
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_631_705 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_639_557 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
