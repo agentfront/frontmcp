@@ -1,8 +1,10 @@
 import { ServerRequestTokens, type ServerRequest, type TransportOptionsInterface } from '../common';
 import { isSessionlessProtocol } from '../common/types/options/transport/schema';
+import { sessionIdPresentedBy } from '../common/utils/auth-info.utils';
 import { isProtocol20260728Request } from '../transport/mcp-20260728';
 
 type SessionRequest = Pick<ServerRequest, 'headers' | 'body'>;
+type RouteRequest = SessionRequest & Pick<ServerRequest, 'query'>;
 type SessionTransport = Pick<TransportOptionsInterface, 'defaultProtocolVersion' | 'protocol'> | undefined;
 
 const tokensOf = (request: SessionRequest) => request as unknown as Record<PropertyKey, unknown>;
@@ -31,7 +33,7 @@ export function servesWithoutSession(request: SessionRequest, transport: Session
   return isSessionlessProtocol(transport?.protocol);
 }
 
-/** Whether a request to a route of the app has no session to continue: none is started for it. */
-export function isRouteRequestWithoutSession(request: SessionRequest, transport: SessionTransport): boolean {
-  return request.headers?.['mcp-session-id'] === undefined || servesWithoutSession(request, transport);
+/** Whether a request to a route of the app names no session, or can have none: none is started for it. */
+export function isRouteRequestWithoutSession(request: RouteRequest, transport: SessionTransport): boolean {
+  return sessionIdPresentedBy(request) === undefined || servesWithoutSession(request, transport);
 }

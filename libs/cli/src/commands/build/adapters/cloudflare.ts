@@ -149,6 +149,14 @@ function durableObjectsOf(deployment?: DeploymentTarget): Array<DurableObjectCla
   );
 }
 
+/** Each name that more than one option gives, with those options. */
+function sharedNamesOf(named: Array<{ option: string; name: string }>): Array<{ name: string; options: string }> {
+  return [...new Set(named.map(({ name }) => name))].flatMap((name) => {
+    const options = named.filter((other) => other.name === name).map(({ option }) => option);
+    return options.length > 1 ? [{ name, options: options.join(' and ') }] : [];
+  });
+}
+
 /** The KV namespace and D1 database bindings of a deployment's `storage`. */
 function storageBindingsOf(deployment?: DeploymentTarget): StorageBinding[] {
   const storage = (deployment as CloudflareDeployment | undefined)?.storage;
@@ -554,14 +562,21 @@ ${bridgeCall}    if (!handlerPromise) {
         );
       }
       const durableObjects = durableObjectsOf(info?.deployment);
-      for (const className of new Set(durableObjects.map((durableObject) => durableObject.className))) {
-        const options = durableObjects.filter((other) => other.className === className).map(({ option }) => option);
-        if (options.length > 1) {
-          errors.push(
-            `${options.join(' and ')} name one class, "${className}", which the Worker can export only once. ` +
-              'Give each its own `className`.',
-          );
-        }
+      const classNames = durableObjects.map(({ option, className }) => ({ option, name: className }));
+      for (const { name, options } of sharedNamesOf(classNames)) {
+        errors.push(
+          `${options} name one class, "${name}", which the Worker can export only once. Give each its own \`className\`.`,
+        );
+      }
+      const bindings = [
+        ...durableObjects.map(({ option, binding }) => ({ option, name: binding })),
+        ...storageBindingsOf(info?.deployment).map(({ section, binding }) => ({
+          option: section === 'kv_namespaces' ? 'deployments[].storage.kv' : 'deployments[].storage.d1',
+          name: binding,
+        })),
+      ];
+      for (const { name, options } of sharedNamesOf(bindings)) {
+        errors.push(`${options} name one binding, "${name}", which can stand for only one. Give each its own \`binding\`.`);
       }
       if (info?.existingConfig !== undefined) withWorkerBindings(info.existingConfig, info.deployment);
     }
