@@ -38,6 +38,8 @@ const forwardClaims = process.env['UPSTREAM_FORWARD_CLAIMS']?.split(',').filter(
 // `REMOTE_DCR=1`: a production registration policy for MCP clients (`dcr`), its initial access token from the env.
 const remoteDcr = process.env['REMOTE_DCR'] === '1';
 const sqlitePath = process.env['TOKEN_STORAGE_SQLITE_PATH'];
+// Where the MCP endpoint is; at the root by default.
+const entryPath = process.env['ENTRY_PATH'];
 // Other issuers the provider names users with, comma-separated (`providerConfig.additionalIssuers`); none by default.
 const additionalIssuers = process.env['UPSTREAM_ADDITIONAL_ISSUERS']?.split(',').filter(Boolean);
 
@@ -45,7 +47,7 @@ const additionalIssuers = process.env['UPSTREAM_ADDITIONAL_ISSUERS']?.split(',')
   info: { name: 'Demo Remote OAuth Proxy', version: '0.1.0' },
   apps: [ProfileApp, NotesApp],
   logging: { level: LogLevel.Warn },
-  http: { port },
+  http: { port, ...(entryPath && { entryPath }) },
   auth: {
     mode: 'remote',
     // The e2e specs sign in with ad-hoc client ids that aren't registered.

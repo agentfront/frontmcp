@@ -75,3 +75,8 @@ function captureSegments(expected: string[], actual: string[]): Record<string, s
 export function oauthBasePath(scope: { fullPath?: string; routeBase?: string }): string {
   return scope.routeBase ? (scope.fullPath ?? '') : '';
 }
+
+/** Whether the path of `address` ends with `path`. A host of the same name (`http://mcp` and `/mcp`) does not count. */
+export function addressPathEndsWith(address: string, path: string): boolean {
+  return URL.canParse(address) && new URL(address).pathname.endsWith(path);
+}

@@ -171,3 +171,35 @@ describe("a tool's authProviders entry with a connection", () => {
     expect(decorate('a:b')).toThrow();
   });
 });
+
+describe('the connect link of a server with an entry path', () => {
+  it('opens at the root, where the page is, and its form goes there too', async () => {
+    const withEntryPath = await createTestFetchServer({
+      info: { name: 'desk-entry-path', version: '1.0.0' },
+      apps: [DeskApp],
+      http: { entryPath: '/mcp' },
+      auth: {
+        mode: 'transparent',
+        provider: issuer.issuer,
+        providerConfig: { jwks: issuer.jwks },
+        expectedAudience: RESOURCE,
+      } as NonNullable<FrontMcpConfigInput['auth']>,
+      authProvidersVault: { confirmationCode: false, providers: [crm] },
+    });
+    servers.push(withEntryPath);
+    const alice = await issuer.sign({ aud: RESOURCE }, 'alice');
+
+    const { message } = await rpc20260728(
+      withEntryPath.handler,
+      'tools/call',
+      { name: 'crm_default', arguments: {} },
+      { path: '/mcp', headers: { host: HOST, authorization: `Bearer ${alice}` } },
+    );
+    const { authUrl } = message.result?.['_meta'] as { authUrl: string };
+
+    expect(authUrl.startsWith(`${RESOURCE}/oauth/connect?token=`)).toBe(true);
+    const page = await httpGet(withEntryPath.handler, authUrl.slice(RESOURCE.length), HOST);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain('action="/oauth/connect"');
+  });
+});

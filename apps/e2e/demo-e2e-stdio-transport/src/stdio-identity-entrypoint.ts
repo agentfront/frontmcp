@@ -53,5 +53,5 @@ FrontMcpInstance.runStdio({
   },
 }).catch((err) => {
   console.error('Failed to start stdio server:', err instanceof Error ? err.message : err);
-  process.exit(1);
+  process.exitCode = 1;
 });

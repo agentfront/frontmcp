@@ -8,7 +8,11 @@
  * @packageDocumentation
  */
 
-import { MCP_APPS_DISPLAY_MODES, WIDGET_CALL_META_KEY } from '@frontmcp/uipack/bridge-runtime';
+import {
+  MCP_APPS_DISPLAY_MODES,
+  PERSON_ANSWER_TIMEOUT_MS,
+  WIDGET_CALL_META_KEY,
+} from '@frontmcp/uipack/bridge-runtime';
 
 import type {
   AdapterConfig,
@@ -206,15 +210,15 @@ export class ExtAppsAdapter extends BaseAdapter {
       throw new ExtAppsNotSupportedError('Server tool proxy not supported by host');
     }
 
-    return this._sendRequest('tools/call', {
-      name,
-      arguments: args,
-      _meta: { [WIDGET_CALL_META_KEY]: true },
-    });
+    const params = { name, arguments: args, _meta: { [WIDGET_CALL_META_KEY]: true } };
+    return this._sendRequest('tools/call', params, PERSON_ANSWER_TIMEOUT_MS);
   }
 
   override async sendMessage(content: string): Promise<void> {
-    await this._sendRequest('ui/message', { content });
+    const params = { role: 'user', content: [{ type: 'text', text: content }] };
+    const result = (await this._sendRequest('ui/message', params, PERSON_ANSWER_TIMEOUT_MS)) as
+      { isError?: boolean } | undefined;
+    if (result?.isError) throw new Error('The host did not send the message');
   }
 
   override async openLink(url: string): Promise<void> {
@@ -223,7 +227,7 @@ export class ExtAppsAdapter extends BaseAdapter {
       return super.openLink(url);
     }
 
-    await this._sendRequest('ui/open-link', { url });
+    await this._sendRequest('ui/open-link', { url }, PERSON_ANSWER_TIMEOUT_MS);
   }
 
   /**
@@ -265,7 +269,7 @@ export class ExtAppsAdapter extends BaseAdapter {
   // ============================================
 
   /**
-   * Update the model context with widget state.
+   * Tell the model about the widget's state.
    *
    * This allows the widget to pass contextual information to the model,
    * which can be used to inform subsequent interactions. It is sent as
@@ -540,10 +544,13 @@ export class ExtAppsAdapter extends BaseAdapter {
   /**
    * Send a JSON-RPC request to the host.
    */
-  private _sendRequest(method: string, params?: unknown): Promise<unknown> {
+  private _sendRequest(
+    method: string,
+    params?: unknown,
+    timeout = this._config.options?.initTimeout || 10000,
+  ): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const id = ++this._requestId;
-      const timeout = this._config.options?.initTimeout || 10000;
 
       const request: JsonRpcRequest = {
         jsonrpc: '2.0',

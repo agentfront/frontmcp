@@ -147,6 +147,28 @@ describe('FrontMcp decorator — stdio auto-serve (FRONTMCP_STDIO)', () => {
       expect(exit).toHaveBeenCalledWith(1);
     });
 
+    it('ends a stdio server with code 1, and forces it only after two seconds', async () => {
+      const failure = new Error('no token');
+      const exitCode = process.exitCode;
+      runStdioMock.mockRejectedValueOnce(failure);
+      process.env[STDIO] = '1';
+      jest.useFakeTimers({ doNotFake: ['setImmediate'] });
+      try {
+        FrontMcp(config as never)(class S {});
+        await serverLoaded();
+
+        expect(consoleError).toHaveBeenCalledWith('[FrontMCP] stdio server failed:', failure);
+        expect(process.exitCode).toBe(1);
+        jest.advanceTimersByTime(1_999);
+        expect(exit).not.toHaveBeenCalled();
+        jest.advanceTimersByTime(1);
+        expect(exit).toHaveBeenCalledWith(1);
+      } finally {
+        jest.useRealTimers();
+        process.exitCode = exitCode;
+      }
+    });
+
     it('logs the failure and exits when the server module fails to load', async () => {
       const failure = new Error('server module failed to load');
       mockServerModuleError = failure;
