@@ -59,8 +59,9 @@ import { type WebStandardMcpPair } from './web-standard-mcp';
 
 /**
  * The host execution context — its `waitUntil` keeps the worker alive past the
- * `fetch` return so a streaming (SSE) response body can finish. Optional: in
- * Node there's no isolate teardown, so it's only needed on V8 isolates.
+ * `fetch` return so a streaming (SSE) response body, and the background tasks,
+ * jobs and workflows the request started, can finish. A long-lived Node server
+ * needs none; a V8 isolate and a serverless function (Vercel) do.
  * Deno's `info` and Bun's `server` arrive here too, carrying the client address.
  */
 export interface FetchHandlerCtx {

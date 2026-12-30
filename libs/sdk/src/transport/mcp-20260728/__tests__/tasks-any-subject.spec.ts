@@ -175,7 +175,7 @@ describe.each(places)('a task that runs in %s', (_, start) => {
     const other = await issuer.sign({ aud: 'desk' }, `${subject}x`);
 
     const created = await call(token, 'tools/call', { name: 'report', arguments: {} });
-    const { taskId } = created.result?.['task'] as { taskId: string };
+    const { taskId } = created.result as { taskId: string };
     const paused = await settledTask(token, taskId);
     expect(paused).toMatchObject({ status: 'input_required' });
     const [question] = Object.keys(paused?.['inputRequests'] as object);

@@ -178,7 +178,7 @@ async function rpc(method: string, params: Record<string, unknown>, token = 'ali
 
 async function startTask(): Promise<string> {
   const { result } = await rpc('tools/call', { name: 'export', arguments: {} });
-  return (result?.['task'] as { taskId: string }).taskId;
+  return (result as { taskId: string }).taskId;
 }
 const taskOf = async (taskId: string) => (await rpc('tasks/get', { taskId })).result;
 

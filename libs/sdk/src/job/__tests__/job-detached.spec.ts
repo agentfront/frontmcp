@@ -5,7 +5,7 @@
  */
 import 'reflect-metadata';
 
-import { spawnSync } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -33,7 +33,7 @@ import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { type Scope } from '../../scope/scope.instance';
 import { detachedRunLimitsOf, JobExecutionManager, type DetachedRunLimits } from '../execution/job-execution.manager';
 import { runDetachedJob } from '../runner/detached-job.worker';
-import { spawnDetachedRunner } from '../runner/job-runner';
+import { spawnDetachedRunner, type DetachedRunnerProcess } from '../runner/job-runner';
 import { createJobStateStore } from '../store/job-state-store.factory';
 import { type JobRunRecord, type JobStateStore } from '../store/job-state.interface';
 import { StorageJobStateStore } from '../store/storage-job-state.store';
@@ -112,6 +112,9 @@ class InboxApp {}
 
 const alice: DirectAuthContext = { sessionId: 'alice-session', user: { sub: 'alice' } };
 const bob: DirectAuthContext = { sessionId: 'bob-session', user: { sub: 'bob' } };
+
+/** Well before the lease a starting runner holds in the store is over. */
+const NOTICED_WITHIN_MS = 15_000;
 
 let dir: string;
 let dbPath: string;
@@ -619,6 +622,85 @@ describe('detached run limits', () => {
   });
 });
 
+describe('a runner that this server started', () => {
+  const opened: JobExecutionManager[] = [];
+
+  function managerStarting(
+    server: DirectMcpServer,
+    runner: () => DetachedRunnerProcess,
+    notify?: (data: Record<string, unknown>) => Promise<void>,
+  ): JobExecutionManager {
+    const scope = scopeOf(server);
+    const manager = new JobExecutionManager(storeOf(server), scope.logger, notify, scope, {
+      findJob: (name) => scope.jobs?.findByName(name),
+      detachedLimits: { maxRuns: 1, maxRunsPerCaller: 1 },
+      spawnDetached: runner,
+    });
+    opened.push(manager);
+    return manager;
+  }
+
+  async function endOf(server: DirectMcpServer, runId: string): Promise<JobRunRecord | null> {
+    await waitFor(async () => (await stateOf(server, runId))?.state === 'failed', 'the run to fail', NOTICED_WITHIN_MS);
+    return stateOf(server, runId);
+  }
+
+  afterEach(async () => {
+    for (const manager of opened.splice(0)) await manager.dispose();
+  });
+
+  it('is gone within seconds when its process ends as it starts, and its caller has the place again', async () => {
+    const server = await open();
+    const manager = managerStarting(server, () => ({ pid: deadPid(), once: () => undefined }));
+    const job = jobOf(server, 'count_job');
+
+    for (let call = 0; call < 2; call++) {
+      const { runId } = await manager.executeJob(job, { to: 1 }, {});
+      expect((await endOf(server, runId))?.error?.name).toBe('JobRunnerBootError');
+    }
+  });
+
+  it('has the end of its run told when it wrote that end just before its process was looked for', async () => {
+    const server = await open();
+    const store = storeOf(server);
+    const told: unknown[] = [];
+    const notify = async (data: Record<string, unknown>) => void told.push(data['state']);
+    const manager = managerStarting(server, () => ({ pid: deadPid(), once: () => undefined }), notify);
+    const { runId } = await manager.executeJob(jobOf(server, 'count_job'), { to: 1 }, {});
+    const read = store.getRun.bind(store);
+    jest.spyOn(store, 'getRun').mockImplementationOnce(async (id) => {
+      const unfinished = await read(id);
+      await store.updateRun(id, { state: 'completed', completedAt: Date.now() });
+      return unfinished;
+    });
+
+    await waitFor(() => told.length > 0, 'the end to be told');
+
+    expect(told).toEqual(['completed']);
+    expect((await stateOf(server, runId))?.state).toBe('completed');
+  });
+
+  it('is still known as its own once the server reconciled the store, unlike the runner of another process', async () => {
+    const server = await open();
+    const store = storeOf(server);
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => undefined, 1000)'], { stdio: 'ignore' });
+    try {
+      const manager = managerStarting(server, () => child);
+      const { runId } = await manager.executeJob(jobOf(server, 'count_job'), { to: 1 }, {});
+      await store.createRun(orphan('theirs', scopeOf(server).id));
+      await store.touchRunner?.('runner-theirs', 60);
+      await manager.reconcile();
+
+      child.kill('SIGKILL');
+      await endOf(server, runId);
+
+      expect((await stateOf(server, 'theirs'))?.state).toBe('running');
+    } finally {
+      child.kill('SIGKILL');
+    }
+  });
+});
+
 describe('reconcile on boot', () => {
   it('interrupts a run whose runner died and runs its cleanup once, however many servers reconcile it', async () => {
     const first = await open();
@@ -758,7 +840,7 @@ describe('reconcile on boot', () => {
 
   it('keeps a runner on this host alive while its pid runs, though its heartbeat lapsed (a busy event loop)', async () => {
     const first = await open();
-    const busy = { kind: 'detached' as const, id: 'no-heartbeat', pid: process.pid, hostname: os.hostname() };
+    const busy = { kind: 'detached' as const, id: 'no-heartbeat', pid: process.ppid, hostname: os.hostname() };
     await storeOf(first).createRun(orphan('busy-1', scopeOf(first).id, { runner: busy }));
 
     await managerOf(first).reconcile();
@@ -827,6 +909,38 @@ describe('reconcile on boot', () => {
     expect((await stateOf(first, 'owed-by-them'))?.cleanupPending).toBeDefined();
     expect((await stateOf(first, 'from-before'))?.state).toBe('interrupted');
     expect([...events].sort()).toEqual(['from-before:cleanup:interrupt', 'ours:cleanup:interrupt']);
+  });
+
+  it('leaves the runs of a live server that has this host name and process id, or a process id unknown here', async () => {
+    const first = await open();
+    const store = storeOf(first);
+    const scopeId = scopeOf(first).id;
+    const twin = { kind: 'inline' as const, id: 'twin', pid: process.pid, hostname: os.hostname() };
+    const startedAt = Math.floor(performance.timeOrigin) - 60_000;
+    await store.createRun(orphan('twin-1', scopeId, { runner: twin, startedAt }));
+    await store.createRun(orphan('twin-2', scopeId, { runner: { ...twin, pid: deadPid() } }));
+    await store.touchRunner?.('twin', 60);
+
+    await managerOf(first).reconcile();
+
+    expect((await stateOf(first, 'twin-1'))?.state).toBe('running');
+    expect((await stateOf(first, 'twin-2'))?.state).toBe('running');
+    expect(events).toEqual([]);
+  });
+
+  it('ends a run whose runner is gone for whoever reads it, on a server that is up already', async () => {
+    const server = await open();
+    await storeOf(server).createRun(orphan('read-1', scopeOf(server).id));
+    // It stopped on another machine that has this host name and process id
+    const twin = { kind: 'inline' as const, id: 'twin', pid: process.pid, hostname: os.hostname() };
+    await storeOf(server).createRun(orphan('listed-1', scopeOf(server).id, { runner: twin }));
+
+    expect(await managerOf(server).getStatus('read-1')).toMatchObject({
+      state: 'interrupted',
+      error: { message: 'Run "read-1" was interrupted: its runner is gone' },
+    });
+    expect((await managerOf(server).listRuns()).find(({ runId }) => runId === 'listed-1')?.state).toBe('interrupted');
+    expect([...events].sort()).toEqual(['listed-1:cleanup:interrupt', 'read-1:cleanup:interrupt']);
   });
 
   it('leaves the inline runs of a live server and the runs of an older release alone', async () => {

@@ -549,7 +549,8 @@ export interface ToolMetadata<
    * (see https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks):
    * - `'required'`: clients MUST invoke the tool as a task (the server will reject
    *   non-task-augmented calls with `-32601`).
-   * - `'optional'`: clients MAY invoke the tool as a task or as a normal request.
+   * - `'optional'`: clients MAY invoke the tool as a task or as a normal request. Under 2026-07-28 it runs as a task
+   *   for a signed-in caller whose client declares the tasks extension, and within the call for anyone else.
    * - `'forbidden'` or absent (default): clients MUST NOT task-augment the call.
    *
    * @example

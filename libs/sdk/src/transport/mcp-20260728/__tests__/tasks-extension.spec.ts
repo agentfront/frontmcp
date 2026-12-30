@@ -85,6 +85,11 @@ describe('taskToWire20260728', () => {
     expect(wire['error']).toEqual({ code: -32603, message: 'boom' });
   });
 
+  it('carries an error for a failed task that was stored without one', () => {
+    const wire = taskToWire20260728({ ...base, status: 'failed', statusMessage: 'The worker exited' });
+    expect(wire['error']).toEqual({ code: -32603, message: 'The worker exited' });
+  });
+
   it('carries inputRequests while awaiting input', () => {
     const wire = taskToWire20260728({
       ...base,
@@ -117,7 +122,7 @@ describe('buildCreateTaskResult', () => {
   it('discriminates the handle with resultType "task"', () => {
     const result = buildCreateTaskResult(base);
     expect(result['resultType']).toBe('task');
-    expect((result['task'] as Record<string, unknown>)['taskId']).toBe('task-1');
+    expect(result['taskId']).toBe('task-1');
   });
 });
 

@@ -48,6 +48,7 @@ import JobRegistry, { type JobRegistryInterface } from './job.registry';
 import { normalizeJob } from './job.utils';
 import { JobRunResource } from './resources/job-run.resource';
 import { assertRunnersAvailable, assertWorkflowRunnersAvailable } from './runner/job-runner';
+import { RUNNER_HEARTBEAT_TTL_SECONDS } from './runner/run-flusher';
 import { createJobDefinitionStore } from './store/job-definition-store.factory';
 import { type JobDefinitionStore } from './store/job-definition.interface';
 import { createJobStateStore, type JobStateStoreResult } from './store/job-state-store.factory';
@@ -324,9 +325,15 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
   }
   // Runs a dead runner left are settled in the background; on a Worker whoever reads or starts a run does it
   if ((stateStoreType === 'redis' || stateStoreType === 'sqlite') && !jobWorker) {
-    void executionManager
-      .reconcile()
-      .catch((error: unknown) => logger.warn(`Could not reconcile the job runs in the store: ${String(error)}`));
+    const reconcile = () =>
+      void executionManager
+        .reconcile()
+        .catch((error: unknown) => logger.warn(`Could not reconcile the job runs in the store: ${String(error)}`));
+    reconcile();
+    // The heartbeat of a runner that stopped just before this start has expired by then
+    const reconcileAgain = setTimeout(reconcile, RUNNER_HEARTBEAT_TTL_SECONDS * 1_000);
+    reconcileAgain.unref?.();
+    scope.onDispose(() => clearTimeout(reconcileAgain));
   }
 
   // 5. Collect management tools. The dynamic-registration pair is omitted

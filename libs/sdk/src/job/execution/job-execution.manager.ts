@@ -138,7 +138,7 @@ export interface JobExecutionManagerOptions {
   detachedLimits?: DetachedRunLimits;
   /**
    * The runs are those of a Worker's isolates, which stop without a shutdown and have no pid to look up: each run keeps
-   * a heartbeat of its own in the store, and whoever reads a run whose runner is gone settles it.
+   * a heartbeat of its own in the store, and whoever starts a run settles some whose runner is gone.
    */
   inWorkerIsolates?: boolean;
   /** Hands each background run over to a place that outlives the request; unset, this process runs them. */
@@ -172,6 +172,14 @@ export function detachedRunLimitsOf(
 
 /** How many detached runs one caller holds at once unless `jobs.detached.maxRunsPerCaller` says otherwise. */
 export const DEFAULT_DETACHED_RUNS_PER_CALLER = 4;
+
+/** A detached run that takes a place of this server until it ends. */
+interface HeldDetachedRun {
+  /** The caller it counts for. */
+  caller?: string;
+  /** The runner this server started for it; absent when another process did. */
+  startedRunner?: string;
+}
 
 /** A run this manager is executing: aborting its controller stops the run, and `settled` resolves once it ended. */
 interface ActiveRun {
@@ -257,8 +265,8 @@ export class JobExecutionManager {
   private readonly heartbeat: RunnerHeartbeat;
   /** The detached runs this server watches, by run. */
   private readonly watchers = new Map<string, ReturnType<typeof setInterval>>();
-  /** The detached runs this server started or watches until they end, with the caller each counts for. */
-  private readonly detachedRuns = new Map<string, string | undefined>();
+  /** The detached runs this server started or watches until they end. */
+  private readonly detachedRuns = new Map<string, HeldDetachedRun>();
   /** The cleanups of orphaned runs this process runs, by run: shutdown waits for them. */
   private readonly orphanCleanups = new Map<string, Promise<void>>();
   /** The progress writes of the detached runs this process runs, at most one per {@link DETACHED_FLUSH_MS}. */
@@ -370,7 +378,7 @@ export class JobExecutionManager {
     if (opts.background) {
       const runOpts = withBackgroundContext(opts, this.scopeOf(job));
       const request = opts.context && runOpts.context;
-      void this.startBackground(job, request, () => this.executeJobBackground(job, input, runId, runOpts))
+      const running = this.startBackground(job, request, () => this.executeJobBackground(job, input, runId, runOpts))
         .catch(async (err) => {
           this.logger.error(`Background job execution failed: ${err}`);
           try {
@@ -384,6 +392,7 @@ export class JobExecutionManager {
           }
         })
         .finally(release);
+      keepRequestAlive(running);
       return { runId, state: 'pending' };
     }
 
@@ -506,7 +515,7 @@ export class JobExecutionManager {
 
   /**
    * Store a run with `store`, then execute it inline, or start it in the background and answer at once; undefined when
-   * `store` stored none. On a Worker the run names its runner, as a job's does.
+   * `store` stored none. The run names its runner, as a job's does.
    */
   private async launchWorkflowRun(
     workflow: WorkflowEntry,
@@ -518,9 +527,6 @@ export class JobExecutionManager {
     if (run.options.background && this.options.handOver) {
       const isStarted = await this.handOver(workflow, run.record, run.options, create);
       return isStarted ? { runId: run.record.runId, state: 'pending' } : undefined;
-    }
-    if (!this.options.inWorkerIsolates) {
-      return (await create(run.record)) ? this.runStoredWorkflow(workflow, jobRegistry, run) : undefined;
     }
     const heartbeat = this.heartbeatOfRun();
     const release = await heartbeat.hold();
@@ -546,7 +552,7 @@ export class JobExecutionManager {
       const runOpts = withBackgroundContext(runOptions, this.scopeOf(workflow));
       const request = runOptions.context && runOpts.context;
       const run = () => this.executeWorkflowBackground(workflow, jobRegistry, runId, runOpts);
-      void this.startBackground(workflow, request, run)
+      const running = this.startBackground(workflow, request, run)
         .catch(async (err) => {
           this.logger.error(`Background workflow execution failed: ${err}`);
           try {
@@ -560,6 +566,7 @@ export class JobExecutionManager {
           }
         })
         .finally(onEnd);
+      keepRequestAlive(running);
       return { runId, state: 'pending' };
     }
 
@@ -723,7 +730,7 @@ export class JobExecutionManager {
 
   /**
    * Settle the job runs a dead runner left unfinished in the store, and watch the detached runs whose runner is
-   * alive. A run whose runner is gone (its pid no longer runs on this host, or its heartbeat expired in the store)
+   * alive. A run whose runner is gone (its heartbeat expired in the store, and its pid does not run on this host)
    * ends `interrupted` and its job's cleanup runs here, or `failed` with `JobRunnerBootError` when its detached
    * runner never took it over. An ended run whose cleanup is still owed (its `cleanupPending` mark outlived the
    * process running the cleanup) gets its cleanup here. One process settles each run and runs each owed cleanup,
@@ -740,7 +747,7 @@ export class JobExecutionManager {
       if (FINISHED_JOB_STATES.has(record.state) || !record.runner) continue;
       if (await this.runnerGone(record.runner, record.startedAt)) await this.endOrphan(record);
       else if (record.runner.kind === 'detached') {
-        this.detachedRuns.set(record.runId, callerKeyOf(record));
+        if (!this.detachedRuns.has(record.runId)) this.detachedRuns.set(record.runId, { caller: callerKeyOf(record) });
         this.watch(record.runId);
       }
     }
@@ -994,11 +1001,11 @@ export class JobExecutionManager {
     return listed;
   }
 
-  // ---- Private: runs of isolates that stopped ----
+  // ---- Private: runs whose runner stopped ----
 
   /**
-   * The run as it is now. On a Worker, whoever reads a run whose runner is gone ends it first, once across the isolates,
-   * and runs the cleanup it owes. It is never started again.
+   * The run as it is now. Whoever reads a run whose runner is gone ends it first, once across the processes sharing the
+   * store, and runs the cleanup it owes. It is never started again.
    */
   private async settled<Run extends JobRunRecord | WorkflowRunRecord>(record: Run): Promise<Run> {
     return this.settle(record).catch((error: unknown) => {
@@ -1008,7 +1015,7 @@ export class JobExecutionManager {
   }
 
   private async settle<Run extends JobRunRecord | WorkflowRunRecord>(record: Run): Promise<Run> {
-    if (!this.options.inWorkerIsolates || (this.scope && !isStartedIn(this.scope, record))) return record;
+    if (this.scope && !isStartedIn(this.scope, record)) return record;
     if (record.cleanupPending) await this.resumeCleanup(record, record.cleanupPending);
     else if (await this.isAbandoned(record)) await this.endOrphan(record);
     else return record;
@@ -1070,7 +1077,7 @@ export class JobExecutionManager {
     try {
       const runner: JobRunnerInfo = { kind: 'detached', id: randomUUID(), pid: 0, hostname: getHostname() };
       await this.stateStore.touchRunner?.(runner.id, DETACHED_BOOT_TTL_SECONDS);
-      const child = this.spawnRunner(record.runId);
+      const child = this.spawnRunner(record.runId, runner.id);
       const created = this.stateStore.createRun({ ...record, runner: { ...runner, pid: child.pid ?? 0 } });
       child.once('error', (error) => {
         void created.then(
@@ -1100,16 +1107,19 @@ export class JobExecutionManager {
     const caller = callerKeyOf(record);
     if (caller !== undefined) {
       let held = 0;
-      for (const holder of this.detachedRuns.values()) if (holder === caller) held++;
+      for (const holder of this.detachedRuns.values()) if (holder.caller === caller) held++;
       if (held >= limits.maxRunsPerCaller) throw new JobRunnerBusyError(name, held, 'caller', kind);
     }
-    this.detachedRuns.set(record.runId, caller);
+    this.detachedRuns.set(record.runId, { caller });
   }
 
   /** Start a detached run's process; one that can't be started is logged and refused with `JobRunnerBootError`. */
-  private spawnRunner(runId: string): DetachedRunnerProcess {
+  private spawnRunner(runId: string, runnerId: string): DetachedRunnerProcess {
     try {
-      return (this.options.spawnDetached ?? spawnDetachedRunner)(runId);
+      const child = (this.options.spawnDetached ?? spawnDetachedRunner)(runId);
+      const held = this.detachedRuns.get(runId);
+      if (held) held.startedRunner = runnerId;
+      return child;
     } catch (error) {
       const reason = toJobError(error).message;
       this.logger.error(`The detached runner of run ${runId} could not be started: ${reason}`);
@@ -1149,7 +1159,7 @@ export class JobExecutionManager {
       throw error;
     }
     try {
-      child = this.spawnRunner(record.runId);
+      child = this.spawnRunner(record.runId, runner.id);
     } catch (error) {
       await this.endRun(stored, toJobError(error)).catch(() => undefined);
       this.detachedRuns.delete(record.runId);
@@ -1184,6 +1194,9 @@ export class JobExecutionManager {
           this.unwatch(runId);
           if (record) await this.notify(statusOf(record, record.state));
         } else if (record.runner && (await this.runnerGone(record.runner, record.startedAt))) {
+          // The runner may have ended the run as its last act: the next look tells it
+          const latest = await this.stateStore.getRun(runId);
+          if (latest && FINISHED_JOB_STATES.has(latest.state)) return;
           this.unwatch(runId);
           await this.endOrphan(record);
         }
@@ -1205,21 +1218,30 @@ export class JobExecutionManager {
 
   /**
    * Whether the runner of a run started at `startedAt` is gone. A detached runner with no process recorded yet is
-   * booting, and its boot lease in the store decides. On this host its pid decides: a runner whose event
-   * loop is busy misses heartbeats but is alive, and this process's own pid on a run older than this process was an
-   * earlier process's (a restarted container's). On another host the store's TTL does, and without heartbeats in
-   * the store it counts as alive.
+   * booting, and its boot lease in the store decides. This manager, and another process that runs on this host under the
+   * runner's pid, are alive: a busy event loop misses heartbeats. A runner this server started itself is gone once its
+   * pid is. For all others the heartbeat decides, also on this host: two machines may share a host name and a pid.
+   * Without heartbeats in the store, a runner on another host counts as alive, and this process's own pid on a run
+   * older than this process was an earlier process's.
    */
   private async runnerGone(runner: JobRunnerInfo, startedAt: number): Promise<boolean> {
     if (runner.kind === 'detached' && runner.pid === BOOTING_PID) {
       if (!this.stateStore.isRunnerAlive) return Date.now() - startedAt > DETACHED_BOOT_TTL_SECONDS * 1_000;
       return !(await this.stateStore.isRunnerAlive(runner.id));
     }
-    if (runner.hostname !== undefined && runner.hostname === getHostname()) {
-      return runner.pid === currentPid() ? startedAt < performance.timeOrigin : !isAlive(runner.pid);
+    const isOnThisHost = runner.hostname !== undefined && runner.hostname === getHostname();
+    const hasOwnPid = isOnThisHost && runner.pid === currentPid();
+    if (runner.id === this.heartbeat.runnerId) return false;
+    if (isOnThisHost && !hasOwnPid) {
+      if (isAlive(runner.pid)) return false;
+      if (this.hasStartedRunner(runner.id)) return true;
     }
-    if (!this.stateStore.isRunnerAlive) return false;
+    if (!this.stateStore.isRunnerAlive) return isOnThisHost && (!hasOwnPid || startedAt < performance.timeOrigin);
     return !(await this.stateStore.isRunnerAlive(runner.id));
+  }
+
+  private hasStartedRunner(runnerId: string): boolean {
+    return [...this.detachedRuns.values()].some(({ startedRunner }) => startedRunner === runnerId);
   }
 
   /**
