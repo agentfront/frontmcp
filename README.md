@@ -15,6 +15,7 @@
 [![FrontMCP docs MCP connector – tool definition quality and endpoint health on Glama](https://glama.ai/mcp/connectors/dev.frontmcp.mcp/frontmcp/badges/score.svg)](https://glama.ai/mcp/connectors/dev.frontmcp.mcp/frontmcp)
 
 <a href="https://productperch.com/products/frontmcp/?ref=badge" target="_blank" rel="noopener"><img src="https://productperch.com/badges/featured-light.svg" alt="Featured on ProductPerch" width="220" height="54"></a>
+<a href="https://productwatch.io/products/frontmcp?utm_source=badge" target="_blank"><img src="https://productwatch.io/backend/api/v1/badge/featured?productId=7aa2c304-ecb2-4d12-8a31-f90f9b7f9fe7&darkMode=false" alt="FrontMCP" style="max-width: 250px;" /></a>
 
 **[frontmcp.dev](https://frontmcp.dev)** &nbsp;&middot;&nbsp; **[Learn][docs-learn]** &nbsp;&middot;&nbsp; **[Reference][docs-reference]** &nbsp;&middot;&nbsp; **[Examples][docs-examples]** &nbsp;&middot;&nbsp; **[Playground][docs-playground]** &nbsp;&middot;&nbsp; **[Compare][docs-compare]** &nbsp;&middot;&nbsp; **[Blog][docs-blog]**
 
