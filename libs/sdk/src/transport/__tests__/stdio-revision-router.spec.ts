@@ -554,7 +554,7 @@ describe('StdioRevisionRouter', () => {
       stdio.receive(call);
       const created = (await stdio.reply(call.id)).result ?? {};
       expect(created['resultType']).toBe('task');
-      const taskId = (created['task'] as { taskId: string }).taskId;
+      const taskId = created['taskId'] as string;
 
       const get = modernRequest('tasks/get', { taskId }, capabilities);
       stdio.receive(get);

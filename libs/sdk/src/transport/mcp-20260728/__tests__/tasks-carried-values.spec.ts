@@ -91,8 +91,8 @@ describe('the values a task carries over its requests for input', () => {
     ['count_rounds', 2, 'xx'],
     ['ask_beside_work', 1, 'worked'],
   ])('reach each run of the task %s, and are not in what the client gets', async (name, rounds, seen) => {
-    const created = (await send('tools/call', { name, arguments: {} })) as { task?: TaskWire };
-    const taskId = created.task?.taskId;
+    const created = (await send('tools/call', { name, arguments: {} })) as Partial<TaskWire>;
+    const taskId = created.taskId;
     if (!taskId) throw new Error(`no task was created: ${JSON.stringify(created)}`);
 
     ended = 0;

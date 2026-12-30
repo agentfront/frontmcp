@@ -186,7 +186,9 @@ describe('Server registration forms', () => {
     server.setRequestHandler(CallToolRequestSchema, async (request: { params: { name: string } }) =>
       request.params.name === 'ok'
         ? { task: { taskId: 't1', status: 'working', ttl: 1000, createdAt: now, lastUpdatedAt: now } }
-        : { content: [] },
+        : request.params.name === 'refused'
+          ? { content: [{ type: 'text', text: 'Too many tasks' }], isError: true, _meta: { code: 'TASK_LIMIT' } }
+          : { content: [] },
     );
     const client = await connected(server);
     const call = (params: Record<string, unknown>) =>
@@ -198,6 +200,10 @@ describe('Server registration forms', () => {
     await expect(call({ name: 'bad', arguments: {}, task: { ttl: 1000 } })).rejects.toThrow(
       'Invalid task creation result',
     );
+    await expect(call({ name: 'refused', arguments: {}, task: { ttl: 1000 } })).rejects.toMatchObject({
+      message: expect.stringMatching(/Too many tasks$/),
+      data: { code: 'TASK_LIMIT' },
+    });
     await expect(call({ arguments: {} })).rejects.toThrow('Invalid tools/call request');
   });
 });

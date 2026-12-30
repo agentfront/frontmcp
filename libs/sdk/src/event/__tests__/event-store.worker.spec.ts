@@ -227,7 +227,7 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('events o
 
     await runs.start();
 
-    const { taskId } = started['task'] as { taskId: string };
+    const { taskId } = started as { taskId: string };
     const task = await call(worker, new WorkerContext(), 'tasks/get', { taskId }, TASKS_CLIENT_CAPABILITY);
     expect(task).toMatchObject({ status: 'completed', result: { structuredContent: { matched: 1 } } });
     expect(received).toEqual(['o-import']);
