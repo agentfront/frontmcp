@@ -155,6 +155,25 @@ describe('Remember with a prefix per server', () => {
     await expect(support.get('note', { scope: 'tool' })).resolves.toBe('from 1.x');
   });
 
+  it("searches the value that get() reads when a tool stored a key under both of its names, and this server's own first", async () => {
+    const embedder = { embed: async (texts: string[]) => texts.map(() => [1]) };
+    const semantic = { semantic: { embedder } };
+    const beforeOptions = { ...optionsOf('x', semantic), keyPrefix: EARLIER, earlierKeyPrefix: undefined };
+    const writer = new RememberAccessor(store, alice, beforeOptions as RememberServerOptions, undefined, embedder);
+    const reader = new RememberAccessor(store, alice, optionsOf('desk', semantic), undefined, embedder);
+    const found = async () => (await reader.search('any', { scope: 'tool' })).map(({ value }) => value);
+    runningTool = { name: 'notes', fullName: 'notebook.notes' };
+    await writer.set('note', 'current name', { scope: 'tool' });
+    runningTool = { name: 'notes', fullName: 'notebook:notes' };
+    await writer.set('note', 'from 1.x', { scope: 'tool' });
+    runningTool = { name: 'notes', fullName: 'notebook.notes' };
+
+    await expect(reader.get('note', { scope: 'tool' })).resolves.toBe('current name');
+    await expect(found()).resolves.toEqual(['current name']);
+    await reader.set('note', 'of desk', { scope: 'tool' });
+    await expect(found()).resolves.toEqual(['of desk']);
+  });
+
   it('erases the earlier values of a person with the new ones, and the marks', async () => {
     await before.set('note', 'earlier', { scope: 'user' });
     await before.set('draft', 'earlier', { scope: 'session' });

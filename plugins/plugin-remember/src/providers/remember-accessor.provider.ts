@@ -343,7 +343,8 @@ export class RememberAccessor {
     }
     const scope = options.scope ?? 'session';
     const minScore = options.minScore ?? semantic.minScore ?? DEFAULT_MIN_SCORE;
-    const earlierEntries = await this.earlierEntries<T>(scope);
+    // The last of a key counts: this server's own, then an earlier one of the tool's current name
+    const earlierEntries = (await this.earlierEntries<T>(scope)).reverse();
     const entries = [...new Map([...earlierEntries, ...(await this.scopeEntries<T>(scope))])];
     const [queryVector] = await this.embedder.embed([query]);
     return entries

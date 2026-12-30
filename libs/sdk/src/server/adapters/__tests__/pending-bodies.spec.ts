@@ -101,7 +101,11 @@ describe.each(HOSTS)('open requests on %s', (_name, createHost) => {
           resolve(req);
         });
       });
-      const client = net.connect(portOf(host), '127.0.0.1').on('error', () => undefined);
+      // It reads, or the end of the connection would stay behind the unread stream
+      const client = net
+        .connect(portOf(host), '127.0.0.1')
+        .on('error', () => undefined)
+        .resume();
       const head = 'Host: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 1000000\r\n';
       client.write('GET /stream HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n');
       client.write(`POST /mcp HTTP/1.1\r\n${head}Content-Encoding: ${encoding}\r\n\r\n`);

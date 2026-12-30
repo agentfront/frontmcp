@@ -333,8 +333,12 @@ export function createBridgeStateMachine(options: BridgeStateMachineOptions): Br
   /** Frames taken from the buffer but not sent: sent when ready again, buffered, or answered once nothing will send them. */
   async function keepUnsent(frames: JsonRpcFrame[]): Promise<void> {
     if (state === 'Ready') {
+      const child = childGen;
       for (const frame of frames) {
-        if (isAnswer(frame)) openQuestions.add(frame.id as string | number);
+        if (isAnswer(frame)) {
+          if (childGen !== child) continue;
+          openQuestions.add(frame.id as string | number);
+        }
         await machine.enqueue(frame);
       }
       return;
