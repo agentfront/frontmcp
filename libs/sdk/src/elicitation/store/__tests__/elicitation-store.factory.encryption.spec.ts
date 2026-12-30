@@ -140,6 +140,39 @@ describe('elicitation store factories with encryption enabled', () => {
         expect(encrypted).toBe(true);
         expect(logger.warn).not.toHaveBeenCalled();
       });
+
+      describe('named by `storage`', () => {
+        const createStore = async (extra: { encryption?: { secret: string } } = {}) => {
+          const storage = { type: 'sqlite' as const, sqlite: { ...sqliteFile(), ...extra } };
+          const created = await createElicitationStore({ storage, requiresPubSub: false, logger });
+          await created.storage?.disconnect();
+          return [created.type, created.encrypted];
+        };
+
+        beforeEach(() => {
+          process.env['NODE_ENV'] = 'production';
+        });
+
+        posixOnly('needs no secret when only its owner can read it', async () => {
+          expect(await createStore()).toEqual(['sqlite', false]);
+          expect(logger.warn).not.toHaveBeenCalled();
+        });
+
+        posixOnly('is refused when another user could replace it', async () => {
+          await chmod(directory, 0o777);
+
+          await expect(createStore()).rejects.toThrow(/the sqlite store needs a secret in production/);
+        });
+
+        it('needs no other secret when it encrypts its values', async () => {
+          await chmod(directory, 0o777);
+
+          expect(await createStore({ encryption: { secret: 'a-secret-of-the-file-0123456789' } })).toEqual([
+            'sqlite',
+            true,
+          ]);
+        });
+      });
     });
 
     it('encrypts in production with a secret', () => {

@@ -261,6 +261,27 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('a run wh
     expect(await isolate().listRuns({ state: 'interrupted' })).toEqual([expect.objectContaining({ runId: 'r1' })]);
   });
 
+  it.each([1, 2])('does not hide an older one that still runs from a list of %s', async (limit) => {
+    await store.touchRunner?.('live', RUNNER_HEARTBEAT_TTL_SECONDS);
+    const runner = { kind: 'inline', id: 'live', pid: 201 } as const;
+    await store.createRun(abandoned('older', { startedAt: Date.now() - 10_000, runner }));
+    for (const runId of ['r1', 'r2', 'r3']) await store.createRun(abandoned(runId));
+
+    const listed = await isolate().listRuns({ state: 'running', limit });
+
+    expect(listed.map(({ runId }) => runId)).toEqual(['older']);
+  });
+
+  it('is looked for page by page, a few times only', async () => {
+    for (let run = 1; run <= 8; run++) await store.createRun(abandoned(`r${run}`));
+    const pages = jest.spyOn(store, 'listRuns');
+
+    expect(await isolate().listRuns({ state: 'running', limit: 1 })).toEqual([]);
+
+    expect(pages).toHaveBeenCalledTimes(5);
+    expect(pages).toHaveBeenCalledWith({ state: 'running', limit: 1 });
+  });
+
   it('is found when its isolate stopped right after it stored the run of a trigger', async () => {
     const { storage } = store as unknown as { storage: NamespacedStorage };
     const { set } = storage;

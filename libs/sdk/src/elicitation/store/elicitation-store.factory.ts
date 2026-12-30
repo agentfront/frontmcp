@@ -38,7 +38,7 @@ import { hasSqliteDriver, SQLITE_ON_EDGE_REMEDY } from '../../storage/sqlite-on-
 import { isElicitationEncryptionAvailable } from './elicitation-encryption';
 import { type ElicitationStore } from './elicitation.store';
 import { EncryptedElicitationStore } from './encrypted-elicitation.store';
-import { encryptsItself, isOwnerOnlySqlite } from './sqlite-privacy';
+import { encryptsItself, isOwnerOnlySqlite, type SqliteFile } from './sqlite-privacy';
 import { StorageElicitationStore } from './storage-elicitation.store';
 import { storeKeepsPlainRecords, storeNeedsSecret } from './store-secret.messages';
 
@@ -187,9 +187,14 @@ export interface ElicitationStoreResult {
 function detectStorageType(
   storage: RootStorage,
   configuredType?: StorageConfig['type'],
-): 'memory' | 'redis' | 'upstash' | CloudflareStorageType | 'auto' {
+): 'memory' | 'redis' | 'upstash' | 'sqlite' | CloudflareStorageType | 'auto' {
   // The resolved config wins, then what was opened: a Redis from the environment may have fallen back to memory
-  if (configuredType === 'redis' || configuredType === 'upstash' || configuredType === 'memory') {
+  if (
+    configuredType === 'redis' ||
+    configuredType === 'upstash' ||
+    configuredType === 'sqlite' ||
+    configuredType === 'memory'
+  ) {
     return configuredType;
   }
   if (isCloudflareStorage(configuredType)) return configuredType;
@@ -269,13 +274,7 @@ export async function createElicitationStore(options: ElicitationStoreOptions = 
     const sqliteStore = createSqliteElicitationStore(sqlite, { keyPrefix, logger });
     let sqliteRecords: EncryptedRecords;
     try {
-      const isPrivate = await isOwnerOnlySqlite(sqlite);
-      sqliteRecords = encryptRecords(sqliteStore, 'sqlite', {
-        encryption,
-        logger,
-        isPrivate,
-        isEncrypted: encryptsItself(sqlite),
-      });
+      sqliteRecords = encryptRecords(sqliteStore, 'sqlite', { encryption, logger, ...(await sqlitePrivacyOf(sqlite)) });
     } catch (error) {
       await sqliteStore.destroy?.();
       throw error;
@@ -352,7 +351,9 @@ export async function createElicitationStore(options: ElicitationStoreOptions = 
       : StorageElicitationStore;
   let records: EncryptedRecords;
   try {
-    records = encryptRecords(new Store(storage, logger), type, { encryption, logger });
+    const sqliteFile = type === 'sqlite' ? finalStorageConfig?.sqlite : undefined;
+    const privacy = sqliteFile && (await sqlitePrivacyOf(sqliteFile));
+    records = encryptRecords(new Store(storage, logger), type, { encryption, logger, ...privacy });
   } catch (error) {
     await storage.disconnect();
     throw error;
@@ -406,6 +407,11 @@ interface RecordOptions extends Pick<ElicitationStoreOptions, 'encryption' | 'lo
   isPrivate?: boolean;
   /** Whether the store encrypts its values itself. */
   isEncrypted?: boolean;
+}
+
+/** Whether others can read a SQLite file, and whether it encrypts its values itself. */
+async function sqlitePrivacyOf(sqlite: SqliteFile): Promise<Pick<RecordOptions, 'isPrivate' | 'isEncrypted'>> {
+  return { isPrivate: await isOwnerOnlySqlite(sqlite), isEncrypted: encryptsItself(sqlite) };
 }
 
 /**
