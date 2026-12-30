@@ -5,6 +5,7 @@ import {
   AssertionGrantIssuerNotPinnedError,
   AssertionGrantStartupError,
   AuthoritiesContextBuilder,
+  CimdClientAssertionError,
   clientAuthMethodToRecord,
   createSecureStore,
   createTokenStorageAdapter,
@@ -1141,7 +1142,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     const configured =
       this.scope.metadata.http?.security?.dnsRebindingProtection?.allowedHosts ?? allowedHostsFromEnv();
     const vercelUrl = getVercelProductionUrl();
-    return configured ?? (vercelUrl ? [new URL(vercelUrl).host] : undefined);
+    return vercelUrl && !configured?.length ? [new URL(vercelUrl).host] : configured;
   }
 
   /** Refuse to start with `auth.assertionGrants` unless the issuer is pinned, hosts are listed, or it is loopback. */
@@ -2082,7 +2083,14 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         authMethod = registered?.token_endpoint_auth_method;
       }
     } catch (err) {
-      this.logger.warn(`Client metadata refused at token endpoint (${grantType}): ${(err as Error).message}`);
+      const audiences = clientAssertion?.audiences ?? [];
+      const expected =
+        err instanceof CimdClientAssertionError && err.reason === 'wrong_audience' && audiences.length
+          ? `. This server takes one for ${audiences.join(' or ')}: set FRONTMCP_PUBLIC_URL if clients use another address`
+          : '';
+      this.logger.warn(
+        `Client metadata refused at token endpoint (${grantType}): ${(err as Error).message}${expected}`,
+      );
       return { error: 'invalid_client', error_description: 'Client authentication failed' };
     }
     if (grantTypes && !grantTypes.includes(grantType)) {

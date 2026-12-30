@@ -18,6 +18,7 @@ import {
   CredentialCache,
   credentialUserOwner,
   InMemoryAuthorizationVault,
+  isOrchestratedMode,
   isPublicMode,
   isQualifiedUser,
   LazyCredentialLoader,
@@ -407,9 +408,12 @@ function connectSiteOf(
       logger,
     );
   }
+  const { auth } = scope.metadata;
+  const issuer = auth && isOrchestratedMode(auth) ? auth.local?.issuer : undefined;
+  const configuredOrigin = getPinnedPublicUrl() ?? URL.parse(issuer ?? '')?.origin;
   return {
     scopePath: oauthBasePath(scope),
-    fallbackOrigin: getPinnedPublicUrl() ?? getVercelProductionUrl() ?? `http://localhost:${port}`,
+    fallbackOrigin: configuredOrigin ?? getVercelProductionUrl() ?? `http://localhost:${port}`,
     // A key of its own, so a connect link is never a token anything else signed with the same secret accepts
     signingSecret: bytesToHex(hkdfSha256(keyMaterial, new Uint8Array(0), CONNECT_LINK_KEY_INFO, 32)),
     ...(options.confirmationCode !== undefined && { confirmationCode: options.confirmationCode }),

@@ -77,8 +77,16 @@ export class RemotePrimaryAuth extends FrontMcpAuth<TransparentAuthOptions> {
       return;
     }
     // audienceFromRequestHost takes any host the request names, the allowed ones included: warn while it is set
-    if (!this.options.audienceFromRequestHost && (checkedAllowedHosts(scope)?.length || vercelAudienceUrl(scope))) {
-      return;
+    if (!this.options.audienceFromRequestHost) {
+      if (checkedAllowedHosts(scope)?.length) return;
+      const vercelUrl = vercelAudienceUrl(scope);
+      if (vercelUrl) {
+        scope.logger.info(
+          `Transparent auth accepts tokens whose aud names this server at ${vercelUrl}, the address Vercel gives the ` +
+            'project. Set FRONTMCP_PUBLIC_URL if clients use another domain, or auth.expectedAudience.',
+        );
+        return;
+      }
     }
     scope.logger.warn(
       `Transparent auth has no configured token audience, so ${this.unconfiguredAudienceBehaviour()}. Set ` +

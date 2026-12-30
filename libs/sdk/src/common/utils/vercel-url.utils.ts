@@ -4,6 +4,8 @@
  */
 export function getVercelProductionUrl(): string | undefined {
   const env = typeof process === 'undefined' ? undefined : process.env;
-  const host = env?.['VERCEL_ENV'] === 'production' ? env['VERCEL_PROJECT_PRODUCTION_URL']?.trim() : undefined;
-  return host ? `https://${host}` : undefined;
+  if (env?.['VERCEL'] !== '1' || env['VERCEL_ENV'] !== 'production') return undefined;
+  const host = env['VERCEL_PROJECT_PRODUCTION_URL']?.trim().toLowerCase() ?? '';
+  const url = `https://${host}`;
+  return /^[a-z0-9.-]+$/.test(host) && URL.parse(url)?.hostname === host ? url : undefined;
 }
