@@ -66,6 +66,7 @@ class StatusApp {}
 export default class Server {}
 `,
     );
+    await writeFile(path.join(projectDir, 'package.json'), JSON.stringify({ name: 'lazy-demo', private: true }));
     await writeFile(
       path.join(projectDir, 'frontmcp.config.js'),
       `module.exports = { name: 'lazy-demo', version: '1.0.0', entry: './src/main.ts', deployments: [{ target: 'node' }] };\n`,

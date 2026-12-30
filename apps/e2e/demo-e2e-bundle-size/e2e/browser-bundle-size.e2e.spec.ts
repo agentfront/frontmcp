@@ -185,7 +185,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +600: a validator for the output schemas of each list of tools a client gets
 // Then +846: the functions of a schema run as often for a large input as for a small one
 // Then +2,670: the 1.15.14 fixes, measured together (+2,492), with 600 bytes of room
-const VITE_INITIAL_CHUNK_MAX_BYTES = 845_687;
+// Then +6,759: the second part of the 1.15.14 fixes and its settings, with 600 bytes of room
+const VITE_INITIAL_CHUNK_MAX_BYTES = 852_446;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

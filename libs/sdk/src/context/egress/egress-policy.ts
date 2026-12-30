@@ -1,7 +1,8 @@
 import { IpFilter } from '@frontmcp/guard';
 import { classifyIpAddress, type SpecialPurposeIpRange } from '@frontmcp/utils';
 
-import { isAddressRule, type FetchEgressOptionsInterface } from '../../common/types/options/outbound-fetch';
+import type { FetchEgressOptionsInterface } from '../../common/types/options/outbound-fetch';
+import { isAddressRule } from '../../common/types/options/outbound-fetch/schema';
 
 /** What a host is before any connection: refused, allowed as it is, or to be judged by the addresses it resolves to. */
 export type HostVerdict = { kind: 'refused'; reason: string } | { kind: 'allowed' } | { kind: 'resolve' };

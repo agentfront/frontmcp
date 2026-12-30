@@ -1,15 +1,15 @@
 /**
  * What a server that accepts users of issuers besides its own does with the names those issuers give.
  */
+import { subjectFromProvider } from '@frontmcp/auth';
 import {
   isLocalMode,
   isRemoteMode,
   isTransparentMode,
   mayIssuerNameTenant,
   normalizeIssuer,
-  subjectFromProvider,
   type AuthOptions,
-} from '@frontmcp/auth';
+} from '@frontmcp/auth/schemas';
 
 import { type FrontMcpLogger, type ScopeEntry } from '../common';
 

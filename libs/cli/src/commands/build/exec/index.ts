@@ -346,6 +346,7 @@ export async function buildExec(
     const compiledModules = [
       'plugin-emitter.js',
       'skill-tree.js',
+      'skill-files.js',
       'skill-md-compose.js',
       'skilled-commands.js',
       'bundle-skills.js',

@@ -3,6 +3,6 @@
 
 export type { FetchEgressOptionsInterface, OutboundFetchOptionsInterface } from './interfaces';
 
-export { isAddressRule, outboundFetchOptionsSchema } from './schema';
+export { outboundFetchOptionsSchema } from './schema';
 
 export type { OutboundFetchOptions, OutboundFetchOptionsInput } from './schema';

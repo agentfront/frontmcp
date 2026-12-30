@@ -104,7 +104,7 @@ echo ""
 echo "Installed to \${INSTALL_DIR}"
 echo ""
 echo "Start with:"
-echo "  \${INSTALL_DIR}/${name}${cli ? ' --help' : ''}"
+printf '  %q${cli ? ' --help' : ''}\\n' "\${INSTALL_DIR}/${name}"
 echo ""
 `;
 }
@@ -112,10 +112,14 @@ echo ""
 const INSTALL_PACKAGES = `# Install the packages the program loads, which package.json lists
 if [ -f "\${INSTALL_DIR}/package.json" ]; then
   echo "Installing packages..."
-  if ! (cd "\${INSTALL_DIR}" && npm install --omit=dev --no-audit --no-fund --loglevel=error) &&
-    ! (cd "\${INSTALL_DIR}" && node -e "require.resolve('@frontmcp/sdk')") 2> /dev/null; then
-    echo "Error: npm could not install the packages of \${INSTALL_DIR}/package.json. Run 'npm install' there." >&2
-    exit 1
+  # The scripts of a project's own package.json need files that are not here
+  (cd "\${INSTALL_DIR}" && node -e "const fs=require('fs');const {scripts,...own}=JSON.parse(fs.readFileSync('package.json','utf8'));fs.writeFileSync('package.json',JSON.stringify(own,null,2))")
+  if ! (cd "\${INSTALL_DIR}" && npm install --omit=dev --no-audit --no-fund --loglevel=error); then
+    if ! (cd "\${INSTALL_DIR}" && node -e "require.resolve('@frontmcp/sdk')") 2> /dev/null; then
+      echo "Error: npm could not install the packages of \${INSTALL_DIR}/package.json. Run 'npm install' there." >&2
+      exit 1
+    fi
+    echo "Warning: npm could not install the packages of \${INSTALL_DIR}/package.json, so the program runs with those already there. Run 'npm install' there." >&2
   fi
 fi`;
 
