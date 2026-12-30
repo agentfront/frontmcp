@@ -403,9 +403,12 @@ describe('#1478 local-AS DCR — registered clients survive a restart on a SQLit
         await storage.disconnect();
       }
     };
-    const desk = await start('desk');
-    const support = await start('support');
+    const servers: TestServer[] = [];
     try {
+      const desk = await start('desk');
+      servers.push(desk);
+      const support = await start('support');
+      servers.push(support);
       const registered = await postRegister(desk.info.baseUrl, { redirect_uris: [REDIRECT] });
       const { client_id: clientId } = (await registered.json()) as { client_id: string };
 
@@ -415,7 +418,7 @@ describe('#1478 local-AS DCR — registered clients survive a restart on a SQLit
       await grantRefreshToken(desk.info.baseUrl, { clientId, redirectUri: REDIRECT });
       expect(await registrationTtl(clientId)).toBeGreaterThan(24 * 3600);
     } finally {
-      await Promise.all([desk.stop(), support.stop()]);
+      await Promise.all(servers.map((server) => server.stop()));
     }
   }, 180000);
 });

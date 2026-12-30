@@ -335,6 +335,45 @@ describe('WorkflowSchedules', () => {
     });
   });
 
+  describe('an app whose server runs a schedule of the same name', () => {
+    const serverLedger = () => `${leaseKey('digest', 'workspace', 'reports')}:ran`;
+    const nine = new Date('2026-11-10T09:00:00Z').getTime();
+    const appKey = () => `${leaseKey('digest', 'workspace', 'reports')}:app:sales`;
+
+    it('starts one run for the time it took over, also after the server settled that time', async () => {
+      jest.setSystemTime(nine + MINUTE);
+      await store.set(serverLedger(), `${nine} ${nine} ${nine}`);
+      const view = freezable(store);
+      jest.mocked(createStorage).mockResolvedValueOnce(view.storage);
+      const app = processWith([scheduled('digest', '0 9 * * *')], undefined, 'sales');
+      app.startWorkflowRunOnce.mockImplementationOnce(async (_workflow: WorkflowEntry, _jobs, runId: string) => {
+        jobStore.add(runId);
+        dies(app, view);
+        return true;
+      });
+      await app.schedules.onReady();
+      await jest.advanceTimersByTimeAsync(5 * MINUTE);
+      await store.set(serverLedger(), String(nine));
+      const restarted = processWith([scheduled('digest', '0 9 * * *')], undefined, 'sales');
+      await restarted.schedules.onReady();
+      await jest.advanceTimersByTimeAsync(5 * MINUTE);
+
+      expect(restarted.startWorkflowRunOnce).toHaveBeenCalledTimes(1);
+      expect([...jobStore]).toEqual([scheduledRunId(leaseKey('digest', 'workspace', 'reports'), nine)]);
+    });
+
+    it('starts its own run for a later time that the server owes at that moment too', async () => {
+      await store.set(serverLedger(), `${nine} ${nine} ${nine}`);
+      await store.set(`${appKey()}:ran`, `${nine} ${nine} ${nine}`);
+      jest.setSystemTime(nine + MINUTE);
+      const app = processWith([scheduled('digest', '0 9 * * *')], undefined, 'sales');
+      await app.schedules.onReady();
+      await jest.advanceTimersByTimeAsync(5 * MINUTE);
+
+      expect(app.runIds).toEqual([scheduledRunId(appKey(), nine)]);
+    });
+  });
+
   describe('a last time under the key all apps shared that cannot be read at first', () => {
     const serverLedger = () => `${leaseKey('digest', 'workspace', 'reports')}:ran`;
 

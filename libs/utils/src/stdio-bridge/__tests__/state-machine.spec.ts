@@ -250,6 +250,41 @@ describe('bridge state machine (issue #399)', () => {
       expect(forwarded).toEqual(expected);
     });
 
+    it('is dropped when its child exits while the frames before it are sent again', async () => {
+      const forwarded: unknown[] = [];
+      const releases = new Map<unknown, () => void>();
+      const fsm = createBridgeStateMachine({
+        log: makeLog(),
+        bufferSize: 8,
+        reloadDeadlineMs: 30_000,
+        respond: () => undefined,
+        forward: async (frame) => {
+          forwarded.push(frame.id);
+          if (forwarded.length <= 2) await new Promise<void>((resolve) => releases.set(frame.id, resolve));
+        },
+      });
+      const settled = () => new Promise((r) => setImmediate(r));
+      fsm.onBootStart();
+      await fsm.relayUpstream({ jsonrpc: '2.0', id: 7, method: 'elicitation/create', params: {} });
+      for (const id of [1, 2]) await fsm.enqueue({ jsonrpc: '2.0', id, method: 'tools/call' });
+      await fsm.enqueue(answer);
+      fsm.onChildReady();
+      await settled();
+      drained(fsm);
+      fsm.onChildReady();
+      releases.get(1)?.();
+      await settled();
+      expect(forwarded).toEqual([1, 2]);
+
+      crash(fsm);
+      releases.get(2)?.();
+      await settled();
+      fsm.onChildReady();
+      await settled();
+
+      expect(forwarded).not.toContain(7);
+    });
+
     it('is not taken for the answer to a question of the next child with the same id', async () => {
       const forwarded: JsonRpcFrame[] = [];
       let release: () => void = () => undefined;

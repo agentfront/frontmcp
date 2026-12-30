@@ -5,6 +5,7 @@
  * `html` / `trustedHtml` — the explicit trusted-markup API for UI templates (#601).
  */
 import { createTemplateHelpers, html, isTrustedHtml, trustedHtml, type TrustedHtml } from '../index';
+import { isScriptUrl } from '../sanitize-html';
 
 const PAYLOAD = '<img src=x onerror="window.__trusted_html_xss=1">';
 
@@ -123,6 +124,18 @@ describe('a value that fills a URL attribute', () => {
       '<a href="/a" title="javascript:go()">x</a>',
     ],
     ['another attribute', html`<p title="${'javascript:go()'}">x</p>`, '<p title="javascript:go()">x</p>'],
+    ['text that reads like a link', asWritten`<p>href="${'javascript:go()'}"</p>`, '<p>href="javascript:go()"</p>'],
+    [
+      'an attribute whose text reads like a link',
+      asWritten`<a title='href="${'javascript:go()'}"'>x</a>`,
+      `<a title='href="javascript:go()"'>x</a>`,
+    ],
+    [
+      'code of a template in a list',
+      asWritten`<p>${[asWritten`<a href="javascript:go()">x</a>`, 'y']}</p>`,
+      '<p><a href="javascript:go()">x</a>y</p>',
+    ],
+    ['a tag named like a property', asWritten`<constructor>${'x'}</constructor>`, '<constructor>x</constructor>'],
   ])('keeps %s', (_label, markup, expected) => {
     expect(String(markup)).toBe(expected);
   });
@@ -163,8 +176,58 @@ describe('a value that fills a URL attribute', () => {
       '<a href="/a">x</a><a href="#">y</a>',
     ],
     ['that nothing closes', asWritten`<a href="${'java'}\t${'script:go()'}`, '<a href="#'],
+    [
+      'after an attribute whose text reads like a link',
+      asWritten`<a title='href="${'details'}' href="${'javascript:go()'}">x</a>`,
+      `<a title='href="details' href="#">x</a>`,
+    ],
+    ['after a quote in the text', asWritten`<p>a="b <a href="${'javascript:go()'}">x</a>`, '<p>a="b <a href="#">x</a>'],
+    [
+      'after a quote in a comment',
+      asWritten`<!-- <a b="${'c'} --><a href="${'javascript:go()'}">x</a>`,
+      '<!-- <a b="c --><a href="#">x</a>',
+    ],
+    [
+      'after a quote in a script',
+      asWritten`<script>a<b="</script><a href="${'javascript:go()'}">x</a>`,
+      '<script>a<b="</script><a href="#">x</a>',
+    ],
+    ['in a tag whose name is a value', asWritten`<${'a'} href="${'javascript:go()'}">x`, '<a href="#">x'],
+    [
+      'in the attributes of a tag that another template writes',
+      asWritten`<a ${asWritten`title="a<b" href="${'javascript:go()'}"`}>x</a>`,
+      '<a title="a<b" href="#">x</a>',
+    ],
+    ['in an attribute that is a value', asWritten`<a ${'href=javascript:go()'}>x</a>`, '<a href=#>x</a>'],
   ])('writes # for a javascript: URL, %s', (_label, markup, expected) => {
     expect(String(markup)).toBe(expected);
+  });
+
+  it('reads the parts of a template as a parser does, in any order', () => {
+    const parts =
+      `<a |<a href="|<a href='|<a href=| href="| href='| href=|"|'| title="| title='|>| |/|=|<|</a>|</|text |it's |` +
+      `<!--|-->|<!-->|<!doctype html>|<script>|</script>|<style>|</style>|<title>|</title>|<svg>|</svg>|/>|\t|<b|?`;
+    const literals = parts.split('|');
+    const values = ['javascript:go()', 'java', 'script:go()', '\tjavascript:go()', 'href=javascript:go()', '', 'x'];
+    let state = 7;
+    const next = (count: number) => (state = (state * 48_271) % 2_147_483_647) % count;
+    const written: string[] = [];
+    let links = 0;
+
+    for (let round = 0; round < 8_000; round++) {
+      const strings = Array.from({ length: 2 + next(3) }, () =>
+        Array.from({ length: next(5) }, () => literals[next(literals.length)]).join(''),
+      );
+      const filled = strings.slice(1).map(() => values[next(values.length)]);
+      const markup = String(html(Object.assign(strings, { raw: strings }), ...filled));
+      for (const link of Array.from(parse(markup).querySelectorAll('[href]'))) {
+        links++;
+        if (isScriptUrl(link.getAttribute('href') ?? '')) written.push(JSON.stringify({ strings, filled }));
+      }
+    }
+
+    expect(links).toBeGreaterThan(500);
+    expect(written).toEqual([]);
   });
 
   it('reads long values in linear time', () => {
@@ -176,6 +239,8 @@ describe('a value that fills a URL attribute', () => {
 
     html(strings, ...values);
     asWritten`<a ${' href ='.repeat(100_000)} href="${'='.repeat(100_000)}">x</a>`;
+    asWritten`${trustedHtml('title="<" '.repeat(100_000))}`;
+    asWritten`${trustedHtml('<!-- <a b="'.repeat(100_000))}`;
 
     expect(performance.now() - start).toBeLessThan(2_000);
   });

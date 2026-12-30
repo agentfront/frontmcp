@@ -7,7 +7,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { SqliteTaskStore, type TaskRecord } from '@frontmcp/storage-sqlite';
+import { SqliteTaskStore, type SqliteTaskRecord as TaskRecord } from '@frontmcp/storage-sqlite';
 
 const SESSION = 'e2e-session';
 const EXPIRES_IN_MS = 8000;

@@ -225,13 +225,19 @@ export class WorkflowSchedules implements OnReady {
 
   /**
    * An app's schedule goes on from when it was last taken under the server's key, where it was before 1.15.14. Answers
-   * the scheduled time whose run is still owed there.
+   * the scheduled time whose run was still owed there then, which is kept beside the app's ledger for the next process.
    */
   private async continueFrom(serverKey: string, key: string, storage: RootStorage): Promise<number | undefined> {
-    const lastTaken = await storage.get(ranKeyOf(serverKey));
-    if (lastTaken === null) return undefined;
-    await storage.set(ranKeyOf(key), lastTaken, { ifNotExists: true });
-    return readLedger(lastTaken)?.owed;
+    const owedKey = `${ranKeyOf(key)}:owed-by-server`;
+    if ((await storage.get(ranKeyOf(key))) === null) {
+      const lastTaken = await storage.get(ranKeyOf(serverKey));
+      if (lastTaken === null) return undefined;
+      const owed = readLedger(lastTaken)?.owed;
+      if (owed !== undefined) await storage.set(owedKey, String(owed), { ifNotExists: true });
+      await storage.set(ranKeyOf(key), lastTaken, { ifNotExists: true });
+    }
+    const owedByServer = await storage.get(owedKey);
+    return owedByServer === null ? undefined : Number(owedByServer);
   }
 
   /** Start the scheduled run with this id as the schedule's role, unless it exists; failures are logged. */
