@@ -52,6 +52,7 @@ function widgetsOf(scope: Scope, root: string): ServerWidget[] {
           resourceMode?: 'cdn' | 'inline';
           hydrate?: boolean;
           runtimeOptions?: { hydrate?: boolean };
+          fileBundleOptions?: FileSourceBuild['bundleOptions'];
         }
       | undefined;
     const source = ui?.template as FileSource | undefined;
@@ -61,7 +62,12 @@ function widgetsOf(scope: Scope, root: string): ServerWidget[] {
     const hydrate = ui?.hydrate ?? ui?.runtimeOptions?.hydrate ?? false;
     const unsetModes = BUILT_ONCE_SERVING_MODES.includes(servingMode) ? ['cdn'] : ['cdn', 'inline'];
     const builds = (ui?.resourceMode ? [ui.resourceMode] : unsetModes).map((resourceMode) =>
-      buildOf(root, source, { inlineReact: resourceMode === 'inline', hydrate, transformOnly: false }),
+      buildOf(root, source, {
+        inlineReact: resourceMode === 'inline',
+        hydrate,
+        transformOnly: false,
+        bundleOptions: ui?.fileBundleOptions,
+      }),
     );
     widgets.push({ namedBy: `tool "${tool.fullName}"`, source, builds });
   }

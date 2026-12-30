@@ -213,6 +213,12 @@ export interface PlatformAdapter {
   sendMessage(content: string): Promise<void>;
 
   /**
+   * Tell the model something about the widget, such as what the person picked, without a message in the chat.
+   * An object is merged into the last one, unless `merge` is `false`. The model sees the latest state.
+   */
+  updateModelContext?(context: unknown, merge?: boolean): Promise<void>;
+
+  /**
    * Open an external link.
    * @param url - URL to open
    */
@@ -529,6 +535,7 @@ export interface FrontMcpBridgeInterface {
   getStructuredContent<T = unknown>(): T | null;
   callTool(name: string, args: Record<string, unknown>): Promise<unknown>;
   sendMessage(content: string): Promise<void>;
+  updateModelContext(context: unknown, merge?: boolean): Promise<void>;
   openLink(url: string): Promise<void>;
   requestDisplayMode(mode: DisplayMode): Promise<void>;
   setSize(size: WidgetSize): Promise<void>;

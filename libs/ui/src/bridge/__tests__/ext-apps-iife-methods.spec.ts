@@ -11,15 +11,21 @@ describe('@frontmcp/ui bridge IIFE ext-apps methods', () => {
 
   it('calls server tools with tools/call, marked as the widget own call', () => {
     expect(script).toContain(
-      "this.sendRequest('tools/call', { name: name, arguments: args || {}, _meta: { 'frontmcp/widgetCall': true } })",
+      "var params = { name: name, arguments: args || {}, _meta: { 'frontmcp/widgetCall': true } };\n    return this.sendRequest('tools/call', params, 300000);",
     );
     expect(script).toContain('this.hostCapabilities.serverTools');
   });
 
   it('opens links with ui/open-link and asks for a display mode with ui/request-display-mode', () => {
-    expect(script).toContain("this.sendRequest('ui/open-link', { url: url })");
+    expect(script).toContain("this.sendRequest('ui/open-link', { url: url }, 300000)");
     expect(script).toContain("this.sendRequest('ui/request-display-mode', { mode: mode })");
     expect(script).toContain('this.hostCapabilities.openLinks');
+  });
+
+  it('sends a message as the user, in content blocks, and as a prompt in ChatGPT', () => {
+    expect(script).toContain("var params = { role: 'user', content: [{ type: 'text', text: content }] };");
+    expect(script).toContain("this.sendRequest('ui/message', params, 300000)");
+    expect(generateBridgeIIFE({ adapters: ['openai'] })).toContain('sendFollowUpMessage({ prompt: content })');
   });
 
   it('declares its display modes, asks only for one the host offers and keeps the mode the host set', () => {

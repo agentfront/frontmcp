@@ -95,6 +95,7 @@ Or use the FileSource form — it sidesteps the issue.
 | `resourceMode`                                          | host-detect           | `'cdn'` / `'inline'`. Leave unset — the framework host-detects (Claude → `'inline'`, #456).                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `hydrate`                                               | `false`               | For a `{ file }` `.tsx` / `.jsx` widget: render it on the server into `#root` with the call's data and hydrate it in the page (`hydrateRoot`). Same as `runtimeOptions.hydrate`. On any other template, startup refuses it.                                                                                                                                                                                                                                                                                                                                    |
 | `externals`, `dependencies`                             | —                     | CDN externals for FileSource widgets.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `fileBundleOptions`                                     | `{ minify: true }`    | How the page of a `{ file }` `.tsx` / `.jsx` widget is bundled: `minify`, `sourceMaps` (default `false`), `target` (default `'es2020'`). To debug one: `{ minify: false, sourceMaps: true }`; the map is in the page and holds the widget's source code. Since 2.0; before, only a Cloudflare Worker's pages were minified and the option had no effect.                                                                                                                                                                                                       |
 | `customShell`, `invocationStatus`, `widgetCapabilities` | —                     | Platform-specific knobs.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `prefersBorder`, `sandboxDomain`                        | —                     | Sent on the widget resource as `_meta.ui.prefersBorder` / `_meta.ui.domain` (MCP Apps) and `_meta['openai/widgetPrefersBorder']` / `_meta['openai/widgetDomain']`.                                                                                                                                                                                                                                                                                                                                                                                             |
 | `runtimeOptions.markdown`                               | —                     | For a Markdown template: `gfm: true` adds GitHub-flavored tables, task lists, `~~strikethrough~~` and links for bare URLs; `highlightTheme: 'github'` highlights fenced code that names its language (needs the optional `highlight.js` peer) and puts the theme stylesheet in the page. On a template that isn't Markdown, startup refuses it.                                                                                                                                                                                                                |
@@ -106,7 +107,7 @@ Or use the FileSource form — it sidesteps the issue.
 
 ## Components and hooks
 
-`@frontmcp/ui` has **no** `card()`, `badge()`, `descriptionList()`, `button()`, `form()` or `input()` functions. Widgets use React: components from `@frontmcp/ui/components` (`Alert`, `Avatar`, `Badge`, `Button`, `Card`, `List`, `Loader`, `Modal`, `Select`, `Table`, `TextField`) and bridge hooks from `@frontmcp/ui/react` (`useToolInput`, `useToolOutput`, `useCallTool`, `useTheme`, `useHostContext`, ...). A `.tsx` widget receives `{ output, loading }`.
+`@frontmcp/ui` has **no** `card()`, `badge()`, `descriptionList()`, `button()`, `form()` or `input()` functions. Widgets use React: components from `@frontmcp/ui/components` (`Alert`, `Avatar`, `Badge`, `Button`, `Card`, `List`, `Loader`, `Modal`, `Select`, `Table`, `TextField`) and bridge hooks from `@frontmcp/ui/react` (`useToolInput`, `useToolOutput`, `useCallTool`, `useSendMessage`, `useUpdateModelContext`, `useTheme`, `useHostContext`, ...). A `.tsx` widget receives `{ output, loading }`.
 
 `useCallTool` returns a **tuple**, not an object:
 
@@ -370,6 +371,8 @@ ui: {
 | Bridge method                                                   | Purpose                                                |
 | --------------------------------------------------------------- | ------------------------------------------------------ |
 | `callTool(name, args)`                                          | Invoke another tool (the host may still refuse)        |
+| `sendMessage(text)`                                             | Post a message to the chat as the person               |
+| `updateModelContext(data, merge?)`                              | Tell the model what the person did, no chat message    |
 | `getToolInput()` / `getToolOutput()` / `getStructuredContent()` | Read the tool data                                     |
 | `getWidgetState()` / `setWidgetState(state)`                    | Persisted per-widget state                             |
 | `getHostContext()` / `getTheme()` / `getDisplayMode()`          | Host context                                           |
@@ -378,6 +381,23 @@ ui: {
 | `onToolResponseMetadata(cb)`                                    | Subscribe to `ui/html` arrival (inline mode)           |
 
 The bridge routes to the right host adapter (OpenAI SDK / Claude postMessage / FrontMCP direct) automatically. **Never call `window.openai.*` directly** — it works on OpenAI but breaks everywhere else.
+
+### Telling the chat and the model
+
+```tsx
+import { useCallTool, useSendMessage, useUpdateModelContext } from '@frontmcp/ui/react';
+
+const [hold] = useCallTool('hold_seats');
+const [say] = useSendMessage();
+const [tellModel, { error }] = useUpdateModelContext();
+
+await tellModel({ pickedSeats: ['A1', 'A2'] }); // the model knows it in the next turn, the chat stays as it is
+await say('Hold these two seats for me'); // a message in the chat, which the model answers
+```
+
+- `updateModelContext()` merges an object into the last one, and `merge: false` replaces it. The host keeps the latest only. MCP Apps hosts get `ui/update-model-context`; in ChatGPT it is the `modelContent` of the widget state.
+- A host that can't take a message or context rejects the call; the hooks give it as `error` and don't throw.
+- A host may ask the person to allow a tool call, a message or a link, so those wait up to 5 minutes for its answer. Every other request waits 10 seconds.
 
 ### Theme
 

@@ -48,10 +48,12 @@ export {
   useCallTool,
   useToolCalls,
   useSendMessage,
+  useUpdateModelContext,
   useOpenLink,
   // Types
   type McpBridgeContextValue,
   type McpBridgeProviderProps,
+  type SendState,
   type ToolState,
   type UseCallToolOptions,
   type UseCallToolReturn,

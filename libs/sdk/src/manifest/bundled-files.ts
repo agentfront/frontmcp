@@ -28,9 +28,10 @@ export function bundledPath(root: string, path: string): string {
 
 /** The one key of a widget's or page's build, for the build that compiles it and the runtime that looks it up. */
 export function bundledWidgetKey(root: string, source: FileSource, build: FileSourceBuild): string {
-  const { inlineReact, hydrate, transformOnly } = build;
+  const { inlineReact, hydrate, transformOnly, bundleOptions } = build;
   const exportName = source.exportName ?? 'default';
-  return JSON.stringify([bundledPath(root, source.file), exportName, inlineReact, hydrate, transformOnly]);
+  const path = bundledPath(root, source.file);
+  return JSON.stringify([path, exportName, inlineReact, hydrate, transformOnly, bundleOptions]);
 }
 
 function widgetLookup({ root, widgets }: BundledFiles): CompiledWidgetLookup {

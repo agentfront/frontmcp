@@ -9,6 +9,7 @@ interface WidgetBuild {
   inlineReact: boolean;
   hydrate: boolean;
   transformOnly: boolean;
+  bundleOptions?: object;
 }
 
 /** A `{ file }` widget or `auth.ui` page, and each way it is built, as `listServerFiles()` of `@frontmcp/sdk` does. */

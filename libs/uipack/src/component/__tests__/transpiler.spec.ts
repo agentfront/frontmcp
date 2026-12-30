@@ -184,6 +184,23 @@ describe('bundleFileSource', () => {
     expect(opts.treeShaking).toBe(true);
   });
 
+  it('minifies the page by default, without a source map', () => {
+    const { bundleFileSource: bundle } = require('../transpiler');
+
+    bundle('const x = 1;', 'widget.tsx', '/app/src', 'Widget');
+
+    expect(mockBuildSync.mock.calls[0][0]).toMatchObject({ minify: true, sourcemap: false, target: 'es2020' });
+  });
+
+  it('builds the page as `ui.fileBundleOptions` says', () => {
+    const { bundleFileSource: bundle } = require('../transpiler');
+
+    const bundleOptions = { minify: false, sourceMaps: true, target: 'es2022' };
+    bundle('const x = 1;', 'widget.tsx', '/app/src', 'Widget', { bundleOptions });
+
+    expect(mockBuildSync.mock.calls[0][0]).toMatchObject({ minify: false, sourcemap: 'inline', target: 'es2022' });
+  });
+
   it('should append mount code with the component name', () => {
     const { bundleFileSource: bundle } = require('../transpiler');
 

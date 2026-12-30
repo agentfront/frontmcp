@@ -51,7 +51,7 @@ test.describe('Widget Rendering Pipeline E2E', () => {
     });
 
     test('should contain bundled React component code', async ({ mcp }) => {
-      const resource = await mcp.resources.read('ui://widget/react-weather.html');
+      const resource = await mcp.resources.read('ui://widget/debug-weather.html');
       const html = resource.text()!;
 
       // Must have <script type="module"> with the bundled component
@@ -105,7 +105,7 @@ test.describe('Widget Rendering Pipeline E2E', () => {
     });
 
     test('should bundle @frontmcp/ui from local dist (not esm.sh)', async ({ mcp }) => {
-      const resource = await mcp.resources.read('ui://widget/react-weather.html');
+      const resource = await mcp.resources.read('ui://widget/debug-weather.html');
       const html = resource.text()!;
 
       // @frontmcp/ui components should be bundled inline (not external)
