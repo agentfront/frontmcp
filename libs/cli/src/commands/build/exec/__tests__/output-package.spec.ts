@@ -89,7 +89,7 @@ describe('the package.json of a build output', () => {
     });
   });
 
-  it('lists the declared runtime packages, and the installed version of each other package the bundles import', async () => {
+  it('lists the declared runtime packages, and as optional what else the bundles import', async () => {
     await writePackage(project, {
       dependencies: { '@frontmcp/sdk': '^2.0.0', sharp: '^1.0.0' },
       devDependencies: { '@modelcontextprotocol/client': '^2.6.0' },
@@ -106,9 +106,8 @@ describe('the package.json of a build output', () => {
       'reflect-metadata': expect.any(String),
       '@modelcontextprotocol/client': '^2.6.0',
       sharp: '1.4.0',
-      '@acme/native': '3.0.0',
     });
-    expect(optionalDependencies).toEqual({ ioredis: '^5.0.0' });
+    expect(optionalDependencies).toEqual({ ioredis: '^5.0.0', '@acme/native': '3.0.0' });
   });
 
   it('asks for the MCP client a CLI needs, before anything is built', async () => {

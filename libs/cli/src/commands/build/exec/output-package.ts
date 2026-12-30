@@ -120,12 +120,15 @@ function toDependencies(specs: readonly string[]): Record<string, string> {
 
 /**
  * What the bundles load from `node_modules`: the runtime packages `frontmcp install` installs, and each other package
- * the bundles import (`externalImports`), with the version the project has installed.
+ * the bundles import (`externalImports`), with the version the project has installed. One the project does not list in
+ * `dependencies`, such as `fsevents`, is optional: another operating system may not have it.
  */
 export async function outputDependencies(
   projectDir: string,
   externalImports: readonly string[],
 ): Promise<OutputDependencies> {
+  const projectFile = packageFileIn(projectDir);
+  const project = (await fileExists(projectFile)) ? await readJSON<PackageJson>(projectFile) : undefined;
   const specs = resolveRuntimePackageSpecs(projectDir);
   const dependencies = toDependencies(specs.required);
   const optionalDependencies = toDependencies(specs.optional);
@@ -133,7 +136,9 @@ export async function outputDependencies(
   for (const name of new Set(imported)) {
     if (name in dependencies || name in optionalDependencies) continue;
     const version = await installedVersion(name, projectDir);
-    if (version) dependencies[name] = version;
+    if (!version) continue;
+    if (project?.dependencies?.[name]) dependencies[name] = version;
+    else optionalDependencies[name] = version;
   }
   return { dependencies, optionalDependencies };
 }
