@@ -29,6 +29,7 @@ const config: Config.InitialOptions = {
   moduleNameMapper: {
     '^@frontmcp/testing$': '<rootDir>/../../../libs/testing/src/index.ts',
     '^@frontmcp/sdk$': '<rootDir>/../../../libs/sdk/src/index.ts',
+    '^@frontmcp/storage-sqlite$': '<rootDir>/../../../libs/storage-sqlite/src/index.ts',
   },
   ...e2eCoveragePreset,
   coverageDirectory: '../../../coverage/e2e/demo-e2e-local-runtime',

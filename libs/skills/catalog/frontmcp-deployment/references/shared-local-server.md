@@ -175,7 +175,8 @@ With the Unix socket, a socket path longer than a socket address holds (103 byte
    through the normal HTTP flows (`http:request`, `session:verify`, the MCP handlers, every hook), with `auth` replaced
    by static-token auth for that token. Of `http` it keeps `entryPath` (the MCP path, which the record carries),
    `routes`, `auth` (people sign-in, see [Pages and HTTP routes](#pages-and-http-routes)), `bodyLimit`,
-   `urlencodedLimit`, `securityHeaders` and `forwardHeaders`; where it listens, its CORS (none) and its Host and Origin
+   `urlencodedLimit`, `headersTimeout`, `requestTimeout`, `maxConnections` (each session holds one for its notification
+   stream), `maxPendingBodies`, `securityHeaders`, `forwardHeaders` and `landingPage`; where it listens, its CORS (none) and its Host and Origin
    checks are the shared server's own, so `port`, `socketPath`, `cors`, `security`, `hostFactory` and `userContent` do
    not apply to it. A detached job runs as on any server started from its entry (see
    [Detached jobs](#detached-jobs)). An app with `auth` of its own (an `@App({ auth })` that gets an

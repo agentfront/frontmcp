@@ -3144,9 +3144,11 @@ To change: write the pattern of `matches` in the rule, or compare the argument w
 Two new options, both without a limit by default:
 
 - **`http.maxConnections`**: the connections the listener holds at once. It closes one more without an answer. An open SSE or Streamable HTTP stream holds its connection.
-- **`http.maxPendingBodies`**: the JSON and form requests whose body may still be arriving at the same time. One more answers the request that has waited longest with `503` and `Retry-After`.
+- **`http.maxPendingBodies`**: the JSON and form requests whose body may still be arriving at the same time. One more answers the request that has waited longest with `503` and `Retry-After`, and closes its connection. While an earlier answer on that connection is still open, it closes without the `503`.
 
 A production server that other machines can reach, and that sets neither, logs one warning at startup (`OPEN_REQUESTS_UNLIMITED`).
+
+A shared local server (`runShared()`) applies both, and now `headersTimeout`, `requestTimeout` and `landingPage` of `http` too.
 
 To change: set both options above what your clients need, or keep such limits at your proxy.
 
@@ -3431,7 +3433,7 @@ const updated = await store.update(taskId, sessionId, { status: 'completed' }); 
 
 This concerns servers with `splitByApp` or standalone apps, where an app has an endpoint of its own.
 
-**Schedules.** Two apps with a `trigger: 'schedule'` workflow of the same name each run it. Before, they shared one lease, and only one of them ran. The lease of such an app has a new name (`:app:<app id>` at the end) and goes on from the last run under the old one, so while instances of the old and the new version run side by side, a scheduled time can start one run in each.
+**Schedules.** Two apps with a `trigger: 'schedule'` workflow of the same name each run it. Before, they shared one lease, and only one of them ran. The lease of such an app has a new name (`:app:<app id>` at the end) and goes on from the last run under the old one. A scheduled time whose run was still owed there gets one run, not two. While the old lease cannot be read, the schedule waits, logs one error and tries again every 20 seconds. While instances of the old and the new version run side by side, a scheduled time can start one run in each.
 
 **Stored events.** The event subscriptions, deliveries and cursors of all apps are under the one key prefix of `events.store`. With a store in Redis or SQLite the server names each such app in a warning at startup. `future: { eventKeysByApp: true }` turns on the 2.0 behaviour (BC2-259): each app keeps them under `<keyPrefix>app:<hash of its id>:`. Subscriptions stored before that are not found after it, and their clients subscribe again.
 
@@ -4361,7 +4363,7 @@ await openLink('https://example.com/report');
 **Package:** `@frontmcp/uipack` | **Category:** change | **Severity:** low
 
 - `ui.fileBundleOptions` of a `{ file }` widget works: `minify` (default `false`), `sourceMaps` (default `false`) and `target` (default `'es2020'`). Without it, the page stays as it was. `sourceMaps: true` puts the widget's source code into the page. In 2.0 the page is minified by default.
-- In a template, `` html`<a href="${url}">` `` writes `#` for a `javascript:` or `vbscript:` URL that fills an attribute such as `href`, `src` or `action`. A value from `trustedHtml()` stays as it is.
+- In a template, `` html`<a href="${url}">` `` writes `#` for a `javascript:` or `vbscript:` URL that fills an attribute such as `href`, `src` or `action`. An attribute with several parts is checked as a whole, up to its closing quote, also with tabs or line breaks between the parts. A value from `trustedHtml()` stays as it is, and so does a URL that the literal part of the template begins with `javascript:`.
 - A widget whose code holds an HTML comment and a script tag in a text is shown.
 - The error of a page shell that cannot be fetched names the address by its host.
 

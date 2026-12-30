@@ -531,6 +531,59 @@ describe('SqliteTaskStore', () => {
       cleanup(p);
     });
 
+    it.each([
+      ['get', (s: SqliteTaskStore) => s.get('second', 's-1')],
+      ['update', (s: SqliteTaskStore) => s.update('second', 's-1', { statusMessage: 'late' })],
+      ['list', async (s: SqliteTaskStore) => (await s.list('s-1')).tasks[1]],
+    ])(
+      '%s keeps a task that another process ended after it was read, past the expiry it had then',
+      async (name, run) => {
+        const p = tmpDbPath();
+        const start = Date.now();
+        const now = jest.spyOn(Date, 'now').mockReturnValue(start);
+        const other = new SqliteTaskStore({ path: p, ttlCleanupIntervalMs: 0 });
+        const s = new SqliteTaskStore({ path: p, ttlCleanupIntervalMs: 0, livenessProbe: (pid) => pid === 2 && ended });
+        let ended = false;
+        const endSecond = () => {
+          if (ended) return;
+          ended = true;
+          now.mockReturnValue(start);
+          const outcome = { kind: 'ok' as const, data: 'done' };
+          void other.update('second', 's-1', { status: 'completed', outcome, expiresAt: start + 600_000 });
+          now.mockReturnValue(start + 1_001);
+        };
+        try {
+          await s.create(makeRecord({ taskId: 'first', executor: { host: 'cli', pid: 1 } }));
+          const createdAt = new Date(start + 1).toISOString();
+          const expiresAt = start + 1_000;
+          await s.create(makeRecord({ taskId: 'second', createdAt, expiresAt, executor: { host: 'cli', pid: 1 } }));
+          if (name === 'list') await s.subscribeTerminal('first', 's-1', endSecond);
+          else {
+            now.mockReturnValue(start + 1_001);
+            const reads = (s as unknown as { stmts: { get: { get: (...key: string[]) => unknown } } }).stmts;
+            const read = reads.get;
+            reads.get = {
+              get: (...key) => {
+                const row = read.get(...key);
+                endSecond();
+                return row;
+              },
+            };
+          }
+
+          const found = await run(s);
+
+          if (name !== 'update') expect(found).toMatchObject({ status: 'completed', outcome: { data: 'done' } });
+          expect(await other.get('second', 's-1')).toMatchObject({ status: 'completed', outcome: { data: 'done' } });
+        } finally {
+          now.mockRestore();
+          await other.destroy();
+          await s.destroy();
+          cleanup(p);
+        }
+      },
+    );
+
     it('does not orphan-detect listed tasks with non-cli executor', async () => {
       const probe = jest.fn().mockReturnValue(false);
       const p = tmpDbPath();

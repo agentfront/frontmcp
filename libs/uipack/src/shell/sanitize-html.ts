@@ -351,7 +351,7 @@ function readAttribute(markup: string, start: number, attributes: ParsedAttribut
 }
 
 /** An attribute value as the browser reads it: character references decoded, NUL replaced. */
-function decodeAttributeValue(raw: string): string {
+export function decodeAttributeValue(raw: string): string {
   return decodeHTMLAttribute(raw).split('\u0000').join('\ufffd');
 }
 

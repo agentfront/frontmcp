@@ -11,6 +11,7 @@ import HtmlCardTool from './tools/html-card.tool';
 import HtmlTableTool from './tools/html-table.tool';
 import HybridStatusTool from './tools/hybrid-status.tool';
 import HydratedCounterTool from './tools/hydrated-counter.tool';
+import JoinedLinkTool from './tools/joined-link.tool';
 import LeakyReportTool from './tools/leaky-report.tool';
 import MarkdownListTool from './tools/markdown-list.tool';
 import MarkdownReportTool from './tools/markdown-report.tool';
@@ -51,6 +52,7 @@ import StatusCardTool from './tools/status-card.tool';
     BundledStaticNoteTool,
     BundledDynamicNoteTool,
     DualPayloadWeatherTool,
+    JoinedLinkTool,
   ],
   resources: [UiTemplatesResource],
   prompts: [UiShowcasePrompt],

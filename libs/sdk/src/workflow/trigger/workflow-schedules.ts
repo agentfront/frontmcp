@@ -4,7 +4,7 @@ import { sha256Hex, type RootStorage } from '@frontmcp/utils';
 import { WorkflowTriggerPrincipal, type OnReady } from '../../common';
 import { type WorkflowEntry } from '../../common/entries/workflow.entry';
 import { type FrontMcpLogger } from '../../common/interfaces/logger.interface';
-import { loadCronSchedule, type CronSchedule } from '../../duty/cron-schedule';
+import { loadCronSchedule, readLedger, type CronSchedule } from '../../duty/cron-schedule';
 import { describeThrown } from '../../duty/describe-thrown';
 import { DutyRunner, ranKeyOf } from '../../duty/duty.runner';
 import {
@@ -79,6 +79,8 @@ export class WorkflowSchedules implements OnReady {
   private unsubscribe?: () => void;
   private followed: Promise<void> = Promise.resolve();
   private leaseStoreRetry?: ReturnType<typeof setTimeout>;
+  /** The workflows whose last time under the server's key could not be read yet, each said once. */
+  private readonly unreadLedgers = new WeakSet<WorkflowEntry>();
   private started = false;
   private stopped = false;
 
@@ -134,6 +136,7 @@ export class WorkflowSchedules implements OnReady {
     for (const workflow of added) {
       try {
         const runner = await this.runnerOf(workflow, storage);
+        if (!runner) continue;
         this.runners.set(workflow, runner);
         await runner.start();
       } catch (error) {
@@ -163,13 +166,17 @@ export class WorkflowSchedules implements OnReady {
           logger.error(`The schedule of workflow "${workflow.name}" did not start: ${describeThrown(error)}`);
         }
       }
-      if (!this.stopped) {
-        clearTimeout(this.leaseStoreRetry);
-        this.leaseStoreRetry = setTimeout(() => void this.follow(), LEASE_STORE_RETRY_MS);
-        this.leaseStoreRetry.unref?.();
-      }
+      this.retryLater();
       return undefined;
     }
+  }
+
+  /** Look again a while later for schedules that did not start, unless they stopped. */
+  private retryLater(): void {
+    if (this.stopped) return;
+    clearTimeout(this.leaseStoreRetry);
+    this.leaseStoreRetry = setTimeout(() => void this.follow(), LEASE_STORE_RETRY_MS);
+    this.leaseStoreRetry.unref?.();
   }
 
   /** A cluster lease with Redis, a workspace one without. */
@@ -177,14 +184,28 @@ export class WorkflowSchedules implements OnReady {
     return leaseStorageConfig(this.options.redis, 'schedule', 'cluster').type === 'redis' ? 'cluster' : 'workspace';
   }
 
-  /** A cron runner for the workflow's schedule, on a lease in `storage`. */
-  private async runnerOf(workflow: WorkflowEntry, storage: RootStorage): Promise<DutyRunner> {
+  /**
+   * A cron runner for the workflow's schedule, on a lease in `storage`. Without the time an app's schedule goes on
+   * from it would miss a run, so while that can't be read there is none, and it is tried again a while later.
+   */
+  private async runnerOf(workflow: WorkflowEntry, storage: RootStorage): Promise<DutyRunner | undefined> {
     const { serverName, appId, logger } = this.options;
     const { input } = resolveWorkflowSchedule(workflow);
     const cron = await loadWorkflowSchedule(workflow);
     const serverKey = leaseKey(workflow.name, this.leaseScope(), serverName);
     const key = appId === undefined ? serverKey : `${serverKey}:app:${encodeURIComponent(appId)}`;
-    if (key !== serverKey) await this.continueFrom(serverKey, key, storage);
+    let owedByServer: number | undefined;
+    try {
+      if (key !== serverKey) owedByServer = await this.continueFrom(serverKey, key, storage);
+    } catch (error) {
+      if (!this.unreadLedgers.has(workflow)) {
+        logger.error(`The schedule of workflow "${workflow.name}" did not start: ${describeThrown(error)}`);
+      }
+      this.unreadLedgers.add(workflow);
+      this.retryLater();
+      return undefined;
+    }
+    this.unreadLedgers.delete(workflow);
     return new DutyRunner({
       name: workflow.name,
       label: `The schedule of workflow "${workflow.name}"`,
@@ -194,18 +215,23 @@ export class WorkflowSchedules implements OnReady {
       leaseMs: SCHEDULE_LEASE_MS,
       storage,
       logger,
-      run: (_context, scheduledAt) => this.startRun(workflow, input, scheduledRunId(key, scheduledAt)),
+      run: (_context, scheduledAt) => {
+        // The run of a time owed under the server's key may exist already, under the id that key gave it
+        const runKey = scheduledAt === owedByServer ? serverKey : key;
+        return this.startRun(workflow, input, scheduledRunId(runKey, scheduledAt));
+      },
     });
   }
 
-  /** An app's schedule goes on from when it was last taken under the server's key, where it was before 1.15.14. */
-  private async continueFrom(serverKey: string, key: string, storage: RootStorage): Promise<void> {
-    try {
-      const lastTaken = await storage.get(ranKeyOf(serverKey));
-      if (lastTaken !== null) await storage.set(ranKeyOf(key), lastTaken, { ifNotExists: true });
-    } catch (error) {
-      this.options.logger.verbose(`When the schedule "${key}" ran last is not known: ${describeThrown(error)}`);
-    }
+  /**
+   * An app's schedule goes on from when it was last taken under the server's key, where it was before 1.15.14. Answers
+   * the scheduled time whose run is still owed there.
+   */
+  private async continueFrom(serverKey: string, key: string, storage: RootStorage): Promise<number | undefined> {
+    const lastTaken = await storage.get(ranKeyOf(serverKey));
+    if (lastTaken === null) return undefined;
+    await storage.set(ranKeyOf(key), lastTaken, { ifNotExists: true });
+    return readLedger(lastTaken)?.owed;
   }
 
   /** Start the scheduled run with this id as the schedule's role, unless it exists; failures are logged. */

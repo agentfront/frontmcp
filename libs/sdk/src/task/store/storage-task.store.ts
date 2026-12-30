@@ -134,7 +134,7 @@ export class StorageTaskStore implements TaskStore {
     if (record.sessionId !== sessionId) return null;
     if (record.expiresAt && Date.now() > record.expiresAt) {
       // Best effort: the expired task is answered as gone even when its index entry cannot be removed
-      await this.delete(taskId, sessionId).catch((error: unknown) =>
+      await this.deleteUnchanged(record, JSON.stringify(record)).catch((error: unknown) =>
         this.logger?.warn('[StorageTaskStore] failed to clean up an expired task', {
           taskId,
           error: error instanceof Error ? error.message : String(error),
@@ -157,8 +157,8 @@ export class StorageTaskStore implements TaskStore {
       const existing = stored === null ? undefined : parseRecord(stored);
       if (stored === null || existing?.sessionId !== sessionId) return null;
       if (existing.expiresAt && Date.now() > existing.expiresAt) {
-        await this.delete(taskId, sessionId);
-        return null;
+        if (await this.deleteUnchanged(existing, stored)) return null;
+        continue;
       }
       if (isTerminal(existing.status) || (ifStatus && !ifStatus.includes(existing.status))) return null;
       const merged: TaskRecord = {
@@ -172,8 +172,8 @@ export class StorageTaskStore implements TaskStore {
       };
       const ttlSeconds = expiresAtToTTL(merged.expiresAt);
       if (ttlSeconds <= 0) {
-        await this.delete(taskId, sessionId);
-        return null;
+        if (await this.deleteUnchanged(existing, stored)) return null;
+        continue;
       }
       if (!(await this.writeOver(key, stored, merged, ttlSeconds))) continue;
       // Asked for an expiry: the index takes it, never shortening, also when a retry finds the record already saved
@@ -216,12 +216,28 @@ export class StorageTaskStore implements TaskStore {
   async delete(taskId: string, sessionId: string): Promise<void> {
     const existing = await this.records.get(recordKey(sessionId, taskId));
     await this.records.delete(recordKey(sessionId, taskId));
-    if (!existing) return;
+    if (existing) await this.forgetDeleted(existing);
+  }
+
+  /** Deletes `record` as it was read (`stored`); false when another write replaced or removed it since. */
+  private async deleteUnchanged(record: TaskRecord, stored: string): Promise<boolean> {
+    const key = recordKey(record.sessionId, record.taskId);
+    try {
+      if (!(await this.rawRecords.deleteIfEquals(key, stored))) return false;
+    } catch (error) {
+      if (!(error instanceof StorageNotSupportedError)) throw error;
+      await this.rawRecords.delete(key);
+    }
+    await this.forgetDeleted(record);
+    return true;
+  }
+
+  private async forgetDeleted(record: TaskRecord): Promise<void> {
     // The record is gone, so a retry would find nothing: the slot is released even when the index write fails
     try {
-      await (await this.loadSessionIndex()).remove(existing);
+      await (await this.loadSessionIndex()).remove(record);
     } finally {
-      await this.releaseSlot(existing);
+      await this.releaseSlot(record);
     }
   }
 
