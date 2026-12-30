@@ -35,6 +35,7 @@ function toolWith(name: string, ui: Record<string, unknown>) {
     toolWith('small', { displayMode: 'pip' }),
     toolWith('slow', { invocationStatus: { invoking: 'Looking for seats', invoked: 'Seats found' } }),
     toolWith('per_call', { template: () => '<p>seats</p>' }),
+    toolWith('per_call_own_size', { template: () => '<p>seats</p>', autoResize: false }),
   ],
 })
 class HallApp {}
@@ -81,6 +82,11 @@ describe('a widget in an MCP Apps host', () => {
 
     expect(text).toContain("['ui/html']");
     expect(text).not.toContain('<p>seats</p>');
+  });
+
+  it('gives that page the sizing options of the tool', async () => {
+    expect((await read('per_call_own_size')).text).toContain('window.__mcpWidgetSizing = {"autoResize":false};');
+    expect((await read('per_call')).text).not.toContain('window.__mcpWidgetSizing = {');
   });
 });
 

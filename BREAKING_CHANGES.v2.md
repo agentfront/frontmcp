@@ -6958,28 +6958,28 @@ In 1.x the default `servingMode: 'auto'` renders the page of a widget for each c
 
 The page of a `{ file }` React widget has React in it for every client (`resourceMode: 'inline'`); in 1.x only for Claude, and others loaded it from `https://esm.sh`. With `resourceMode: 'cdn'` the resource declares that host in `_meta.ui.csp.resourceDomains`.
 
-In ChatGPT the widget uses the MCP Apps bridge, and `window.openai` only when ChatGPT doesn't answer the bridge's handshake. A widget reports its height to the host without any sizing option; in 1.x only with one. `ui.displayMode` is also sent on the resource, as `_meta.ui.preferredDisplayMode` and `_meta['openai/ui']`, and `ui.invocationStatus` reaches ChatGPT as `_meta['openai/toolInvocation/…']`. `renderToolTemplate()` has no `platformType` option any more.
+With the defaults, each `{ file }` React widget is built when the server starts, about 30 ms per widget on Node, and a call no longer waits for it; on a serverless platform each cold start takes that much longer. `frontmcp build --target cloudflare` still builds the widgets into the Worker.
 
-Two tools of one name in two apps have a widget each: 1.x kept one page, and one `ui.csp`, for both. Theirs are read by the full names `tools/list` gives (`ui://widget/sales.report.html`), and `ui://widget/report.html` names neither.
+A page that is built at startup holds no call's data. A script in an HTML template that reads `window.__mcpToolOutput` or `window.__mcpToolInput` while the page loads worked in 1.x for a client that shows the page from `_meta['ui/html']`; it now gets `null`, and the widget can stay empty.
 
-To change: remove `servingMode: 'static'` and `resourceMode: 'inline'`, or keep them. A client of your own that reads the page of a `{ file }`, HTML or Markdown template from `_meta['ui/html']` reads it from the `ui://` resource, or the tool sets `servingMode: 'inline'`. A widget that must not report its height sets `autoResize: false`. A project without `@frontmcp/ui` or `esbuild` learns at startup that its widget can't be built, no longer at the first call.
+In ChatGPT the widget uses the MCP Apps bridge, and `window.openai` only when ChatGPT doesn't answer the bridge's handshake. A widget reports its height to the host without any sizing option; in 1.x only with one. `ui.displayMode` is also sent on the resource, as `_meta.ui.preferredDisplayMode` and `_meta['openai/ui']`, and `ui.invocationStatus` reaches ChatGPT as `_meta['openai/toolInvocation/…']`. `tools/list` sends `_meta['frontmcp/cdn']` only for a tool with `resourceMode: 'cdn'`. `renderToolTemplate()` has no `platformType` option any more.
+
+Two tools of one name in two apps each have their own page and their own `ui.csp`. Each page is read by the full name `tools/list` gives (`ui://widget/sales.report.html`), and `ui://widget/report.html` names neither.
+
+To change: remove `servingMode: 'static'` and `resourceMode: 'inline'`, or keep them. A client of your own that reads the page of a `{ file }`, HTML or Markdown template from `_meta['ui/html']` reads it from the `ui://` resource and hands the page each result, as an MCP Apps host does (`ui/notifications/tool-result`, after it answered `ui/initialize`), or the tool sets `servingMode: 'inline'`. A script that reads `window.__mcpToolOutput` takes the data from `window.FrontMcpBridge.onToolResult((output) => …)`, or stays as it is when its tool sets `servingMode: 'inline'`. A widget that must not report its height, or whose height is a share of its frame (`80vh`) and so gets smaller with each report, sets `autoResize: false`. A project without `@frontmcp/ui` or `esbuild`, or without the widget's file, learns at startup that its widget can't be built, no longer at the first call.
 
 **Before:**
 
 ```typescript
 // 1.x: an MCP Apps host shows the widget only with these two
-ui: { template: { file: widgetPath }, servingMode: 'static', resourceMode: 'inline' }
+@Tool({ name: 'seats', ui: { template: { file: widgetPath }, servingMode: 'static', resourceMode: 'inline' } })
 ```
 
 **After:**
 
 ```typescript
 // 2.0: the defaults
-ui: {
-  template: {
-    file: widgetPath;
-  }
-}
+@Tool({ name: 'seats', ui: { template: { file: widgetPath } } })
 ```
 
 **Automatic fix:** no

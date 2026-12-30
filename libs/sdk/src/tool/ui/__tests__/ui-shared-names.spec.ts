@@ -1,6 +1,6 @@
 /**
- * Two apps may each have a tool of one name (`sales.report`, `support.report`). Each has a widget of its own: its page,
- * what the page may load, and who may read it.
+ * Two apps may each have a tool of one name (`sales.report`, `support.report`). Each has its own page and its own
+ * `ui.csp`.
  */
 import 'reflect-metadata';
 
@@ -76,7 +76,7 @@ describe('tools of one name in two apps', () => {
     }
   });
 
-  it('are served to those who may see the tool, and not to those who may see the other', async () => {
+  it('have a page of their own when one of them is internal', async () => {
     const server = await serve(
       appOf('sales', { template: '<p>widget of sales</p>' }),
       appOf('support', { template: '<p>widget of support</p>' }, { visibility: 'internal' }),

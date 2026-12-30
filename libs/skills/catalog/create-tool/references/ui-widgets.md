@@ -178,12 +178,12 @@ export default function Widget({ output }: { output: { id: string } | null }) {
 
 - `resources/read ui://widget/{toolName}.html` serves only what was built at startup, without caller data: the widget itself, or, for a widget rendered for each call, a page that shows the page each result brings. For a `'direct-url'` or `'custom-url'` widget it serves a page that frames the widget's URL.
 - An `inline` render embeds the call's input and output. It is returned only in that call's `_meta['ui/html']` and is never cached where `resources/read` can serve it, so one caller can't read another caller's widget (GHSA-rhr9-vhpf-jqp7).
-- A page built at startup holds no call data (`window.__mcpToolInput` / `window.__mcpToolOutput` are `null`), so the bridge takes the result from the host: `ui/notifications/tool-result` (MCP Apps), or `window.openai.toolOutput` in an older ChatGPT. A `.tsx` widget renders with `loading: true` until it arrives, and `useToolOutput()` returns `null` until then.
+- A page built at startup holds no call data (`window.__mcpToolInput` / `window.__mcpToolOutput` are `null`), so the bridge takes the result from the host: `ui/notifications/tool-result` (MCP Apps), or `window.openai.toolOutput` in an older ChatGPT. A `.tsx` widget renders with `loading: true` until it arrives, and `useToolOutput()` returns `null` until then. A script in an HTML template takes it from `window.FrontMcpBridge.onToolResult((output) => …)`.
 - Set the mode once instead of per tool: `@FrontMcp({ ui: { servingMode: 'static' } })` for every tool, or `@App({ ui: { servingMode } })` for one app's tools. Precedence: the tool's own `ui.servingMode` > app > server > `'auto'`; the defaults take the same values (anything else fails startup), and a removed `'hybrid'` default is served as `'static'` with one warning per server or app. Before 2.0 `'auto'` rendered every widget for each call, and an MCP Apps host needed `servingMode: 'static'` to show it.
 - The result of a widget rendered for each call carries its page in `_meta['ui/html']`, about 40 KB and up. A call the widget makes back gets the data only: `FrontMcpBridge.callTool()` marks it `_meta['frontmcp/widgetCall']: true`, kept when the host passes `_meta` on.
 - A tool that returns a whole result (`content` and `structuredContent`) keeps both, and its widget gets the `structuredContent`.
 - `ui.bundlingMode` says when the page is built and picks the mode where `servingMode` leaves it open: with no `servingMode` on the tool (whatever the app or server default) or `'auto'`, `'dynamic'` serves `'inline'` on every platform, ChatGPT included, and `'static'` serves `'static'` on every platform, or keeps an inherited `'direct-url'` / `'custom-url'`, which build the page once as well. Startup refuses a tool whose own `servingMode` contradicts it (`'dynamic'` with anything but `'inline'`, `'static'` with `'inline'`) with `InvalidToolUiConfigError`, and a value other than `'static'` or `'dynamic'`.
-- Two tools of one name in two apps have a widget each, read by the full names `tools/list` gives them (`ui://widget/sales.report.html`).
+- Two tools of one name in two apps each have their own page and their own `ui.csp`, read by the full names `tools/list` gives them (`ui://widget/sales.report.html`).
 - The advertised URI percent-encodes the tool name; a 2.0 name (`app.tool` → `ui://widget/app.tool.html`) needs no escape. Encoded and raw forms both read back; a name that decodes to anything outside `A-Z a-z 0-9 _ - . / : @` is rejected.
 - `ui://widget/` and a tool's own `resourceUri` are kept for tool widgets: a read of or a subscription to one no tool with a UI declares answers "Resource not found", and so does the page of a tool the caller is never listed and cannot call (`authorities` that refuse the caller, `availableWhen`, `visibility: 'internal'`) or of one that is off. The page of a tool whose `authorities` read its arguments is served: no list shows that tool, and a call with the right ones runs. Any other `ui://` URI is an ordinary resource: a `@Resource` or `@ResourceTemplate` of your own (`ui://canvas/{id}` with mime type `text/html;profile=mcp-app`, say, a page per record that a tool's `_meta.ui.resourceUri` names) is read, subscribed to and checked like a resource on any other scheme. Up to 1.12.2 reading one answered "Resource not found".
 
@@ -325,12 +325,12 @@ ui: {
 
 See [`rules/widget-paths-anchor-with-import-meta-url.md`](../rules/widget-paths-anchor-with-import-meta-url.md).
 
-The widget is read when the tool is called, from the path the **compiled** tool computes — an anchored path points into the build output once the tool is compiled, so the file has to ship there (#649):
+The widget is read when the server starts (for a widget rendered for each call, when the tool is called), from the path the **compiled** tool computes — an anchored path points into the build output once the tool is compiled, so the file has to ship there (#649):
 
 - `frontmcp build` copies every `*.widget.tsx` / `*.widget.jsx` under the entry's directory into the output. The tsc-output target `distributed` gets them at the same relative path, next to each compiled tool. Bundled targets (`node`, `cli`, `lambda`, `vercel`) get them directly next to the bundle, because every bundled module's `__dirname` is the bundle's directory — keep each widget beside its tool and give it a unique file name (the build skips, and warns about, names used twice).
 - Only widget files are copied, not other local files a widget imports.
 - `frontmcp build --target cloudflare` copies none. A Worker has no file system and can't run esbuild, so the build compiles each `.tsx` / `.jsx` widget that a tool names, with the files it imports, and puts the result into the Worker. See "Widget, page and skill files" in `deploy-to-cloudflare`.
-- A plain `tsc` build copies nothing — add a copy step. A missing widget fails the call with an `ENOENT` error naming the path it looked for, and the `src/` file when one matches.
+- A plain `tsc` build copies nothing — add a copy step. A missing widget logs an `ENOENT` error naming the path it looked for, and the `src/` file when one matches; hosts then show the tool's result as JSON.
 
 ## `@frontmcp/ui` prerequisite (#443)
 
@@ -345,13 +345,13 @@ Match the version to `@frontmcp/sdk`. Without it, server-side bundling fails wit
 
 ## `esbuild` prerequisite (#649)
 
-`@frontmcp/uipack` loads `esbuild` on demand to bundle a `.tsx` / `.jsx` widget **when the tool is called**, so it must be installed where the server runs — as a runtime dependency:
+`@frontmcp/uipack` loads `esbuild` on demand to bundle a `.tsx` / `.jsx` widget **when the server starts** (for a widget rendered for each call, when the tool is called), so it must be installed where the server runs — as a runtime dependency:
 
 ```bash
 npm install esbuild   # in "dependencies", not "devDependencies"
 ```
 
-A Cloudflare Worker doesn't need it: there the build compiles the widgets. Projects created with `frontmcp create` already have it through the `frontmcp` package. `@frontmcp/uipack` declares it as an optional peer dependency (`>=0.27.0 <1`). Without it, the call fails with an error naming the widget. Bundling works the same in CommonJS and ES-module (`"type": "module"`) projects.
+A Cloudflare Worker doesn't need it: there the build compiles the widgets. Projects created with `frontmcp create` already have it through the `frontmcp` package. `@frontmcp/uipack` declares it as an optional peer dependency (`>=0.27.0 <1`). Without it, startup logs an error naming the widget. Bundling works the same in CommonJS and ES-module (`"type": "module"`) projects.
 
 ## Widget bridge — `window.FrontMcpBridge`
 
@@ -377,6 +377,7 @@ ui: {
 | `sendMessage(text)`                                             | Post a message to the chat as the person               |
 | `updateModelContext(data, merge?)`                              | Tell the model what the person did, no chat message    |
 | `getToolInput()` / `getToolOutput()` / `getStructuredContent()` | Read the tool data                                     |
+| `onToolResult(cb)`                                              | Get the tool's result when the host sends it           |
 | `getWidgetState()` / `setWidgetState(state)`                    | Persisted per-widget state                             |
 | `getHostContext()` / `getTheme()` / `getDisplayMode()`          | Host context                                           |
 | `onContextChange(cb)`                                           | Subscribe to host context changes (handshake included) |
@@ -442,7 +443,7 @@ What FrontMCP does with it:
 
 - **Static sizing CSS** — `preferredHeight` (initial `height`), `minHeight`, `maxHeight`, and `aspectRatio` are injected as a `<style>` block on `html` / `body` / `#root`, so the widget opens at the right size before any JS runs.
 - **`_meta` hints** — the same values ride along on the response/discovery `_meta` as `ui/preferredHeight`, `ui/minHeight`, `ui/maxHeight`, `ui/aspectRatio` (and nested under `_meta.ui` in `tools/list`), so hosts that read sizing from metadata pick it up.
-- **Runtime auto-resize** — unless `autoResize` is `false`, and with no sizing option set too, the bridge observes `<html>`, `<body>` and `#root` and reports the page height to the host (debounced via `requestAnimationFrame`), also firing a `widget:resize` event you can listen for. Call `window.FrontMcpBridge.setSize({ height, width, aspectRatio })` to report manually.
+- **Runtime auto-resize** — unless `autoResize` is `false`, and with no sizing option set too, the bridge observes `<html>`, `<body>` and `#root` and reports the page height to the host (debounced via `requestAnimationFrame`), also firing a `widget:resize` event you can listen for. Call `window.FrontMcpBridge.setSize({ height, width, aspectRatio })` to report manually. Give content a height of its own, not a share of the frame (`80vh`): a host that follows the reports makes the frame smaller each time. Set `autoResize: false` where it has to be a share.
 - **What is measured** — the whole document: `<html>` at `height: fit-content`, plus any content overflowing a fixed-height `<body>`, clamped by a px `max-height` on `<html>`. Body margins and margins collapsed through the body (an `<h2>` or `<ul>` at the edge) are counted, and the height shrinks when content does. `preferredHeight` / `minHeight` / `maxHeight` act as the floor and ceiling.
 - **When it is sent** — auto-resize reports wait for the bridge to initialize. In an ext-apps host the first report is sent after the `ui/initialize` handshake settles. `ui/notifications/size-changed` is a notification, so the host never answers it; it is refused locally (the promise rejects) only when no trusted origin exists, and auto-resize then retries that height on a later observation. A manual `setSize` called before the handshake, with no trusted origin configured, is held and only the latest size is sent right after it. `aspectRatio` stays part of the cross-platform `FrontMcpBridge.setSize` API; the ext-apps adapter leaves it out of the notification payload.
 

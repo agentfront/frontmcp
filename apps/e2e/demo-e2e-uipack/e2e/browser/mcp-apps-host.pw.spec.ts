@@ -4,6 +4,9 @@
  * ChatGPT has `window.openai` next to the MCP Apps bridge. A widget uses the bridge, and `window.openai` only in an older
  * ChatGPT that leaves the handshake without an answer. A widget rendered for each call shows the page its call brings.
  */
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
 import { expect, test, type Page } from '@playwright/test';
 
 import { buildShell } from '@frontmcp/uipack';
@@ -30,7 +33,7 @@ interface HostWindow {
   toolResult?: Record<string, unknown>;
 }
 
-/** Opens `html` in the frame of an MCP Apps host, which hands over `toolResult` once the widget is ready. */
+/** Opens `html` in the frame of an MCP Apps host, which hands over `toolResult` and gives the frame each height it hears. */
 async function openInHost(page: Page, html: string, { answers = true, toolResult = {} } = {}) {
   await page.addInitScript(
     (host) => {
@@ -41,6 +44,8 @@ async function openInHost(page: Page, html: string, { answers = true, toolResult
         own.requests.push({ method: data.method, params: data.params });
         const send = (message: object) => (source as Window).postMessage({ jsonrpc: '2.0', ...message }, '*');
         if (!own.answers) return;
+        const view = document.getElementById('view');
+        if (view && data.method === 'ui/notifications/size-changed') view.style.height = `${data.params.height}px`;
         if (data.method === 'ui/notifications/initialized') {
           send({ method: 'ui/notifications/tool-result', params: own.toolResult });
         }
@@ -66,6 +71,9 @@ const requestsOf = (page: Page, method: string) =>
     (wanted) => (window as unknown as HostWindow).requests.filter((request) => request.method === wanted),
     method,
   );
+
+const heightsOf = async (page: Page) =>
+  (await requestsOf(page, 'ui/notifications/size-changed')).map(({ params }) => Number(params['height']));
 
 function widgetPage(): string {
   const { html } = buildShell(WIDGET, { toolName: 'seats' });
@@ -130,5 +138,80 @@ test.describe('A widget in an MCP Apps host', () => {
     await expect.poll(() => requestsOf(page, 'tools/call')).toHaveLength(1);
     expect(await requestsOf(page, 'ui/initialize')).toHaveLength(1);
     expect(await requestsOf(page, 'ui/notifications/initialized')).toHaveLength(1);
+  });
+
+  const GROWING = () =>
+    '<div id="list" style="height:600px"></div><button onclick="list.style.height=\'1000px\'">More</button>';
+
+  function openCall(page: Page, sizing?: { autoResize: boolean }, template: () => unknown = GROWING) {
+    const call = { toolName: 'seats', input: {}, output: {}, template, escapeStringResults: false, sizing };
+    const toolResult = { _meta: renderToolTemplate(call).meta };
+    return openInHost(page, renderCallPageShell({ toolName: 'seats', sizing }), { toolResult });
+  }
+
+  test('reports the height of the page its call brings, and again when that page grows', async ({ page }) => {
+    const view = await openCall(page);
+    await expect.poll(async () => Math.max(...(await heightsOf(page)))).toBeGreaterThan(600);
+
+    await view.getByText('More').click();
+
+    await expect.poll(async () => Math.max(...(await heightsOf(page)))).toBeGreaterThan(1000);
+  });
+
+  test('reports no height with autoResize: false, before its call and after', async ({ page }) => {
+    const view = await openCall(page, { autoResize: false });
+    await view.getByText('More').click();
+    await expect(view.locator('#list')).toHaveCSS('height', '1000px');
+    await page.waitForTimeout(500);
+
+    expect(await heightsOf(page)).toEqual([]);
+  });
+
+  /** Answers the scripts a page loads from esm.sh with `scriptOf`, which gets their path. */
+  const serveScripts = (page: Page, scriptOf: (file: string) => string | Buffer) =>
+    page.route('https://esm.sh/**', (route) =>
+      route.fulfill({
+        body: scriptOf(new URL(route.request().url()).pathname),
+        headers: { 'access-control-allow-origin': '*', 'content-type': 'text/javascript' },
+      }),
+    );
+
+  test('reports the height of a Mermaid diagram once it is drawn', async ({ page }) => {
+    const mermaid = path.resolve(__dirname, '../../../../../node_modules/mermaid');
+    await serveScripts(page, (file) => fs.readFileSync(path.join(mermaid, file.replace(/^\/mermaid@\d+\//, ''))));
+    const view = await openCall(page, undefined, () => 'graph TD\nA-->B\nB-->C\nC-->D\nD-->E\nE-->F');
+
+    await expect(view.locator('pre.mermaid svg')).toBeVisible({ timeout: 30_000 });
+    const drawn = await view.locator('pre.mermaid').evaluate((element) => element.getBoundingClientRect().height);
+
+    expect(drawn).toBeGreaterThan(400);
+    await expect.poll(async () => (await heightsOf(page)).at(-1)).toBeGreaterThanOrEqual(drawn);
+  });
+
+  test('keeps the size of a chart when the frame follows it', async ({ page }) => {
+    // Chart.js makes a canvas as wide as its page and half as high, within its `max-height`
+    await serveScripts(
+      page,
+      () => `export default class Chart {
+      constructor({ canvas }) {
+        const fit = () => {
+          const width = document.body.clientWidth;
+          canvas.style.width = width + 'px';
+          canvas.style.height = Math.min(width / 2, parseFloat(getComputedStyle(canvas).maxHeight)) + 'px';
+        };
+        new ResizeObserver(fit).observe(document.body);
+        window.addEventListener('resize', fit);
+        fit();
+      }
+    }`,
+    );
+    const view = await openCall(page, undefined, () => ({ type: 'bar', data: { labels: ['A'], datasets: [] } }));
+    await page.locator('#view').evaluate((frame) => (frame.style.width = '700px'));
+    await expect.poll(async () => (await heightsOf(page)).at(-1)).toBeGreaterThan(300);
+    await page.waitForTimeout(500);
+
+    const height = await view.locator('#chart').evaluate((canvas) => canvas.getBoundingClientRect().height);
+    expect(height).toBeGreaterThan(300);
+    expect((await heightsOf(page)).length).toBeLessThan(5);
   });
 });

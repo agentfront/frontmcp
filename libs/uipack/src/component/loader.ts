@@ -164,7 +164,8 @@ function missingWidgetError(filePath: string, cause: unknown): NodeJS.ErrnoExcep
   const sourceWidget = findSourceWidget(filePath);
   const error: NodeJS.ErrnoException = new Error(
     `FileSource widget not found (ENOENT): no file at "${filePath}". ` +
-      `The widget source is read from this path when the tool is called, so it has to exist where the compiled tool runs — ` +
+      `The widget source is read from this path when the server starts, or when the tool is called if its widget is ` +
+      `rendered for each call, so it has to exist where the compiled tool runs — ` +
       `a path built from \`__dirname\` or \`import.meta.url\` points into the build output once the tool is compiled. ` +
       `tsc does not copy \`*.widget.tsx\` / \`*.widget.jsx\` files into its output; \`frontmcp build\` does, ` +
       `and any other build needs a step that copies them next to the compiled tool.` +

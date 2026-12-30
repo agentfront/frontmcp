@@ -316,8 +316,14 @@ export class ToolUIRegistry {
   async compileCallPageShell(toolName: string, uiConfig: Record<string, unknown>): Promise<void> {
     this.updateResourceMetaFromConfig(toolName, uiConfig);
     await this.load();
-    const { pageCsp, renderCallPageShell } = this.loadedRenderer;
-    this.widgets.set(toolName, renderCallPageShell({ toolName, resolver: this.resolver, csp: pageCsp(uiConfig) }));
+    const { extractSizing, pageCsp, renderCallPageShell } = this.loadedRenderer;
+    const page = renderCallPageShell({
+      toolName,
+      resolver: this.resolver,
+      csp: pageCsp(uiConfig),
+      sizing: extractSizing(uiConfig),
+    });
+    this.widgets.set(toolName, page);
   }
 
   /**

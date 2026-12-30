@@ -5043,17 +5043,22 @@ string, or set `fileBundleOptions: { minify: false }` on its tool.
 
 **Package:** `@frontmcp/sdk, @frontmcp/uipack, @frontmcp/ui` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-384-widgets-show-in-chatgpt-claude-and-other-mcp-apps-hosts-by-default)
 
-**Applies when:** a tool has a `ui`, and a client or test of yours reads `_meta['ui/html']`, expects an import map for `esm.sh` in the page, or passes `platformType` to `renderToolTemplate()`:
+**Applies when:** a tool has a `ui`, and a client or test of yours reads `_meta['ui/html']` or `_meta['frontmcp/cdn']`, expects an import map for `esm.sh` in the page, or passes `platformType` to `renderToolTemplate()`; or a script in an HTML template reads `window.__mcpToolOutput`, or the height of a widget is a share of its frame (`80vh`):
 
 ```bash
-rg -n "ui/html|importmap|toHaveRenderedHtml" -g '!node_modules'
+rg -n "ui/html|frontmcp/cdn|importmap|toHaveRenderedHtml" -g '!node_modules'
+rg -n "__mcpTool(Output|Input)|__mcpStructuredContent" -g '!node_modules'
+rg -n "[0-9](d|s|l)?vh\b" -g '*.tsx' -g '*.jsx' -g '*.html' -g '*.tool.ts' -g '!node_modules'
 rg -n "servingMode|resourceMode|renderToolTemplate\(" -g '!node_modules'
 ```
 
-**Change:** read the page of a `{ file }`, HTML or Markdown template from its `ui://` resource, or set
-`servingMode: 'inline'` on its tool. Remove `platformType` from `renderToolTemplate()`.
+**Change:** read the page of a `{ file }`, HTML or Markdown template from its `ui://` resource and hand it each result, or
+set `servingMode: 'inline'` on its tool. In the script of an HTML template, take the data from
+`window.FrontMcpBridge.onToolResult()`, or set `servingMode: 'inline'`. Set `autoResize: false` on a widget whose height
+is a share of its frame (`80vh`). Remove `platformType` from `renderToolTemplate()`.
 
-**Verify:** the widget shows in ChatGPT, Claude or another MCP Apps host, and its buttons work.
+**Verify:** the server starts without an error on a widget, the widget shows its data in ChatGPT, Claude or another MCP
+Apps host, and its buttons work.
 
 #### BC2-385: A tool with a widget keeps the text it returns
 
@@ -5065,7 +5070,8 @@ rg -n "servingMode|resourceMode|renderToolTemplate\(" -g '!node_modules'
 rg -n "structuredContent" -g '*.tool.ts' -g '*.widget.tsx' -g '!node_modules'
 ```
 
-**Change:** read `output` where a template reads `output.structuredContent`.
+**Change:** read `output` where a template reads `output.structuredContent`. A client that parsed the text as JSON reads
+`structuredContent`.
 
 **Verify:** the widget shows its data, and the client gets the text of the tool.
 

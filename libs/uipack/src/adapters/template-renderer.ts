@@ -128,9 +128,11 @@ export interface RenderToolTemplateResult {
 }
 
 /** The page of a tool whose widget is rendered for each call: it shows the page the call's result brings. */
-export function renderCallPageShell(options: Pick<RenderToolTemplateOptions, 'toolName' | 'resolver' | 'csp'>): string {
-  const { toolName, resolver, csp } = options;
-  return createDefaultBaseTemplate({ toolName, csp: buildCspConfig(resolver, csp) });
+export function renderCallPageShell(
+  options: Pick<RenderToolTemplateOptions, 'toolName' | 'resolver' | 'csp' | 'sizing'>,
+): string {
+  const { toolName, resolver, csp, sizing } = options;
+  return createDefaultBaseTemplate({ toolName, csp: buildCspConfig(resolver, csp), sizing });
 }
 
 function buildCspConfig(resolver?: ImportResolver, extra?: RenderToolTemplateOptions['csp']) {
