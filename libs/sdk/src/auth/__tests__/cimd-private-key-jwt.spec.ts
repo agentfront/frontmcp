@@ -291,3 +291,47 @@ describe('private_key_jwt on a server with a configured issuer', () => {
     expect(issued.status).toBe(200);
   });
 });
+
+describe('private_key_jwt on Vercel, with no configured address', () => {
+  const PRODUCTION = 'desk.example.org';
+  const savedEnv = { ...process.env };
+
+  beforeEach(() => {
+    delete process.env['FRONTMCP_ALLOWED_HOSTS'];
+    process.env['VERCEL'] = '1';
+    process.env['VERCEL_ENV'] = 'production';
+    process.env['VERCEL_PROJECT_PRODUCTION_URL'] = PRODUCTION;
+  });
+
+  afterEach(() => {
+    process.env = { ...savedEnv };
+  });
+
+  async function exchangeUnder(host: string, audience: string) {
+    const server = await localServer();
+    const code = await authorizationCode(server);
+    const exchange = codeExchange(code, {
+      client_id: CIMD_CLIENT,
+      client_assertion_type: CLIENT_ASSERTION_TYPE_JWT_BEARER,
+      client_assertion: await clientAssertion(audience),
+    });
+    return token(server, exchange, host);
+  }
+
+  it.each(['/oauth/token', ''])('accepts an assertion for the production address, aud ending in "%s"', async (path) => {
+    expect((await exchangeUnder(PRODUCTION, `https://${PRODUCTION}${path}`)).status).toBe(200);
+  });
+
+  it('refuses an assertion for another host the request names', async () => {
+    const refused = await exchangeUnder('other.example.com', 'http://other.example.com/oauth/token');
+
+    expect(refused.body['error']).toBe('invalid_client');
+  });
+
+  it('refuses it on a preview deployment, which has another address', async () => {
+    process.env['VERCEL_ENV'] = 'preview';
+    const refused = await exchangeUnder(PRODUCTION, `https://${PRODUCTION}/oauth/token`);
+
+    expect(refused.body['error']).toBe('invalid_client');
+  });
+});

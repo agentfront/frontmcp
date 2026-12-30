@@ -757,7 +757,15 @@ describe('the wag: subject namespace', () => {
 });
 
 describe('the issuer an assertion names', () => {
-  const ENV_NAMES = ['NODE_ENV', 'FRONTMCP_PUBLIC_URL', 'FRONTMCP_ALLOWED_HOSTS'] as const;
+  const ENV_NAMES = [
+    'NODE_ENV',
+    'JWT_SECRET',
+    'FRONTMCP_PUBLIC_URL',
+    'FRONTMCP_ALLOWED_HOSTS',
+    'VERCEL',
+    'VERCEL_ENV',
+    'VERCEL_PROJECT_PRODUCTION_URL',
+  ] as const;
   const saved: Record<string, string | undefined> = {};
 
   beforeEach(() => {
@@ -777,6 +785,33 @@ describe('the issuer an assertion names', () => {
     delete process.env['FRONTMCP_ALLOWED_HOSTS'];
 
     await expect(serverWith({ local: undefined })).rejects.toThrow(/FRONTMCP_PUBLIC_URL/);
+  });
+
+  it.each([
+    ['no allowed hosts', undefined],
+    ['an empty list of allowed hosts', []],
+  ])('with %s in production on Vercel, takes an ID-JAG only for the issuer it names', async (_case, allowedHosts) => {
+    delete process.env['FRONTMCP_PUBLIC_URL'];
+    delete process.env['FRONTMCP_ALLOWED_HOSTS'];
+    Object.assign(process.env, {
+      NODE_ENV: 'production',
+      JWT_SECRET: 's'.repeat(32),
+      VERCEL: '1',
+      VERCEL_ENV: 'production',
+      VERCEL_PROJECT_PRODUCTION_URL: HOST,
+    });
+    const server = await serverWith(
+      { local: undefined, authenticate: async () => ({ ok: true, sub: 'dana' }) },
+      undefined,
+      { http: { security: { dnsRebindingProtection: { allowedHosts } } } },
+    );
+    const metadata = await httpGet(server.handler, '/.well-known/oauth-authorization-server', HOST);
+    const { issuer } = (await metadata.json()) as { issuer: string };
+
+    expect(issuer).toBe(`https://${HOST}`);
+    expect((await redeem(server, await idJag({ aud: issuer }))).status).toBe(200);
+    const elsewhere = await redeem(server, await idJag({ aud: 'https://other.example' }), {}, {}, 'other.example');
+    expect(elsewhere.body['error']).toBe('invalid_grant');
   });
 
   it('starts on a loopback issuer outside production, and takes an ID-JAG sent to it there', async () => {

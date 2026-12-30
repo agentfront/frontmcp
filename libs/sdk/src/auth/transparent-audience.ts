@@ -6,6 +6,7 @@ import { ambiguousAudienceHosts, deriveExpectedAudience, type TransparentAudienc
 import { getNodeEnv } from '@frontmcp/utils';
 
 import { defaultHttpPort, isPublicUrlPinned, normalizeEntryPrefix, type ScopeEntry } from '../common';
+import { getVercelProductionUrl } from '../common/utils/vercel-url.utils';
 import { TransparentAudienceRequiredError } from '../errors';
 import { normalizeHost } from '../server/security/host-validation';
 import {
@@ -58,7 +59,8 @@ export function assertTransparentAudienceConfigured(options: TransparentAudience
 /**
  * The audiences a transparent-mode token must name: `expectedAudience`; else the server's address, from the pinned
  * `FRONTMCP_PUBLIC_URL`, a request host listed in the allowed hosts when they name one host, or, with
- * `audienceFromRequestHost`, any request host; else, in development and tests, its loopback address on `http.port`.
+ * `audienceFromRequestHost`, any request host; else the production address Vercel names; else, in development and
+ * tests, its loopback address on `http.port`.
  * None otherwise, which refuses every token that names an audience.
  */
 export function transparentTokenAudiences(
@@ -77,12 +79,21 @@ export function transparentTokenAudiences(
   ) {
     return deriveExpectedAudience(requestBaseUrl);
   }
+  const entryPath = normalizeEntryPrefix(scope.entryPath);
+  const vercelUrl = vercelAudienceUrl(scope);
+  if (vercelUrl) {
+    return deriveExpectedAudience(`${vercelUrl}${entryPath}`);
+  }
   if (!acceptsLoopbackAudience()) {
     return [];
   }
   const port = scope.metadata.http?.port ?? defaultHttpPort();
-  const entryPath = normalizeEntryPrefix(scope.entryPath);
   return LOOPBACK_NAMES.flatMap((host) => deriveExpectedAudience(`http://${host}:${port}${entryPath}`));
+}
+
+/** The production address Vercel names, for a server whose allowed hosts name none. */
+export function vercelAudienceUrl(scope: ScopeEntry): string | undefined {
+  return checkedAllowedHosts(scope)?.length ? undefined : getVercelProductionUrl();
 }
 
 /** Whether the host of `requestBaseUrl` is one of the allowed hosts. */

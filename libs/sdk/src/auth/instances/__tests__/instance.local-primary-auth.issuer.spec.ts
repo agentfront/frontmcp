@@ -63,7 +63,16 @@ function nodeRequest(host: string): ServerRequest {
   return { method: 'POST', protocol: 'http', path: '/mcp', url: '/mcp', headers: { host }, query: {} } as never;
 }
 
-const ENV_KEYS = ['FRONTMCP_PUBLIC_URL', 'FRONTMCP_PUBLIC_HOST', 'PORT', 'JWT_SECRET'];
+const ENV_KEYS = [
+  'FRONTMCP_PUBLIC_URL',
+  'FRONTMCP_PUBLIC_HOST',
+  'PORT',
+  'JWT_SECRET',
+  'VERCEL',
+  'VERCEL_ENV',
+  'VERCEL_PROJECT_PRODUCTION_URL',
+];
+const VERCEL = { VERCEL: '1', VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'desk.example.org' };
 const savedEnv: Record<string, string | undefined> = {};
 
 beforeEach(() => {
@@ -95,6 +104,21 @@ describe('the address a provider sends people back to', () => {
     ['a public URL with a path', { FRONTMCP_PUBLIC_URL: 'https://example.com/desk/' }, {}, 'https://example.com/desk'],
     ['the public host', { FRONTMCP_PUBLIC_HOST: 'desk.example.com' }, {}, 'http://desk.example.com:3001'],
     ['nothing', {}, {}, 'http://localhost:3001'],
+    ["Vercel's production address", VERCEL, {}, 'https://desk.example.org'],
+    ['nothing off Vercel, with its variables', { ...VERCEL, VERCEL: undefined }, {}, 'http://localhost:3001'],
+    ['nothing on a Vercel preview', { ...VERCEL, VERCEL_ENV: 'preview' }, {}, 'http://localhost:3001'],
+    [
+      'the public URL before the address of Vercel',
+      { ...VERCEL, FRONTMCP_PUBLIC_URL: 'https://desk.example.com' },
+      {},
+      'https://desk.example.com',
+    ],
+    [
+      'local.issuer before the address of Vercel',
+      VERCEL,
+      { local: { issuer: 'https://desk.example.com' } },
+      'https://desk.example.com',
+    ],
     ['local.issuer', {}, { local: { issuer: 'https://desk.example.com' } }, 'https://desk.example.com'],
     [
       'a local.issuer with the entry path',
@@ -122,6 +146,13 @@ describe('the address a provider sends people back to', () => {
     expect(auth.getProviderConfig('idp')?.callbackUrl).toBe(`${origin}${CALLBACK}`);
   });
 
+  it('leaves the issuer that stored records are kept under as it is, so a new domain loses none of them', async () => {
+    Object.assign(process.env, VERCEL);
+    const auth = await makeAuth(remote);
+
+    expect(auth.issuer).toBe('http://localhost:3001/mcp');
+  });
+
   it("is the same for local mode's own providers", async () => {
     process.env['FRONTMCP_PUBLIC_URL'] = 'https://desk.example.com';
     const auth = await makeAuth({
@@ -143,6 +174,8 @@ describe('the address a provider sends people back to', () => {
     [1, {}, {}],
     [1, { FRONTMCP_PUBLIC_HOST: 'desk.example.com' }, {}],
     [0, { FRONTMCP_PUBLIC_URL: 'https://desk.example.com' }, {}],
+    [0, VERCEL, {}],
+    [1, { ...VERCEL, FRONTMCP_PUBLIC_HOST: 'desk.example.com' }, {}],
     [0, {}, { local: { issuer: 'https://desk.example.com' } }],
   ])('gives %i warnings in production with %j and %j', async (warnings, env, options) => {
     Object.assign(process.env, env, { JWT_SECRET: 's'.repeat(32) });
