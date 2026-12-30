@@ -272,8 +272,8 @@ export interface TasksConfig {
   /**
    * Runner selection:
    *  - `'in-process'` (default): tasks run on the current Node event loop.
-   *    Ideal for long-lived servers. On a serverless platform the fetch
-   *    handler needs its `waitUntil`, or the task stops with the answer.
+   *    Ideal for long-lived servers. On Vercel a task goes on after the
+   *    answer; on another serverless platform the fetch handler needs its `waitUntil`.
    *  - `'cli'`: tasks run in a detached child process spawned by the current
    *    executable. Required when the parent process cannot guarantee it'll
    *    outlive the task (short-lived CLI hosts, per-request serverless with
