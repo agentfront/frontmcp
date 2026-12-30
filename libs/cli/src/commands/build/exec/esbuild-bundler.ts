@@ -118,7 +118,7 @@ export function mcpSdkDependenciesPlugin(): import('esbuild').Plugin {
         contents: withBundledSdkDependencies(await readFile(args.path)),
         loader: 'js',
       }));
-      build.onResolve({ filter: new RegExp(`^${SDK_DEPENDENCY}`) }, async (args) => {
+      build.onResolve({ filter: /^mcp-sdk-dependency:/ }, async (args) => {
         const [owner, name] = args.path.slice(SDK_DEPENDENCY.length).split(':');
         const { resolveDir, kind } = args;
         const sdkPackage = await build.resolve(owner, { resolveDir, kind });

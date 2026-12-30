@@ -19,7 +19,7 @@ function readBoolean(value) {
   return value === 'true';
 }
 function readChoice(value, choices) {
-  return choices.find(function(choice) { return String(choice) === value; });
+  return choices.includes(value) ? value : choices.find(function(choice) { return String(choice) === value; });
 }
 `.trim();
 

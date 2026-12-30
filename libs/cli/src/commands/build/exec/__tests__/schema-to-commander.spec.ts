@@ -1,4 +1,5 @@
 import {
+  OPTION_READERS_SNIPPET,
   schemaToCommander,
   camelToKebab,
   generateOptionCode,
@@ -317,6 +318,14 @@ describe('schemaToCommander', () => {
     });
 
     expect(result.options[0].choices).toEqual(['1', '2', '3']);
+  });
+
+  it('reads a choice as the text the caller named, else as the value with that text', () => {
+    const readChoice = new Function(`${OPTION_READERS_SNIPPET}\nreturn readChoice;`)();
+
+    expect(readChoice('1', [1, '1'])).toBe('1');
+    expect(readChoice('2', [1, 2])).toBe(2);
+    expect(readChoice('null', ['a', null])).toBeNull();
   });
 
   it('should skip property with no type field', () => {

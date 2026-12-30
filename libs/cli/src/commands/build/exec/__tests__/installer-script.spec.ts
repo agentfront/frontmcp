@@ -139,8 +139,11 @@ describe('installer-script', () => {
     afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
     /** Installs a build of `files` with an npm that writes down where it ran, or fails. */
-    function install(context: InstallerScriptContext, files: string[], npmExitCode = 0) {
+    function install(context: InstallerScriptContext, files: string[], npmExitCode = 0, ownPackage: object = {}) {
       for (const file of files) fs.writeFileSync(path.join(dir, 'build', file), file.endsWith('.json') ? '{}' : '');
+      if (files.includes('package.json')) {
+        fs.writeFileSync(path.join(dir, 'build', 'package.json'), JSON.stringify(ownPackage));
+      }
       fs.writeFileSync(path.join(dir, 'build', 'install.sh'), generateInstallerScript({ name: 'demo' }, context));
       const npm = `#!/bin/sh\necho "$PWD: npm $*" >> "${dir}/npm.log"\nexit ${npmExitCode}\n`;
       fs.writeFileSync(path.join(dir, 'npm', 'npm'), npm, { mode: 0o755 });
@@ -191,7 +194,7 @@ describe('installer-script', () => {
       expect(npmRuns).toBe('');
     });
 
-    it('fails when npm does and the packages are not there', () => {
+    it('fails when npm does', () => {
       const { status, stdout, stderr } = install({ target: 'node', seaEnabled: false }, serverFiles, 1);
 
       expect(status).toBe(1);
@@ -199,15 +202,23 @@ describe('installer-script', () => {
       expect(stderr).toContain('npm could not install the packages');
     });
 
-    it('installs without npm where the packages are already found', () => {
+    it('fails when npm does, also where an earlier version of the packages is found', () => {
       const sdkDir = path.join(dir, 'home', 'node_modules', '@frontmcp', 'sdk');
       fs.mkdirSync(sdkDir, { recursive: true });
       fs.writeFileSync(path.join(sdkDir, 'index.js'), '');
 
-      const { status, stdout } = install({ target: 'node', seaEnabled: false }, serverFiles, 1);
+      expect(install({ target: 'node', seaEnabled: false }, serverFiles, 1).status).toBe(1);
+    });
+
+    it("leaves the scripts of a project's own package.json out of the installed copy", () => {
+      const own = { name: 'desk', scripts: { prepare: 'node scripts/prepare.cjs' }, dependencies: { pg: '^8.0.0' } };
+      const { status, appDir } = install({ target: 'node', seaEnabled: false }, serverFiles, 0, own);
 
       expect(status).toBe(0);
-      expect(stdout).toContain('Installed to');
+      expect(JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf-8'))).toEqual({
+        name: 'desk',
+        dependencies: { pg: '^8.0.0' },
+      });
     });
   });
 
