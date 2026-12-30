@@ -2,15 +2,16 @@
  * FrontMcpBridge Factory Tests
  */
 
+import { ExtAppsAdapter } from '../adapters/ext-apps.adapter';
 import { AdapterRegistry } from '../core/adapter-registry';
 import { createBridge, FrontMcpBridge, resetGlobalBridge } from '../core/bridge-factory';
 import type { AdapterCapabilities, AdapterConfig, DisplayMode, HostContext, PlatformAdapter } from '../types';
 
 // Minimal mock adapter that doesn't need window
 class MockAdapter implements PlatformAdapter {
-  readonly id = 'mock';
+  readonly id: string = 'mock';
   readonly name = 'Mock Adapter';
-  readonly priority = 100;
+  readonly priority: number = 100;
   readonly capabilities: AdapterCapabilities = {
     canCallTools: true,
     canSendMessages: true,
@@ -263,6 +264,94 @@ describe('FrontMcpBridge', () => {
       await bridge.initialize();
 
       expect(bridge.adapterId).toBe('fallback');
+    });
+  });
+
+  describe('a host that leaves the MCP Apps handshake without an answer', () => {
+    class ExtAppsWithoutAnswer extends MockAdapter {
+      override readonly id = 'ext-apps';
+      override readonly priority = 110;
+      override async initialize(): Promise<void> {
+        await new Promise(() => undefined);
+      }
+    }
+
+    class OpenAi extends MockAdapter {
+      override readonly id = 'openai';
+      constructor(private readonly hasWindowOpenAi: boolean) {
+        super();
+      }
+      override canHandle(): boolean {
+        return this.hasWindowOpenAi;
+      }
+    }
+
+    let extApps: MockAdapter;
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      extApps = new ExtAppsWithoutAnswer();
+      registry.clear();
+      registry.register('ext-apps', () => extApps);
+    });
+
+    afterEach(() => jest.useRealTimers());
+
+    it('is used through window.openai after a second', async () => {
+      registry.register('openai', () => new OpenAi(true));
+      const bridge = new FrontMcpBridge({}, registry);
+      const started = bridge.initialize();
+
+      await jest.advanceTimersByTimeAsync(1000);
+      await started;
+
+      expect(bridge.adapterId).toBe('openai');
+      expect(bridge.initialized).toBe(true);
+      expect(extApps.disposeCalled).toBe(true);
+    });
+
+    it.each([
+      ['window.openai is missing', {}, false],
+      ['the ext-apps adapter is forced', { forceAdapter: 'ext-apps' }, true],
+      ['the openai adapter is disabled', { disabledAdapters: ['openai'] }, true],
+    ])('fails when %s', async (_label, config, hasWindowOpenAi) => {
+      registry.register('openai', () => new OpenAi(hasWindowOpenAi));
+      const bridge = new FrontMcpBridge(config, registry);
+      const failed = expect(bridge.initialize()).rejects.toThrow('timed out after 5000ms');
+
+      await jest.advanceTimersByTimeAsync(5000);
+
+      await failed;
+      expect(bridge.initialized).toBe(false);
+      expect(extApps.disposeCalled).toBe(true);
+    });
+
+    it('fails when the host refuses the handshake', async () => {
+      extApps.initialize = () => Promise.reject(new Error('Not allowed'));
+      registry.register('openai', () => new OpenAi(true));
+      const bridge = new FrontMcpBridge({}, registry);
+
+      await expect(bridge.initialize()).rejects.toThrow('Not allowed');
+
+      expect(bridge.adapterId).toBe('ext-apps');
+      expect(extApps.disposeCalled).toBe(true);
+    });
+
+    it('is used through window.openai when the adapter waits less than a second', async () => {
+      const windowBefore = globalThis.window;
+      const parent = { postMessage: jest.fn() };
+      const listeners = { addEventListener: jest.fn(), removeEventListener: jest.fn(), dispatchEvent: jest.fn() };
+      Object.assign(globalThis, { window: { parent, __mcpAppsEnabled: true, ...listeners } });
+      registry.register('ext-apps', () => new ExtAppsAdapter({ options: { initTimeout: 200 } }));
+      registry.register('openai', () => new OpenAi(true));
+      const bridge = new FrontMcpBridge({}, registry);
+      const started = bridge.initialize();
+
+      await jest.advanceTimersByTimeAsync(200);
+      await started;
+      Object.assign(globalThis, { window: windowBefore });
+
+      expect(bridge.adapterId).toBe('openai');
     });
   });
 

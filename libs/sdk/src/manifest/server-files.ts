@@ -8,7 +8,7 @@ import { type Scope } from '../scope/scope.instance';
 import { readSkillFileByPath, renderServedSkillMd } from '../skill/sep-2640/sep-2640.resource-helpers';
 import { listSkillFilePaths } from '../skill/sep-2640/sep-2640.skill-entry';
 import { type SkillInstance } from '../skill/skill.instance';
-import { BUILT_ONCE_SERVING_MODES, toolServingMode } from '../tool/ui/serving-mode-default';
+import { toolServingMode } from '../tool/ui/serving-mode-default';
 import { entriesOf } from './build-server-manifest';
 import { bundledWidgetKey } from './bundled-files';
 
@@ -57,19 +57,15 @@ function widgetsOf(scope: Scope, root: string): ServerWidget[] {
       | undefined;
     const source = ui?.template as FileSource | undefined;
     if (typeof source !== 'object' || typeof source?.file !== 'string' || !/\.(tsx|jsx)$/i.test(source.file)) continue;
-    const servingMode = toolServingMode(tool, scope);
-    if (servingMode === 'custom-url') continue;
+    if (toolServingMode(tool, scope) === 'custom-url') continue;
     const hydrate = ui?.hydrate ?? ui?.runtimeOptions?.hydrate ?? false;
-    const unsetModes = BUILT_ONCE_SERVING_MODES.includes(servingMode) ? ['cdn'] : ['cdn', 'inline'];
-    const builds = (ui?.resourceMode ? [ui.resourceMode] : unsetModes).map((resourceMode) =>
-      buildOf(root, source, {
-        inlineReact: resourceMode === 'inline',
-        hydrate,
-        transformOnly: false,
-        bundleOptions: ui?.fileBundleOptions,
-      }),
-    );
-    widgets.push({ namedBy: `tool "${tool.fullName}"`, source, builds });
+    const build = buildOf(root, source, {
+      inlineReact: ui?.resourceMode !== 'cdn',
+      hydrate,
+      transformOnly: false,
+      bundleOptions: ui?.fileBundleOptions,
+    });
+    widgets.push({ namedBy: `tool "${tool.fullName}"`, source, builds: [build] });
   }
   return widgets;
 }

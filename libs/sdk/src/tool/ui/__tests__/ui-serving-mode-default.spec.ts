@@ -1,11 +1,10 @@
 /**
  * Server- and app-level `ui.servingMode` defaults (#720).
  *
- * With the default `servingMode: 'auto'` every `tools/call` result carries the whole rendered widget
- * page in `_meta['ui/html']`, which MCP Apps hosts and ChatGPT never read (they load the widget from
- * its `ui://` resource). `auto` still resolves to `inline` in 1.9.x; instead a server opts in once
- * with `@FrontMcp({ ui: { servingMode: 'static' } })` (or an app with `@App({ ui })`), and a tool's
- * own `ui.servingMode` still wins.
+ * MCP Apps hosts, ChatGPT among them, load a widget from its `ui://` resource. With the default `'auto'` that
+ * resource is the widget, and a `tools/call` result carries a page only for a template that needs the call's data. A
+ * server (`@FrontMcp({ ui })`) or an app (`@App({ ui })`) can set another default, and a tool's own
+ * `ui.servingMode` wins.
  */
 import 'reflect-metadata';
 
@@ -89,17 +88,26 @@ async function call(server: TestFetchServer, name: string, args: Record<string, 
   return message;
 }
 
+async function widgetPage(server: TestFetchServer, name: string): Promise<string | undefined> {
+  const { message } = await rpc20260728(
+    server.handler,
+    'resources/read',
+    { uri: `ui://widget/${name}.html` },
+    MCP_APPS_HOST,
+  );
+  return (message.result?.['contents'] as Array<{ text?: string }> | undefined)?.[0]?.text;
+}
+
 async function serve(config: Omit<FrontMcpConfigInput, 'info'>): Promise<TestFetchServer> {
   return createTestFetchServer({ info: { name: 'serving-mode-default', version: '1.0.0' }, ...config });
 }
 
 describe('server-level ui.servingMode (#720)', () => {
-  it("leaves auto → inline as it was: without a default, tools/call carries _meta['ui/html']", async () => {
+  it("serves 'auto' as the widget in its ui:// resource, and sends no page with a call", async () => {
     const server = await serve({ apps: [TravelApp] });
 
-    expect(meta(await call(server, 'weather', { city: 'Lisbon' }))['ui/html']).toEqual(
-      expect.stringContaining('weather-widget'),
-    );
+    expect(meta(await call(server, 'weather', { city: 'Lisbon' }))['ui/html']).toBeUndefined();
+    expect(await widgetPage(server, 'weather')).toContain('weather-widget');
   });
 
   describe("with @FrontMcp({ ui: { servingMode: 'static' } })", () => {
@@ -125,16 +133,7 @@ describe('server-level ui.servingMode (#720)', () => {
     });
 
     it('serves the static widget from its ui:// resource, as a tool-level static mode does', async () => {
-      const { message } = await rpc20260728(
-        server.handler,
-        'resources/read',
-        { uri: 'ui://widget/weather.html' },
-        MCP_APPS_HOST,
-      );
-      const contents = message.result?.['contents'] as Array<{ text?: string }> | undefined;
-
-      expect(message.error).toBeUndefined();
-      expect(contents?.[0]?.text).toContain('weather-widget');
+      expect(await widgetPage(server, 'weather')).toContain('weather-widget');
     });
   });
 
@@ -276,7 +275,7 @@ describe('toolServingMode', () => {
   it('falls back to the server when the owning app is not found or sets nothing', () => {
     const owner = { kind: 'app', id: 'gone' } as const;
     expect(toolServingMode(tool(undefined, owner), scope('direct-url'))).toBe('direct-url');
-    expect(toolServingMode(tool(undefined, owner), scope(undefined, [{ id: 'gone' }]))).toBe('auto');
+    expect(toolServingMode(tool(undefined, owner), scope(undefined, [{ id: 'gone' }]))).toBe('static');
   });
 
   it("prefers the tool's own mode", () => {
@@ -291,6 +290,23 @@ describe('toolServingMode', () => {
     );
     expect(toolServingMode(tool(undefined, owner), scope('hybrid'))).toBe('static');
     expect(toolServingMode(tool(undefined, owner, 'static'), scope('hybrid'))).toBe('static');
+  });
+
+  it.each([
+    ['a React file', { template: { file: './seats.widget.tsx' } }, 'static'],
+    ['an HTML string', { template: '<p>seats</p>' }, 'static'],
+    ['a Markdown string', { template: '# Seats', uiType: 'markdown' }, 'static'],
+    ['a function', { template: () => '<p>seats</p>' }, 'inline'],
+    ['a hydrated React file', { template: { file: './seats.widget.tsx' }, hydrate: true }, 'inline'],
+    ['a component rendered on the server', { template: class Seats {}, uiType: 'react' }, 'inline'],
+    ['an MDX string', { template: '# {output.free}', uiType: 'mdx' }, 'inline'],
+    ['an MDX string with components', { template: '<Seats />', mdxComponents: {} }, 'inline'],
+  ])("serves %s in the mode of its template under 'auto'", (_name, ui, mode) => {
+    const owner = { kind: 'app', id: 'a' } as const;
+    for (const servingMode of [undefined, 'auto']) {
+      const entry = { owner, metadata: { ui: { ...ui, servingMode } } } as unknown as FakeTool;
+      expect(toolServingMode(entry, scope())).toBe(mode);
+    }
   });
 
   describe('with ui.bundlingMode', () => {

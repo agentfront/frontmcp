@@ -131,6 +131,7 @@ import {
   type IdempotentExecution,
   type IdempotentRecord,
   type IdempotentRefusal,
+  type UiData,
 } from '../idempotency/idempotent-call';
 import { hiddenToolReason, listedSurfaceOf } from '../tool-call-gate';
 import { takeRateLimits } from '../tool-limits.utils';
@@ -402,8 +403,10 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
   logger = this.scopeLogger.child('CallToolFlow');
 
-  /** The output the UI renders, parsed once per output (see {@link uiOutputOf}). */
-  private declaredUiOutput?: { output: unknown; value: unknown };
+  /** What the UI renders, parsed once per output (see {@link uiDataOf}). */
+  private declaredUiOutput?: { output: unknown; ui: UiData };
+  /** Whether the answer's `content` is the tool's own, which its UI leaves as it is. */
+  private hasOwnContent = false;
   /** The key this call claimed and holds from execute() until the run ends (see {@link afterFinalizeStages}). */
   private idempotentClaim?: Extract<IdempotencyClaim, { replay: false }>;
   /** Whether the tool's execute() returned (or responded): from then on the call is never run again for its key. */
@@ -1775,7 +1778,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const ownMeta = typeof output === 'object' && output !== null ? Reflect.get(output, '_meta') : undefined;
     const answer =
       typeof ownMeta === 'object' && ownMeta !== null ? { ...parsed, _meta: { ...parsed._meta, ...ownMeta } } : parsed;
-    return hasUIConfig(tool.metadata) ? { answer, ui: { data: await this.uiOutputOf(output) } } : { answer };
+    return hasUIConfig(tool.metadata) ? { answer, ui: await this.uiDataOf(output) } : { answer };
   }
 
   @Stage('validateOutput')
@@ -1904,7 +1907,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       } else {
         // For inline mode (default): render HTML with data embedded
         const uiRenderResult = await scope.toolUI.renderAndRegisterAsync({
-          toolName: tool.metadata.name,
+          toolName: scope.toolUI.registeredToolName(tool.fullName),
           requestId,
           input:
             input?.arguments && typeof input.arguments === 'object' && !Array.isArray(input.arguments)
@@ -2008,7 +2011,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     let html = renderedHtml;
     if (html === undefined) {
       const rendered = await this.scope.toolUI.renderAndRegisterAsync({
-        toolName: tool.metadata.name,
+        toolName: this.scope.toolUI.registeredToolName(tool.fullName),
         input:
           input?.arguments && typeof input.arguments === 'object' && !Array.isArray(input.arguments)
             ? input.arguments
@@ -2173,9 +2176,11 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   private withUI(tool: CallToolEntry, result: z.infer<typeof outputSchema>): z.infer<typeof outputSchema> {
     const { uiResult, uiMeta, undeclaredArgumentsNote } = this.state;
     if (uiResult) {
-      result.content = uiResult.content;
+      // The first block is the output as JSON, and the page of a dual payload may follow it
+      result.content = this.hasOwnContent ? [...result.content, ...uiResult.content.slice(1)] : uiResult.content;
       // A listed outputSchema describes the parsed structuredContent, which a primitive output's UI result is not
-      const keepsListedStructuredContent = result.structuredContent !== undefined && this.listsOutputSchema(tool);
+      const keepsListedStructuredContent =
+        this.hasOwnContent || (result.structuredContent !== undefined && this.listsOutputSchema(tool));
       if (
         uiResult.structuredContent !== undefined &&
         uiResult.structuredContent !== null &&
@@ -2398,21 +2403,29 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     return (schemaMode === 'definition' || schemaMode === 'both') && isObjectSchema;
   }
 
-  /** What the UI renders and echoes for the call: a replay's stored data, else {@link uiOutputOf} the tool's output. */
+  /** What the UI renders and echoes for the call: a replay's stored data, else {@link uiDataOf} the tool's output. */
   private async uiOutput(): Promise<unknown> {
-    if (this.replay) return this.replay.ui?.data;
-    return this.uiOutputOf(this.state.rawOutput);
+    const { data, hasOwnContent } = this.replay ? (this.replay.ui ?? {}) : await this.uiDataOf(this.state.rawOutput);
+    this.hasOwnContent = hasOwnContent === true;
+    return data;
   }
 
-  /** What the UI renders and echoes: what the `outputSchema` declares, and undeclared keys under 'keep'; parsed once. */
-  private async uiOutputOf(output: unknown): Promise<unknown> {
+  /**
+   * What the UI renders and echoes: what the `outputSchema` declares, and undeclared keys under 'keep'; parsed once. Of a
+   * CallToolResult the tool returned itself, it is the `structuredContent`.
+   */
+  private async uiDataOf(output: unknown): Promise<UiData> {
     const { tool } = this.state;
-    if (!tool) return output;
-    if (this.declaredUiOutput && this.declaredUiOutput.output === output) return this.declaredUiOutput.value;
+    if (!tool) return { data: output };
+    if (this.declaredUiOutput && this.declaredUiOutput.output === output) return this.declaredUiOutput.ui;
     const keepsUndeclaredKeys = resolveUndeclaredKeysPolicy(...toolOutputPolicies(tool, this.scope)) === 'keep';
     const value = await declaredOutput(tool, output, keepsUndeclaredKeys ? 'keep' : 'strip');
-    this.declaredUiOutput = { output, value };
-    return value;
+    const { outputJsonSchema } = tool.metadata;
+    const hasOwnContent = await isReturnedCallToolResultAsync(tool.outputSchema, output, { outputJsonSchema });
+    const structured = hasOwnContent ? (value as { structuredContent?: unknown }).structuredContent : undefined;
+    const ui: UiData = hasOwnContent ? { data: structured ?? value, hasOwnContent } : { data: value };
+    this.declaredUiOutput = { output, ui };
+    return ui;
   }
 
   private warnInvalidStructuredContentOnce(tool: CallToolEntry): void {

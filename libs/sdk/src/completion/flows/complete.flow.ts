@@ -436,7 +436,10 @@ export default class CompleteFlow extends FlowBase<typeof name> {
       // ui:// widget URIs complete with the UI tools findWidgetTools kept for this caller
       if (isWidgetToolNameCompletion(ref, argName)) {
         const widgetTools = this.state.referenceOff ? [] : (this.state.widgetTools ?? []);
-        const toolNames = widgetTools.map((t) => t.metadata.id ?? t.metadata.name);
+        const { toolUI } = this.scope;
+        const toolNames = widgetTools.map(({ name, fullName }) =>
+          toolUI?.registeredToolName(name) === toolUI?.registeredToolName(fullName) ? name : fullName,
+        );
 
         // Filter by prefix if value is provided
         const prefix = argValue.toLowerCase();

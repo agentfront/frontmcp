@@ -75,6 +75,14 @@ describe('hydrate', () => {
     );
   });
 
+  it('has no import map when React is in the page, whatever a text in the widget looks like', () => {
+    const hint = join(dir, 'hint.widget.tsx');
+    writeFileSync(hint, "export default () => <pre>{`import { theme } from '@mui/material/styles';`}</pre>;\n");
+
+    expect(page({ template: { file: hint }, hydrate: false })).not.toContain('importmap');
+    expect(page({ template: { file: hint }, hydrate: false, resourceMode: 'cdn' })).toContain('importmap');
+  });
+
   it('renders the named export the template names', () => {
     expect(
       renderToolTemplate({
@@ -88,7 +96,8 @@ describe('hydrate', () => {
   });
 
   it('leaves #root empty and mounts with createRoot without hydrate', () => {
-    const html = renderToolTemplate({ toolName: 'counter', input: {}, output: {}, template: { file } }).html;
+    const options = { toolName: 'counter', input: {}, output: {}, template: { file }, resourceMode: 'cdn' as const };
+    const { html } = renderToolTemplate(options);
     expect(html).toContain('<div id="root"></div>');
     expect(html).not.toContain('hydrateRoot');
   });

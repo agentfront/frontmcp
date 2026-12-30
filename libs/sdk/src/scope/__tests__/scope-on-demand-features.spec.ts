@@ -261,7 +261,6 @@ describe('Scope features loaded on demand', () => {
       expect(tools[0]._meta).toMatchObject({
         ui: { resourceUri: 'ui://widget/lookup.html' },
         'frontmcp/type': 'html',
-        'frontmcp/cdn': expect.any(Object),
       });
       const { contents } = await server.readResource('ui://widget/lookup.html');
       expect(contents[0]).toMatchObject({

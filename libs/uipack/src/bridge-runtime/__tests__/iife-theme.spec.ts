@@ -10,6 +10,7 @@
  * inline style, leaves a widget's own `:root { color-scheme }` in charge. The OS
  * fallback the bridge starts with is never written.
  */
+import { generateBridgeIIFE } from '../iife-generator';
 import { createBridgeFrame, type BridgeFrame } from './bridge-frame';
 
 describe.each([
@@ -63,6 +64,17 @@ describe.each([
     expect(metas).toHaveLength(1);
     expect(metas[0].getAttribute('content')).toBe('light');
     expect(f.doc.documentElement.getAttribute('data-theme')).toBe('light');
+  });
+
+  it('is still the latest one in the page of a later call', async () => {
+    const f = await open();
+    await f.answer('ui/initialize', { hostCapabilities: {}, hostContext: { theme: 'light', displayMode: 'inline' } });
+    await f.notify('ui/notifications/host-context-changed', { theme: 'dark' });
+
+    f.win.eval(generateBridgeIIFE());
+    await f.settle();
+
+    expect(f.bridge.getHostContext()).toMatchObject({ theme: 'dark', displayMode: 'inline' });
   });
 
   it('notifies onContextChange listeners with the handshake context', async () => {

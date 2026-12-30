@@ -251,7 +251,7 @@ Find the entries of an area:
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200, BC2-273, BC2-274, BC2-284, BC2-325, BC2-327, BC2-332                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257, BC2-297, BC2-298, BC2-299, BC2-355                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-272, BC2-314, BC2-315, BC2-318, BC2-319, BC2-381                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-237, BC2-244, BC2-272, BC2-295, BC2-316, BC2-383                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-237, BC2-244, BC2-272, BC2-295, BC2-316, BC2-383, BC2-384, BC2-385                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-232, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302, BC2-303, BC2-304, BC2-305, BC2-306, BC2-319, BC2-324, BC2-325, BC2-326, BC2-327, BC2-330, BC2-331, BC2-332, BC2-333, BC2-337, BC2-339, BC2-340, BC2-342, BC2-346, BC2-353, BC2-354, BC2-361, BC2-381                                                                                                                      |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | Jobs and workflows                                             | BC2-035, BC2-050, BC2-235, BC2-253, BC2-283, BC2-322, BC2-339, BC2-357, BC2-369                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -5040,6 +5040,42 @@ rg -n "\.name\b|displayName" -g '*.tsx' -g '*.jsx' -g '!node_modules'
 string, or set `fileBundleOptions: { minify: false }` on its tool.
 
 **Verify:** the widget renders and works in the host.
+
+#### BC2-384: Widgets show in ChatGPT, Claude and other MCP Apps hosts by default
+
+**Package:** `@frontmcp/sdk, @frontmcp/uipack, @frontmcp/ui` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-384-widgets-show-in-chatgpt-claude-and-other-mcp-apps-hosts-by-default)
+
+**Applies when:** a tool has a `ui`, and a client or test of yours reads `_meta['ui/html']` or `_meta['frontmcp/cdn']`, expects an import map for `esm.sh` in the page, or passes `platformType` to `renderToolTemplate()`; or a script in an HTML template reads `window.__mcpToolOutput`, or the height of a widget is a share of its frame (`80vh`):
+
+```bash
+rg -n "ui/html|frontmcp/cdn|importmap|toHaveRenderedHtml" -g '!node_modules'
+rg -n "__mcpTool(Output|Input)|__mcpStructuredContent" -g '!node_modules'
+rg -n "[0-9](d|s|l)?vh\b" -g '*.tsx' -g '*.jsx' -g '*.html' -g '*.tool.ts' -g '!node_modules'
+rg -n "servingMode|resourceMode|renderToolTemplate\(" -g '!node_modules'
+```
+
+**Change:** read the page of a `{ file }`, HTML or Markdown template from its `ui://` resource and hand it each result, or
+set `servingMode: 'inline'` on its tool. In the script of an HTML template, take the data from
+`window.FrontMcpBridge.onToolResult()`, or set `servingMode: 'inline'`. Set `autoResize: false` on a widget whose height
+is a share of its frame (`80vh`). Remove `platformType` from `renderToolTemplate()`.
+
+**Verify:** the server starts without an error on a widget, the widget shows its data in ChatGPT, Claude or another MCP
+Apps host, and its buttons work.
+
+#### BC2-385: A tool with a widget keeps the text it returns
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-385-a-tool-with-a-widget-keeps-the-text-it-returns)
+
+**Applies when:** a tool with a `ui` returns `content` itself:
+
+```bash
+rg -n "structuredContent" -g '*.tool.ts' -g '*.widget.tsx' -g '!node_modules'
+```
+
+**Change:** read `output` where a template reads `output.structuredContent`. A client that parsed the text as JSON reads
+`structuredContent`.
+
+**Verify:** the widget shows its data, and the client gets the text of the tool.
 
 ### Removals
 

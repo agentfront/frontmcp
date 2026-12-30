@@ -50,7 +50,7 @@ describe('listServerFiles', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it('names each file widget by its tool, with the ways its page is built', async () => {
+  it('names each file widget by its tool, with the way its page is built', async () => {
     const template = { file: './chart.widget.tsx' };
     @App({
       id: 'sales',
@@ -72,16 +72,16 @@ describe('listServerFiles', () => {
 
     const cdn = { inlineReact: false, hydrate: false, transformOnly: false };
     const inline = { ...cdn, inlineReact: true };
-    const widgetOf = (tool: string, source: { file: string; exportName?: string }, builds: Array<typeof cdn>) => ({
+    const widgetOf = (tool: string, source: { file: string; exportName?: string }, build: typeof cdn) => ({
       namedBy: `tool "${tool}"`,
       source,
-      builds: builds.map((build) => ({ ...build, key: bundledWidgetKey(ROOT, source, build) })),
+      builds: [{ ...build, key: bundledWidgetKey(ROOT, source, build) }],
     });
     expect(widgets).toEqual([
-      widgetOf('sales.chart', template, [cdn, inline]),
-      widgetOf('sales.chart_cdn', template, [cdn]),
-      widgetOf('sales.chart_page', { ...template, exportName: 'Page' }, [{ ...cdn, hydrate: true }]),
-      widgetOf('support.chart', { file: './other.widget.jsx' }, [cdn, inline]),
+      widgetOf('sales.chart', template, inline),
+      widgetOf('sales.chart_cdn', template, cdn),
+      widgetOf('sales.chart_page', { ...template, exportName: 'Page' }, { ...inline, hydrate: true }),
+      widgetOf('support.chart', { file: './other.widget.jsx' }, inline),
     ]);
   });
 
