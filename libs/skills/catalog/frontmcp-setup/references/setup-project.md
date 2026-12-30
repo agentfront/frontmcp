@@ -87,7 +87,7 @@ Create `package.json`:
   "scripts": {
     "dev": "frontmcp dev",
     "build": "frontmcp build",
-    "start": "node dist/main.js"
+    "start": "node dist/node/<projectName>.bundle.js"
   },
   "dependencies": {
     "frontmcp": "latest",
@@ -96,6 +96,7 @@ Create `package.json`:
     "zod": "^4.6.1"
   },
   "devDependencies": {
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3",
     "@types/node": "^24.0.0"
   }

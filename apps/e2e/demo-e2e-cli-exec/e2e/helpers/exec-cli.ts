@@ -2,7 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from 'child_process';
 import type { StdioOptions } from 'node:child_process';
 import * as path from 'path';
 
-import { fileExists } from '@frontmcp/utils';
+import { chmod, fileExists, writeFile } from '@frontmcp/utils';
 
 const APP_NAME = 'cli-exec-demo';
 const FIXTURE_DIR = path.resolve(__dirname, '../../fixture');
@@ -155,6 +155,18 @@ export function runCliBundleAsync(
   stdin?: string,
 ): Promise<CliResult> {
   return runNodeAsync([bundle, ...args], path.dirname(bundle), 30000, extraEnv, stdin);
+}
+
+/**
+ * Writes an `npm` into `binDir` whose `install` links the workspace's node_modules instead of asking a registry, which
+ * has no version of this build. Returns the environment that puts it first on PATH.
+ */
+export async function npmStandIn(binDir: string): Promise<{ PATH: string }> {
+  const npm = path.join(binDir, 'npm');
+  const nodeModules = path.join(ROOT_DIR, 'node_modules');
+  await writeFile(npm, `#!/bin/sh\n[ "$1" = install ] || exit 0\nln -sfn "${nodeModules}" node_modules\n`);
+  await chmod(npm, 0o755);
+  return { PATH: `${binDir}${path.delimiter}${process.env['PATH']}` };
 }
 
 /** Run a command line with `sh -c`, as a coding agent runs one it read, without blocking the test process. */

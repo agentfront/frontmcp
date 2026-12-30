@@ -31,11 +31,13 @@ frontmcp build --target cli --js
   "version": "1.0.0",
   "description": "Weather data MCP server",
   "bin": {
-    "my-weather-mcp": "./dist/my-weather-mcp-cli.bundle.js"
+    "my-weather-mcp": "./dist/cli/my-weather-mcp-cli.bundle.js"
   },
-  "files": ["dist/"],
+  "files": ["dist/cli"],
   "dependencies": {
-    "@frontmcp/sdk": "^2.0.0"
+    "@frontmcp/sdk": "^2.0.0",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "reflect-metadata": "^0.2.2"
   }
 }
 ```

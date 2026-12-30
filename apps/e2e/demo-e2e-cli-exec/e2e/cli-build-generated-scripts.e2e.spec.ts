@@ -102,8 +102,8 @@ posixDescribe('build --target node generated scripts', () => {
       });
 
       expect(run.status).not.toBe(0);
-      expect(run.stdout).toContain('Error: Node.js >=999 _NODE_HINT required');
-      expect(run.stdout).not.toContain('from-env');
+      expect(run.stderr).toContain('Error: Node.js >=999 _NODE_HINT required');
+      expect(run.stderr).not.toContain('from-env');
     },
     TIMEOUT,
   );
