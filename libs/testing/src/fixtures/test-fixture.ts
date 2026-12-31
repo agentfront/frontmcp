@@ -21,6 +21,7 @@
  */
 
 import { TestTokenFactory } from '@frontmcp/auth/testing';
+
 import { McpTestClient } from '../client/mcp-test-client';
 import { McpTestClientBuilder } from '../client/mcp-test-client.builder';
 import { TestServer } from '../server/test-server';
@@ -606,16 +607,16 @@ function skipTitle(name: string, scope: Scope): string {
   return scope.reason ? `${name} (skipped: ${scope.reason})` : name;
 }
 
-function testWithFixtures(name: string, fn: TestFn): void {
+function testWithFixtures(name: string, fn: TestFn, timeout?: number): void {
   const chain = scopes.slice();
   // A `test.skip(condition, reason)` earlier in this block (or an enclosing
   // one) turns every later registration into a skip.
   const scope = currentScope();
   if (scope.skipped) {
-    jestGlobals().it.skip(skipTitle(name, scope), runWithFixtures(fn, chain));
+    jestGlobals().it.skip(skipTitle(name, scope), runWithFixtures(fn, chain), timeout);
     return;
   }
-  jestGlobals().it(name, runWithFixtures(fn, chain));
+  jestGlobals().it(name, runWithFixtures(fn, chain), timeout);
 }
 
 /**
@@ -650,7 +651,7 @@ function use(config: TestConfig): void {
  *   test('lookup', async ({ mcp }) => { ... });
  * });
  */
-function skip(nameOrCondition: string | boolean, fnOrReason?: TestFn | string): void {
+function skip(nameOrCondition: string | boolean, fnOrReason?: TestFn | string, timeout?: number): void {
   if (typeof nameOrCondition === 'boolean') {
     if (nameOrCondition) {
       const scope = currentScope();
@@ -667,7 +668,7 @@ function skip(nameOrCondition: string | boolean, fnOrReason?: TestFn | string): 
     );
   }
 
-  jestGlobals().it.skip(nameOrCondition, runWithFixtures(fnOrReason, scopes.slice()));
+  jestGlobals().it.skip(nameOrCondition, runWithFixtures(fnOrReason, scopes.slice()), timeout);
 }
 
 /**
@@ -677,13 +678,13 @@ function skip(nameOrCondition: string | boolean, fnOrReason?: TestFn | string): 
  * `test.only` inside a credential-gated block would run without the credentials
  * the block was gated on.
  */
-function only(name: string, fn: TestFn): void {
+function only(name: string, fn: TestFn, timeout?: number): void {
   const scope = currentScope();
   if (scope.skipped) {
-    jestGlobals().it.skip(skipTitle(name, scope), runWithFixtures(fn, scopes.slice()));
+    jestGlobals().it.skip(skipTitle(name, scope), runWithFixtures(fn, scopes.slice()), timeout);
     return;
   }
-  jestGlobals().it.only(name, runWithFixtures(fn, scopes.slice()));
+  jestGlobals().it.only(name, runWithFixtures(fn, scopes.slice()), timeout);
 }
 
 /**
@@ -693,25 +694,29 @@ function todo(name: string): void {
   jestGlobals().it.todo(name);
 }
 
+type RegisterEach = (
+  ...args: unknown[]
+) => (name: string, fn: (...row: unknown[]) => unknown, timeout?: number) => void;
+
 /**
  * `test.each(table)(name, (fixtures, ...row) => …)` — a parameterized test. Rows are passed after
  * the fixtures; titles use the same `%s` / `$key` placeholders as Jest's `it.each`.
  */
 function each(table: unknown, ...tagged: unknown[]) {
   const chain = scopes.slice();
-  const register = (
-    jestGlobals().it.each as (...args: unknown[]) => (name: string, fn: (...row: unknown[]) => unknown) => void
-  )(table, ...tagged);
-  return (name: string, fn: (fixtures: TestFixtures, ...row: never[]) => Promise<void> | void): void => {
+  const register = (jestGlobals().it.each as unknown as RegisterEach)(table, ...tagged);
+  return (
+    name: string,
+    fn: (fixtures: TestFixtures, ...row: never[]) => Promise<void> | void,
+    timeout?: number,
+  ): void => {
     const scope = currentScope();
     if (scope.skipped) {
-      const skipRegister = (
-        jestGlobals().it.skip.each as (...args: unknown[]) => (name: string, fn: (...row: unknown[]) => unknown) => void
-      )(table, ...tagged);
-      skipRegister(skipTitle(name, scope), runWithFixtures(fn, chain));
+      const skipRegister = (jestGlobals().it.skip.each as unknown as RegisterEach)(table, ...tagged);
+      skipRegister(skipTitle(name, scope), runWithFixtures(fn, chain), timeout);
       return;
     }
-    register(name, runWithFixtures(fn, chain));
+    register(name, runWithFixtures(fn, chain), timeout);
   };
 }
 

@@ -244,7 +244,8 @@ export type FixtureEachHook = (fn: (fixtures: TestFixtures) => unknown, timeout?
  * Enhanced test function with fixture support
  */
 export interface TestWithFixtures {
-  (name: string, fn: TestFn): void;
+  /** Registers a test. `timeout` is its time limit in ms, instead of the `testTimeout` of Jest's configuration. */
+  (name: string, fn: TestFn, timeout?: number): void;
 
   /**
    * Configure fixtures. At file level it applies to the whole file; inside a `test.describe` it applies
@@ -276,7 +277,7 @@ export interface TestWithFixtures {
   afterAll: typeof afterAll;
 
   /** Skip a named test. */
-  skip(name: string, fn: TestFn): void;
+  skip(name: string, fn: TestFn, timeout?: number): void;
   /**
    * Playwright-style conditional skip: when `condition` is true, every test
    * registered after this call in the enclosing `describe` (or file) is
@@ -291,7 +292,7 @@ export interface TestWithFixtures {
   skip(condition: boolean, reason?: string): void;
 
   /** Run only this test */
-  only(name: string, fn: TestFn): void;
+  only(name: string, fn: TestFn, timeout?: number): void;
 
   /** Mark test as todo (not implemented) */
   todo(name: string): void;
@@ -305,8 +306,8 @@ export interface TestWithFixtures {
    */
   each<Row extends readonly unknown[]>(
     table: ReadonlyArray<Row>,
-  ): (name: string, fn: (fixtures: TestFixtures, ...row: Row) => Promise<void> | void) => void;
+  ): (name: string, fn: (fixtures: TestFixtures, ...row: Row) => Promise<void> | void, timeout?: number) => void;
   each<Value>(
     table: ReadonlyArray<Value>,
-  ): (name: string, fn: (fixtures: TestFixtures, value: Value) => Promise<void> | void) => void;
+  ): (name: string, fn: (fixtures: TestFixtures, value: Value) => Promise<void> | void, timeout?: number) => void;
 }

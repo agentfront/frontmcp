@@ -25,12 +25,14 @@ const OUTPUT_SCHEMAS: Record<string, object | undefined> = {
   total: { type: 'object', properties: { total: { type: 'integer' } } },
   question: undefined,
   refused: undefined,
+  oversized: undefined,
 };
 const ANSWERS: Record<string, object> = {
   folders: { content: [], structuredContent: levels(60) },
   broken: { content: [{ type: 'text', text: 'unchecked' }], structuredContent: { total: 3 } },
   total: { content: [], structuredContent: { total: 'three' } },
   question: { content: [], resultType: 'input_required', inputRequests: {} },
+  oversized: { content: [{ type: 'text', text: 'x'.repeat(17 * 1024 * 1024) }] },
 };
 
 /** Pages that tools of the remote name: one that the server's own widget has, and one of the remote itself. */
@@ -100,6 +102,7 @@ test.describe('A remote app that does not behave', () => {
       'broken',
       'chart',
       'folders',
+      'oversized',
       'question',
       'refused',
       'total',
@@ -123,6 +126,12 @@ test.describe('A remote app that does not behave', () => {
 
   test('a question of the remote is no result', async ({ mcp }) => {
     expect(await mcp.tools.call('unruly:question', {})).toHaveTextContent('with a question or a task');
+  });
+
+  test('an answer over 16 MiB is refused, and the remote stays open for the next call', async ({ mcp }) => {
+    const { raw } = await mcp.tools.call('unruly:oversized', {});
+    expect(JSON.stringify(raw)).toContain('exceeds the limit of 16777216 bytes');
+    expect(await mcp.tools.call('unruly:broken', {})).toHaveTextContent('unchecked');
   });
 
   test('calls that the remote refuses leave it open for the next one', async ({ mcp }) => {

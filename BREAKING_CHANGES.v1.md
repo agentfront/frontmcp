@@ -4602,3 +4602,27 @@ my-server find-orders --no-late     # sends { "late": false }, as --late false d
 ```
 
 **Automatic fix:** no
+
+## BC-176: 1.15.14: an answer of a remote app has a size limit of 16 MiB
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+An answer that a remote app (`App.remote()`) sends over Streamable HTTP or SSE is read up to 16 MiB: the whole body of a JSON answer, or each event of an event stream. The answer that goes over the limit is ended, and the call that waits for it fails. The next call works. Remote apps with `protocolVersion: '2026-07-28'` have this limit already, and so has every remote app in 2.0. It has no option.
+
+To change: let the remote send large data in parts, or as a link to a resource.
+
+**Before:**
+
+```typescript
+// The remote answers with 20 MiB of text, and the server holds all of it
+await mcp.tools.call('archive:export', {});
+```
+
+**After:**
+
+```typescript
+// The remote has a tool that sends one part at a time
+await mcp.tools.call('archive:export', { page: 1 });
+```
+
+**Automatic fix:** no
