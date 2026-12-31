@@ -286,6 +286,25 @@ describe('Events conformance: push', () => {
     expect(notificationsOf(stream, EVENT)).toHaveLength(1);
   });
 
+  it('replays every page of an upstream from the same moment, however long the pages take', async () => {
+    const maxAgeMs = 2_000;
+    // More than the 25 events one check() is asked for
+    const total = 30;
+    await conformance.control(operator, 'conformance_upstream', { action: 'append', count: total });
+
+    const { stream } = await openConfirmed('judy', {
+      name: 'conformance.replayed',
+      arguments: { readMs: maxAgeMs },
+      cursor: '0',
+      maxAgeMs,
+    });
+    await waitForCount(stream, EVENT, total);
+
+    const seqs = notificationsOf(stream, EVENT).map(({ params }) => (params?.['data'] as { seq: number }).seq);
+    expect(seqs).toEqual(Array.from({ length: total }, (_, index) => index + 1));
+    expect(notificationsOf(stream, ACTIVE).map(({ params }) => params?.['truncated'])).toEqual([false]);
+  });
+
   /** Wait until a stream holds `count` notifications of a method. */
   async function waitForCount(stream: OpenStream, method: string, count: number): Promise<void> {
     const deadline = Date.now() + 5000;

@@ -72,11 +72,15 @@ export function workloadEntryOf(authInfo: Partial<Record<string, unknown>> | und
   return workload ? { entry: workload.entry, issuer: workload.issuer } : undefined;
 }
 
-/** The client a caller is, when it acts for itself; undefined for any other caller. */
+/**
+ * The client a caller is, when it acts for itself: this server says so with the grant (`gty`) in each such token.
+ * Undefined for any other caller, also for a person whose provider gives them a subject that looks like a client's.
+ */
 export function machineClientRefOf(
   authInfo: Partial<Record<string, unknown>> | undefined,
 ): MachineClientRef | undefined {
-  return authInfo && machineClientOf(resolvePrincipal(authInfo).claims);
+  const claims = authInfo && resolvePrincipal(authInfo).claims;
+  return claims?.['gty'] === 'client_credentials' ? machineClientOf(claims) : undefined;
 }
 
 /** The caller as the owner of work it starts: its subject and, when it is no person, its entry or client. */

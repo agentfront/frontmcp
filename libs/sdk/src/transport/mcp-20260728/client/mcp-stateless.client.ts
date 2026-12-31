@@ -205,12 +205,12 @@ export class McpStatelessClient {
     return this.listAnnotated('events');
   }
 
-  private async listAnnotated(kind: AnnotatedKind): Promise<Array<Record<string, unknown>>> {
+  private async listAnnotated(kind: AnnotatedKind, signal?: AbortSignal): Promise<Array<Record<string, unknown>>> {
     const method = `${kind}/list`;
     const listed = await listAllPages(
       method,
       async (cursor) => {
-        const result = await this.request(method, cursor ? { cursor } : {});
+        const result = await this.request(method, cursor ? { cursor } : {}, { signal });
         return {
           items: Array.isArray(result[kind]) ? (result[kind] as Array<Record<string, unknown>>) : [],
           nextCursor: typeof result['nextCursor'] === 'string' ? result['nextCursor'] : undefined,
@@ -333,8 +333,11 @@ export class McpStatelessClient {
       // MUST be echoed back verbatim, and MUST be omitted when the server sent none.
       if (carriedState !== undefined) attemptParams['requestState'] = carriedState;
 
-      const result = await this.withListedSchema(method, params, () =>
-        this.send(method, attemptParams, options.signal, options.maxResponseBytes),
+      const result = await this.withListedSchema(
+        method,
+        params,
+        () => this.send(method, attemptParams, options.signal, options.maxResponseBytes),
+        options.signal,
       );
 
       const resultType = result['resultType'];
@@ -418,7 +421,9 @@ export class McpStatelessClient {
     request: InputRequest,
     handlers: McpStatelessInputHandlers = {},
   ): Promise<Record<string, unknown>> | undefined {
-    const { onElicit, onSample, onListRoots } = handlers;
+    const onElicit = handlers.onElicit?.bind(handlers);
+    const onSample = handlers.onSample?.bind(handlers);
+    const onListRoots = handlers.onListRoots?.bind(handlers);
     const params = request.params ?? {};
     if (request.method === 'elicitation/create' && onElicit) return (async () => onElicit(params))();
     if (request.method === 'sampling/createMessage' && onSample) return (async () => onSample(params))();
@@ -513,7 +518,7 @@ export class McpStatelessClient {
     onNotification: (notification: { method: string; params?: Record<string, unknown> }) => void,
     signal: AbortSignal,
   ): Promise<Record<string, unknown>> {
-    return this.withListedSchema(method, params, () => this.holdStream(method, params, onNotification, signal));
+    return this.withListedSchema(method, params, () => this.holdStream(method, params, onNotification, signal), signal);
   }
 
   private async holdStream(
@@ -569,6 +574,7 @@ export class McpStatelessClient {
     method: string,
     params: Record<string, unknown>,
     send: () => Promise<Record<string, unknown>>,
+    signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
     // Read now: another listing can replace it before the answer comes
     const sentWith = JSON.stringify(this.inputSchemaOf(method, params));
@@ -579,7 +585,9 @@ export class McpStatelessClient {
       const refused = error instanceof McpStatelessError && error.code === MCP_20260728_ERROR_CODES.headerMismatch;
       if (!kind || !refused) throw error;
 
-      await this.listAnnotated(kind).catch(() => undefined);
+      signal?.throwIfAborted();
+      await this.listAnnotated(kind, signal).catch(() => undefined);
+      signal?.throwIfAborted();
       const listed = this.inputSchemaOf(method, params);
       // None is known of one the client does not use, as its annotations are invalid
       if (listed === undefined || JSON.stringify(listed) === sentWith) throw error;

@@ -511,7 +511,7 @@ export class ExtAppsAdapter extends BaseAdapter {
    * Handle host context change notification.
    */
   private _handleHostContextChange(params: ExtAppsHostContextChangeParams): void {
-    this._notifyContextChange(withBothNames(params));
+    this._notifyContextChange(params);
   }
 
   /**

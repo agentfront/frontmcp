@@ -70,20 +70,22 @@ describe('replacing what a client signs in with', () => {
     }
   });
 
-  /** A server whose client publishes `keys.now` at its address, and how often that was read. */
-  async function publishingClient() {
-    const keys = { now: [] as JWK[], reads: 0 };
+  /** A server whose client publishes `keys.now` at its address, and how often that was read, also while it is busy. */
+  async function publishingClient(scheme = 'http') {
+    const keys = { now: [] as JWK[], reads: 0, busyUntil: undefined as string | undefined };
     keySet = createServer((_request, response) => {
       keys.reads += 1;
+      if (keys.busyUntil) return void response.writeHead(503, { 'retry-after': keys.busyUntil }).end();
       response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ keys: keys.now }));
     });
     await new Promise<void>((resolve) => keySet?.listen(0, '127.0.0.1', resolve));
-    const jwksUri = `http://127.0.0.1:${(keySet.address() as AddressInfo).port}/jwks`;
+    const jwksUri = `${scheme}://127.0.0.1:${(keySet.address() as AddressInfo).port}/jwks`;
     const server = await serverWith({
       dcr: { clients: [machine({ tokenEndpointAuthMethod: 'private_key_jwt', jwksUri })] },
     });
-    const statusWithKey = async (key: ClientKey) => {
-      const assertion = assertionForm(await clientAssertion(key, 'robot', server.issuer));
+    const statusWithKey = async (key: ClientKey, minutesLater = 0) => {
+      const issuedAt = new Date(Date.now() + minutesLater * 60_000);
+      const assertion = assertionForm(await clientAssertion(key, 'robot', server.issuer, undefined, issuedAt));
       return (await askForToken(server.tokenEndpoint, { ...GRANT, ...assertion })).status;
     };
     return { keys, server, statusWithKey };
@@ -101,6 +103,32 @@ describe('replacing what a client signs in with', () => {
     await server.aMinuteLater();
     expect(await statusWithKey(second)).toBe(200);
     expect(await statusWithKey(first)).toBe(200);
+    expect(keys.reads).toBe(2);
+  });
+
+  it('reads the keys of a client from an address whose scheme is in capitals', async () => {
+    const { keys, statusWithKey } = await publishingClient('HTTP');
+    const key = await newClientKey();
+    keys.now = [key.publicJwk];
+    expect(await statusWithKey(key)).toBe(200);
+    expect(keys.reads).toBe(1);
+  });
+
+  it('asks the address of a client no sooner than the date its Retry-After gives', async () => {
+    const { keys, server, statusWithKey } = await publishingClient();
+    const key = await newClientKey();
+    keys.now = [key.publicJwk];
+    keys.busyUntil = new Date(Date.now() + 100_000).toUTCString();
+    expect(await statusWithKey(key)).toBe(401);
+    expect(keys.reads).toBe(1);
+
+    keys.busyUntil = undefined;
+    await server.aMinuteLater();
+    expect(await statusWithKey(key, 1)).toBe(401);
+    expect(keys.reads).toBe(1);
+
+    await server.aMinuteLater();
+    expect(await statusWithKey(key, 2)).toBe(200);
     expect(keys.reads).toBe(2);
   });
 

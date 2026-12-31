@@ -146,6 +146,38 @@ describe('subscriptions/listen with taskIds', () => {
     await task.cancel();
   }, 60_000);
 
+  it('makes room at once for a client that went away while its tasks were looked up', async () => {
+    const task = await startExport('omar');
+    const store = (server.instance.getScopes()[0] as Scope).taskStore as TaskStore;
+    const client = clientOf('omar');
+    const listen = (options = {}) => client.listen({ toolsListChanged: true }, () => undefined, options);
+    const open = await Promise.all(Array.from({ length: MAX_LISTEN_STREAMS - 1 }, () => listen()));
+    const caller = new AbortController();
+    let answer: () => void = () => undefined;
+    const isAsked = new Promise<void>((asked) => {
+      jest.spyOn(store, 'get').mockImplementationOnce(() => {
+        asked();
+        return new Promise((resolve) => (answer = () => resolve(null)));
+      });
+    });
+    try {
+      const gone = client.listen({ taskIds: [task.reference.taskId] }, () => undefined, { signal: caller.signal });
+      gone.catch(() => undefined);
+      await isAsked;
+      await expect(listen()).rejects.toThrow('429');
+
+      caller.abort();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      open.push(await listen());
+    } finally {
+      answer();
+      jest.restoreAllMocks();
+      for (const stream of open) stream.close();
+    }
+    await task.cancel();
+  }, 60_000);
+
   it('says of a server without background tasks that it has none', async () => {
     const without = await createTestFetchServer({ ...config, auth: { mode: 'public' }, tasks: { enabled: false } });
     try {

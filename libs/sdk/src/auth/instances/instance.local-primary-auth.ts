@@ -2044,7 +2044,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // A grant that expands another one keeps its provider tokens; those of a provider linked again replace them
     let providerTokensId: string | undefined;
     if (codeRecord.existingAuthorizationId) {
-      providerTokensId = await this.copyProviderTokens(codeRecord.existingAuthorizationId, accessToken);
+      const sourceId = codeRecord.existingAuthorizationId;
+      // Without a copy the grant names the source, so that its next refresh copies them
+      providerTokensId = (await this.copyProviderTokens(sourceId, accessToken)) ?? sourceId;
     }
     // Migrate tokens from pending to real authorization ID (for federated auth)
     if (codeRecord.pendingAuthId && codeRecord.federatedLoginUsed) {

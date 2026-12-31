@@ -350,7 +350,8 @@ export abstract class BaseAdapter implements PlatformAdapter {
   /**
    * Notify context change listeners.
    */
-  protected _notifyContextChange(changes: Partial<HostContext>): void {
+  protected _notifyContextChange(changed: Partial<HostContext>): void {
+    const changes = withBothNames(changed);
     this._hostContext = { ...this._hostContext, ...changes };
     this._contextListeners.forEach((cb) => {
       try {

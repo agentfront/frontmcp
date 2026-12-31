@@ -43,6 +43,15 @@ describe('eventSubscriberOf', () => {
     });
   });
 
+  it('names a client that subscribed for itself', () => {
+    const robot = { sub: 'client:robot', iss: 'https://auth.example.com', scope: 'orders', gty: 'client_credentials' };
+
+    expect(eventSubscriberOf({ user: robot } as never)?.subscriber.client).toEqual({
+      clientId: 'robot',
+      scopes: ['orders'],
+    });
+  });
+
   it.each([
     ['no auth', {}],
     ['an anonymous subject', { user: { sub: 'anon:6f1c' } }],

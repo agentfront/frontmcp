@@ -64,7 +64,7 @@ export class ClientKeySet {
   private async fetchKeys(): Promise<JSONWebKeySet> {
     this.mayAskAt = this.now() + COOLDOWN_MS;
     // A client on this machine is configured by its own http loopback address; no other one reaches it
-    const allowLoopback = this.jwksUri.startsWith('http:') && isLoopbackRedirectUri(this.jwksUri);
+    const allowLoopback = new URL(this.jwksUri).protocol === 'http:' && isLoopbackRedirectUri(this.jwksUri);
     try {
       const jwks = await fetchWagKeySet(this.jwksUri, { allowLoopback, production: !allowLoopback }, this.deps);
       const problem = publicKeySetProblem(jwks);

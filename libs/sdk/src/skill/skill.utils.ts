@@ -270,9 +270,12 @@ function buildExamplesTable(examples: SkillExampleInfo[]): string {
 
 /** The names in `dir`, in order, without the files and folders hidden in `root`. */
 async function publishedNames(dir: string, root = dir): Promise<string[]> {
-  const names = (await skillFiles.readdir(dir)).sort();
-  const hidden = await Promise.all(names.map((name) => isHiddenFile(root, pathJoin(dir, name))));
-  return names.filter((_name, position) => !hidden[position]);
+  const published: string[] = [];
+  // One after the other: a folder may hold thousands of files, and each takes calls to the file system
+  for (const name of (await skillFiles.readdir(dir)).sort()) {
+    if (!(await isHiddenFile(root, pathJoin(dir, name)))) published.push(name);
+  }
+  return published;
 }
 
 /**
