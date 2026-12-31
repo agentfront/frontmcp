@@ -138,6 +138,7 @@ import {
   randomBytes,
   randomUUID,
   readTextWithLimit,
+  secretFromEnv,
   shownAddress,
   StorageNotSupportedError,
   trimTrailing,
@@ -930,7 +931,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // the branches below rather than silently becoming the signing key. The key
     // itself is the RAW value — trimming it would change the key material and
     // invalidate every outstanding token for anyone whose secret has padding.
-    const jwtSecret = getEnv('JWT_SECRET');
+    // Only a mode that mints tokens reads it on an edge runtime too: any other one would now refuse a short secret there.
+    const jwtSecret = isOrchestratedMode(options) ? secretFromEnv('JWT_SECRET') : getEnv('JWT_SECRET');
     const hasJwtSecret = !!jwtSecret?.trim();
     this.secretConfigured = hasJwtSecret;
     if (hasJwtSecret && jwtSecret) {

@@ -21,11 +21,11 @@ import {
   base64urlDecode,
   base64urlEncode,
   canonicalJson,
-  getEnv,
   getRuntimeContext,
   hmacSha256,
   isProduction,
   randomBytes,
+  secretFromEnv,
   sha256Hex,
   timingSafeEqual,
 } from '@frontmcp/utils';
@@ -78,16 +78,10 @@ export type RequestStateKeySource = 'VAULT_SECRET' | 'JWT_SECRET' | 'per-process
 let cachedKey: { key: Uint8Array; source: RequestStateKeySource } | undefined;
 let warnedKeyNotShared = false;
 
-/** A configured secret, treating an unset or blank value as absent. */
-function configuredSecret(name: 'VAULT_SECRET' | 'JWT_SECRET'): string | undefined {
-  const value = getEnv(name);
-  return value && value.trim().length > 0 ? value : undefined;
-}
-
 function resolveKey(): { key: Uint8Array; source: RequestStateKeySource } {
   if (cachedKey) return cachedKey;
-  const vault = configuredSecret('VAULT_SECRET');
-  const jwt = vault ? undefined : configuredSecret('JWT_SECRET');
+  const vault = secretFromEnv('VAULT_SECRET');
+  const jwt = vault ? undefined : secretFromEnv('JWT_SECRET');
   if (vault) cachedKey = { key: encoder.encode(vault), source: 'VAULT_SECRET' };
   else if (jwt) cachedKey = { key: encoder.encode(jwt), source: 'JWT_SECRET' };
   else cachedKey = { key: randomBytes(32), source: 'per-process' };

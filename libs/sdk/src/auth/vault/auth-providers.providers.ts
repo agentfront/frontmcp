@@ -436,7 +436,9 @@ function connectSiteOf(
 function sharedStoreSecrets(options: AuthProvidersVaultOptions, store: string, logger: FrontMcpLogger): VaultSecrets {
   if (options.keys?.length) return { keys: options.keys };
   const pepper = secretFromEnv('VAULT_SECRET');
-  const previousPeppers = (getEnv('VAULT_SECRET_PREVIOUS') ?? '')
+  // Without a current secret an edge runtime starts in development, as it does not see the earlier ones
+  const previous = pepper ? secretFromEnv('VAULT_SECRET_PREVIOUS') : getEnv('VAULT_SECRET_PREVIOUS');
+  const previousPeppers = (previous ?? '')
     .split(',')
     .map((secret) => secret.trim())
     .filter(Boolean);
@@ -450,7 +452,7 @@ function sharedStoreSecrets(options: AuthProvidersVaultOptions, store: string, l
   logger.warn(
     `authProvidersVault keeps credentials in ${store}, but VAULT_SECRET is not set: they are encrypted with a random ` +
       'key of this process, so other instances and a restart do not find them, and production refuses to start.' +
-      (getEnv('JWT_SECRET')
+      (secretFromEnv('JWT_SECRET')
         ? ' 2.0 no longer derives the key from JWT_SECRET: set VAULT_SECRET to its value to read what 1.x stored.'
         : '') +
       ' (https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-025-the-authproviders-vault-requires-vault_secret)',
