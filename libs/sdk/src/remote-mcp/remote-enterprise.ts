@@ -136,18 +136,23 @@ export class RemoteEnterpriseTokenSource {
   }
 
   /**
-   * Whether this server still keeps the person's sign-in; a `subjectToken` callback decides that when it is asked.
-   * @throws RemoteAuthError once it does not, and their token is dropped
+   * Whether the person is still signed in: this server keeps their sign-in, or a `subjectToken` callback has a proof.
+   * @throws RemoteAuthError once they are not, or the callback cannot say; their token is dropped
    */
   async assertSignedIn(person: SignedInPerson): Promise<void> {
-    if (await this.isSignedIn(person)) return;
+    const isSignedIn = await this.isSignedIn(person).catch((error: unknown) => {
+      this.forget(person.key);
+      throw this.failureOf(error, []);
+    });
+    if (isSignedIn) return;
     this.forget(person.key);
     throw signInEnded(this.appId);
   }
 
-  private async isSignedIn({ token }: SignedInPerson): Promise<boolean> {
+  private async isSignedIn(person: SignedInPerson): Promise<boolean> {
     const { idp, subjectToken } = this.config;
-    return subjectToken !== undefined || (await this.deps.signInProofs?.stands(idp, token)) === true;
+    if (subjectToken) return (await this.askForProof(subjectToken, person)) !== undefined;
+    return (await this.deps.signInProofs?.stands(idp, person.token)) === true;
   }
 
   /** Drops a person's token, when their sign-in or their session ends. */

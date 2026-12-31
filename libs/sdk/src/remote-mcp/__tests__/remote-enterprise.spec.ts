@@ -5,6 +5,7 @@
 import { createMockLogger } from '../../__test-utils__/fixtures/flow.fixtures';
 import { waitFor } from '../../__test-utils__/helpers/async.helpers';
 import {
+  codeOf,
   enterpriseAuth,
   EnterpriseWorld,
   nameOf,
@@ -366,6 +367,32 @@ describe.each(['legacy', '2026-07-28'] as const)('an enterprise remote on protoc
       RemoteAuthError,
     );
     expect(world.issuedTokens()).toHaveLength(1);
+  });
+
+  it.each<[string, () => Promise<undefined>]>([
+    ['has no proof any more', async () => undefined],
+    ['fails', () => Promise.reject(new Error('database at 10.1.2.3 is down'))],
+  ])('ends the token of a person for whom subjectToken %s, before it is used again', async (_case, answer) => {
+    const subject = (sub: string) => async () => ({
+      token: codeOf({ sub }),
+      type: 'refresh_token' as const,
+      subject: sub,
+    });
+    const subjectToken = jest.fn<Promise<unknown>, []>(subject('ada'));
+    await connect({ subjectToken: subjectToken as never });
+    const caller = await world.signIn(ada, 'one', { keep: false });
+    await expect(call(caller)).resolves.toBe('ada reads whoami');
+
+    const callsBefore = world.sent.filter((request) => request.includes('tools/call')).length;
+    subjectToken.mockImplementation(answer);
+    const refusal = (await call(caller).catch((reason: Error) => reason)) as McpError;
+    expect(refusal).toBeInstanceOf(RemoteAuthError);
+    expect(refusal.getPublicMessage()).not.toContain('10.1.2.3');
+    expect(world.sent.filter((request) => request.includes('tools/call'))).toHaveLength(callsBefore);
+
+    subjectToken.mockImplementation(subject('ada'));
+    await expect(call(caller)).resolves.toBe('ada reads whoami');
+    expect(world.issuedTo(ada)).toBe(2);
   });
 
   it('tells a person nothing of the network when the remote is down, and serves them once it is back', async () => {

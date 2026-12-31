@@ -498,7 +498,8 @@ export interface RemoteEnterpriseAuthConfig extends RemoteClientCredentials {
   /**
    * What proves the caller's sign-in at the identity provider. Default: the ID token of their sign-in through the
    * provider of `auth` whose issuer is `idp.issuer`, renewed with its refresh token (scope `offline_access`). Return
-   * undefined for a caller who has to sign in again.
+   * undefined for a caller who has to sign in again. It is asked before each call of the caller at the remote, also
+   * while their token there still lives, and undefined or an error ends that token: answer from a cache of your own.
    */
   subjectToken?: (authInfo: AuthInfo) => RemoteSubjectToken | undefined | Promise<RemoteSubjectToken | undefined>;
   /** Upstream sessions kept open, one per person and sign-in. The least recently used one is closed past it. Default: 100. */
