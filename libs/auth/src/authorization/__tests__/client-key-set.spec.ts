@@ -83,7 +83,7 @@ describe('the keys a client publishes at its jwksUri', () => {
     const set = keySet();
     await expect(set.keys(false)).rejects.toThrow('down');
     published = { keys: [first] };
-    await expect(set.keys(false)).rejects.toThrow('30 seconds');
+    await expect(set.keys(false)).rejects.toThrow('a moment ago');
     expect(reads).toBe(1);
     clock = 30_000;
     expect(await kids(set)).toEqual(['first']);
@@ -105,18 +105,38 @@ describe('the keys a client publishes at its jwksUri', () => {
     published = answer();
     await expect(set.keys(true)).rejects.toThrow();
     clock = 31_000;
-    await expect(set.keys(false)).rejects.toThrow('30 seconds');
+    await expect(set.keys(false)).rejects.toThrow('a moment ago');
     clock = 60_000;
     published = { keys: [second] };
     expect(await kids(set)).toEqual(['second']);
   });
 
-  it('stay for a while when the address answers 503', async () => {
+  it.each([408, 429, 503])('stay for a while when the address answers %i', async (status) => {
     const set = keySet();
     await set.keys(false);
     clock = 11 * MINUTE;
-    published = () => new Response('', { status: 503 });
+    published = () => new Response('', { status });
     expect(await kids(set)).toEqual(['first']);
+    clock = 61 * MINUTE;
+    await expect(set.keys(false)).rejects.toThrow(`HTTP ${status}`);
+  });
+
+  it.each([
+    ['a number of seconds', '120', 2 * MINUTE],
+    ['less than the usual 30 seconds', '1', 30_000],
+    ['more than ten minutes', '86400', 10 * MINUTE],
+    ['no number of seconds', 'soon', 30_000],
+  ])('are asked for again after the wait that a 429 names: %s', async (_label, retryAfter, waitMs) => {
+    const set = keySet();
+    await set.keys(false);
+    clock = MINUTE;
+    published = () => new Response('', { status: 429, headers: { 'retry-after': retryAfter } });
+    expect(await kids(set, true)).toEqual(['first']);
+    published = { keys: [second] };
+    clock = MINUTE + waitMs - 1;
+    expect(await kids(set, true)).toEqual(['first']);
+    clock = MINUTE + waitMs;
+    expect(await kids(set, true)).toEqual(['second']);
   });
 
   it('are not read from a host at a private address', async () => {

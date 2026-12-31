@@ -514,7 +514,8 @@ export interface LocalDcrClient {
   /**
    * Where the client publishes those keys, instead of `jwks`: https at a public address, or http on a loopback host,
    * without a redirect. They are kept for ten minutes, and read again for a key the set lacks, at most every 30 seconds.
-   * While the address does not answer, or answers 5xx, the last set counts for an hour at most; an empty set ends it.
+   * While the address does not answer, or answers 5xx, 408 or 429, the last set counts for an hour at most; an empty set
+   * ends it.
    */
   jwksUri?: string;
   /**

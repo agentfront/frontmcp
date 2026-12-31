@@ -11,6 +11,8 @@ const MAX_AGE_MS = 10 * 60_000;
 const MAX_STALE_MS = 60 * 60_000;
 /** The address is asked at most this often, whatever keys assertions name. */
 const COOLDOWN_MS = 30_000;
+/** Statuses that say "later", and nothing of the keys. */
+const LATER = [408, 429];
 
 /** The members of a JWK that hold a private or a symmetric key (RFC 7518 §6). */
 const SECRET_MEMBERS = ['d', 'p', 'q', 'dp', 'dq', 'qi', 'oth', 'k', 'priv'];
@@ -26,12 +28,13 @@ export function publicKeySetProblem({ keys }: JSONWebKeySet): string | undefined
 
 /**
  * The keys at one client's `jwksUri`: fetched from the public addresses its host resolves to (or a loopback host over
- * http), without a redirect, and kept for ten minutes. While the address does not answer, or answers 5xx, the last set
- * counts for an hour at most. Any other answer without a usable set ends it: the client may have withdrawn its keys.
+ * http), without a redirect, and kept for ten minutes. While the address does not answer, or answers 5xx, 408 or 429, the
+ * last set counts for an hour at most. Any other answer without a usable set ends it: the client may have withdrawn its
+ * keys.
  */
 export class ClientKeySet {
   private known?: { jwks: JSONWebKeySet; loadedAt: number };
-  private askedAt = Number.NEGATIVE_INFINITY;
+  private mayAskAt = Number.NEGATIVE_INFINITY;
   private readonly fetching = new SharedRun<JSONWebKeySet>();
 
   constructor(
@@ -40,15 +43,16 @@ export class ClientKeySet {
   ) {}
 
   /**
-   * The keys now. `refresh` asks the address again for a key the known set lacks, at most every 30 seconds.
+   * The keys now. `refresh` asks the address again for a key the known set lacks, at most every 30 seconds, or after the
+   * wait its `Retry-After` names, ten minutes at most.
    * @throws WagFetchError when no usable set is known
    */
   async keys(refresh: boolean): Promise<JSONWebKeySet> {
     const known = this.knownWithin(MAX_AGE_MS);
     if (known && !refresh) return known;
-    const mayAsk = this.fetching.isRunning || this.now() - this.askedAt >= COOLDOWN_MS;
+    const mayAsk = this.fetching.isRunning || this.now() >= this.mayAskAt;
     try {
-      if (!mayAsk) throw new Error(`the keys at ${this.jwksUri} could not be read less than 30 seconds ago`);
+      if (!mayAsk) throw new Error(`the keys at ${this.jwksUri} could not be read a moment ago`);
       return await this.fetching.join(() => this.fetchKeys());
     } catch (error) {
       const last = this.knownWithin(MAX_STALE_MS);
@@ -58,7 +62,7 @@ export class ClientKeySet {
   }
 
   private async fetchKeys(): Promise<JSONWebKeySet> {
-    this.askedAt = this.now();
+    this.mayAskAt = this.now() + COOLDOWN_MS;
     // A client on this machine is configured by its own http loopback address; no other one reaches it
     const allowLoopback = this.jwksUri.startsWith('http:') && isLoopbackRedirectUri(this.jwksUri);
     try {
@@ -68,7 +72,10 @@ export class ClientKeySet {
       this.known = { jwks, loadedAt: this.now() };
       return jwks;
     } catch (error) {
-      if (error instanceof WagFetchError && error.status !== undefined && error.status < 500) this.known = undefined;
+      const { status, retryAfterSeconds = 0 } = error instanceof WagFetchError ? error : ({} as Partial<WagFetchError>);
+      if (status !== undefined && status < 500 && !LATER.includes(status)) this.known = undefined;
+      const waitMs = Math.min(retryAfterSeconds * 1000, MAX_AGE_MS);
+      this.mayAskAt = Math.max(this.mayAskAt, this.now() + waitMs);
       throw error;
     }
   }

@@ -17,15 +17,18 @@ const ACCEPTED_MEDIA_TYPES = ['application/json', 'application/jwk-set+json'];
 export class WagFetchError extends Error {
   /** The HTTP status of an answer that came and cannot be used; undefined when none came. */
   readonly status?: number;
+  /** The wait in seconds that its `Retry-After` asked for. */
+  readonly retryAfterSeconds?: number;
 
   constructor(
     readonly url: string,
     detail: string,
-    { status, ...options }: { cause?: unknown; status?: number } = {},
+    { status, retryAfterSeconds, ...options }: { cause?: unknown; status?: number; retryAfterSeconds?: number } = {},
   ) {
     super(`Fetching ${url} failed: ${detail}`, options);
     this.name = 'WagFetchError';
     this.status = status;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -97,7 +100,11 @@ export async function fetchWagJson(url: string, scope: WagFetchScope = {}, deps:
     }
     if (response.status !== 200) {
       await response.body?.cancel().catch(() => undefined);
-      throw new WagFetchError(url, `HTTP ${response.status}`, { status: response.status });
+      const retryAfter = response.headers.get('retry-after') ?? '';
+      throw new WagFetchError(url, `HTTP ${response.status}`, {
+        status: response.status,
+        retryAfterSeconds: /^\d{1,9}$/.test(retryAfter) ? Number(retryAfter) : undefined,
+      });
     }
     const mediaType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
     if (!ACCEPTED_MEDIA_TYPES.includes(mediaType)) {
