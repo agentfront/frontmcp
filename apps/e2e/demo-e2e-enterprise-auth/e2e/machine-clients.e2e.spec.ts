@@ -70,35 +70,45 @@ describe('replacing what a client signs in with', () => {
     }
   });
 
-  ruleTest('2.3', 'reads the keys of a client from its address, and again for a new key', async () => {
-    let published: JWK[] = [];
-    let reads = 0;
-    keySet = createServer((_request, response) => {
-      reads += 1;
-      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ keys: published }));
-    });
-    await new Promise<void>((resolve) => keySet?.listen(0, '127.0.0.1', resolve));
-    const jwksUri = `http://127.0.0.1:${(keySet.address() as AddressInfo).port}/jwks`;
-    const [first, second] = [await newClientKey(), await newClientKey()];
-    const server = await serverWith({
-      dcr: { clients: [machine({ tokenEndpointAuthMethod: 'private_key_jwt', jwksUri })] },
-    });
-    const statusWithKey = async (key: ClientKey) => {
-      const assertion = assertionForm(await clientAssertion(key, 'robot', server.issuer));
-      return (await askForToken(server.tokenEndpoint, { ...GRANT, ...assertion })).status;
-    };
+  ruleTest(
+    '2.3',
+    'reads the keys of a client from its address, again for a new key, and none once it withdrew them',
+    async () => {
+      let published: JWK[] = [];
+      let reads = 0;
+      keySet = createServer((_request, response) => {
+        reads += 1;
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ keys: published }));
+      });
+      await new Promise<void>((resolve) => keySet?.listen(0, '127.0.0.1', resolve));
+      const jwksUri = `http://127.0.0.1:${(keySet.address() as AddressInfo).port}/jwks`;
+      const [first, second] = [await newClientKey(), await newClientKey()];
+      const server = await serverWith({
+        dcr: { clients: [machine({ tokenEndpointAuthMethod: 'private_key_jwt', jwksUri })] },
+      });
+      const statusWithKey = async (key: ClientKey) => {
+        const assertion = assertionForm(await clientAssertion(key, 'robot', server.issuer));
+        return (await askForToken(server.tokenEndpoint, { ...GRANT, ...assertion })).status;
+      };
 
-    published = [first.publicJwk];
-    expect(await statusWithKey(first)).toBe(200);
-    expect(await statusWithKey(first)).toBe(200);
-    expect(reads).toBe(1);
+      published = [first.publicJwk];
+      expect(await statusWithKey(first)).toBe(200);
+      expect(await statusWithKey(first)).toBe(200);
+      expect(reads).toBe(1);
 
-    published = [first.publicJwk, second.publicJwk];
-    await server.aMinuteLater();
-    expect(await statusWithKey(second)).toBe(200);
-    expect(await statusWithKey(first)).toBe(200);
-    expect(reads).toBe(2);
-  });
+      published = [first.publicJwk, second.publicJwk];
+      await server.aMinuteLater();
+      expect(await statusWithKey(second)).toBe(200);
+      expect(await statusWithKey(first)).toBe(200);
+      expect(reads).toBe(2);
+
+      published = [];
+      await server.aMinuteLater();
+      expect(await statusWithKey(await newClientKey())).toBe(401);
+      expect(await statusWithKey(first)).toBe(401);
+      expect(reads).toBe(3);
+    },
+  );
 });
 
 ruleTest('2.4', 'gives a client tokens that live as long as it says', async () => {

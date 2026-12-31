@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+
 import { importJWK, SignJWT, type JWK } from 'jose';
 
 import { App, type AuthOptionsInput } from '@frontmcp/sdk';
@@ -12,6 +14,8 @@ import { ChatApp } from './chat.app';
  *   `remote.<tool>`.
  * - REMOTE_SIGNER (JSON, `{ key, claims }`) signs the gateway's client assertions with a private JWK in a function of the
  *   server's own, as a key management service does; `claims` replace those it was asked for.
+ * - SUBJECT_TOKEN_FILE names a file with the ID token that proves the caller's sign-in for `remoteAuth.subjectToken`;
+ *   an empty file proves none.
  * - SAML_PEOPLE (JSON) gives this server's user for the NameID an ID-JAG carries, as
  *   `{ "<NameID>|<SPNameQualifier>": "<sub>" }`.
  */
@@ -53,7 +57,7 @@ export function authFrom(settings: TestSettings, issuer?: string): AuthOptionsIn
 export function appsFrom(settings: TestSettings) {
   const remoteApp = JSON.parse(settings['REMOTE_APP'] ?? 'null') as { url: string; remoteAuth?: object } | null;
   if (!remoteApp) return [ChatApp];
-  const remoteAuth = { ...remoteApp.remoteAuth, ...signerFrom(settings) } as { mode: 'oauth' };
+  const remoteAuth = { ...remoteApp.remoteAuth, ...signerFrom(settings), ...proofFrom(settings) } as { mode: 'oauth' };
   return [ChatApp, App.remote(remoteApp.url, { name: 'remote', namespace: 'remote', ...remoteApp, remoteAuth })];
 }
 
@@ -67,6 +71,15 @@ function signerFrom(settings: TestSettings) {
       .sign(await importJWK(key, key.alg));
   };
   return { signClientAssertion };
+}
+
+function proofFrom({ SUBJECT_TOKEN_FILE: file }: TestSettings) {
+  if (file === undefined) return {};
+  const subjectToken = async () => {
+    const token = await readFile(file, 'utf8');
+    return token ? { token, type: 'id_token' } : undefined;
+  };
+  return { subjectToken };
 }
 
 function samlGrants(settings: TestSettings, assertionGrants: object | undefined) {

@@ -3,6 +3,9 @@
  * with `jose`, and they and the identity provider have an origin each. What the gateway sends is read as it arrived.
  */
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { IdentityProvider } from '../src/idp';
 import { newClientKey, type ClientKey } from './support/client-keys';
@@ -83,6 +86,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  peer.tokenPath = '/token';
   peer.publish();
   idp.clearFaults();
 });
@@ -261,7 +265,7 @@ describe('the capabilities a gateway declares', () => {
 describe('people of several tenants at one remote', () => {
   let server: McpServer;
 
-  const startForPeople = (auth: object = {}) =>
+  const startForPeople = (auth: object = {}, env: Record<string, string> = {}) =>
     startGateway(
       {
         mode: 'enterprise',
@@ -281,6 +285,7 @@ describe('people of several tenants at one remote', () => {
           tenant: 'tenant',
           ...auth,
         },
+        env,
       },
     );
 
@@ -375,6 +380,57 @@ describe('people of several tenants at one remote', () => {
     expect(await renewing).toBe('refused');
     await expect(call(server, dana)).rejects.toThrow(/sign in again/i);
     expect(peer.messages('tools/call')).toHaveLength(callsBefore);
+  });
+
+  it('the remote signs people in again after its token endpoint moved, without a restart', async () => {
+    server = await startForPeople();
+    const dana = await signIn('dana@acme');
+    await call(server, dana);
+    peer.tokenPath = '/v2/token';
+    peer.publish();
+    await server.aMinuteLater();
+    await server.aMinuteLater();
+
+    await expect(call(server, dana)).rejects.toThrow();
+    await server.aMinuteLater();
+    expect(await call(server, dana)).toMatchObject({ sub: 'u-1', tenant: 'acme' });
+  });
+
+  it('a sign-in goes on with the token that replaces it, and not with the old one', async () => {
+    server = await startForPeople();
+    const dana = await signIn('dana@acme');
+    await call(server, dana);
+    const renewed = await askForToken(server.tokenEndpoint, {
+      grant_type: 'refresh_token',
+      refresh_token: String(dana.body['refresh_token']),
+      client_id: 'desk-app',
+    });
+
+    expect(await call(server, renewed)).toMatchObject({ sub: 'u-1', tenant: 'acme' });
+    await expect(call(server, dana)).rejects.toThrow(/sign in again/i);
+  });
+
+  it('a sign-in that subjectToken no longer proves ends at once, though the token there still lives', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'enterprise-auth-'));
+    const file = join(directory, 'subject-token');
+    try {
+      const { idToken } = await idp.signIn('gateway', 'dana@acme');
+      await writeFile(file, idToken);
+      server = await startForPeople({}, { SUBJECT_TOKEN_FILE: file });
+      const dana = await signIn('dana@acme');
+      expect(await call(server, dana)).toMatchObject({ sub: 'u-1', tenant: 'acme' });
+
+      const callsBefore = peer.messages('tools/call').length;
+      await writeFile(file, '');
+      await expect(call(server, dana)).rejects.toThrow(/sign in again/i);
+      expect(peer.messages('tools/call')).toHaveLength(callsBefore);
+
+      await writeFile(file, idToken);
+      expect(await call(server, dana)).toMatchObject({ sub: 'u-1', tenant: 'acme' });
+      expect(peer.tokenRequests()).toHaveLength(2);
+    } finally {
+      await rm(directory, { recursive: true });
+    }
   });
 
   ruleTest('6.5', 'a denial stops where it was given', async () => {

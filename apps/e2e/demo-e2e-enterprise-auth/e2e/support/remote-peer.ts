@@ -76,6 +76,8 @@ export class RemotePeer {
   /** The tools a caller has besides `whoami`. */
   toolsOf: (caller: PeerCaller) => string[] = () => [];
   issuer = '';
+  /** Where the token endpoint is: `publish` names it. */
+  tokenPath = '/token';
   /** Where the authorization server is, unless it shares the origin of the MCP server. */
   asOrigin = '';
   mcpOrigin = '';
@@ -106,7 +108,7 @@ export class RemotePeer {
   metadata(overrides: object = {}): Record<string, unknown> {
     return {
       issuer: this.issuer,
-      token_endpoint: `${new URL(this.issuer).origin}/token`,
+      token_endpoint: `${new URL(this.issuer).origin}${this.tokenPath}`,
       response_types_supported: ['code'],
       grant_types_supported: ['client_credentials', JWT_BEARER],
       authorization_grant_profiles_supported: [ID_JAG_PROFILE],
@@ -170,7 +172,7 @@ export class RemotePeer {
     const request = await readRequest(incoming);
     this.sent.push(request);
     if (request.url === this.url) return this.answerMcp(request);
-    if (request.method === 'POST' && new URL(request.url).pathname === '/token') return this.answerToken(request);
+    if (request.method === 'POST' && new URL(request.url).pathname === this.tokenPath) return this.answerToken(request);
     const document = this.documents.get(request.url);
     return document === undefined ? { status: 404 } : { status: 200, body: document };
   }
