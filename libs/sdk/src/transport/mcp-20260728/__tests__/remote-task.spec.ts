@@ -338,6 +338,41 @@ describe('the wait for a task', () => {
     expect(methods()).toEqual(['tools/call', 'tasks/get', 'tasks/get', 'tasks/get']);
   });
 
+  it('keeps the state that is newer when two polls overlap', async () => {
+    const answers: Array<(state: Json) => void> = [];
+    const fetchImpl = (async (_url: unknown, init?: RequestInit) => {
+      const { id } = JSON.parse(String(init?.body)) as { id: number };
+      const result = await new Promise<Json>((resolve) => answers.push(resolve));
+      return Response.json({ jsonrpc: '2.0', id, result });
+    }) as typeof fetch;
+    const client = new McpStatelessClient({ url: 'http://peer.test', fetchImpl });
+    const task = client.resumeTask({ v: 1, taskId: 'report-17', server: 'http://peer.test' });
+    const [first, second] = [task.get(), task.get()];
+    await jest.advanceTimersByTimeAsync(0);
+    answers[1]({ ...COMPLETED, lastUpdatedAt: '2026-12-30T00:01:00Z' });
+    await second;
+    answers[0](WORKING);
+
+    expect(await first).toMatchObject({ status: 'completed' });
+    expect(await settled(task.wait())).toEqual(RESULT);
+    expect(answers).toHaveLength(2);
+  });
+
+  it('takes the answer to its poll although the clock of the server went back', async () => {
+    const ahead = { ...WORKING, lastUpdatedAt: '2026-12-30T00:01:00Z' };
+
+    expect(await settled(taskPeer(ahead, COMPLETED).client().callTool('report'))).toEqual(RESULT);
+  });
+
+  it('ends at once when onState gives it up', async () => {
+    const { client } = peer(() => ({ ...HANDLE, pollIntervalMs: 30_000 }));
+    const caller = new AbortController();
+    const onState = () => caller.abort();
+
+    const call = client().callTool('report', {}, { signal: caller.signal, onState });
+    expect(await settled(call, 500)).toMatchObject({ message: 'The wait for task report-17 was given up' });
+  });
+
   it('does not take up a task of another server', () => {
     const { client } = taskPeer(COMPLETED);
     expect(() => client().resumeTask({ v: 1, taskId: 'report-17', server: 'http://other.test' })).toThrow(

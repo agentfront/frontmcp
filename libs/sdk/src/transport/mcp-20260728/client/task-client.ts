@@ -239,7 +239,17 @@ export class RemoteTask {
   /** The state of the task now, with its `result`, `error` or `inputRequests`. */
   async get(signal?: AbortSignal): Promise<Record<string, unknown> & RemoteTaskState> {
     const { taskId } = this.reference;
-    return this.remember(readDetailedState(await this.transport.send('tasks/get', { taskId }, signal), taskId));
+    const known = this.latest;
+    const state = readDetailedState(await this.transport.send('tasks/get', { taskId }, signal), taskId);
+    // Only an answer that another one overtook can be out of date: the clocks of a server's replicas may differ
+    if (this.latest && this.latest !== known && this.isOutdated(state)) return this.latest;
+    return this.remember(state);
+  }
+
+  /** Whether `state` is older than the one the server told last. */
+  private isOutdated({ lastUpdatedAt }: RemoteTaskState): boolean {
+    const latest = this.latest?.lastUpdatedAt;
+    return latest !== undefined && lastUpdatedAt !== undefined && Date.parse(lastUpdatedAt) < Date.parse(latest);
   }
 
   /** Keeps `state` as the latest; what it leaves out of the times to keep to stays as the server stated it before. */
@@ -375,11 +385,7 @@ export class RemoteTask {
   private readNews(told: Record<string, unknown>): (Record<string, unknown> & RemoteTaskState) | undefined {
     try {
       const state = readDetailedState({ ...told, resultType: undefined }, this.reference.taskId);
-      const { lastUpdatedAt } = this.latest ?? {};
-      if (lastUpdatedAt && state.lastUpdatedAt && Date.parse(state.lastUpdatedAt) < Date.parse(lastUpdatedAt)) {
-        return undefined;
-      }
-      return this.remember(state);
+      return this.isOutdated(state) ? undefined : this.remember(state);
     } catch {
       return undefined;
     }
@@ -509,7 +515,7 @@ class NewsOfTask {
 
   /** The next state told within `ms`; `undefined` when it is time to poll. */
   async next(ms: number, signal: AbortSignal | undefined): Promise<Record<string, unknown> | undefined> {
-    if (!this.told) {
+    if (!this.told && !signal?.aborted) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       let wake: (() => void) | undefined;
       await new Promise<void>((resolve) => {
