@@ -434,7 +434,7 @@ export interface RemoteClientCredentials {
   clientKey?: JWK;
   /**
    * Signs that JWT with a key FrontMCP never sees, such as one in a KMS, and returns it. It gets the claims to sign and
-   * the algorithms the server takes. A JWT with another `iss`, `sub`, `aud`, `exp`, `jti` or `alg` is not sent.
+   * the algorithms the server takes. A JWT with another `iss`, `sub`, `aud`, `iat`, `exp`, `jti` or `alg` is not sent.
    */
   signClientAssertion?: SignClientAssertion;
   /**

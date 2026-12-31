@@ -13,7 +13,7 @@ test('--find needs the id of a spec, and says how it is called without one', () 
   for (const args of [['--find'], ['--find', '--summary'], ['--find', 'abc'], ['--find', '0123456789ABCDEF']]) {
     const { status, stdout, stderr } = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
     assert.equal(status, 1, args.join(' '));
-    assert.match(stderr, /--find needs .*\n.*Usage: node scripts\/security-tests\.mjs --find <id>/s);
+    assert.match(stderr, /--find needs [^\n]*\nUsage: node scripts\/security-tests\.mjs --find <id>/);
     assert.equal(stdout, '');
   }
 });

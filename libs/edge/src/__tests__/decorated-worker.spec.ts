@@ -164,15 +164,23 @@ describe('createDecoratedWorker', () => {
     expect(namespace.idFromName).toHaveBeenCalledWith('session-1');
   });
 
-  it('offers no session host without its binding, which one warning names', async () => {
-    createFetchHandler.mockResolvedValue(async () => new Response('served'));
+  it('keeps no sessions without its binding, which one warning names, until it has it', async () => {
+    createFetchHandler.mockImplementation(async (_config, { sessionRouter }) => {
+      return async (request: Request, _ctx: unknown, env: unknown) =>
+        (await sessionRouter(request, env)) ?? new Response('served');
+    });
+    const stub = { fetch: jest.fn(async () => new Response('from the session')) };
+    const FRONTMCP_SESSIONS = { idFromName: jest.fn((name: string) => name), get: jest.fn(() => stub) };
+    const inSession = () =>
+      new Request('https://w.example.com/mcp', { method: 'POST', headers: { 'mcp-session-id': 'session-1' } });
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const worker = createDecoratedWorker({ sessions: {} });
 
-    await worker.fetch(new Request('https://w.example.com/mcp'), {});
-    await worker.fetch(new Request('https://w.example.com/mcp'), {});
+    expect(await (await worker.fetch(inSession(), {})).text()).toBe('served');
+    expect(await (await worker.fetch(inSession(), {})).text()).toBe('served');
+    expect(await (await worker.fetch(inSession(), { FRONTMCP_SESSIONS })).text()).toBe('from the session');
 
-    expect(createFetchHandler.mock.calls[0][1].sessionRouter).toBeUndefined();
+    expect(createFetchHandler.mock.calls).toEqual([[serverConfig, expect.objectContaining({ keepsSessions: false })]]);
     expect(warn.mock.calls).toEqual([[expect.stringContaining('bound as "FRONTMCP_SESSIONS"')]]);
     warn.mockRestore();
   });

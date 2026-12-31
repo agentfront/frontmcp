@@ -162,8 +162,8 @@ export function createDecoratedWorker(options: DecoratedWorkerOptions = {}): Dec
     handlerPromise = runCancellable(ctx, () =>
       startSharedWork(() =>
         FrontMcpInstance.createFetchHandler(resolveServerConfig(), {
-          // Without its binding the Worker keeps no sessions, so it needs no secret for their ids
-          sessionRouter: withoutSessions ? undefined : sessionRouter,
+          // Looks for the binding at each request: a deploy may add it to a Worker that is running
+          ...(sessionRouter && { sessionRouter, keepsSessions: !withoutSessions }),
           clock,
           backgroundRuns,
           changeHub,
