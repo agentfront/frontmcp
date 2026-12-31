@@ -401,9 +401,10 @@ stateless `tools/call`, `subscriptions/listen`, and the mirrored-header rules
 all work through the same `fetch` handler; `initialize` clients keep working on
 the same endpoint.
 
-Skills over MCP (`skill://` resources plus `skills/search` / `skills/load` /
+Skills over MCP (`skill://` resources plus `frontmcp/skills/search` / `frontmcp/skills/load` /
 `skills/list`) share the same handler set, so they are available under
-2026-07-28 with no extra configuration.
+2026-07-28 with no extra configuration. The first two are FrontMCP's own; up to
+1.x they were `skills/search` and `skills/load`, which 2.x still answers.
 
 `SkillsExtensionClient` reads the skills of any server of the extension, and checks each file against its entry:
 

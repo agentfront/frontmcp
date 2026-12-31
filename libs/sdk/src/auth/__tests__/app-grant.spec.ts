@@ -230,7 +230,7 @@ describe('the grant of an app', () => {
       Promise.all([
         send(apps, 'resources/read', { uri: 'both://hours' }),
         send(apps, 'prompts/get', { name: 'both-greeting', arguments: {} }),
-        send(apps, 'skills/load', { skillIds: ['both-manners'] }),
+        send(apps, 'frontmcp/skills/load', { skillIds: ['both-manners'] }),
       ]).then((answers) => JSON.stringify(answers.map(({ message }) => message.result ?? message.error)));
 
     expect(await both(['desk'])).toMatch(/hours of the desk.*Welcome to the desk.*Answer in one sentence/);

@@ -462,7 +462,7 @@ export class DirectClientImpl implements DirectClient {
   async searchSkills(query: string, options?: SearchSkillsOptions): Promise<SearchSkillsResult> {
     return this.mcpClient.request(
       {
-        method: 'skills/search',
+        method: 'frontmcp/skills/search',
         params: {
           query,
           ...options,
@@ -488,7 +488,7 @@ export class DirectClientImpl implements DirectClient {
   ): Promise<LoadSkillsResult<Format>> {
     const result = await this.mcpClient.request(
       {
-        method: 'skills/load',
+        method: 'frontmcp/skills/load',
         params: {
           skillIds,
           ...options,

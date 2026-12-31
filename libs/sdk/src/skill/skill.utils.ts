@@ -563,7 +563,7 @@ export function generateNextSteps(
   allToolsAvailable: boolean,
 ): string {
   if (skills.length === 0) {
-    return 'No skills were loaded. Find available skills with the skills/search request.';
+    return 'No skills were loaded. Find available skills with the frontmcp/skills/search request.';
   }
 
   if (!allToolsAvailable) {

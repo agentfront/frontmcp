@@ -169,6 +169,14 @@ function createDaemonClient(socketPath, options) {
     return skills;
   }
 
+  // A daemon started by a 1.x build knows FrontMCP's own skill methods without the prefix
+  function callSkills(method, params) {
+    return call('frontmcp/' + method, params).catch(function(err) {
+      if (err.code !== -32601) throw err;
+      return call(method, params);
+    });
+  }
+
   function callToolJson(name, args) {
     return call('tools/call', { name: name, arguments: args }).then(function(result) {
       var text = (result.content || []).find(function(c) { return c.type === 'text'; });
@@ -206,10 +214,10 @@ function createDaemonClient(socketPath, options) {
       return call('prompts/get', { name: name, arguments: args });
     },
     searchSkills: function(query) {
-      return call('skills/search', { query: query });
+      return callSkills('skills/search', { query: query });
     },
     loadSkills: function(ids, options) {
-      return call('skills/load', Object.assign({ skillIds: ids }, options));
+      return callSkills('skills/load', Object.assign({ skillIds: ids }, options));
     },
     listSkills: function(params) {
       return call('skills/list', params || {});

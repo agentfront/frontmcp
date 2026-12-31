@@ -8006,6 +8006,36 @@ bridge.getHostContext().safeAreaInsets; // 2.0: what the host sent; `safeArea` h
 
 **Automatic fix:** no
 
+## BC2-499: The methods `skills/search` and `skills/load` have the prefix `frontmcp/`
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+`skills/` belongs to the MCP Skills extension (SEP-2640), which has `skills/list` and `skills/get`. The search and the load are FrontMCP's own, so in 2.0 they are `frontmcp/skills/search` and `frontmcp/skills/load`. Their params and results are the same.
+
+The old names work through all of 2.x. The server logs one warning per process when a client uses one of them. They end with 3.0.
+
+The texts that point a client to these requests, such as `instructions` with `mcpResources: false`, have the new names. `searchSkills()` and `loadSkills()` of `connect()` and of a generated CLI send them. A generated CLI goes back to the old names when its daemon still runs a 1.x build. The flows keep their names, `skills:search` and `skills:load`, and so do their spans.
+
+To change: use the new names once all servers of your client run 2.x.
+
+**Before:**
+
+```typescript
+// 1.x
+await client.request({ method: 'skills/search', params: { query: 'refunds' } }, schema);
+await client.request({ method: 'skills/load', params: { skillIds: ['refunds'] } }, schema);
+```
+
+**After:**
+
+```typescript
+// 2.0
+await client.request({ method: 'frontmcp/skills/search', params: { query: 'refunds' } }, schema);
+await client.request({ method: 'frontmcp/skills/load', params: { skillIds: ['refunds'] } }, schema);
+```
+
+**Automatic fix:** no
+
 ## BC2-480: No cursor of an event stream or of the events client passes an event that was not received
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low

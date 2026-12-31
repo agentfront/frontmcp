@@ -3334,6 +3334,17 @@
     "migration": "The host context has the names of the specification: `timeZone`, `safeAreaInsets` and `containerDimensions`. The names FrontMCP had before, `timezone`, `safeArea` and `viewport`, hold the same values. A change of the context now brings every field that the host sends, where the class in `@frontmcp/ui/bridge` left out those it did not know.\n\nThe bridge script and the class also do this now:\n\n- They answer `ping`, and a method that they do not know with `-32601`. 1.x answers neither.\n- The script takes an answer to the handshake that comes after its wait (10 seconds, 1 second beside `window.openai`), says that it is ready, and uses the host from then on.\n- The event `tool:result` of the class has `isError` and `_meta`.\n\nTo change: nothing at run time. In TypeScript `ExtAppsHostContextChangeParams` is now `Partial<HostContext>`."
   },
   {
+    "id": "BC2-499",
+    "title": "The methods `skills/search` and `skills/load` have the prefix `frontmcp/`",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x\nawait client.request({ method: 'skills/search', params: { query: 'refunds' } }, schema);\nawait client.request({ method: 'skills/load', params: { skillIds: ['refunds'] } }, schema);",
+    "new": "// 2.0\nawait client.request({ method: 'frontmcp/skills/search', params: { query: 'refunds' } }, schema);\nawait client.request({ method: 'frontmcp/skills/load', params: { skillIds: ['refunds'] } }, schema);",
+    "migration": "`skills/` belongs to the MCP Skills extension (SEP-2640), which has `skills/list` and `skills/get`. The search and the load are FrontMCP's own, so in 2.0 they are `frontmcp/skills/search` and `frontmcp/skills/load`. Their params and results are the same.\n\nThe old names work through all of 2.x. The server logs one warning per process when a client uses one of them. They end with 3.0.\n\nThe texts that point a client to these requests, such as `instructions` with `mcpResources: false`, have the new names. `searchSkills()` and `loadSkills()` of `connect()` and of a generated CLI send them. A generated CLI goes back to the old names when its daemon still runs a 1.x build. The flows keep their names, `skills:search` and `skills:load`, and so do their spans.\n\nTo change: use the new names once all servers of your client run 2.x."
+  },
+  {
     "id": "BC2-480",
     "title": "No cursor of an event stream or of the events client passes an event that was not received",
     "package": "@frontmcp/sdk",

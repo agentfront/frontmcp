@@ -62,7 +62,7 @@ describe('availableWhen.surface on skills', () => {
       await client.close();
     });
 
-    it('leaves an agent-only skill out of skills/list and skills/search', async () => {
+    it('leaves an agent-only skill out of skills/list and frontmcp/skills/search', async () => {
       const listed = await client.listSkills();
       const found = await client.searchSkills('onboarding guide');
 
@@ -72,7 +72,7 @@ describe('availableWhen.surface on skills', () => {
       }).toEqual({ listed: ['public-guide'], found: ['public-guide'] });
     });
 
-    it('reports an agent-only skill as not found from skills/load', async () => {
+    it('reports an agent-only skill as not found from frontmcp/skills/load', async () => {
       const { skills, summary } = await client.loadSkills(['agent-guide', 'public-guide']);
 
       expect(skills.map((skill) => skill.id)).toEqual(['public-guide']);
@@ -185,7 +185,7 @@ describe('one availability rule on every skill surface (surface and process-wide
       ]);
     });
 
-    it('lists and finds only the offered skill in skills/list and skills/search', async () => {
+    it('lists and finds only the offered skill in skills/list and frontmcp/skills/search', async () => {
       const listed = await client.listSkills();
       const found = await client.searchSkills('onboarding guide');
 
@@ -195,7 +195,7 @@ describe('one availability rule on every skill surface (surface and process-wide
       }).toEqual({ listed: ['public-guide'], found: ['public-guide'] });
     });
 
-    it('finds no excluded skill by skills/load, SKILL.md or path completion', async () => {
+    it('finds no excluded skill by frontmcp/skills/load, SKILL.md or path completion', async () => {
       const { skills } = await client.loadSkills([...EXCLUDED, 'public-guide']);
       const { completion } = await client.complete({
         ref: { type: 'ref/resource', uri: 'skill://{+skillPath}/SKILL.md' },

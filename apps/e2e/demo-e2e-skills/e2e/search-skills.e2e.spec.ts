@@ -1,5 +1,5 @@
 /**
- * E2E Tests for skills/search Flow
+ * E2E Tests for frontmcp/skills/search Flow
  *
  * Tests skill discovery functionality:
  * - Query-based search using TF-IDF
@@ -17,6 +17,17 @@ test.describe('searchSkills E2E', () => {
     server: 'apps/e2e/demo-e2e-skills/src/main.ts',
     project: 'demo-e2e-skills',
     publicMode: true,
+  });
+
+  test('answers the method names of 1.x too, with one warning in the log', async ({ mcp, server }) => {
+    const request = async (id: number, method: string, params: Record<string, unknown>) =>
+      (await mcp.raw.request({ jsonrpc: '2.0', id, method, params })).result;
+    const search = { query: 'code review github' };
+    const load = { skillIds: ['review-pr'] };
+
+    expect(await request(901, 'skills/search', search)).toEqual(await request(902, 'frontmcp/skills/search', search));
+    expect(await request(903, 'skills/load', load)).toEqual(await request(904, 'frontmcp/skills/load', load));
+    expect(server.getLogs().join('\n').split('are now frontmcp/skills/search')).toHaveLength(2);
   });
 
   test.describe('Query-Based Search', () => {

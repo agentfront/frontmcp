@@ -2,7 +2,7 @@ import { MAX_SKILLS_PER_LOAD, SkillsLoadRequestSchema } from '../skills-mcp.type
 
 describe('SkillsLoadRequestSchema', () => {
   const request = (count: number) => ({
-    method: 'skills/load',
+    method: 'frontmcp/skills/load',
     params: { skillIds: Array.from({ length: count }, (_, index) => `skill-${index}`) },
   });
 

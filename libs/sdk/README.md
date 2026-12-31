@@ -61,7 +61,7 @@ ones turn on features, and a feature used without its package fails with an erro
 | `@frontmcp/host-express`, `express`, `cors`                                 | Serve on Express, or serve `http.userContent` |
 | `ioredis`                                                                   | Keep sessions, tasks and events in Redis      |
 | `croner`                                                                    | Run a duty or a workflow on a cron schedule   |
-| `vectoriadb`                                                                | Search skills (`skills/search`)               |
+| `vectoriadb`                                                                | Search skills (`frontmcp/skills/search`)      |
 
 ## A server in one file
 

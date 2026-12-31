@@ -158,9 +158,9 @@ Load instructions from a remote URL.
 class ApiStandardsSkill extends SkillContext {}
 ```
 
-> **When file and URL instructions are read:** when the server starts, for every skill — the server indexes each skill for `skills/search` and checks its tools then, so a URL is fetched at every start whether or not a client reads the skill. A read that fails is logged (`Failed to load skill <name>: …`) and tried again the first time the skill is loaded; the content is kept once a read succeeds.
+> **When file and URL instructions are read:** when the server starts, for every skill — the server indexes each skill for `frontmcp/skills/search` and checks its tools then, so a URL is fetched at every start whether or not a client reads the skill. A read that fails is logged (`Failed to load skill <name>: …`) and tried again the first time the skill is loaded; the content is kept once a read succeeds.
 
-> **Search index:** `skills/search` ranks with TF-IDF from `vectoriadb`, an optional peer of `@frontmcp/sdk`: install it (`npm i vectoriadb`) when clients search skills, or `skills/search` answers an error naming the package. Under the `browser` and `worker` export conditions it resolves to its TF-IDF/BM25 entry (no Node built-ins), so search works the same in Node, on edge runtimes and in the browser build. The index is created the first time a search runs, not at server start.
+> **Search index:** `frontmcp/skills/search` ranks with TF-IDF from `vectoriadb`, an optional peer of `@frontmcp/sdk`: install it (`npm i vectoriadb`) when clients search skills, or `frontmcp/skills/search` answers an error naming the package. Under the `browser` and `worker` export conditions it resolves to its TF-IDF/BM25 entry (no Node built-ins), so search works the same in Node, on edge runtimes and in the browser build. The index is created the first time a search runs, not at server start.
 >
 > A skill is matched by its description (weighted 3x), its tags (2x), its name, tools, parameters and examples, and, for a skill registered at runtime such as a Skilled OpenAPI bundle skill, its actions: each action's id split into words (`getInventory` is "get inventory"), summary and description. Its instructions count at a lower weight: their distinct words, up to 48, once each.
 >
@@ -168,7 +168,7 @@ class ApiStandardsSkill extends SkillContext {}
 
 ## SkillContext: loadInstructions() and build()
 
-The `SkillContext` class resolves instructions regardless of the source type. When the framework loads a skill, it calls `build()`, which calls `loadInstructions()`. A class that overrides either is instantiated once, the first time the skill is loaded (at server start, when it is indexed for search), and the skill serves what they return, cached like any skill's content. It runs outside every request, also when a load that failed at startup is tried again for a caller, so the caller's request and auth are not available. On a Worker, `this.workerEnv` is then that of the caller's request, and `undefined` at server start. The defaults are the framework's own loading, so an override can start from `super.build()` or `super.loadInstructions()`. A `description` that `build()` returns is the skill's description everywhere: `SKILL.md`, `skills/load`, `skills/search`, `skills/list`, the `SKILL.md` resource in `resources/list`, the skill catalog and `skill://` hints in the instructions, `/llm.txt` and the `/skills` HTTP API (up to 1.9.2 the index, `resources/list`, the instructions, `/llm.txt` and `/skills` kept the decorator's). Up to 1.9.1 these overrides never ran.
+The `SkillContext` class resolves instructions regardless of the source type. When the framework loads a skill, it calls `build()`, which calls `loadInstructions()`. A class that overrides either is instantiated once, the first time the skill is loaded (at server start, when it is indexed for search), and the skill serves what they return, cached like any skill's content. It runs outside every request, also when a load that failed at startup is tried again for a caller, so the caller's request and auth are not available. On a Worker, `this.workerEnv` is then that of the caller's request, and `undefined` at server start. The defaults are the framework's own loading, so an override can start from `super.build()` or `super.loadInstructions()`. A `description` that `build()` returns is the skill's description everywhere: `SKILL.md`, `frontmcp/skills/load`, `frontmcp/skills/search`, `skills/list`, the `SKILL.md` resource in `resources/list`, the skill catalog and `skill://` hints in the instructions, `/llm.txt` and the `/skills` HTTP API (up to 1.9.2 the index, `resources/list`, the instructions, `/llm.txt` and `/skills` kept the decorator's). Up to 1.9.1 these overrides never ran.
 
 ```typescript
 @Skill({
@@ -203,7 +203,7 @@ interface SkillContent {
   specMetadata?: Record<string, string>;
   allowedTools?: string; // client agent tools to pre-approve (SKILL.md `allowed-tools`); the server does not enforce it
   resources?: SkillResources; // bundled scripts/, references/, assets/
-  bundleVersion?: string; // for registerSkillContent(): the bundle it came from, sent in skills/list and skills/search
+  bundleVersion?: string; // for registerSkillContent(): the bundle it came from, sent in skills/list and frontmcp/skills/search
 }
 ```
 

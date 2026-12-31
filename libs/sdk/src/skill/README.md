@@ -104,8 +104,8 @@ Both resource templates support auto-complete for `skillPath` and `filePath` par
 
 **MCP Custom Methods (for DirectClient):**
 
-- `skills/search` - Search for skills via MCP protocol
-- `skills/load` - Load skills by ID via MCP protocol
+- `frontmcp/skills/search` - Search for skills via MCP protocol
+- `frontmcp/skills/load` - Load skills by ID via MCP protocol
 - `skills/list` - The SEP-2640 entries (`uri`, `frontmatter`, `resources`), paged by `cursor`; changes are announced with `notifications/resources/list_changed`
 
 See `libs/sdk/src/transport/mcp-handlers/skills-*.handler.ts` for MCP handler implementations.

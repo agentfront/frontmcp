@@ -269,7 +269,11 @@ async function openedSession(use?: (instance: Instance) => Promise<void>, app?: 
 }
 
 async function limitToSkill({ call }: Instance): Promise<void> {
-  await call('nour', 'skills/load', { skillIds: ['take-orders'], activateSession: true, policyMode: 'strict' });
+  await call('nour', 'frontmcp/skills/load', {
+    skillIds: ['take-orders'],
+    activateSession: true,
+    policyMode: 'strict',
+  });
 }
 
 /** The owner's requests get 404, an `initialize` too, and nothing of the session is kept. */
@@ -691,6 +695,7 @@ describe('the state kept of a persistent session', () => {
     ['resources/subscribe', { uri: 'orders://open' }],
     ['resources/unsubscribe', { uri: 'orders://open' }],
     ['logging/setLevel', { level: 'warning' }],
+    ['frontmcp/skills/load', { skillIds: ['take-orders'], activateSession: true }],
     ['skills/load', { skillIds: ['take-orders'], activateSession: true }],
   ])('is what the answer to %s says, each time it could not be stored, and is stored later', async (method, params) => {
     const kept: Kept = {};

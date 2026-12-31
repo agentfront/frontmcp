@@ -638,7 +638,7 @@ describe('DirectClientImpl', () => {
 
       expect(mockMcpClient.request).toHaveBeenCalledWith(
         {
-          method: 'skills/search',
+          method: 'frontmcp/skills/search',
           params: {
             query: 'test query',
             limit: 5,
@@ -675,7 +675,7 @@ describe('DirectClientImpl', () => {
 
       expect(mockMcpClient.request).toHaveBeenCalledWith(
         {
-          method: 'skills/load',
+          method: 'frontmcp/skills/load',
           params: {
             skillIds: ['skill-1', 'skill-2'],
             format: 'full',

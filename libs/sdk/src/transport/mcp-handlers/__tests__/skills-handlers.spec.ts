@@ -1,7 +1,7 @@
 /**
  * Skills MCP Handlers Tests
  *
- * Tests for the skills/search, skills/load, and skills/list MCP handlers, which run the real `skills:search`,
+ * Tests for the frontmcp/skills/search, frontmcp/skills/load, and skills/list MCP handlers, which run the real `skills:search`,
  * `skills:load` and `skills:list` flows on the mock scope.
  */
 import { McpError } from '@frontmcp/protocol';
@@ -133,7 +133,7 @@ describe('Skills MCP Handlers', () => {
   });
 
   // ============================================
-  // skills/search Handler Tests
+  // frontmcp/skills/search Handler Tests
   // ============================================
 
   describe('skillsSearchRequestHandler', () => {
@@ -156,7 +156,7 @@ describe('Skills MCP Handlers', () => {
 
       const handler = skillsSearchRequestHandler(createHandlerOptions());
       const request = {
-        method: 'skills/search' as const,
+        method: 'frontmcp/skills/search' as const,
         params: { query: 'test' },
       };
       const ctx = createContext();
@@ -176,7 +176,7 @@ describe('Skills MCP Handlers', () => {
 
       const handler = skillsSearchRequestHandler(createHandlerOptions());
       const request = {
-        method: 'skills/search' as const,
+        method: 'frontmcp/skills/search' as const,
         params: {
           query: 'test',
           tags: ['tag1'],
@@ -202,7 +202,7 @@ describe('Skills MCP Handlers', () => {
 
       const handler = skillsSearchRequestHandler(createHandlerOptions());
       const request = {
-        method: 'skills/search' as const,
+        method: 'frontmcp/skills/search' as const,
         params: { query: 'nonexistent' },
       };
       const ctx = createContext();
@@ -219,7 +219,7 @@ describe('Skills MCP Handlers', () => {
 
       const handler = skillsSearchRequestHandler(options);
       const request = {
-        method: 'skills/search' as const,
+        method: 'frontmcp/skills/search' as const,
         params: { query: 'test' },
       };
       const ctx = createContext();
@@ -229,7 +229,7 @@ describe('Skills MCP Handlers', () => {
   });
 
   // ============================================
-  // skills/load Handler Tests
+  // frontmcp/skills/load Handler Tests
   // ============================================
 
   describe('skillsLoadRequestHandler', () => {
@@ -251,7 +251,7 @@ describe('Skills MCP Handlers', () => {
 
       const handler = skillsLoadRequestHandler(createHandlerOptions());
       const request = {
-        method: 'skills/load' as const,
+        method: 'frontmcp/skills/load' as const,
         params: { skillIds: ['skill-1'] },
       };
       const ctx = createContext();
@@ -276,7 +276,7 @@ describe('Skills MCP Handlers', () => {
 
       const handler = skillsLoadRequestHandler(createHandlerOptions());
       const request = {
-        method: 'skills/load' as const,
+        method: 'frontmcp/skills/load' as const,
         params: { skillIds: ['skill-1', 'skill-1', 'Test Skill', 'skill-1'] },
       };
       const result = await handler.handler(request, createContext() as any);
@@ -316,7 +316,7 @@ describe('Skills MCP Handlers', () => {
       };
 
       const handler = skillsLoadRequestHandler({ serverOptions: {} as any, scope: scope as any });
-      const request = { method: 'skills/load' as const, params: { skillIds: ['skill-1'] } };
+      const request = { method: 'frontmcp/skills/load' as const, params: { skillIds: ['skill-1'] } };
       const result = await handler.handler(request, createContext() as any);
       mockToolRegistry.getTools.mockReturnValue([]);
 
@@ -332,7 +332,7 @@ describe('Skills MCP Handlers', () => {
 
       const handler = skillsLoadRequestHandler(createHandlerOptions());
       const request = {
-        method: 'skills/load' as const,
+        method: 'frontmcp/skills/load' as const,
         params: { skillIds: ['nonexistent'] },
       };
       const ctx = createContext();
@@ -360,7 +360,7 @@ describe('Skills MCP Handlers', () => {
 
       const handler = skillsLoadRequestHandler(createHandlerOptions());
       const request = {
-        method: 'skills/load' as const,
+        method: 'frontmcp/skills/load' as const,
         params: { skillIds: ['skill-1'] },
       };
       const ctx = createContext();
@@ -379,7 +379,7 @@ describe('Skills MCP Handlers', () => {
 
       const handler = skillsLoadRequestHandler(options);
       const request = {
-        method: 'skills/load' as const,
+        method: 'frontmcp/skills/load' as const,
         params: { skillIds: ['skill-1'] },
       };
       const ctx = createContext();
@@ -414,7 +414,7 @@ describe('Skills MCP Handlers', () => {
 
       const handler = skillsLoadRequestHandler(createHandlerOptions());
       const request = {
-        method: 'skills/load' as const,
+        method: 'frontmcp/skills/load' as const,
         params: { skillIds: ['skill-1'], format: 'instructions-only' as const },
       };
       const ctx = createContext();
@@ -603,7 +603,7 @@ describe('Skills MCP Handlers', () => {
       mockRunFlowForOutput.mockReset();
     });
 
-    it('leaves them out of skills/search', async () => {
+    it('leaves them out of frontmcp/skills/search', async () => {
       mockSkillRegistry.search.mockResolvedValueOnce([
         {
           metadata: { id: 'skill-1', name: 'skill-1', description: 'Dropped' },
@@ -624,7 +624,7 @@ describe('Skills MCP Handlers', () => {
       const handler = skillsSearchRequestHandler(createHandlerOptions());
       const ctx = createContext();
       const result = await handler.handler(
-        { method: 'skills/search' as const, params: { query: 'skill' } },
+        { method: 'frontmcp/skills/search' as const, params: { query: 'skill' } },
         ctx as any,
       );
 
@@ -682,7 +682,7 @@ describe('Skills MCP Handlers', () => {
       mockSkillRegistry.listSkills.mockReset();
     });
 
-    it('reports them as not found from skills/load', async () => {
+    it('reports them as not found from frontmcp/skills/load', async () => {
       mockSkillRegistry.loadSkill.mockResolvedValueOnce({
         skill: { id: 'skill-1', name: 'skill-1', description: 'Dropped', instructions: 'Secret steps', tools: [] },
         availableTools: [],
@@ -692,7 +692,7 @@ describe('Skills MCP Handlers', () => {
 
       const handler = skillsLoadRequestHandler(createHandlerOptions());
       const result = await handler.handler(
-        { method: 'skills/load' as const, params: { skillIds: ['skill-1'] } },
+        { method: 'frontmcp/skills/load' as const, params: { skillIds: ['skill-1'] } },
         createContext() as any,
       );
 
@@ -739,7 +739,7 @@ describe('Skills MCP Handlers', () => {
 
       const ctx = createContext();
       await skillsSearchRequestHandler(createGatedHandlerOptions()).handler(
-        { method: 'skills/search' as const, params: { query: 'report' } },
+        { method: 'frontmcp/skills/search' as const, params: { query: 'report' } },
         ctx as any,
       );
 
@@ -754,7 +754,7 @@ describe('Skills MCP Handlers', () => {
       mockSkillRegistry.search.mockResolvedValueOnce([searchResult('a'), searchResult('b'), searchResult('c')]);
 
       const result = await skillsSearchRequestHandler(createGatedHandlerOptions()).handler(
-        { method: 'skills/search' as const, params: { query: 'external' } },
+        { method: 'frontmcp/skills/search' as const, params: { query: 'external' } },
         createContext() as any,
       );
 
@@ -821,10 +821,10 @@ describe('Skills MCP Handlers', () => {
       expect(mockSkillRegistry.listSkills).not.toHaveBeenCalled();
     });
 
-    it('answers skills/search with the same error, without searching', async () => {
+    it('answers frontmcp/skills/search with the same error, without searching', async () => {
       const error = await rejectionOf(
         skillsSearchRequestHandler(createSourceHandlerOptions()).handler(
-          { method: 'skills/search' as const, params: { query: 'invoices' } },
+          { method: 'frontmcp/skills/search' as const, params: { query: 'invoices' } },
           createContext() as any,
         ),
       );
@@ -834,12 +834,12 @@ describe('Skills MCP Handlers', () => {
       expect(mockSkillRegistry.search).not.toHaveBeenCalled();
     });
 
-    it('answers skills/load with the same error for a skill not found, rather than a "not found" warning', async () => {
+    it('answers frontmcp/skills/load with the same error for a skill not found, rather than a "not found" warning', async () => {
       mockSkillRegistry.loadSkill.mockResolvedValue(undefined);
 
       const error = await rejectionOf(
         skillsLoadRequestHandler(createSourceHandlerOptions()).handler(
-          { method: 'skills/load' as const, params: { skillIds: ['invoices'] } },
+          { method: 'frontmcp/skills/load' as const, params: { skillIds: ['invoices'] } },
           createContext() as any,
         ),
       );
@@ -856,7 +856,7 @@ describe('Skills MCP Handlers', () => {
       });
 
       const result = await skillsLoadRequestHandler(createSourceHandlerOptions()).handler(
-        { method: 'skills/load' as const, params: { skillIds: ['invoices'] } },
+        { method: 'frontmcp/skills/load' as const, params: { skillIds: ['invoices'] } },
         createContext() as any,
       );
 
@@ -899,7 +899,7 @@ describe('Skills MCP Handlers', () => {
       ]);
 
       const found = await skillsSearchRequestHandler(createSourceHandlerOptions()).handler(
-        { method: 'skills/search' as const, params: { query: 'invoices' } },
+        { method: 'frontmcp/skills/search' as const, params: { query: 'invoices' } },
         createContext() as any,
       );
 

@@ -93,7 +93,7 @@ export interface SearchSkillsResult {
 }
 
 /**
- * What `skills/load` sends each skill as. `'full'` (default): `instructions`, `parameters`, each tool's `inputSchema`,
+ * What the load sends each skill as. `'full'` (default): `instructions`, `parameters`, each tool's `inputSchema`,
  * and `formattedContent`, a markdown rendering that holds them all again. `'markdown'`: `formattedContent` alone,
  * without `instructions` and `parameters`, so each part is sent once. `'instructions-only'`: as `'full'` without the
  * tool schemas, in `tools` or `formattedContent`.

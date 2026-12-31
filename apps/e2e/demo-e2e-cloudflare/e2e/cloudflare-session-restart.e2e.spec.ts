@@ -261,7 +261,7 @@ describe('Durable Object sessions across a restart of workerd', () => {
     const owner = await sign('acme');
     const sessionId = await openSession(owner);
     const skill = { skillIds: ['take-orders'], activateSession: true, policyMode: 'strict' };
-    await call(owner, sessionId, 'skills/load', skill);
+    await call(owner, sessionId, 'frontmcp/skills/load', skill);
 
     await stopWorker();
     await startWorker();

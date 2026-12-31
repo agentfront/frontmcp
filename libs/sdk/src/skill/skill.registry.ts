@@ -59,10 +59,10 @@ function isServedOverMcp({ metadata }: SkillEntry): boolean {
 /**
  * Why two of the skills cannot be served together; undefined when they can.
  *
- * - An id that is another skill's `<skill-path>`: `skills/load` and `loadSkill(<id>)` find a skill by its id, and
+ * - An id that is another skill's `<skill-path>`: a load request and `loadSkill(<id>)` find a skill by its id, and
  *   `skill://<skill-path>/SKILL.md` by its path (`findSkillByPath`), so the id names one skill in the first and the
  *   other in the second. An id that is its own path addresses only that skill.
- * - Two skills with one id (a skill without an id has its name for it): `skills/load`, the search index and the reads
+ * - Two skills with one id (a skill without an id has its name for it): a load request, the search index and the reads
  *   of a skill's files find its content by the id. One that two apps register is one skill ({@link isSameSkill}).
  * - Two skills at one `<skill-path>` that MCP serves here: their one URI reads the first, and a host refuses a listing
  *   that has it twice.

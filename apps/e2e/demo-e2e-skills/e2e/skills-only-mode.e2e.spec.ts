@@ -4,7 +4,7 @@
  * Tests the `?mode=skills_only` query parameter for MCP connections:
  * - tools/list returns an empty array
  * - tools/call is answered as for an unknown tool (`Tool "<name>" not found`)
- * - skills/search and skills/load work normally
+ * - frontmcp/skills/search and frontmcp/skills/load work normally
  * - the initialize instructions still point at the skill index
  *
  * This mode is useful for planner agents that:
@@ -99,7 +99,7 @@ test.describe('MCP Skills-Only Mode E2E', () => {
       }
     });
 
-    test('should still allow skills/search in skills-only mode', async ({ server }) => {
+    test('should still allow frontmcp/skills/search in skills-only mode', async ({ server }) => {
       const builder = server.createClientBuilder();
       const client = await builder
         .withTransport('streamable-http')
@@ -107,7 +107,7 @@ test.describe('MCP Skills-Only Mode E2E', () => {
         .buildAndConnect();
 
       try {
-        // skills/search should work even though tools aren't listed
+        // frontmcp/skills/search should work even though tools aren't listed
         const result = await searchSkills(client, {
           query: 'review',
         });
@@ -123,7 +123,7 @@ test.describe('MCP Skills-Only Mode E2E', () => {
       }
     });
 
-    test('should still allow skills/load in skills-only mode', async ({ server }) => {
+    test('should still allow frontmcp/skills/load in skills-only mode', async ({ server }) => {
       const builder = server.createClientBuilder();
       const client = await builder
         .withTransport('streamable-http')

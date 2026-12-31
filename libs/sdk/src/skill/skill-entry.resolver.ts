@@ -3,7 +3,7 @@
 /**
  * Maps a skill id to its registered entry, the same way on every skill surface.
  *
- * Search and list results, `skills/load` and `GET /skills/{id}` requests, and loaded skill content
+ * Search and list results, `frontmcp/skills/load` and `GET /skills/{id}` requests, and loaded skill content
  * all name a skill by an id. Every surface resolves it here, so the skill authorities and the
  * `skills:filter` flow judge the same entry for the same id. Each id is tried as a registry name,
  * then a qualified name, then a skill id or display name.

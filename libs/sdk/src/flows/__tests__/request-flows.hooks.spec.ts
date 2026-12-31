@@ -1,5 +1,5 @@
 /**
- * `logging/setLevel`, `resources/subscribe`, `resources/unsubscribe`, `skills/search` and `skills/load` are answered by
+ * `logging/setLevel`, `resources/subscribe`, `resources/unsubscribe`, `frontmcp/skills/search` and `frontmcp/skills/load` are answered by
  * their flows, so hooks on those flows run for every client request, as they do for `tools/call`.
  */
 import 'reflect-metadata';
