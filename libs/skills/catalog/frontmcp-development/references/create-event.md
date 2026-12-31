@@ -425,8 +425,10 @@ minute. A stored subscription is removed one hour after its end: when no such re
 
 ### Unsubscribing
 
-`events/unsubscribe` takes the same `name`, `arguments` and `delivery.url`, and answers `{}`. It answers `{}` as well
-when no such subscription exists, so a client can repeat it. An anonymous caller is answered `Forbidden`.
+`events/unsubscribe` takes the same `name`, `arguments` and `delivery.url`, and answers `{}`. When the caller
+holds no such subscription the answer is `NotFound` (`-32023`), so a client that repeats an unsubscribe takes `NotFound`
+as done, as `EventsClient` does. ChatGPT (`events.compat: 'sketch'`) is answered `{}` each time. An anonymous caller is
+answered `Forbidden`.
 
 ### What the event is told
 
@@ -2029,7 +2031,7 @@ event are served one after another in a browser build without `AsyncContext`, th
 - [ ] `events/list` offers the event by `poll` and `push`, and by `webhook` too when the server's `auth.mode` is not `public`
 - [ ] `events/subscribe` answers an `id` and a `refreshBefore`, and the callback received one verification request
 - [ ] Subscribing again with the same arguments answers the same `id`
-- [ ] `events/unsubscribe` answers `{}`, twice in a row
+- [ ] `events/unsubscribe` answers `{}`, and `NotFound` when it is repeated
 - [ ] `this.events.publish(...)` answers `matched: 1` for one matching subscription
 - [ ] The callback receives one POST whose `webhook-signature` verifies with the subscription's secret
 - [ ] A callback that answers `503` twice gets a third attempt with the same `webhook-id`

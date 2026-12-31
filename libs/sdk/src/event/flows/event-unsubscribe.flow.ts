@@ -3,7 +3,7 @@ import { UnsubscribeEventRequestSchema, UnsubscribeEventResultSchema, type AuthI
 
 import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
 import { EventForbiddenError } from '../../errors';
-import { callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-dialect';
+import { answerWithoutSubscription, callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-dialect';
 import { eventSubscriberOf, type EventSubscriberIdentity } from '../event-subscriber';
 import type EventRegistry from '../event.registry';
 import {
@@ -25,7 +25,7 @@ const stateSchema = z.object({
   owner: z.any() as z.ZodType<EventSubscriberIdentity>,
   /** The id the request names, derived from the caller, the callback, the event and its arguments. */
   subscriptionId: z.string(),
-  /** The subscription this request removed, without its signing secrets; undefined when none matched, which succeeds too. */
+  /** The subscription this request removed, without its signing secrets; undefined when none matched. */
   removed: z.any() as z.ZodType<EventSubscriptionWithoutSecrets | undefined>,
 });
 
@@ -51,7 +51,7 @@ declare global {
 const name = 'events:unsubscribe' as const;
 const { Stage } = FlowHooksOf<'events:unsubscribe'>(name);
 
-/** `events/unsubscribe`: remove the caller's subscription. Removing one that does not exist succeeds too. */
+/** `events/unsubscribe`: remove the caller's subscription. One that does not exist is `NotFound`, or `{}` in the design sketch. */
 @Flow({
   name,
   plan,
@@ -117,10 +117,11 @@ export default class EventUnsubscribeFlow extends FlowBase<typeof name> {
     if (removed) this.logger.verbose(`removeSubscription: ${removed.id} removed from event "${eventName}"`);
   }
 
-  /** Answer with an empty result, whether or not a subscription was removed. */
+  /** Answer with an empty result, or as the dialect answers when there was nothing to remove. */
   @Stage('buildResult')
   async buildResult() {
-    this.respond({});
+    const { removed, required } = this.state;
+    this.respond(removed ? {} : answerWithoutSubscription(required.dialect, this.input.request.params.name));
   }
 
   /** Runs after a success or a failure, so hooks that must see both attach here. */

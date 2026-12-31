@@ -5549,7 +5549,8 @@ rg -n -A12 "@Event\(|\bevent\(\{" -g '*.{ts,js,mts,mjs}' -g '!node_modules' | rg
 ```
 
 **Change:** send the arguments of the subscribe again when you refresh or unsubscribe. Where you keep the `id` of a subscription,
-take the new one from the answer of the first refresh after the upgrade.
+take the new one from the answer of the first refresh after the upgrade. Where your own client repeats an
+`events/unsubscribe`, take the error `-32023` as done.
 
 **Verify:** subscribe with and without an argument that has a default: the answers have two ids, and both secrets sign.
 

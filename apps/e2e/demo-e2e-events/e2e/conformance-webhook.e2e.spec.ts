@@ -232,7 +232,7 @@ describe('Events conformance: webhook subscriptions', () => {
       expect(endless.result?.['refreshBefore']).toEqual(expect.stringMatching(ISO_TIMESTAMP));
     });
 
-    it('unsubscribes by key with an empty result, and answers a key with no subscription the same way', async () => {
+    it('unsubscribes by key with an empty result, and answers a key with no subscription NotFound', async () => {
       const client = await conformance.connect('frank', { path });
       const params = freshSubscription();
       await conformance.rpc(client, 'events/subscribe', params);
@@ -243,7 +243,7 @@ describe('Events conformance: webhook subscriptions', () => {
       const empty = path === '2026-07-28' ? { resultType: 'complete' } : {};
       expect(removed.result).toEqual(expect.objectContaining(empty));
       expect(Object.keys(removed.result ?? {}).filter((key) => key !== '_meta')).toEqual(Object.keys(empty));
-      expect(again.result).toEqual(removed.result);
+      expect(again.error).toMatchObject({ code: -32023, data: { kind: 'subscription', name: params['name'] } });
     });
 
     it('answers an event that is not offered by webhook with Unsupported', async () => {
@@ -258,6 +258,17 @@ describe('Events conformance: webhook subscriptions', () => {
       expect(refused.error).toMatchObject({ code: -32026, data: { feature: 'deliveryMode', value: 'webhook' } });
       expect(receiver.requests).toHaveLength(0);
     });
+  });
+
+  it('answers a client detected as OpenAI {} each time it unsubscribes, as the design sketch asks', async () => {
+    const client = await conformance.connect('heidi', { platform: 'openai' });
+    const params = freshSubscription();
+    await conformance.rpc(client, 'events/subscribe', params);
+
+    const removed = await conformance.rpc(client, 'events/unsubscribe', keyOf(params));
+    const again = await conformance.rpc(client, 'events/unsubscribe', keyOf(params));
+
+    expect([removed.result, again.result]).toEqual([{}, {}]);
   });
 
   it('refuses a subscribe without a secret, and an unsubscribe by id alone, with InvalidParams under 2026-07-28', async () => {

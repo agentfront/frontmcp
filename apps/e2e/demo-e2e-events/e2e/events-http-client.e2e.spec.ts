@@ -200,9 +200,16 @@ describe('The events client over HTTP', () => {
       await subscription.cancel();
       await conformance.control(operator, 'conformance_emit', { event: 'conformance.routed', topic: 'hook' });
       await delay(300);
+      const second = await client.subscribe('conformance.routed', { region: 'hook' });
+      const delivery = { mode: 'webhook', url: receiver.url };
+      const direct = await conformance.connect('ada');
+      const key = { name: 'conformance.routed', arguments: { region: 'hook' }, delivery };
+      await conformance.rpc(direct, 'events/unsubscribe', key);
 
       expect(subscription.mode).toBe('webhook');
       expect(receiver.deliveries()).toHaveLength(1);
+      // The subscription is gone already, which the server answers with NotFound
+      await expect(second.cancel()).resolves.toBeUndefined();
     } finally {
       await receiver.stop();
     }

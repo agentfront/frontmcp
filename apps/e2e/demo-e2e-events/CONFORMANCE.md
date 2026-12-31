@@ -22,9 +22,9 @@ has, such as a failing or gapped upstream and revoked access. Tests that need se
 
 | Rows          | Covered | Not applicable | Known deviation |
 | ------------- | ------- | -------------- | --------------- |
-| Graded (133)  | 123     | 6              | 4               |
+| Graded (133)  | 124     | 6              | 3               |
 | Excluded (40) | 5       | 35             | 0               |
-| All (173)     | 128     | 41             | 4               |
+| All (173)     | 129     | 41             | 3               |
 
 ## Where the tests are
 
@@ -44,9 +44,6 @@ or `libs/utils/src/net/__tests__`. "Both paths" means the test runs over an `ini
 
 ## Known deviations
 
-- **`sep-3415-unsubscribe-unknown-not-found`.** `events/unsubscribe` answers `{}` whether or not a subscription
-  existed. The OpenAI design asks for an idempotent unsubscribe, and a client that retries a cleanup should not see an
-  error the second time. SEP-3415 asks for `NotFound` (-32023).
 - **`sep-3415-result-type-complete`**, on an `initialize` session only. `resultType` is a 2026-07-28 convention;
   results over an `initialize` session do not carry it. Every 2026-07-28 result does.
 - **`sep-3415-poll-one-subscription-per-request`** and **`sep-3415-subscribe-secret-required`**, on an `initialize`
@@ -146,9 +143,9 @@ Read from the suite at the commit above. These are worth raising on the pull req
 
 ### Results (SEP-3415 conventions)
 
-| Row                             | What it asks                                           | Status          | Where                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| ------------------------------- | ------------------------------------------------------ | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sep-3415-result-type-complete` | each extension result carries `resultType: "complete"` | Known deviation | Covered under 2026-07-28: D: "lists each event with a name, a non-empty set of delivery modes and both JSON Schemas" (both paths), P: "bootstraps the subscription with a first poll on a null cursor" (both paths), S: "ends a stream whose reader lost access with terminated, then a final result, and closes it", W: "answers a subscribe with a derived id, the granted refreshBefore, a cursor and truncated" (both paths), W: "unsubscribes by key with an empty result, and answers a key with no subscription the same way" (both paths). `resultType` is a 2026-07-28 convention; results on an `initialize` session do not carry it. |
+| Row                             | What it asks                                           | Status          | Where                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------- | ------------------------------------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sep-3415-result-type-complete` | each extension result carries `resultType: "complete"` | Known deviation | Covered under 2026-07-28: D: "lists each event with a name, a non-empty set of delivery modes and both JSON Schemas" (both paths), P: "bootstraps the subscription with a first poll on a null cursor" (both paths), S: "ends a stream whose reader lost access with terminated, then a final result, and closes it", W: "answers a subscribe with a derived id, the granted refreshBefore, a cursor and truncated" (both paths), W: "unsubscribes by key with an empty result, and answers a key with no subscription NotFound" (both paths). `resultType` is a 2026-07-28 convention; results on an `initialize` session do not carry it. |
 
 ### Poll-Based Delivery
 
@@ -255,11 +252,11 @@ Read from the suite at the commit above. These are worth raising on the pull req
 
 ### Webhook: unsubscribing
 
-| Row                                      | What it asks                          | Status          | Where                                                                                                                                                                                                                                                                                                  |
-| ---------------------------------------- | ------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `sep-3415-unsubscribe-by-key`            | `events/unsubscribe` resolves the key | Covered         | W: "unsubscribes by key with an empty result, and answers a key with no subscription the same way" (both paths); existing events-subscriptions "removes the subscription, succeeds again when it is gone, and lets it be created anew"                                                                 |
-| `sep-3415-unsubscribe-empty-result`      | the unsubscribe result is empty       | Covered         | W: "unsubscribes by key with an empty result, and answers a key with no subscription the same way" (both paths)                                                                                                                                                                                        |
-| `sep-3415-unsubscribe-unknown-not-found` | an unknown key answers -32023         | Known deviation | W: "unsubscribes by key with an empty result, and answers a key with no subscription the same way" (both paths). Unsubscribe is idempotent and answers `{}` whether or not a subscription existed, as the OpenAI design asks ("Make unsubscribe idempotent") and as clients retrying a cleanup expect. |
+| Row                                      | What it asks                          | Status  | Where                                                                                                                                                                                                                                                       |
+| ---------------------------------------- | ------------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sep-3415-unsubscribe-by-key`            | `events/unsubscribe` resolves the key | Covered | W: "unsubscribes by key with an empty result, and answers a key with no subscription NotFound" (both paths); existing events-subscriptions "removes the subscription, answers NotFound when it is gone, and lets it be created anew"                        |
+| `sep-3415-unsubscribe-empty-result`      | the unsubscribe result is empty       | Covered | W: "unsubscribes by key with an empty result, and answers a key with no subscription NotFound" (both paths)                                                                                                                                                 |
+| `sep-3415-unsubscribe-unknown-not-found` | an unknown key answers -32023         | Covered | W: "unsubscribes by key with an empty result, and answers a key with no subscription NotFound" (both paths). A client detected as OpenAI is answered `{}`: W: "answers a client detected as OpenAI {} each time it unsubscribes, as the design sketch asks" |
 
 ### Webhook: delivery status
 
