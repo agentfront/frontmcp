@@ -60,6 +60,17 @@ describe('MCP Apps Platform Detection', () => {
       expect(hasMcpAppsExtension(capabilities)).toBe(true);
     });
 
+    it.each([
+      ['experimental', 'text/html;profile=mcp-app', 'text/uri-list', true],
+      ['extensions', 'text/uri-list', 'text/html;profile=mcp-app', true],
+      ['neither', 'text/uri-list', 'text/plain', false],
+    ])('should look at both declarations when %s names the type', (_where, inExperimental, inExtensions, expected) => {
+      const declare = (type: string) => ({ 'io.modelcontextprotocol/ui': { mimeTypes: [type] } });
+      const capabilities = { experimental: declare(inExperimental), extensions: declare(inExtensions) };
+
+      expect(hasMcpAppsExtension(capabilities)).toBe(expected);
+    });
+
     it('should return false when capabilities.extensions has no MCP Apps entry', () => {
       const capabilities: ClientCapabilities = { extensions: { 'some-other-extension': {} } };
       expect(hasMcpAppsExtension(capabilities)).toBe(false);
