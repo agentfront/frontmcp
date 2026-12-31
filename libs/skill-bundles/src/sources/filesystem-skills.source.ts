@@ -85,6 +85,9 @@ export interface FilesystemSkillsSourceOptions {
   pollIntervalMs?: number;
 }
 
+/** The longest delay that a timer keeps: a longer one ends at once. */
+const MAX_TIMER_MS = 2_147_483_647;
+
 const DEFAULT_OPTIONS: Required<FilesystemSkillsSourceOptions> = {
   skillsDir: './skills',
   watch: true,
@@ -330,6 +333,7 @@ export class FilesystemSkillsSource {
   }
 
   private beginPolling(): void {
+    const interval = Math.min(this.options.pollIntervalMs, MAX_TIMER_MS);
     const tick = async (): Promise<void> => {
       if (this.stopped) return;
       try {
@@ -338,10 +342,10 @@ export class FilesystemSkillsSource {
         this.logger.warn(`[fs-skills] poll tick error: ${(e as Error).message}`);
       }
       if (this.stopped) return;
-      this.pollTimer = setTimeout(tick, this.options.pollIntervalMs);
+      this.pollTimer = setTimeout(tick, interval);
       this.pollTimer.unref?.();
     };
-    this.pollTimer = setTimeout(tick, this.options.pollIntervalMs);
+    this.pollTimer = setTimeout(tick, interval);
     this.pollTimer.unref?.();
   }
 

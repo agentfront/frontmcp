@@ -204,6 +204,21 @@ describe('a remote app that answers with tasks', () => {
     expect(await service.callTool('far', 'export', {})).toMatchObject(DONE.result);
   });
 
+  it.each([
+    ['maxWaitMs', { maxWaitMs: 3_000_000_000 }, {}],
+    ['the timeout of a request', undefined, { timeout: 3_000_000_000 }],
+  ])('waits for the task when %s is longer than a timer can be', async (_name, client, transportOptions) => {
+    const later = <T>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), 30));
+    const { service, called } = await remote(
+      ({ method }) => later<Json>(method === 'tools/call' ? { ...TASK, resultType: 'task' } : DONE),
+      client,
+      transportOptions,
+    );
+
+    expect(await service.callTool('far', 'export', {})).toMatchObject(DONE.result);
+    expect(called()).toEqual(['tools/call', 'tasks/get']);
+  });
+
   it('sends no answer that comes after maxWaitMs, and does not call the tool again', async () => {
     const onElicit = () => new Promise<Json>((resolve) => setTimeout(() => resolve({ action: 'decline' }), 300));
     const { service, called } = await remote(

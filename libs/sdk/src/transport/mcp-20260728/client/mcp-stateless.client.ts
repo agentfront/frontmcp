@@ -31,7 +31,7 @@ import { escapeControlCharacters, ReceivedBytes, shownAddress, withoutPathOf, wi
 
 import { listAllPages } from '../../../common/utils/list-all-pages.utils';
 import { fetchWithinOrigin, isRedirect } from '../../../utils/same-origin-fetch.utils';
-import { answerWithin } from '../../../utils/timer.utils';
+import { answerWithin, runAfter } from '../../../utils/timer.utils';
 import { assertNoReservedHeaders, buildMcpRequestHeaders } from '../request-headers';
 import { clientSupportsTasks, TASKS_EXTENSION_ID, TERMINAL_TASK_STATUSES } from '../tasks-extension';
 import { validateHeaderParams, type HeaderParamValidation } from './header-params';
@@ -160,7 +160,7 @@ function annotatedKindOf(method: string): AnnotatedKind | undefined {
 
 export class McpStatelessClient {
   private nextId = 1;
-  private readonly options: Required<Pick<McpStatelessClientOptions, 'url' | 'maxInputRounds'>> &
+  private readonly options: Required<Pick<McpStatelessClientOptions, 'url' | 'maxInputRounds' | 'requestTimeoutMs'>> &
     McpStatelessClientOptions;
   /** Input schemas by kind and name, needed to derive `Mcp-Param-*` headers. */
   private readonly inputSchemas = { tools: new Map<string, unknown>(), events: new Map<string, unknown>() };
@@ -450,9 +450,9 @@ export class McpStatelessClient {
     const close = () => controller.abort();
     if (options.signal?.aborted) close();
     options.signal?.addEventListener('abort', close, { once: true });
-    const timer = setTimeout(close, this.options.requestTimeoutMs);
+    const callOff = runAfter(this.options.requestTimeoutMs, close);
     const forget = () => {
-      clearTimeout(timer);
+      callOff();
       options.signal?.removeEventListener('abort', close);
     };
 
@@ -493,7 +493,7 @@ export class McpStatelessClient {
       );
       endedEarly.catch(() => undefined);
       const acknowledged = await Promise.race([acknowledgement, endedEarly]);
-      clearTimeout(timer);
+      callOff();
       return { acknowledged, close, closed };
     } catch (error) {
       close();
@@ -606,9 +606,8 @@ export class McpStatelessClient {
     const { body, headers } = this.buildRequest(method, params, id);
 
     const controller = new AbortController();
-    const timeoutMs = this.options.requestTimeoutMs ?? 30_000;
     const abort = () => controller.abort();
-    const timer = setTimeout(abort, timeoutMs);
+    const callOff = runAfter(this.options.requestTimeoutMs, abort);
     if (signal?.aborted) abort();
     signal?.addEventListener('abort', abort, { once: true });
 
@@ -625,7 +624,7 @@ export class McpStatelessClient {
     } finally {
       // Cleared on BOTH paths, or a rejected request would keep the timer (and
       // the event loop) alive until it fires.
-      clearTimeout(timer);
+      callOff();
       signal?.removeEventListener('abort', abort);
     }
 

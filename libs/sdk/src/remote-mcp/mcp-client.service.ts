@@ -45,6 +45,7 @@ import {
 } from '../errors/transport.errors';
 import { answerValidatorOf } from '../schema/answer-validator';
 import { isCredentialName } from '../scope/flows/request-log.redaction';
+import { runAfter } from '../utils/timer.utils';
 import { withAnswerLimit } from './answer-limit';
 import { remoteClientCapabilities } from './client-capabilities';
 import type {
@@ -1256,11 +1257,11 @@ export class McpClientService {
     run: (allowMs: (ms: number) => void) => Promise<T>,
     settled?: () => void,
   ): Promise<T> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let callOff: (() => void) | undefined;
     let expire: (ms: number) => void = () => undefined;
     const allowMs = (ms: number) => {
-      clearTimeout(timer);
-      timer = setTimeout(() => expire(ms), ms);
+      callOff?.();
+      callOff = runAfter(ms, () => expire(ms));
     };
     const timedOut = new Promise<never>((_, reject) => {
       expire = (ms) => reject(new RemoteTimeoutError(appId, operation, ms));
@@ -1275,7 +1276,7 @@ export class McpClientService {
     // After the request's own timer, which ends first then: a timeout of the call itself would be tried again
     allowMs(this.timeoutOf(appId));
     if (settled) void running.then(settled, settled);
-    return Promise.race([running, timedOut]).finally(() => clearTimeout(timer));
+    return Promise.race([running, timedOut]).finally(() => callOff?.());
   }
 
   /** A client connected to the remote over a session transport: Streamable HTTP, else SSE when the app allows it. */

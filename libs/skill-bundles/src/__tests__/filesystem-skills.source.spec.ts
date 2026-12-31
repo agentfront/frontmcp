@@ -459,6 +459,17 @@ describe('FilesystemSkillsSource', () => {
     }
   });
 
+  it.each([3_000_000_000, Number.POSITIVE_INFINITY])('does not poll at once with an interval of %s ms', async (ms) => {
+    const source = new FilesystemSkillsSource({ skillsDir: '/nowhere', pollIntervalMs: ms }, noopLogger);
+    const internal = source as unknown as { beginPolling: () => void; pollOnce: () => Promise<void> };
+    const poll = jest.spyOn(internal, 'pollOnce').mockResolvedValue();
+    internal.beginPolling();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await source.stop();
+
+    expect(poll).not.toHaveBeenCalled();
+  });
+
   it('clearing debounce timers via stop() does not throw', async () => {
     const root = await mkTempDir();
     try {
