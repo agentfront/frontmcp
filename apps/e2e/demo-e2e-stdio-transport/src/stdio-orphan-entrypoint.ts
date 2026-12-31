@@ -4,7 +4,16 @@
  * `ms` milliseconds, to leave a request in flight.
  */
 import { z } from '@frontmcp/lazy-zod';
-import { App, FrontMcpInstance, Provider, Tool, ToolContext, type OnReady, type OnShutdown } from '@frontmcp/sdk';
+import {
+  App,
+  event,
+  FrontMcpInstance,
+  Provider,
+  Tool,
+  ToolContext,
+  type OnReady,
+  type OnShutdown,
+} from '@frontmcp/sdk';
 import { writeFile } from '@frontmcp/utils';
 
 import { serverConfig } from './config.js';
@@ -32,7 +41,9 @@ class SlowEchoTool extends ToolContext {
   }
 }
 
-@App({ name: 'Orphan', providers: [KeepAlive], tools: [SlowEchoTool] })
+const noteEdited = event({ name: 'note.edited', payloadSchema: { noteId: z.string() } });
+
+@App({ name: 'Orphan', providers: [KeepAlive], tools: [SlowEchoTool], events: [noteEdited] })
 class OrphanApp {}
 
 FrontMcpInstance.runStdio({ ...serverConfig, apps: [...serverConfig.apps, OrphanApp] }).catch((err) => {

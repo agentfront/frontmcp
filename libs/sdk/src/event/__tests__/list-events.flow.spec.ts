@@ -121,6 +121,8 @@ describe('events:list', () => {
         },
         {
           name: 'order.shipped',
+          // Required on the wire: an event without one is described by its name
+          description: 'order.shipped',
           delivery: ['webhook'],
           inputSchema: { type: 'object', properties: {}, additionalProperties: false },
           payloadSchema: {

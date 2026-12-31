@@ -177,7 +177,7 @@ describe('events/subscribe and events/unsubscribe', () => {
       });
       expect(refreshed.result).toMatchObject({
         id: created.result?.['id'],
-        deliveryStatus: { active: true, lastDeliveryAt: null, lastError: null, failedSince: null },
+        deliveryStatus: { active: true, lastDeliveryAt: null, lastError: null },
       });
 
       const verifications = verificationsReceived();

@@ -40,7 +40,7 @@ export interface EventStreamOptions {
   maxAgeMs: number | undefined;
   /** The published occurrences a cursor replays from; none for an event with `check()`. */
   buffer: EventBuffer | undefined;
-  /** `events.push.heartbeatMs`. */
+  /** The heartbeat interval granted to the client. */
   heartbeatMs: number;
   /** How often `check()` is called when it names no interval of its own. */
   checkIntervalMs: number;
@@ -529,7 +529,8 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   /** Queue the confirmation of the stream, or of a gap in it, with the cursor delivery continues from. */
   private pushActive(truncated: boolean): void {
     if (this.queue.length === 0) this.sentCursor = this.cursor;
-    this.push(EVENTS_NOTIFICATIONS.active, { cursor: this.cursor, truncated });
+    const { heartbeatMs } = this.options;
+    this.push(EVENTS_NOTIFICATIONS.active, { cursor: this.cursor, truncated, heartbeatMs });
   }
 
   /** Queue one occurrence, with the cursor after it. */
@@ -548,7 +549,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
       this.queue.length = 0;
       this.queue.push({
         method: EVENTS_NOTIFICATIONS.active,
-        params: { cursor: this.sentCursor, truncated: true, _meta: meta },
+        params: { cursor: this.sentCursor, truncated: true, heartbeatMs: this.options.heartbeatMs, _meta: meta },
       });
     }
     this.queue.push({ method, params: { ...params, _meta: meta } });

@@ -151,7 +151,7 @@ describe('Events stream E2E', () => {
     expect(active).toEqual({
       jsonrpc: '2.0',
       method: 'notifications/events/active',
-      params: { cursor: expect.any(String), truncated: false, _meta: { [SUBSCRIPTION_ID]: 7 } },
+      params: { cursor: expect.any(String), truncated: false, heartbeatMs: 300, _meta: { [SUBSCRIPTION_ID]: 7 } },
     });
     expect(delivered).toEqual({
       jsonrpc: '2.0',

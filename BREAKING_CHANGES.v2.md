@@ -7762,6 +7762,40 @@ async check(args, cursor, limits) {
 
 **Automatic fix:** no
 
+## BC2-481: What the server sends for MCP Events follows the schema of the extension
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x three answers of the events methods do not pass the JSON Schema of the MCP Events extension, and a strict client refuses them. In 2.0:
+
+- `events/list` gives every event a `description`: its own, else its `title` (a new option of `@Event`), else its name.
+- `deliveryStatus` of a refresh leaves out `failedSince` when nothing failed, where 1.x sends `null`.
+- `notifications/events/active` has `heartbeatMs`, the interval of the stream. A client may ask for one with `heartbeatMs` in `events/stream`: it is granted from 5 seconds up to `events.push.heartbeatMs`, which stays the default.
+
+The refresh that ends a suspension of a webhook subscription answers `active: false` with the error, once, so the client learns that deliveries waited; 1.x answers `active: true`. The subscription is active from then on.
+
+On stdio, an open `events/stream` no longer holds the exit of the server for 2 seconds when stdin closes.
+
+To change: compare `failedSince` with `undefined`, or test whether it is set. A client that subscribes anew when it reads `active: false` must not do so: the refresh has already reactivated the subscription. A test that compares the whole `active` notification, or an event without `description` in `events/list`, adds the new field.
+
+**Before:**
+
+```typescript
+// 1.x: a healthy webhook subscription, and one that this refresh reactivated, both answer
+const { deliveryStatus } = await subscribeAgain();
+if (deliveryStatus.failedSince !== null) warn(deliveryStatus); // { active: true, failedSince: null, ... }
+```
+
+**After:**
+
+```typescript
+// 2.0: failedSince is there only after a failure, and active: false tells of a suspension, once
+const { deliveryStatus } = await subscribeAgain();
+if (deliveryStatus.failedSince) warn(deliveryStatus); // { active: true, lastError: null, ... }
+```
+
+**Automatic fix:** no
+
 ## BC2-359: createEdgeMcp() serves every app at its own path, and /metrics
 
 **Package:** `@frontmcp/edge` | **Category:** change | **Severity:** low

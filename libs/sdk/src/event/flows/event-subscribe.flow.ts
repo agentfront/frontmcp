@@ -425,12 +425,15 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
   @Stage('buildResult')
   async buildResult() {
     const { record } = this.state.required;
+    const { existing } = this.state;
+    // The refresh that ends a suspension tells of it
+    const reported = existing?.active === false ? existing : record;
     this.respond({
       id: record.id,
       refreshBefore: record.expiresAt === null ? null : new Date(record.expiresAt).toISOString(),
       cursor: record.replay?.watermark ?? null,
       truncated: this.state.truncated ?? false,
-      ...(this.state.existing && { deliveryStatus: deliveryStatusOf(record) }),
+      ...(existing && { deliveryStatus: deliveryStatusOf(reported) }),
     });
   }
 

@@ -139,7 +139,9 @@ export default class ListEventsFlow extends FlowBase<typeof name> {
       .slice(offset, offset + EVENTS_LIST_PAGE_SIZE)
       .map(({ event, delivery }) => ({
         name: event.name,
-        ...(event.metadata.description && { description: event.metadata.description }),
+        ...(event.metadata.title && { title: event.metadata.title }),
+        // Required on the wire
+        description: event.metadata.description || event.metadata.title || event.name,
         delivery,
         inputSchema: event.getInputJsonSchema(),
         payloadSchema: event.getPayloadJsonSchema(),

@@ -120,7 +120,8 @@ A schema converted from Zod names its JSON Schema dialect in `$schema`. The inpu
 | Field                | Type                            | Default                        | Notes                                                                                   |
 | -------------------- | ------------------------------- | ------------------------------ | --------------------------------------------------------------------------------------- |
 | `name`               | `string`                        | Required                       | Unique in the server. 1 to 128 characters, no whitespace or control characters          |
-| `description?`       | `string`                        | None                           | Tells the client's model what the event means and when it fires                         |
+| `title?`             | `string`                        | None                           | The name `events/list` gives to show to people                                          |
+| `description?`       | `string`                        | The title, else the name       | Tells the client's model what the event means and when it fires                         |
 | `inputSchema?`       | Zod raw shape or `z.object()`   | No arguments                   | The arguments of a subscription: filters and options                                    |
 | `payloadSchema`      | Zod raw shape or `z.object()`   | Required                       | The `data` of each occurrence                                                           |
 | `delivery?`          | `('poll'\|'push'\|'webhook')[]` | Every mode the server performs | Restricts the event to these modes. At least one                                        |
@@ -332,7 +333,8 @@ Subscribing again with the same identity refreshes the subscription instead of c
   `events.webhook.rotationGraceMs` (5 minutes)
 - replaces the stored owner (`subscriber`: roles, permissions, scopes, claims, tenant) with the caller as it is now
 - sets the subscription active again
-- adds `deliveryStatus` to the answer: `{ active, lastDeliveryAt, lastError, failedSince }`
+- adds `deliveryStatus` to the answer: `{ active, lastDeliveryAt, lastError, failedSince? }`. `active: false` tells that
+  delivery was suspended until this refresh; the next one answers `true`. `failedSince` is there only after a failure
 
 Two `events/subscribe` calls for one subscription at the same time store it once. The call that loses answers with
 what the other stored, `truncated` included, when both asked for the same secret, `ttlMs`, `cursor` and `maxAgeMs` and
@@ -1581,9 +1583,9 @@ The notifications of a stream, in order:
 
 | Notification                      | When                                                | `params`                                   |
 | --------------------------------- | --------------------------------------------------- | ------------------------------------------ |
-| `notifications/events/active`     | First, and again when a gap is found                | `{ cursor, truncated }`                    |
+| `notifications/events/active`     | First, and again when a gap is found                | `{ cursor, truncated, heartbeatMs }`       |
 | `notifications/events/event`      | For each occurrence the reader may receive          | The occurrence, with the `cursor` after it |
-| `notifications/events/heartbeat`  | Every `events.push.heartbeatMs` (25 seconds)        | `{ cursor }`                               |
+| `notifications/events/heartbeat`  | Every `heartbeatMs` that `active` granted           | `{ cursor }`                               |
 | `notifications/events/error`      | A `check()` failed; the stream stays open           | `{ error }`                                |
 | `notifications/events/terminated` | The server ends the subscription; the stream closes | `{ error }`                                |
 
@@ -1597,6 +1599,9 @@ request. When the server closes the stream, the request is answered with an empt
   stream with `notifications/cancelled` for the request's `id`.
 - A refusal is a JSON-RPC error answer, and no stream opens. The checks and the rule for anonymous callers are those
   of [`events/poll`](#who-may-poll), with `Unsupported` for an event that is not offered by push.
+- A client may ask for a heartbeat interval with `heartbeatMs` in the request. The one it gets is in `active`: its own, but
+  at least 5 seconds and never longer than `events.push.heartbeatMs` (25 seconds), which is also the one of a client that
+  asks for none. A stream that is silent for three of them is dead.
 - A `cursor` replays what the buffer of published events still holds after it (see
   [Events that are published](#events-that-are-published)); `null`, or none, starts from now. The last `cursor` of a
   stream, of whatever notification, is the one to open the next stream, or to poll, from: it is never ahead of an event
@@ -1893,10 +1898,10 @@ published them; on a serverless deployment the server warns at startup, see
 
 `events.push`:
 
-| Field          | Type      | Default | Notes                                                      |
-| -------------- | --------- | ------- | ---------------------------------------------------------- |
-| `enabled?`     | `boolean` | `true`  | `false` turns `events/stream` off                          |
-| `heartbeatMs?` | `number`  | `25000` | How often an open stream sends a heartbeat with its cursor |
+| Field          | Type      | Default | Notes                                                         |
+| -------------- | --------- | ------- | ------------------------------------------------------------- |
+| `enabled?`     | `boolean` | `true`  | `false` turns `events/stream` off                             |
+| `heartbeatMs?` | `number`  | `25000` | The longest interval between two heartbeats of an open stream |
 
 With `enabled: false`, the server logs `Events are disabled (events.enabled: false), so the 2 event(s) apps declare are
 not served.` and `scope.events` is `undefined`. Otherwise `scope.events` is the `EventRegistry`: `getEvents()`,

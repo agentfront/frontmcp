@@ -4,6 +4,7 @@
  */
 import { expect, type McpTestClient } from '@frontmcp/testing';
 
+import { eventStreamProblems } from '../../../../libs/sdk/src/__test-utils__/helpers/events-schema.helpers';
 import {
   ConformanceServer,
   delay,
@@ -36,8 +37,11 @@ describe('Events conformance: push', () => {
     await conformance.control(operator, 'conformance_upstream', { action: 'reset' });
   });
 
+  /** Every message of every stream a test opened passes the JSON Schema of the extension. */
   afterEach(async () => {
+    const problems = conformance.openStreams.flatMap(({ messages }) => eventStreamProblems(messages));
     await conformance.closeAll();
+    expect(problems).toEqual([]);
   });
 
   afterAll(async () => {
@@ -77,6 +81,7 @@ describe('Events conformance: push', () => {
     expect(active.params).toEqual({
       cursor: expect.any(String),
       truncated: false,
+      heartbeatMs: 400,
       _meta: { [SUBSCRIPTION_ID_META]: 41 },
     });
     expect(notificationsOf(stream, EVENT).map((message) => message.params)).toEqual([
@@ -110,6 +115,12 @@ describe('Events conformance: push', () => {
       expect(heartbeat.params).toMatchObject({ cursor: active.params?.['cursor'] });
     }
     expect(stream.comments).toEqual([]);
+  });
+
+  it('grants no heartbeat interval longer than its own', async () => {
+    const { active } = await openConfirmed('bob', { name: 'conformance.emitted', heartbeatMs: 60_000 });
+
+    expect(active.params?.['heartbeatMs']).toBe(400);
   });
 
   it('reports a failing upstream with an error notification, keeps the stream open, and delivers once it recovers', async () => {

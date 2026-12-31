@@ -204,7 +204,6 @@ describe('Events delivery E2E', () => {
     expect(refreshed.result?.['deliveryStatus']).toMatchObject({
       active: true,
       lastError: null,
-      failedSince: null,
       lastDeliveryAt: expect.any(String),
     });
   });
@@ -248,7 +247,8 @@ describe('Events delivery E2E', () => {
       await new Promise((resolve) => setTimeout(resolve, 4_000));
 
       const refreshed = await subscribeRequest(client, { region: 'late-answer' }, secret, url);
-      expect(refreshed.result?.['deliveryStatus']).toMatchObject({ active: true, lastError: null, failedSince: null });
+      expect(refreshed.result?.['deliveryStatus']).toMatchObject({ active: true, lastError: null });
+      expect(refreshed.result?.['deliveryStatus']).not.toHaveProperty('failedSince');
     } finally {
       await callback.close();
     }

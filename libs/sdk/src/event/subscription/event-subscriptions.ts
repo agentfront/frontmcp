@@ -83,7 +83,7 @@ export function deliveryStatusOf(record: EventSubscriptionRecord): EventDelivery
     active: record.active,
     lastDeliveryAt: isoTimeOf(lastDeliveryAt),
     lastError: lastError ?? null,
-    failedSince: isoTimeOf(failedSince),
+    ...(failedSince !== undefined && { failedSince: new Date(failedSince).toISOString() }),
   };
 }
 

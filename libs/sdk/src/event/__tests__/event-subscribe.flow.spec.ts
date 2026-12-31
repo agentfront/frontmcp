@@ -260,7 +260,7 @@ describe('events:subscribe', () => {
       const second = await subscribe(scope, { arguments: { region: 'eu', status: 'paid' } });
 
       expect(second.id).toBe(first.id);
-      expect(second.deliveryStatus).toEqual({ active: true, lastDeliveryAt: null, lastError: null, failedSince: null });
+      expect(second.deliveryStatus).toEqual({ active: true, lastDeliveryAt: null, lastError: null });
       expect(onSubscribe).not.toHaveBeenCalled();
     });
 
@@ -297,7 +297,7 @@ describe('events:subscribe', () => {
       expect(stored?.delivery.previousSecretUntil).toBeGreaterThanOrEqual(before + 300_000);
     });
 
-    it('reactivates a suspended subscription and replaces the owner snapshot', async () => {
+    it('reactivates a suspended subscription, tells of the suspension once, and replaces the owner snapshot', async () => {
       const first = await subscribe(scope, { arguments: { status: 'reactivation-case' } });
       const store = subscriptionsOf(scope).store;
       const failed = { lastError: 'http_5xx', failedSince: 1000 } as const;
@@ -312,12 +312,19 @@ describe('events:subscribe', () => {
 
       const refreshed = noteRefresh.mock.calls;
       noteRefresh.mockRestore();
-      expect(second.deliveryStatus).toMatchObject({ active: true, lastError: 'http_5xx' });
+      expect(second.deliveryStatus).toEqual({
+        active: false,
+        lastDeliveryAt: null,
+        lastError: 'http_5xx',
+        failedSince: new Date(1000).toISOString(),
+      });
       const stored = await store.get(first.id);
       expect(refreshed).toEqual([[{ subscriptionId: first.id, subscriptionCreatedAt: stored?.createdAt }]]);
       expect(stored).toMatchObject({ active: true, subscriber: { roles: ['admin', 'auditor'] } });
       // Neither the count nor the time that suspended it: the next failure starts a new row
       expect(stored?.status).toEqual(failed);
+      const third = await subscribe(scope, { arguments: { status: 'reactivation-case' } });
+      expect(third.deliveryStatus).toMatchObject({ active: true });
     });
 
     it('of a subscription whose lifetime ended starts a new one, after the old one is told it expired', async () => {

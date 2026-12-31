@@ -1,4 +1,5 @@
 import {
+  EVENTS_METHODS,
   isJSONRPCErrorResponse,
   isJSONRPCNotification,
   isJSONRPCRequest,
@@ -41,8 +42,8 @@ export interface StdioRevisionRouterOptions {
   authorization?: Authorization;
 }
 
-/** A stream the client ends by cancelling it, so it never owes a reply. */
-const LISTEN_METHOD = 'subscriptions/listen';
+/** The streams the client ends by cancelling them, so they never owe a reply. */
+const STREAM_METHODS = new Set<string>(['subscriptions/listen', EVENTS_METHODS.stream]);
 const EVENT_SEPARATOR = '\n\n';
 const EVENT_DATA_FIELD = 'data:';
 
@@ -153,7 +154,7 @@ export class StdioRevisionRouter implements Transport {
   }
 
   private route(message: JSONRPCMessage, extra?: MessageExtra): void {
-    if (isJSONRPCRequest(message) && message.method !== LISTEN_METHOD) this.awaitingReply.add(message.id);
+    if (isJSONRPCRequest(message) && !STREAM_METHODS.has(message.method)) this.awaitingReply.add(message.id);
     const cancelled = cancelledRequestId(message);
     if (cancelled !== undefined) {
       // A cancelled request gets no reply.

@@ -192,7 +192,6 @@ describe('Events subscriptions E2E', () => {
         active: true,
         lastDeliveryAt: null,
         lastError: null,
-        failedSince: null,
       });
       expect(receiver.verifications()).toHaveLength(1);
     });

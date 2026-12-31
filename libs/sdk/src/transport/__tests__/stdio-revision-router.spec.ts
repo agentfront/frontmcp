@@ -17,6 +17,7 @@ import {
   App,
   Channel,
   ChannelContext,
+  event,
   LogLevel,
   Resource,
   ResourceContext,
@@ -109,6 +110,7 @@ class TodayNoteResource extends ResourceContext {
   name: 'Router',
   tools: [AddTool, ConfirmTool, ChattyTool, WaitForCancelTool, ReportTool, EditNoteTool, ContextCallerTool],
   resources: [TodayNoteResource],
+  events: [event({ name: 'note.edited', payloadSchema: { uri: z.string() } })],
 })
 class RouterApp {}
 
@@ -676,6 +678,21 @@ describe('StdioRevisionRouter', () => {
         await expect(router.whenIdle(60_000)).resolves.toBeUndefined();
       } finally {
         stdio.receive({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: listen.id } });
+      }
+    });
+
+    it('does not wait for an events/stream, which only a cancellation ends', async () => {
+      const { stdio, router } = await connect(scope);
+      const stream = modernRequest('events/stream', { name: 'note.edited' });
+      stdio.receive(stream);
+      await stdio.waitFor((message) => 'method' in message && message.method === 'notifications/events/active');
+
+      try {
+        const waiting = Symbol('still waiting');
+        const timeout = new Promise((resolve) => setTimeout(() => resolve(waiting), 1_000));
+        await expect(Promise.race([router.whenIdle(60_000), timeout])).resolves.toBeUndefined();
+      } finally {
+        stdio.receive({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: stream.id } });
       }
     });
 

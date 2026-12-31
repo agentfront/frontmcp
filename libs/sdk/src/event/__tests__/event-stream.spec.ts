@@ -119,7 +119,7 @@ describe('EventStream', () => {
       expect(received).toEqual([
         {
           method: 'notifications/events/active',
-          params: { cursor: buffer.currentCursor(), truncated: false, _meta: META },
+          params: { cursor: buffer.currentCursor(), truncated: false, heartbeatMs: HEARTBEAT_MS, _meta: META },
         },
       ]);
       expect(stream.eventName).toBe('order.created');
@@ -629,7 +629,10 @@ describe('EventStream', () => {
       expect(check).not.toHaveBeenCalled();
       expect(stream.isClosed).toBe(false);
       expect(received).toEqual([
-        { method: 'notifications/events/active', params: { cursor: '4', truncated: false, _meta: META } },
+        {
+          method: 'notifications/events/active',
+          params: { cursor: '4', truncated: false, heartbeatMs: 60_000, _meta: META },
+        },
       ]);
 
       await settle(30_000);
