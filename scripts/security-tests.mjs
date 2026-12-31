@@ -213,6 +213,15 @@ if (has('--fingerprint')) {
   process.exit(0);
 }
 
+const wanted = has('--find') ? own[own.indexOf('--find') + 1] : undefined;
+if (has('--find') && !/^[0-9a-f]{12}$/.test(wanted ?? '')) {
+  console.error(
+    '--find needs the id of a spec: 12 digits from 0-9 and a-f, as a failed run prints it.\n' +
+      'Usage: node scripts/security-tests.mjs --find <id>',
+  );
+  process.exit(1);
+}
+
 if (!existsSync(specs)) {
   console.error(
     'The security tests are not checked out.\n\n' +
@@ -223,8 +232,8 @@ if (!existsSync(specs)) {
   process.exit(optional ? 0 : 2);
 }
 
-if (has('--find')) {
-  const found = find(own[own.indexOf('--find') + 1]);
+if (wanted) {
+  const found = find(wanted);
   say(found.join('\n') || 'no spec has this id: check out the commit of security-tests that the log ran with');
   process.exit(found.length > 0 ? 0 : 1);
 }
