@@ -26,6 +26,7 @@ const OUTPUT_SCHEMAS: Record<string, object | undefined> = {
   question: undefined,
   refused: undefined,
   oversized: undefined,
+  streamed: undefined,
 };
 const ANSWERS: Record<string, object> = {
   folders: { content: [], structuredContent: levels(60) },
@@ -33,6 +34,7 @@ const ANSWERS: Record<string, object> = {
   total: { content: [], structuredContent: { total: 'three' } },
   question: { content: [], resultType: 'input_required', inputRequests: {} },
   oversized: { content: [{ type: 'text', text: 'x'.repeat(17 * 1024 * 1024) }] },
+  streamed: { content: [{ type: 'text', text: 'the last of the stream' }] },
 };
 
 /** Pages that tools of the remote name: one that the server's own widget has, and one of the remote itself. */
@@ -71,6 +73,14 @@ const remote = http.createServer(async (request, response) => {
     'resources/read': { contents: [{ uri: params?.uri, text: 'text of the remote' }] },
     'tools/call': ANSWERS[params?.name],
   };
+  if (params?.name === 'streamed') {
+    // Three events of 8 MiB before the answer, with the line ending that a stream may also have
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    for (let event = 0; event < 3; event += 1) response.write(`: ${'x'.repeat(8 * 1024 * 1024)}\r\r`);
+    return void response.end(
+      `data: ${JSON.stringify({ jsonrpc: '2.0', id, result: ANSWERS['streamed'] })}\r\r: end\r\r`,
+    );
+  }
   response
     .writeHead(200, { 'content-type': 'application/json' })
     .end(JSON.stringify({ jsonrpc: '2.0', id, result: results[method] ?? {} }));
@@ -105,6 +115,7 @@ test.describe('A remote app that does not behave', () => {
       'oversized',
       'question',
       'refused',
+      'streamed',
       'total',
     ]);
     expect(await mcp.tools.call('unruly:broken', {})).toHaveTextContent('unchecked');
@@ -132,6 +143,10 @@ test.describe('A remote app that does not behave', () => {
     const { raw } = await mcp.tools.call('unruly:oversized', {});
     expect(JSON.stringify(raw)).toContain('exceeds the limit of 16777216 bytes');
     expect(await mcp.tools.call('unruly:broken', {})).toHaveTextContent('unchecked');
+  });
+
+  test('a stream over 16 MiB is read while each of its events is smaller', async ({ mcp }) => {
+    expect(await mcp.tools.call('unruly:streamed', {})).toHaveTextContent('the last of the stream');
   });
 
   test('calls that the remote refuses leave it open for the next one', async ({ mcp }) => {

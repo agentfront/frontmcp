@@ -73,6 +73,7 @@ describe('a JWT_SECRET under 32 bytes', () => {
       'signs requestState (elicit/sample), signs connect links, encrypts the credentials in authProvidersVault.storage',
     );
     expect(warning).toContain('Set VAULT_SECRET_PREVIOUS to the value of JWT_SECRET');
+    expect(warning).toContain('If JWT_SECRET contains a comma, set authProvidersVault.keys instead');
   });
 
   it.each([

@@ -11,9 +11,13 @@ export function standsInWithShortJwtSecret(): boolean {
   return jwtSecret !== undefined && new TextEncoder().encode(jwtSecret).length < MIN_HS256_SECRET_BYTES;
 }
 
+/** `VAULT_SECRET_PREVIOUS` is a list, so a secret with a comma is no entry of it. */
+export const KEYS_FOR_A_SECRET_WITH_A_COMMA =
+  'If JWT_SECRET contains a comma, set authProvidersVault.keys instead: the new secret first, then the value of JWT_SECRET.';
+
 const KEEPS_STORED_CREDENTIALS =
   'Set VAULT_SECRET_PREVIOUS to the value of JWT_SECRET with it: without that, the stored credentials cannot be read ' +
-  'any more, and their users connect again.';
+  `any more, and their users connect again. ${KEYS_FOR_A_SECRET_WITH_A_COMMA}`;
 
 let noted = false;
 
