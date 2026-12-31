@@ -112,6 +112,13 @@ describe('requestIdJag — the answer', () => {
     await expect(failure).rejects.not.toThrow(accessToken);
   });
 
+  it('accepts only the tenant of the person, when the request names one', async () => {
+    await expect(asked(idJag({ tenant: 'acme' }), {}, { tenant: 'acme' })).resolves.toBeDefined();
+    for (const tenant of [undefined, 'umbrella']) {
+      await expect(asked(idJag({ tenant }), {}, { tenant: 'acme' })).rejects.toThrow('tenant');
+    }
+  });
+
   it('checks the issuer, the client and the person only where the request says what they must be', async () => {
     const loose = { issuer: undefined, redeemingClientId: undefined, subject: undefined, resource: undefined };
 

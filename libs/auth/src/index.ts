@@ -522,6 +522,10 @@ export {
   type OrchestratedProviderState,
   type OrchestratedTokenStore,
   type TokenRefreshCallback,
+  providerSignInProof,
+  readIdToken,
+  type ProviderSignIn,
+  type ProviderSignInProof,
   // Orchestrated auth accessor
   type OrchestratedAuthAccessor,
   OrchestratedAuthAccessorAdapter,

@@ -54,6 +54,8 @@ export interface IdJagRequest extends TokenEndpointClient {
   redeemingClientId?: string;
   /** The user's subject at the identity provider: an ID-JAG that names somebody else is refused. */
   subject?: string;
+  /** The user's tenant at the identity provider: an ID-JAG that names another one, or none, is refused. */
+  tenant?: string;
 }
 
 export interface IdJagRedemption extends TokenEndpointClient {
@@ -90,8 +92,8 @@ export class TokenEndpointError extends Error {
 /**
  * Ask the enterprise identity provider for an ID-JAG for the MCP server's authorization server (SEP-990 §4). The answer
  * is refused (`invalid_response`) unless it is an ID-JAG for what was asked: its type, `aud`, `resource` and `exp`, and
- * its `iss`, `client_id` and `sub` when `issuer`, `redeemingClientId` and `subject` say what they must be. Its signature
- * is for the MCP server's authorization server to check.
+ * its `iss`, `client_id`, `sub` and `tenant` when `issuer`, `redeemingClientId`, `subject` and `tenant` say what they
+ * must be. Its signature is for the MCP server's authorization server to check.
  */
 export async function requestIdJag(request: IdJagRequest): Promise<TokenEndpointResponse> {
   const subjectToken = request.idToken ?? request.subjectToken;
@@ -153,11 +155,12 @@ async function idJagAnswerProblem(answer: TokenEndpointResponse, request: IdJagR
   }
   if (typeof claims['exp'] !== 'number' || claims['exp'] * 1000 <= Date.now()) return 'the issued ID-JAG has expired';
   if (request.issuer !== undefined && claims['iss'] !== request.issuer) return 'the issued ID-JAG has another issuer';
-  const { redeemingClientId, subject } = request;
+  const { redeemingClientId, subject, tenant } = request;
   if (redeemingClientId !== undefined && claims['client_id'] !== redeemingClientId) {
     return 'the issued ID-JAG is for another client';
   }
-  if (subject !== undefined && claims['sub'] !== subject) return 'the issued ID-JAG names another person';
+  if (subject !== undefined && claims['sub'] !== subject) return 'the issued ID-JAG names another person (sub)';
+  if (tenant !== undefined && claims['tenant'] !== tenant) return 'the issued ID-JAG is not for the tenant of the person';
   return undefined;
 }
 

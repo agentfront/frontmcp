@@ -43,6 +43,8 @@ export { TransparentAuthorization } from './transparent.authorization';
 export type { TransparentAuthorizationCreateCtx, TransparentVerifiedPayload } from './transparent.authorization';
 
 export { OrchestratedAuthorization } from './orchestrated.authorization';
+export { providerSignInProof, readIdToken } from './provider-sign-in-proof';
+export type { ProviderSignIn, ProviderSignInProof } from './provider-sign-in-proof';
 export type {
   OrchestratedAuthorizationCreateCtx,
   OrchestratedProviderState,

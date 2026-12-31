@@ -31,6 +31,7 @@ import {
   shapeToolAnswer,
 } from '../../answer';
 import { assertAppLoaded, loadAppOfPlaceholder } from '../../app/lazy/lazy-placeholders';
+import { callerOfInput, findPersonTool } from '../../app/person-entries.utils';
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
 import { appIdOfEntry, appNotGrantedError } from '../../auth/app-grant';
 import { getAuthorizedAppIds } from '../../auth/authorized-apps.utils';
@@ -387,6 +388,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       await loadRemoteAppCapabilities(scope);
       tool = lookupTool(scope, toolName);
     }
+    // A failed sign-in at the remote is answered by `findTool`
+    tool ??= await findPersonTool(scope, toolName, callerOfInput(rawInput)).catch(() => undefined);
     if (tool && (await loadAppOfPlaceholder(scope, tool, 'tools'))) tool = lookupTool(scope, toolName);
     resolvedTools.remember(rawInput, toolName, tool);
     // A name no app has reaches the server's hooks only, never those of a plugin installed on an app (BC2-042)
@@ -621,6 +624,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         );
         throw error;
       }
+      // Throws when the tool is of a remote app this person could not be signed in at
+      await findPersonTool(this.scope, name, this.state.authInfo);
       this.logger.warn(`findTool: tool "${escapeControlCharacters(name)}" not found`);
       throw new ToolNotFoundError(name);
     }

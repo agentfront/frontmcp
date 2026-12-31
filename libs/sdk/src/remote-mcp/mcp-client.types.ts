@@ -29,7 +29,8 @@ import {
   type Transport,
 } from '@frontmcp/protocol';
 
-import type { RemoteWagAuthConfig } from '../common/metadata/app.metadata';
+import type { SignInProofs } from '../auth/provider-sign-in-proofs';
+import type { RemoteEnterpriseAuthConfig, RemoteWagAuthConfig } from '../common/metadata/app.metadata';
 import type { RemoteClientOptions, RemoteInputCall } from '../common/metadata/remote-client.metadata';
 import type { RemoteRequestScopes } from './remote-request-headers';
 
@@ -241,7 +242,8 @@ export type McpRemoteAuthConfig =
       /** The authorization server the client credentials are for, whose published token endpoint is used */
       issuer?: string;
     }
-  | RemoteWagAuthConfig;
+  | RemoteWagAuthConfig
+  | RemoteEnterpriseAuthConfig;
 
 /**
  * Resolved authentication context for a remote call
@@ -397,6 +399,8 @@ export interface McpConnectRequest {
   namespace?: string;
   /** Interval in ms to re-list the remote's capabilities (0 = never; default: the service's `capabilityRefreshInterval`) */
   refreshInterval?: number;
+  /** @internal The sign-ins that `remoteAuth: { mode: 'enterprise' }` exchanges, unless it has a `subjectToken`. */
+  signInProofs?: SignInProofs;
 }
 
 /**

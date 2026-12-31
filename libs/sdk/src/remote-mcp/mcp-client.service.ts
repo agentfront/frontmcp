@@ -5,6 +5,8 @@
 
 import { decodeJwtPayloadSafe } from '@frontmcp/auth/schemas';
 import {
+  ENTERPRISE_MANAGED_AUTHORIZATION_EXTENSION_ID,
+  OAUTH_CLIENT_CREDENTIALS_EXTENSION_ID,
   type AuthInfo,
   type CallToolResult,
   type GetPromptResult,
@@ -15,11 +17,12 @@ import {
   type Tool,
   type Transport,
 } from '@frontmcp/protocol';
-import { sha256Hex, shownAddress, startSharedWork } from '@frontmcp/utils';
+import { sha256Hex, SharedRun, shownAddress, startSharedWork } from '@frontmcp/utils';
 
 import { loadProtocolClient, type ProtocolClientModule } from '#protocol-client';
 
 import { DEFAULT_REMOTE_MAX_WAIT_MS, type FrontMcpLogger } from '../common';
+import type { RemoteEnterpriseAuthConfig } from '../common/metadata/app.metadata';
 import { listAllPages } from '../common/utils/list-all-pages.utils';
 import { questionSubjectOf } from '../elicitation/questions/question-subject';
 import { InternalMcpError, PublicMcpError } from '../errors/mcp.error';
@@ -66,6 +69,7 @@ import type {
   McpUnsubscribeFn,
 } from './mcp-client.types';
 import { McpStatelessClientAdapter, negotiateRemoteProtocol } from './mcp-stateless-client.adapter';
+import { RemoteEnterpriseTokenSource } from './remote-enterprise';
 import { RemoteOAuthTokenSource } from './remote-oauth';
 import {
   createRemoteRequestFetch,
@@ -92,6 +96,7 @@ import {
   type HealthStatus,
   type RetryOptions,
 } from './resilience';
+import { signedInPersonOf, type SignedInPerson } from './signed-in-person';
 
 // Default retry options for self-healing
 const DEFAULT_RETRY_OPTIONS: RetryOptions = {
@@ -143,10 +148,31 @@ interface RemoteTokenSourceEntry {
   auth: McpConnectRequest['auth'];
 }
 
-/** The upstream sessions a forward or mapped remote keeps open, one per caller, unless `remoteAuth.maxSessions` says. */
+/** The upstream sessions a forward, mapped or enterprise remote keeps open, one per caller, unless `remoteAuth.maxSessions` says. */
 const DEFAULT_CALLER_SESSIONS = 100;
 /** The longest a caller session's end request may hold a close, before the client closes anyway. */
 const CALLER_SESSION_END_MAX_MS = 5_000;
+
+/** What the client tells a remote it can do: the sign-in extension its `remoteAuth` uses, and nothing else. */
+function clientCapabilitiesFor(auth: McpRemoteAuthConfig | undefined): {
+  extensions?: Record<string, Record<string, never>>;
+} {
+  if (auth?.mode === 'enterprise') return { extensions: { [ENTERPRISE_MANAGED_AUTHORIZATION_EXTENSION_ID]: {} } };
+  if (auth?.mode === 'oauth' && auth.clientId !== undefined) {
+    return { extensions: { [OAUTH_CLIENT_CREDENTIALS_EXTENSION_ID]: {} } };
+  }
+  return {};
+}
+
+/** What the client tells a remote it can do: what `client` turns on, and the sign-in extensions. */
+function allCapabilitiesFor(
+  { auth, client }: McpConnectRequest,
+  protocol: '2026-07-28' | 'session',
+): ReturnType<typeof remoteClientCapabilities> {
+  const own = remoteClientCapabilities(client, protocol);
+  const extensions = { ...own.extensions, ...clientCapabilitiesFor(auth).extensions };
+  return Object.keys(extensions).length > 0 ? { ...own, extensions } : own;
+}
 
 /** Whether `error` is an answer remotes give to a session they no longer have: HTTP 404, and 400 of many. */
 function isSessionRefusal(error: unknown): boolean {
@@ -162,11 +188,19 @@ interface CallerSession {
   inFlight: number;
   /** Out of use after a lost connection: it closes when its last operation ends. */
   retired?: boolean;
+  /** Whose session it is, on a remote with `remoteAuth: { mode: 'enterprise' }`. */
+  person?: SignedInPerson;
+  /** The client session that used it last. */
+  clientSessionId?: string;
+  /** What the remote lists for that person. */
+  capabilities?: McpRemoteCapabilities;
+  discovery?: SharedRun<McpRemoteCapabilities>;
 }
 
 /** A caller's connection, held until `release` so its session is not evicted mid-operation. */
 interface CallerConnectionLease {
   connection: McpClientConnection;
+  session?: CallerSession;
   release: () => void;
 }
 
@@ -187,7 +221,9 @@ export class McpClientService {
   private readonly warnedOfOptions = new Set<string>();
   /** Each remote's token source, with the URL and `remoteAuth` it was made for. */
   private readonly tokenSources: Map<string, RemoteTokenSourceEntry> = new Map();
-  /** Each forward or mapped remote's upstream sessions by caller, the least recently used first. */
+  /** The token source of each remote that people sign in at as themselves (`remoteAuth: { mode: 'enterprise' }`). */
+  private readonly enterpriseSources: Map<string, RemoteEnterpriseTokenSource> = new Map();
+  /** The upstream sessions by caller of each forward, mapped or enterprise remote, the least recently used first. */
   private readonly callerSessions: Map<string, Map<string, CallerSession>> = new Map();
   /** Remotes that disconnect: they admit no new caller session. */
   private readonly closingCallerSessions = new Set<string>();
@@ -261,6 +297,7 @@ export class McpClientService {
 
     // Store config for reconnection
     this.configs.set(appId, request);
+    if (request.auth?.mode === 'enterprise') return this.admitPeople(request, request.auth);
     this.setUpTokenSource(request);
 
     // Update status
@@ -341,6 +378,29 @@ export class McpClientService {
     );
   }
 
+  /** Readies a remote people sign in at as themselves: it has no connection of its own, and each person's opens later. */
+  private admitPeople(request: McpConnectRequest, auth: RemoteEnterpriseAuthConfig): McpClientConnection {
+    const { appId, url, signInProofs } = request;
+    const source = new RemoteEnterpriseTokenSource(appId, url, auth, { logger: this.logger, signInProofs });
+    this.enterpriseSources.set(appId, source);
+    const connection: McpClientConnection = {
+      client: { close: async () => undefined } as McpClientConnection['client'],
+      requestScopes: createRemoteRequestScopes(),
+      status: 'connected',
+      connectedAt: new Date(),
+    };
+    this.storeConnection(appId, connection);
+    this.capabilities.set(appId, {
+      tools: [],
+      resources: [],
+      resourceTemplates: [],
+      prompts: [],
+      fetchedAt: new Date(),
+    });
+    this.updateConnectionStatus(appId, 'connected');
+    return connection;
+  }
+
   /** Keeps `connection` as the remote's own, in place of one that was lost. */
   private storeConnection(appId: string, connection: McpClientConnection): void {
     this.connections.get(appId)?.requestScopes.unregister();
@@ -376,6 +436,8 @@ export class McpClientService {
 
   /** Closes the remote's own connection and forgets the remote. */
   private async closeSharedConnection(appId: string): Promise<void> {
+    this.enterpriseSources.get(appId)?.clear();
+    this.enterpriseSources.delete(appId);
     const connection = this.connections.get(appId);
     if (!connection) {
       this.configs.delete(appId);
@@ -459,24 +521,12 @@ export class McpClientService {
     this.logger.debug(`Discovering capabilities for ${appId}`);
 
     const connection = this.getConnection(appId);
+    const known = this.capabilities.get(appId);
+    // Nobody is there without a person: their lists come from `capabilitiesFor`
+    if (known && this.enterpriseSources.has(appId)) return known;
 
     try {
-      // Fetch all capabilities in parallel (including resource templates)
-      const request = { timeout: this.timeoutOf(appId) };
-      const [toolsResult, resourcesResult, resourceTemplatesResult, promptsResult] = await Promise.all([
-        this.listToolsInternal(appId, connection, request),
-        this.listResourcesInternal(appId, connection, request),
-        this.listResourceTemplatesInternal(appId, connection, request),
-        this.listPromptsInternal(appId, connection, request),
-      ]);
-
-      const capabilities: McpRemoteCapabilities = {
-        tools: toolsResult,
-        resources: resourcesResult,
-        resourceTemplates: resourceTemplatesResult,
-        prompts: promptsResult,
-        fetchedAt: new Date(),
-      };
+      const capabilities = await this.listEverything(appId, connection);
 
       // Store capabilities
       const previousCapabilities = this.capabilities.get(appId);
@@ -496,6 +546,69 @@ export class McpClientService {
     } catch (error) {
       throw new RemoteCapabilityDiscoveryError(appId, error as Error);
     }
+  }
+
+  /** Everything the remote lists on `connection`, asked in parallel. */
+  private async listEverything(appId: string, connection: McpClientConnection): Promise<McpRemoteCapabilities> {
+    const request = { timeout: this.timeoutOf(appId) };
+    const [tools, resources, resourceTemplates, prompts] = await Promise.all([
+      this.listToolsInternal(appId, connection, request),
+      this.listResourcesInternal(appId, connection, request),
+      this.listResourceTemplatesInternal(appId, connection, request),
+      this.listPromptsInternal(appId, connection, request),
+    ]);
+    return { tools, resources, resourceTemplates, prompts, fetchedAt: new Date() };
+  }
+
+  /**
+   * What a remote with `remoteAuth: { mode: 'enterprise' }` lists for the person who calls, asked again once it is older
+   * than `maxAgeMs`. It is kept with that person's upstream session, and ends with it.
+   */
+  async capabilitiesFor(
+    appId: string,
+    authInfo: Partial<AuthInfo> | undefined,
+    maxAgeMs: number,
+  ): Promise<McpRemoteCapabilities> {
+    let lease: CallerConnectionLease | undefined;
+    try {
+      lease = await this.connectionFor(appId, {}, authInfo);
+      const { connection, session } = lease;
+      if (!session?.person) throw new RemoteNotConnectedError(appId);
+      const { capabilities } = session;
+      if (capabilities && Date.now() - capabilities.fetchedAt.getTime() < maxAgeMs) return capabilities;
+      session.discovery ??= new SharedRun({ inRequest: true });
+      return await session.discovery.join(async () => {
+        const listed = await withRemoteRequestHeaders(connection.requestScopes, {}, () =>
+          this.listEverything(appId, connection),
+        );
+        session.capabilities = listed;
+        return listed;
+      });
+    } catch (error) {
+      this.dropLostCallerSession(appId, lease?.connection, error);
+      throw this.authFailureOf(appId, error) ?? this.logged(new RemoteCapabilityDiscoveryError(appId, error as Error));
+    } finally {
+      lease?.release();
+    }
+  }
+
+  /** Ends the upstream sessions, and drops the tokens, of the person whose client session ended here. */
+  endClientSession(clientSessionId: string): void {
+    for (const [appId, source] of this.enterpriseSources) {
+      for (const [key, session] of this.callerSessions.get(appId) ?? []) {
+        if (session.clientSessionId === clientSessionId) this.endPersonSession(appId, key, source);
+      }
+    }
+  }
+
+  private endPersonSession(appId: string, key: string, source: RemoteEnterpriseTokenSource): void {
+    const sessions = this.callerSessions.get(appId);
+    const session = sessions?.get(key);
+    if (session) {
+      sessions?.delete(key);
+      this.retireCallerSession(appId, session);
+    }
+    source.forget(key);
   }
 
   /**
@@ -593,10 +706,9 @@ export class McpClientService {
       const breaker = this.options.enableCircuitBreaker ? this.circuitBreakerManager.getBreaker(appId) : undefined;
 
       try {
-        // Verify tool exists
-        const capabilities = this.capabilities.get(appId);
-        const tool = capabilities?.tools.find((t) => t.name === toolName);
-        if (!tool) {
+        // Verify tool exists; an enterprise remote lists its tools per person, and answers for them itself
+        const isListed = this.capabilities.get(appId)?.tools.some((t) => t.name === toolName);
+        if (!isListed && !this.enterpriseSources.has(appId)) {
           throw new RemoteToolNotFoundError(appId, toolName);
         }
 
@@ -760,9 +872,8 @@ export class McpClientService {
 
     try {
       // Verify prompt exists
-      const capabilities = this.capabilities.get(appId);
-      const prompt = capabilities?.prompts.find((p) => p.name === promptName);
-      if (!prompt) {
+      const isListed = this.capabilities.get(appId)?.prompts.some((p) => p.name === promptName);
+      if (!isListed && !this.enterpriseSources.has(appId)) {
         throw new RemotePromptNotFoundError(appId, promptName);
       }
 
@@ -881,6 +992,7 @@ export class McpClientService {
       }
 
       case 'wag':
+      case 'enterprise':
         // The connection's fetch adds the token to each request, in the scheme it is bound to
         return {};
 
@@ -984,7 +1096,10 @@ export class McpClientService {
     return { ...authContext?.headers, ...fromCaller };
   }
 
-  /** The connection a call runs on: in forward or mapped mode over session transports, the caller's own session. */
+  /**
+   * The connection a call runs on: the caller's own in enterprise mode, and in forward or mapped mode over session
+   * transports; else the shared one.
+   */
   private async connectionFor(
     appId: string,
     callerHeaders: Record<string, string>,
@@ -993,12 +1108,55 @@ export class McpClientService {
     const shared = this.getConnection(appId);
     const request = this.configs.get(appId);
     const auth = request?.auth;
+    const source = this.enterpriseSources.get(appId);
+    if (request && source) return this.connectionOfPerson(request, source, callerHeaders, authInfo);
     if (!request || shared.transport === undefined || (auth?.mode !== 'forward' && auth?.mode !== 'mapped')) {
       return { connection: shared, release: () => undefined };
     }
     // Header order does not name another caller
     const headers = Object.entries(callerHeaders).sort(([a], [b]) => (a < b ? -1 : 1));
     const key = sha256Hex(JSON.stringify([questionSubjectOf(authInfo) ?? '', headers]));
+    return this.callerSession(appId, key, () => ({
+      connection: this.openCallerSession(request, callerHeaders, authInfo),
+      headers: callerHeaders,
+      inFlight: 0,
+    }));
+  }
+
+  /** A person's own connection to an enterprise remote, which only their sign-in opens and whose requests carry its token. */
+  private async connectionOfPerson(
+    request: McpConnectRequest,
+    source: RemoteEnterpriseTokenSource,
+    callerHeaders: Record<string, string>,
+    authInfo: Partial<AuthInfo> | undefined,
+  ): Promise<CallerConnectionLease> {
+    const { appId } = request;
+    const person = signedInPersonOf(appId, authInfo);
+    this.endOverSessions(appId, source);
+    await source.assertSignedIn(person).catch((error: unknown) => {
+      this.endPersonSession(appId, person.key, source);
+      throw error;
+    });
+    const lease = await this.callerSession(appId, person.key, () => ({
+      connection: this.openCallerSession(request, callerHeaders, person.authInfo, source.tokensOf(person)),
+      headers: callerHeaders,
+      inFlight: 0,
+      person,
+    }));
+    if (lease.session && authInfo?.sessionId) lease.session.clientSessionId = authInfo.sessionId;
+    return lease;
+  }
+
+  /** Ends the upstream sessions of people whose sign-in here has ended. */
+  private endOverSessions(appId: string, source: RemoteEnterpriseTokenSource): void {
+    const now = Date.now();
+    for (const [key, { person }] of this.callerSessions.get(appId) ?? []) {
+      if (person && person.endsAt <= now) this.endPersonSession(appId, key, source);
+    }
+  }
+
+  /** The upstream session kept under `key`, held for one operation; `open` makes it when there is none that is connected. */
+  private async callerSession(appId: string, key: string, open: () => CallerSession): Promise<CallerConnectionLease> {
     for (;;) {
       const sessions = this.admittingCallerSessions(appId);
       const cached = sessions.get(key);
@@ -1016,11 +1174,7 @@ export class McpClientService {
     }
 
     const sessions = this.admittingCallerSessions(appId);
-    const session: CallerSession = {
-      connection: this.openCallerSession(request, callerHeaders, authInfo),
-      headers: callerHeaders,
-      inFlight: 0,
-    };
+    const session = open();
     sessions.set(key, session);
     session.connection.catch(() => {
       if (sessions.get(key) === session) sessions.delete(key);
@@ -1043,7 +1197,7 @@ export class McpClientService {
       this.closeDetachedCallerSession(appId, session);
     };
     try {
-      return { connection: await session.connection, release };
+      return { connection: await session.connection, session, release };
     } catch (error) {
       release();
       throw error;
@@ -1054,8 +1208,8 @@ export class McpClientService {
   private trimCallerSessions(appId: string): void {
     const sessions = this.callerSessions.get(appId);
     const auth = this.configs.get(appId)?.auth;
-    if (!sessions || (auth?.mode !== 'forward' && auth?.mode !== 'mapped')) return;
-    const maxSessions = auth.maxSessions ?? DEFAULT_CALLER_SESSIONS;
+    if (!sessions || !auth) return;
+    const maxSessions = ('maxSessions' in auth ? auth.maxSessions : undefined) ?? DEFAULT_CALLER_SESSIONS;
     for (const [key, session] of sessions) {
       if (sessions.size <= maxSessions) break;
       if (session.inFlight > 0) continue;
@@ -1090,28 +1244,32 @@ export class McpClientService {
     request: McpConnectRequest,
     callerHeaders: Record<string, string>,
     authInfo: Partial<AuthInfo> | undefined,
+    tokens?: RemoteTokenSource,
   ): Promise<McpClientConnection> {
     const headers = await this.connectionHeaders(request);
     const requestScopes = createRemoteRequestScopes();
-    const { client, transport } = await withRemoteRequestHeaders(
-      requestScopes,
-      callerHeaders,
-      () => this.openSessionClient(request, headers, requestScopes),
-      authInfo,
-    ).catch((error: unknown) => {
-      requestScopes.unregister();
-      throw error;
-    });
-    this.logger.debug(`Opened an upstream session of ${request.appId} for one caller`);
-    return {
-      client,
-      transport,
-      requestScopes,
-      status: 'connected',
-      connectedAt: new Date(),
-      lastHeartbeat: new Date(),
-      capabilities: client.getServerCapabilities(),
+    const open = async (): Promise<McpClientConnection> => {
+      const stateless = tokens && (await this.tryConnect2026(request, headers, requestScopes, tokens));
+      if (stateless) return stateless;
+      const { client, transport } = await this.openSessionClient(request, headers, requestScopes, tokens);
+      return {
+        client,
+        transport,
+        requestScopes,
+        status: 'connected',
+        connectedAt: new Date(),
+        lastHeartbeat: new Date(),
+        capabilities: client.getServerCapabilities(),
+      };
     };
+    const connection = await withRemoteRequestHeaders(requestScopes, callerHeaders, open, authInfo).catch(
+      (error: unknown) => {
+        requestScopes.unregister();
+        throw error;
+      },
+    );
+    this.logger.debug(`Opened an upstream session of ${request.appId} for one caller`);
+    return connection;
   }
 
   /** Ends one caller's upstream session at the remote, with the credentials it was opened with, and closes it. */
@@ -1208,18 +1366,14 @@ export class McpClientService {
     request: McpConnectRequest,
     headers: Record<string, string> | undefined,
     requestScopes: RemoteRequestScopes,
+    tokens = this.tokenSources.get(request.appId)?.source,
   ): typeof fetch {
     const { appId, auth } = request;
     const fromRemoteAuth = auth?.mode === 'static' ? this.buildAuthHeaders(appId, auth.credentials) : {};
     const credentials = Object.entries(headers ?? {})
       .filter(([name]) => name in fromRemoteAuth || isCredentialName(name))
       .map(([, value]) => value);
-    return createRemoteRequestFetch(
-      requestScopes,
-      headers !== undefined,
-      this.tokenSources.get(appId)?.source,
-      credentials,
-    );
+    return createRemoteRequestFetch(requestScopes, headers !== undefined, tokens, credentials);
   }
 
   /** How a protocol 2026-07-28 connection waits for tasks and answers on behalf of one caller; a session has neither. */
@@ -1285,26 +1439,27 @@ export class McpClientService {
     request: McpConnectRequest,
     headers: Record<string, string> | undefined,
     requestScopes: RemoteRequestScopes,
+    tokens?: RemoteTokenSource,
   ): Promise<{ client: InstanceType<ProtocolClientModule['Client']>; transport: Transport }> {
     const { appId } = request;
     const protocolClient = await loadProtocolClient();
-    let transport = this.createTransport(protocolClient, request, headers, requestScopes);
+    let transport = this.createTransport(protocolClient, request, headers, requestScopes, tokens);
     const client = new protocolClient.Client(
       { name: this.options.clientName, version: this.options.clientVersion },
       {
-        capabilities: remoteClientCapabilities(request.client, 'session'),
+        capabilities: allCapabilitiesFor(request, 'session'),
         jsonSchemaValidator: answerValidatorOf(`The remote app "${appId}"`, this.logger),
       },
     );
     try {
       await this.connectWithin(appId, client, transport);
     } catch (connectError) {
-      if (!this.shouldFallbackToSSE(request)) throw connectError;
+      if (!this.shouldFallbackToSSE(request) || connectError instanceof RemoteAuthError) throw connectError;
       this.logger.debug(
         `Streamable HTTP connection failed for ${appId}: ${this.failureText(appId, connectError)}. ` +
           `Falling back to SSE transport.`,
       );
-      transport = this.createFallbackSSETransport(protocolClient, request, headers, requestScopes);
+      transport = this.createFallbackSSETransport(protocolClient, request, headers, requestScopes, tokens);
       await this.connectWithin(appId, client, transport);
     }
     return { client, transport };
@@ -1348,6 +1503,7 @@ export class McpClientService {
     request: McpConnectRequest,
     headers: Record<string, string> | undefined,
     requestScopes: RemoteRequestScopes,
+    tokens?: RemoteTokenSource,
   ): Promise<McpClientConnection | undefined> {
     const httpOptions = request.transportOptions as McpHttpTransportOptions | undefined;
 
@@ -1363,7 +1519,7 @@ export class McpClientService {
       }
       return undefined;
     }
-    const remoteFetch = this.remoteFetchOf(request, headers, requestScopes);
+    const remoteFetch = this.remoteFetchOf(request, headers, requestScopes, tokens);
     const requestTimeoutMs = this.timeoutOf(request.appId);
     const negotiated = await negotiateRemoteProtocol(request.url, httpOptions?.protocolVersion, headers, remoteFetch, {
       requestTimeoutMs,
@@ -1374,7 +1530,7 @@ export class McpClientService {
       {
         url: request.url,
         clientInfo: { name: this.options.clientName, version: this.options.clientVersion },
-        capabilities: remoteClientCapabilities(request.client, '2026-07-28'),
+        capabilities: allCapabilitiesFor(request, '2026-07-28'),
         headers,
         fetchImpl: remoteFetch,
         requestTimeoutMs,
@@ -1402,11 +1558,12 @@ export class McpClientService {
     request: McpConnectRequest,
     headers: Record<string, string> | undefined,
     requestScopes: RemoteRequestScopes,
+    tokens?: RemoteTokenSource,
   ): Transport {
     const { transportType, url } = request;
     const options = {
       requestInit: headers ? { headers } : undefined,
-      fetch: withAnswerLimit(this.remoteFetchOf(request, headers, requestScopes)),
+      fetch: withAnswerLimit(this.remoteFetchOf(request, headers, requestScopes, tokens)),
     };
 
     switch (transportType) {
@@ -1436,10 +1593,11 @@ export class McpClientService {
     request: McpConnectRequest,
     headers: Record<string, string> | undefined,
     requestScopes: RemoteRequestScopes,
+    tokens?: RemoteTokenSource,
   ): Transport {
     return new SSEClientTransport(new URL(request.url), {
       requestInit: headers ? { headers } : undefined,
-      fetch: withAnswerLimit(this.remoteFetchOf(request, headers, requestScopes)),
+      fetch: withAnswerLimit(this.remoteFetchOf(request, headers, requestScopes, tokens)),
     });
   }
 
@@ -1466,8 +1624,7 @@ export class McpClientService {
         return { items: result.tools, nextCursor: result.nextCursor };
       });
     } catch (error) {
-      this.logger.warn(`Failed to list tools: ${this.failureText(appId, error)}`);
-      return [];
+      return this.notListed(appId, 'tools', error);
     }
   }
 
@@ -1482,8 +1639,7 @@ export class McpClientService {
         return { items: result.resources, nextCursor: result.nextCursor };
       });
     } catch (error) {
-      this.logger.warn(`Failed to list resources: ${this.failureText(appId, error)}`);
-      return [];
+      return this.notListed(appId, 'resources', error);
     }
   }
 
@@ -1498,8 +1654,7 @@ export class McpClientService {
         return { items: result.resourceTemplates, nextCursor: result.nextCursor };
       });
     } catch (error) {
-      this.logger.warn(`Failed to list resource templates: ${this.failureText(appId, error)}`);
-      return [];
+      return this.notListed(appId, 'resource templates', error);
     }
   }
 
@@ -1514,9 +1669,16 @@ export class McpClientService {
         return { items: result.prompts, nextCursor: result.nextCursor };
       });
     } catch (error) {
-      this.logger.warn(`Failed to list prompts: ${this.failureText(appId, error)}`);
-      return [];
+      return this.notListed(appId, 'prompts', error);
     }
+  }
+
+  /** An empty list, after logging why the remote gave none. A person's lists are not kept when the remote or a sign-in failed. */
+  private notListed(appId: string, kind: string, error: unknown): never[] {
+    const failed = isRemoteFailure(error) || this.authFailureOf(appId, error) !== undefined;
+    if (failed && this.enterpriseSources.has(appId)) throw error;
+    this.logger.warn(`Failed to list ${kind}: ${this.failureText(appId, error)}`);
+    return [];
   }
 
   private failureText(appId: string, error: unknown): string {
@@ -1634,6 +1796,8 @@ export class McpClientService {
    * Schedule an auto-reconnect attempt for an app
    */
   private scheduleAutoReconnect(appId: string): void {
+    // An enterprise remote has no connection of its own, and each person's next call opens theirs
+    if (this.enterpriseSources.has(appId)) return;
     // Don't schedule if already scheduled
     if (this.reconnectTimers.has(appId)) {
       return;
@@ -1726,6 +1890,8 @@ export class McpClientService {
     if (!this.isSharedConnection(appId, startedOn)) return;
     const checker = this.healthCheckManager.getChecker(appId);
     if (remoteHttpFailureOf(error)) checker?.markUnhealthy(error);
+    // No check of its own tells whether the arguments of this person's call were the cause
+    else if (this.enterpriseSources.has(appId)) return;
     else if (checker && (await checker.check()).consecutiveFailures === 0) return;
     breaker?.recordFailure(error);
   }

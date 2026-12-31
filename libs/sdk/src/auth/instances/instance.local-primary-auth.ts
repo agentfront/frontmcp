@@ -3809,6 +3809,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       refreshToken: result.refresh_token,
       expiresIn: result.expires_in,
       issuer,
+      idToken: result.id_token,
     };
   }
 

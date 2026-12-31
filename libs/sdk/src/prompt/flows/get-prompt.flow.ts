@@ -5,6 +5,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import { GetPromptRequestSchema, GetPromptResultSchema, type AuthInfo } from '@frontmcp/protocol';
 
 import { assertAppLoaded, loadAppOfPlaceholder } from '../../app/lazy/lazy-placeholders';
+import { callerOfInput, findPersonPrompt } from '../../app/person-entries.utils';
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
 import { appIdOfEntry, assertAppGranted } from '../../auth/app-grant';
 import { enforcePublicAccess, publicAccessFor } from '../../auth/public-access.utils';
@@ -136,6 +137,8 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
       await loadRemoteAppCapabilities(scope);
       prompt = lookupPrompt(scope.prompts, promptName);
     }
+    // A failed sign-in at the remote is answered by `findPrompt`
+    prompt ??= await findPersonPrompt(scope, promptName, callerOfInput(rawInput)).catch(() => undefined);
     if (prompt && (await loadAppOfPlaceholder(scope, prompt, 'prompts')))
       prompt = lookupPrompt(scope.prompts, promptName);
     resolvedPrompts.remember(rawInput, promptName, prompt);
@@ -249,6 +252,8 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
     const found = resolvedPrompts.find(this.rawInput, name, () => lookupPrompt(this.scope.prompts, name));
 
     if (!found) {
+      // Throws when the prompt is of a remote app this person could not be signed in at
+      await findPersonPrompt(this.scope, name, this.state.authInfo);
       this.logger.warn(`findPrompt: prompt "${name}" not found`);
       throw new PromptNotFoundError(name);
     }

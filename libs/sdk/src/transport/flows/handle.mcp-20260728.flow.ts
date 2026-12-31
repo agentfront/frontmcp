@@ -21,11 +21,13 @@ import {
   MCP_20260728_META,
   PROTOCOL_2026_07_28,
   StreamEventsRequestSchema,
+  type AuthInfo,
   type LoggingLevel,
   type SubscriptionFilter,
 } from '@frontmcp/protocol';
 import { captureRequest, runEach } from '@frontmcp/utils';
 
+import { findPersonTool } from '../../app/person-entries.utils';
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
 import {
   authInfoFromAuthorization,
@@ -324,10 +326,12 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     // defaulted to it (`transport.defaultProtocolVersion`, the Worker default),
     // the caller never agreed to mirror headers — holding it to SEP-2243 would
     // turn a previously-working call into a 400. stdio has no header layer at all.
+    const personToolSchema = await this.findPersonToolSchema(scope, body);
     const result = validate20260728Request({
       headers: request.headers as Record<string, unknown> | undefined,
       body,
-      lookupInputSchema: (method, name) => this.findInputSchema(scope, method, name),
+      lookupInputSchema: (method, name) =>
+        this.findInputSchema(scope, method, name) ?? (method === 'tools/call' ? personToolSchema : null),
       strictHeaders: clientDeclaredRevision && !this.stdioOrigin,
     });
 
@@ -429,6 +433,19 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     if (auth) return { ...authInfoFromAuthorization(auth), sessionId };
     // A stdio caller presents no credential, so the handlers get only the per-request id
     return this.stdioOrigin && { sessionId };
+  }
+
+  /** The schema of the called tool when only the caller is listed it; the call itself answers a sign-in that failed. */
+  private async findPersonToolSchema(
+    scope: Scope,
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown> | null> {
+    const toolName = body['method'] === 'tools/call' ? (body['params'] as { name?: unknown } | undefined)?.name : null;
+    if (typeof toolName !== 'string' || lookupTool(scope, toolName)) return null;
+    const auth = this.rawInput.request[ServerRequestTokens.auth] as Authorization | undefined;
+    const caller = auth && (authInfoFromAuthorization(auth) as Partial<AuthInfo>);
+    const tool = await findPersonTool(scope, toolName, caller).catch(() => undefined);
+    return tool?.getInputJsonSchema() ?? null;
   }
 
   @Stage('router')

@@ -267,6 +267,14 @@ export class InMemoryOrchestratedTokenStore implements TokenStore {
   }
 
   /**
+   * Retrieve the decrypted ID token of the sign-in at a provider, when it was kept
+   */
+  async getIdToken(authorizationId: string, providerId: string): Promise<string | null> {
+    const record = await this.getRecord(authorizationId, providerId);
+    return record?.idToken ?? null;
+  }
+
+  /**
    * Store tokens for a provider
    */
   async storeTokens(
@@ -277,6 +285,7 @@ export class InMemoryOrchestratedTokenStore implements TokenStore {
       refreshToken?: string;
       expiresAt?: number;
       issuer?: string;
+      idToken?: string;
     },
   ): Promise<void> {
     const key = this.buildKey(authorizationId, providerId);
@@ -289,6 +298,7 @@ export class InMemoryOrchestratedTokenStore implements TokenStore {
       createdAt: now,
       updatedAt: now,
       issuer: tokens.issuer ?? this.providerIssuer?.(providerId),
+      idToken: tokens.idToken,
     };
 
     if (this.encryptionKey) {

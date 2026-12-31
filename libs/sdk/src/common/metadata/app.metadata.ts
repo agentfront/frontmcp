@@ -1,5 +1,5 @@
 import type { JWK } from '@frontmcp/auth';
-import { authOptionsSchema } from '@frontmcp/auth/schemas';
+import { authOptionsSchema, isSecureIdJagUrl } from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import type { AuthInfo } from '@frontmcp/protocol';
 import { isValidMcpUri } from '@frontmcp/utils';
@@ -416,6 +416,75 @@ export interface RemoteWagAuthConfig {
  * Authentication configuration for remote MCP connections.
  * This controls how the gateway authenticates with the remote server.
  */
+/** What proves a person's sign-in at the identity provider, as a `remoteAuth.subjectToken` callback returns it. */
+export interface RemoteSubjectToken {
+  token: string;
+  /** Its type: an ID token, a refresh token of the identity provider, or a SAML 2.0 assertion. */
+  type: 'id_token' | 'refresh_token' | 'saml2';
+  /**
+   * The person's subject (`sub`) at the identity provider, which the ID-JAG must name. Read from an ID token; needed
+   * with the other types, unless `idp.pairwiseSubjects` is set.
+   */
+  subject?: string;
+  /** The person's tenant at the identity provider, which the ID-JAG must name too. Read from an ID token. */
+  tenant?: string;
+}
+
+/**
+ * Enterprise-Managed Authorization (SEP-990): each person who signed in to this server signs in at the remote as
+ * themselves, through their organization's identity provider, without a consent page. The server exchanges what proves
+ * the person's sign-in for an ID-JAG at the identity provider, and redeems that for an access token at the remote's
+ * authorization server. There is no shared token: a call without a signed-in person (anonymous callers, machines,
+ * workloads, background work without a caller) fails with `RemoteAuthError` before anything is sent.
+ *
+ * Tokens stay in memory, one per person, tenant and sign-in, and end with the sign-in. The remote's tools, resources and
+ * prompts are listed per person too, so nothing is listed at startup. Needs `auth.mode` `local` or `remote`.
+ */
+export interface RemoteEnterpriseAuthConfig {
+  mode: 'enterprise';
+  /** The organization's identity provider, and this server's client there. */
+  idp: {
+    /** Its issuer, exactly as its metadata names it. An https URL, or http on a loopback host. */
+    issuer: string;
+    /** The client people sign in to this server with: an identity provider exchanges only its own client's ID tokens. */
+    clientId: string;
+    /** The client's secret at the identity provider. Read it from the environment, not from source. */
+    clientSecret?: string;
+    /** The client's private key at the identity provider, instead of a `clientSecret` (see `clientKey`). */
+    clientKey?: JWK;
+    /**
+     * Set it only for an identity provider that names a person differently to each client (pairwise subjects). The
+     * server then can't check that the ID-JAG names the person who signed in, and relies on the provider for it.
+     * @default false
+     */
+    pairwiseSubjects?: boolean;
+  };
+  /**
+   * The issuer of the remote's authorization server, exactly as its metadata names it. The remote's protected resource
+   * metadata (RFC 9728) must name it too: an ID-JAG goes to no other server.
+   */
+  issuer: string;
+  /** This server's client id at the remote's authorization server. */
+  clientId: string;
+  /** The client's secret there. Read it from the environment, not from source. */
+  clientSecret?: string;
+  /**
+   * The client's private key there, instead of a `clientSecret`: an RSA (2048 bits or more), EC or Ed25519 JWK. Without
+   * either, `clientId` must be the https URL of the client's metadata document.
+   */
+  clientKey?: JWK;
+  /** Space-separated scopes to ask the identity provider for. */
+  scope?: string;
+  /**
+   * What proves the caller's sign-in at the identity provider. Default: the ID token of their sign-in through the
+   * provider of `auth` whose issuer is `idp.issuer`, renewed with its refresh token (scope `offline_access`). Return
+   * undefined for a caller who has to sign in again.
+   */
+  subjectToken?: (authInfo: AuthInfo) => RemoteSubjectToken | undefined | Promise<RemoteSubjectToken | undefined>;
+  /** Upstream sessions kept open, one per person and sign-in. The least recently used one is closed past it. Default: 100. */
+  maxSessions?: number;
+}
+
 export type RemoteAuthConfig =
   | {
       /**
@@ -497,7 +566,8 @@ export type RemoteAuthConfig =
        */
       issuer?: string;
     }
-  | RemoteWagAuthConfig;
+  | RemoteWagAuthConfig
+  | RemoteEnterpriseAuthConfig;
 
 /**
  * Unified loader configuration for npm/ESM package resolution and bundle fetching.
@@ -687,6 +757,10 @@ const clientKeySchema = z.custom<JWK>(
   { message: 'it must be a private RSA, EC or Ed25519 JWK' },
 );
 
+const secureIssuerSchema = z.string().refine(isSecureIdJagUrl, {
+  message: 'it must be the issuer as an https URL (http only on a loopback host)',
+});
+
 const remoteAuthConfigSchema = z.discriminatedUnion('mode', [
   z.object({
     mode: z.literal('static'),
@@ -751,6 +825,42 @@ const remoteAuthConfigSchema = z.discriminatedUnion('mode', [
       )
       .optional(),
   }),
+  z
+    .object({
+      mode: z.literal('enterprise'),
+      idp: z
+        .object({
+          issuer: secureIssuerSchema,
+          clientId: z.string().min(1),
+          clientSecret: z.string().min(1).optional(),
+          clientKey: clientKeySchema.optional(),
+          pairwiseSubjects: z.boolean().optional(),
+        })
+        .refine((idp) => (idp.clientSecret === undefined) !== (idp.clientKey === undefined), {
+          message: 'it needs exactly one of clientSecret and clientKey',
+        }),
+      issuer: secureIssuerSchema,
+      clientId: z.string().min(1),
+      clientSecret: z.string().min(1).optional(),
+      clientKey: clientKeySchema.optional(),
+      scope: z.string().min(1).optional(),
+      subjectToken: z
+        .custom<NonNullable<RemoteEnterpriseAuthConfig['subjectToken']>>((value) => typeof value === 'function', {
+          message: 'it must be a function',
+        })
+        .optional(),
+      maxSessions: z.number().int().positive().optional(),
+    })
+    .refine((auth) => auth.clientSecret === undefined || auth.clientKey === undefined, {
+      message: 'remoteAuth enterprise takes clientSecret or clientKey, not both',
+    })
+    .refine(
+      (auth) => auth.clientSecret !== undefined || auth.clientKey !== undefined || /^https:/.test(auth.clientId),
+      {
+        message:
+          'remoteAuth enterprise needs a clientSecret or a clientKey, or a clientId that is the https URL of its metadata document',
+      },
+    ),
 ]);
 
 export const frontMcpRemoteAppMetadataSchema = z

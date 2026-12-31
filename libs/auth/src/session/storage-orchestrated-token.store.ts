@@ -102,10 +102,15 @@ export class StorageOrchestratedTokenStore implements TokenStore {
     return record?.refreshToken ?? null;
   }
 
+  async getIdToken(authorizationId: string, providerId: string): Promise<string | null> {
+    const record = await this.getRecord(authorizationId, providerId);
+    return record?.idToken ?? null;
+  }
+
   async storeTokens(
     authorizationId: string,
     providerId: string,
-    tokens: { accessToken: string; refreshToken?: string; expiresAt?: number; issuer?: string },
+    tokens: { accessToken: string; refreshToken?: string; expiresAt?: number; issuer?: string; idToken?: string },
   ): Promise<void> {
     const compositeKey = this.compositeKey(authorizationId, providerId);
     const now = Date.now();
@@ -116,6 +121,7 @@ export class StorageOrchestratedTokenStore implements TokenStore {
       createdAt: now,
       updatedAt: now,
       issuer: tokens.issuer ?? this.providerIssuer?.(providerId),
+      idToken: tokens.idToken,
     };
 
     const value = this.encryptionKey ? encryptRecord(this.keyFor(compositeKey), record) : JSON.stringify(record);

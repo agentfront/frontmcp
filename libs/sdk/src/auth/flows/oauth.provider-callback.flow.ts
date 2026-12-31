@@ -84,6 +84,7 @@ import {
   type ConsentMetadata,
   type UserInfo,
 } from '../instances/instance.local-primary-auth';
+import { keepsProviderIdTokens } from '../provider-sign-in-proofs';
 import { requiredProviderIds } from '../required-providers.utils';
 import { parseFormBody } from './form-body.utils';
 import {
@@ -670,12 +671,15 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     if (tokens && tokenStore) {
       // Use pendingAuthId as authorization ID for now (will be replaced with real auth ID after JWT issuance)
       const tempAuthId = `pending:${session.pendingAuthId}`;
+      // Only a verified ID token, the one that named the person, and only when a remote app exchanges it
+      const keepsIdToken = userInfo?.issuer !== undefined && keepsProviderIdTokens(this.scope, providerIssuer);
 
       await tokenStore.storeTokens(tempAuthId, providerId, {
         accessToken: tokens.accessToken,
         refreshToken: tokens.refreshToken,
         expiresAt: tokens.expiresAt,
         issuer: providerIssuer,
+        ...(keepsIdToken && { idToken: tokens.idToken }),
       });
 
       this.logger.info(`Stored tokens for provider ${providerId} (sign-in ${signInIdHash(session.pendingAuthId)})`);

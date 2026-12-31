@@ -8,6 +8,7 @@ import { deriveAuthorizationId } from '../utils/authorization-id.utils';
 import { DEFAULT_LOCK_TTL_MS, withStoreLock, type StoreLock } from '../utils/store-lock';
 import { AuthorizationBase } from './authorization.class';
 import type { AuthMode, AuthorizationCreateCtx, AuthUser } from './authorization.types';
+import { renewProviderTokens } from './provider-sign-in-proof';
 
 /**
  * Token store interface for orchestrated mode
@@ -25,6 +26,12 @@ export interface TokenStore {
   getRefreshToken(authorizationId: string, providerId: string): Promise<string | null>;
 
   /**
+   * Retrieve the decrypted ID token of the sign-in at a provider. Optional: without it no remote app can exchange a
+   * sign-in kept here (`remoteAuth: { mode: 'enterprise' }`).
+   */
+  getIdToken?(authorizationId: string, providerId: string): Promise<string | null>;
+
+  /**
    * Store tokens for a provider (encrypted)
    */
   storeTokens(
@@ -36,6 +43,8 @@ export interface TokenStore {
       expiresAt?: number;
       /** The authorization server the tokens came from; the provider's current one when omitted. */
       issuer?: string;
+      /** The ID token of the sign-in, given only when a remote app needs it. */
+      idToken?: string;
     },
   ): Promise<void>;
 
@@ -94,6 +103,8 @@ export type TokenRefreshCallback = (
   expiresIn?: number;
   /** The authorization server that renewed the tokens. */
   issuer?: string;
+  /** The ID token the provider answered with, if any. */
+  idToken?: string;
 }>;
 
 /**
@@ -402,15 +413,10 @@ export class OrchestratedAuthorization extends AuthorizationBase {
       );
     }
 
-    // Perform refresh
-    const result = await onTokenRefresh(providerId, refreshToken);
-
-    // Store new tokens; a provider that doesn't rotate refresh tokens leaves the current one valid
-    await tokenStore.storeTokens(this.id, providerId, {
-      accessToken: result.accessToken,
-      refreshToken: result.refreshToken ?? refreshToken,
-      expiresAt: result.expiresIn ? Date.now() + result.expiresIn * 1000 : undefined,
-      issuer: result.issuer,
+    const result = await renewProviderTokens(tokenStore, onTokenRefresh, {
+      authorizationId: this.id,
+      providerId,
+      refreshToken,
     });
 
     // Update provider state

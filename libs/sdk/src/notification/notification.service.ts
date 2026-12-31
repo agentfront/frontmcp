@@ -887,6 +887,7 @@ export class NotificationService {
     this.scope.skillSession?.endSession(sessionId).catch((error: unknown) => {
       this.logger.warn(`Failed to forget the skill session of ${sessionId.slice(0, 20)}...: ${String(error)}`);
     });
+    this.scope.mcpClientService?.endClientSession(sessionId);
     this.runSessionEndHooks(sessionId);
 
     // Add to terminated sessions set (even if not registered, to handle edge cases)

@@ -7488,6 +7488,33 @@ authorities: {
 
 **Automatic fix:** no
 
+## BC2-398: A remote app with `remoteAuth` mode `oauth` declares the client credentials extension
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the client of a remote app declares no capabilities. In 2.0 the client of a remote app with `remoteAuth: { mode: 'oauth' }` and a `clientId` declares the extension `io.modelcontextprotocol/oauth-client-credentials` in `capabilities.extensions`, in `initialize` and in the `_meta` of each request on MCP 2026-07-28. With `mode: 'enterprise'` it declares `io.modelcontextprotocol/enterprise-managed-authorization`. The client of any other remote app still declares nothing.
+
+To change: nothing for a remote that ignores extensions it does not know, as MCP asks. Update a remote, or a test of one, that compares the client's capabilities with an empty object.
+
+**Before:**
+
+```typescript
+// 1.x: what the remote reads in initialize
+{
+  capabilities: {
+  }
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: with remoteAuth: { mode: 'oauth', clientId, … }
+{ capabilities: { extensions: { 'io.modelcontextprotocol/oauth-client-credentials': {} } } }
+```
+
+**Automatic fix:** no
+
 ## BC2-434: Shown HTML and Markdown keep no style elements, forms or frames
 
 **Package:** `@frontmcp/ui` | **Category:** change | **Severity:** low

@@ -23,6 +23,8 @@ export interface ProviderTokenRecord {
   updatedAt: number;
   /** The authorization server that issued the tokens; absent on records stored before it was kept. */
   issuer?: string;
+  /** The ID token of the sign-in, kept only when a remote app exchanges it (`remoteAuth: { mode: 'enterprise' }`). */
+  idToken?: string;
 }
 
 /**

@@ -1,0 +1,104 @@
+/** What proves a person's sign-in at an upstream provider comes from the record of that one sign-in. */
+import { InMemoryOrchestratedTokenStore } from '../../session/orchestrated-token.store';
+import type { TokenRefreshCallback } from '../orchestrated.authorization';
+import { providerSignInProof } from '../provider-sign-in-proof';
+
+const IDP = 'https://idp.example';
+const signIn = { authorizationId: 'sign-in-1', providerId: 'idp' };
+const now = () => Math.floor(Date.now() / 1000);
+
+function idTokenOf(claims: Record<string, unknown>): string {
+  const encoded = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  return `${encoded({ alg: 'ES256' })}.${encoded({ iss: IDP, sub: 'ada', exp: now() + 600, ...claims })}.c2ln`;
+}
+
+const keptId = idTokenOf({});
+const endedId = idTokenOf({ exp: now() - 5 });
+
+function vault(): InMemoryOrchestratedTokenStore {
+  return new InMemoryOrchestratedTokenStore({ encryptionKey: new Uint8Array(32).fill(7) });
+}
+
+async function keep(store: InMemoryOrchestratedTokenStore, idToken?: string, refreshToken?: string) {
+  await store.storeTokens(signIn.authorizationId, signIn.providerId, { accessToken: 'at', refreshToken, idToken });
+}
+
+/** A provider that renews a sign-in once per refresh token. */
+function provider(answer: { idToken?: string; refreshToken?: string } = {}) {
+  return jest.fn<ReturnType<TokenRefreshCallback>, Parameters<TokenRefreshCallback>>(async () => ({
+    accessToken: 'at-2',
+    expiresIn: 300,
+    issuer: IDP,
+    ...answer,
+  }));
+}
+
+describe('what proves a sign-in at the provider', () => {
+  it('is the ID token of the sign-in while it lives, and whom it names', async () => {
+    const store = vault();
+    const idToken = idTokenOf({ tenant: 'acme' });
+    await keep(store, idToken, 'rt-1');
+    const renew = provider();
+    await expect(providerSignInProof(store, signIn, `${IDP}/`, renew)).resolves.toEqual({
+      token: idToken,
+      type: 'id_token',
+      subject: 'ada',
+      tenant: 'acme',
+    });
+    expect(renew).not.toHaveBeenCalled();
+  });
+
+  it('is the renewed ID token once the kept one has ended, and the vault keeps it', async () => {
+    const store = vault();
+    await keep(store, endedId, 'rt-1');
+    const renew = provider({ idToken: keptId, refreshToken: 'rt-2' });
+    await expect(providerSignInProof(store, signIn, IDP, renew)).resolves.toMatchObject({ token: keptId });
+    expect(renew).toHaveBeenCalledWith('idp', 'rt-1');
+    await expect(store.getRefreshToken('sign-in-1', 'idp')).resolves.toBe('rt-2');
+    await expect(store.getIdToken('sign-in-1', 'idp')).resolves.toBe(keptId);
+  });
+
+  it('is the refresh token for a provider that renews without an ID token', async () => {
+    const store = vault();
+    await keep(store, endedId, 'rt-1');
+    await expect(providerSignInProof(store, signIn, IDP, provider({ refreshToken: 'rt-2' }))).resolves.toEqual({
+      token: 'rt-2',
+      type: 'refresh_token',
+      subject: 'ada',
+    });
+    await expect(store.getIdToken('sign-in-1', 'idp')).resolves.toBe(endedId);
+  });
+
+  it.each([
+    ['nothing is kept for the sign-in', undefined, undefined, provider()],
+    ['the sign-in kept no ID token', '', 'rt-1', provider()],
+    ['the ID token is from another issuer', idTokenOf({ iss: 'https://other.example' }), 'rt-1', provider()],
+    ['the ID token names nobody', idTokenOf({ sub: undefined }), 'rt-1', provider()],
+    ['the ID token has ended and there is no refresh token', endedId, undefined, provider()],
+    ['the ID token has ended and renewals are off', endedId, 'rt-1', undefined],
+  ])('is nothing when %s', async (_case, idToken, refreshToken, renew) => {
+    const store = vault();
+    if (idToken !== undefined) await keep(store, idToken || undefined, refreshToken);
+    await expect(providerSignInProof(store, signIn, IDP, renew)).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ['subject', { sub: 'grace' }],
+    ['issuer', { iss: 'https://other.example' }],
+    ['tenant', { tenant: 'umbrella' }],
+  ])('is nothing when the provider renews with an ID token of another %s, which is not kept', async (_case, claims) => {
+    const store = vault();
+    await keep(store, endedId, 'rt-1');
+    const renew = provider({ idToken: idTokenOf(claims), refreshToken: 'rt-2' });
+    await expect(providerSignInProof(store, signIn, IDP, renew)).resolves.toBeUndefined();
+    await expect(store.getIdToken('sign-in-1', 'idp')).resolves.toBe(endedId);
+    await expect(store.getRefreshToken('sign-in-1', 'idp')).resolves.toBe('rt-1');
+  });
+
+  it('never keeps an ID token for a sign-in that kept none', async () => {
+    const store = vault();
+    await keep(store, undefined, 'rt-1');
+    await providerSignInProof(store, signIn, IDP, provider({ idToken: keptId }));
+    await expect(store.getIdToken('sign-in-1', 'idp')).resolves.toBeNull();
+  });
+});
