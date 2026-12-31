@@ -967,7 +967,8 @@ export class StreamableHttpTransport implements McpTransport {
 
     if (stateless) {
       const kind = message?.method.split('/')[0];
-      const inputSchema = this.inputSchemas.get(`${kind}/${String(message?.params?.['name'])}`);
+      const name = message?.params?.['name'];
+      const inputSchema = typeof name === 'string' ? this.inputSchemas.get(`${kind}/${name}`) : undefined;
       Object.assign(headers, revisionHeaders(message, inputSchema));
     }
 
