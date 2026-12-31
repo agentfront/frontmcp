@@ -134,6 +134,22 @@ itUnlessRoot('a skill with a file that FrontMCP cannot read is not listed, and s
   expect(await uris()).toEqual([uri, 'skill://deploy/SKILL.md']);
 });
 
+it('a bundle whose root is / serves its skill files', async () => {
+  const server = await TestServer.start({
+    command: 'npx tsx apps/e2e/demo-e2e-skills/src/main-bundled-skills.ts',
+    project: 'demo-e2e-skills',
+    port: 0,
+    startupTimeout: 20_000,
+  });
+  try {
+    const client = await frontMcpClient(server.info.baseUrl);
+    const read = await client.read(await client.get('skill://deploy/SKILL.md'), 'skill://deploy/references/limits.md');
+    expect([read.verified, Buffer.from(read.bytes).toString()]).toEqual([true, 'Up to 100.']);
+  } finally {
+    await server.stop();
+  }
+}, 40_000);
+
 it('skill folders served by FrontMCP are listed, read and checked by the official client', async () => {
   const client = new Client({ name: 'peer', version: '1.0.0' }, { versionNegotiation: { mode: 'auto' } });
   await client.connect(new StreamableHTTPClientTransport(new URL(`${servers['FrontMCP'].info.baseUrl}/`)));
