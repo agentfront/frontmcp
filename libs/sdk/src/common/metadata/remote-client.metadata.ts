@@ -34,7 +34,8 @@ export interface RemoteClientOptions {
   tasks?: boolean;
   /**
    * The longest a tool call waits for its background task and for answers to the remote's questions, in milliseconds.
-   * `transportOptions.timeout` stays the limit on each request. A task still running then is asked to stop.
+   * Each question before the task starts the time anew. `transportOptions.timeout` stays the limit on each request.
+   * A task still running then is asked to stop.
    * @default 300000
    */
   maxWaitMs?: number;

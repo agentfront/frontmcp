@@ -183,6 +183,7 @@ export class McpClientService {
   private readonly connections: Map<string, McpClientConnection> = new Map();
   private readonly capabilities: Map<string, McpRemoteCapabilities> = new Map();
   private readonly configs: Map<string, McpConnectRequest> = new Map();
+  private readonly warnedOfOptions = new Set<string>();
   /** Each remote's token source, with the URL and `remoteAuth` it was made for. */
   private readonly tokenSources: Map<string, RemoteTokenSourceEntry> = new Map();
   /** Each forward or mapped remote's upstream sessions by caller, the least recently used first. */
@@ -286,6 +287,7 @@ export class McpClientService {
       }
 
       const { client, transport } = await this.openSessionClient(request, headers, requestScopes);
+      this.warnOfUnusedOptions(request);
 
       // Create connection object
       const connection: McpClientConnection = {
@@ -325,6 +327,17 @@ export class McpClientService {
       this.updateConnectionStatus(appId, 'error', error as Error);
       throw new RemoteConnectionError(appId, url, error as Error);
     }
+  }
+
+  /** Says once per app which of its `client` options a session has no use for. */
+  private warnOfUnusedOptions({ appId, client = {} }: McpConnectRequest): void {
+    const unused = (['input', 'tasks'] as const).filter((option) => client[option] !== undefined);
+    if (unused.length === 0 || this.warnedOfOptions.has(appId)) return;
+    this.warnedOfOptions.add(appId);
+    this.logger.warn(
+      `The remote app "${appId}" is called over a session, where ${unused.map((option) => `client.${option}`).join(' and ')} ` +
+        "has no effect. It needs a remote on protocol 2026-07-28 (transportOptions.protocolVersion '2026-07-28' or 'auto').",
+    );
   }
 
   /** Keeps `connection` as the remote's own, in place of one that was lost. */

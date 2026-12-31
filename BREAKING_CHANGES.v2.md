@@ -7767,7 +7767,7 @@ fetch(url, {
 
 - `tasks` (default `true`): the remote is told that this server takes background tasks. When a tool runs as one, the call waits for its result. 1.x tells the remote that it takes none, so a tool that needs a task fails with `-32021`.
 - `maxWaitMs` (default 300000): the longest such a wait, also for answers to questions. Each question before the task starts the time anew. `transportOptions.timeout` stays the limit on each request. When the time is up, or the caller gives up, the remote is asked to stop the task.
-- `input: { onElicit, onSample }`: answers the questions of the remote, during a call or its task. A handler gets the params and `{ appId, authInfo }` of the call. Without a handler a question fails the call, as before.
+- `input: { onElicit, onSample }`: answers the questions of the remote, during a call or its task. A handler gets the params and `{ appId, authInfo }` of the call. Without a handler a question fails the call, as before. A remote that is called over a session has no use for `input` and `tasks`; the log says so once at the start.
 - `ui: true` tells the remote that its MCP Apps pages can be shown.
 
 An unknown key in `client` stops the start. A remote that is away while its task runs is asked again, with longer and longer pauses, until `maxWaitMs` is over. When the call fails for another reason and the task goes on, the remote is asked to stop it.
@@ -7953,6 +7953,8 @@ auth: { mode: 'public', publicAccess: { tools: [], prompts: [], resources: ['ski
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
 MCP Apps says who a tool is for in `_meta.ui.visibility`: `'model'`, `'app'` (a page), or both, which is the default. In 2.0 a call that a FrontMCP widget makes (`callTool()` of the bridge, or `ui/callServerTool`) to a tool without `'app'` is answered as one to an unknown tool. The model's calls did not change.
+
+This is no access check. The bridge of the page marks its calls, so a page that leaves out the mark, or calls `window.openai.callTool()`, which cannot carry it, is stopped by its host alone. Protect a tool with `authorities`.
 
 Three more points follow the specification:
 

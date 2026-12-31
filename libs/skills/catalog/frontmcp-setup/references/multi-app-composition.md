@@ -198,6 +198,8 @@ App.remote('https://crm.example.com/mcp', {
 });
 ```
 
+`maxWaitMs` is not a total: each question that the remote asks before it makes the task starts the time anew. `input` and `tasks` have no effect on a remote that is called over a session; the log says so once at the start.
+
 A task that is not done after `maxWaitMs`, or whose caller gave up, is cancelled at the remote. Once a call became a task, or one of its questions was answered, no retry calls the tool again. The remote is told the same for all callers, since they share its connection.
 
 A page that a tool of the remote names (`_meta.ui.resourceUri`) is read through your server, also when the remote leaves it out of `resources/list`. Set `ui: true` only when the clients of your server show pages.
