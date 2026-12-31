@@ -3,23 +3,26 @@ import { SubscribeEventRequestSchema, SubscribeEventResultSchema, type AuthInfo 
 import { isStandardWebhookSecret, randomUUID, validateOutboundUrl, type OutboundUrlProblem } from '@frontmcp/utils';
 
 import { EventEntry, Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
-import { callSurfaceOf, isOfferedOnSurface } from '../../common/availability';
 import {
   EventCallbackEndpointError,
   EventForbiddenError,
-  EventNotFoundError,
   EventProtocolError,
   EventResourceExhaustedError,
   EventSubscribeConflictError,
-  EventUnsupportedError,
   InvalidInputError,
   isPublicError,
   type EventErrorCodes,
 } from '../../errors';
 import { callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-dialect';
-import { assertEventAuthorities } from '../event-gates';
+import {
+  assertEventAuthorities,
+  assertEventAvailable,
+  assertWebhookOffered,
+  namedEventOf,
+  webhookOwnerOf,
+} from '../event-gates';
 import { ownerIdentityOf } from '../event-owner';
-import { eventSubscriberOf, type EventSubscriberIdentity } from '../event-subscriber';
+import { type EventSubscriberIdentity } from '../event-subscriber';
 import type EventRegistry from '../event.registry';
 import { accessRevokedError, terminateEventSubscription } from '../subscription/event-subscription-termination';
 import {
@@ -47,6 +50,8 @@ const stateSchema = z.object({
   existing: z.any() as z.ZodType<EventSubscriptionRecord | undefined>,
   /** A subscription whose setup stopped before `onSubscribe` returned: this request creates it anew over it. */
   abandoned: z.any() as z.ZodType<EventSubscriptionRecord | undefined>,
+  /** What an earlier version stored for this request under another id: this one takes its place. */
+  superseded: z.any() as z.ZodType<EventSubscriptionRecord | undefined>,
   verifiedAt: z.number(),
   expiresAt: z.number().nullable(),
   record: z.any() as z.ZodType<EventSubscriptionRecord>,
@@ -77,6 +82,7 @@ const plan = {
     'upsertSubscription',
     'notifySubscribed',
     'startReplay',
+    'removeSuperseded',
   ],
   post: ['buildResult'],
   finalize: ['finalize'],
@@ -165,41 +171,27 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
   /** Find the event the request names. */
   @Stage('findEvent')
   async findEvent() {
-    const eventName = this.input.request.params.name;
-    const event = this.events.findByName(eventName);
-    if (!event) throw new EventNotFoundError(this.codes, 'event', eventName);
-    this.state.set('event', event);
+    this.state.set('event', namedEventOf(this.events, this.input.request.params.name, this.codes));
   }
 
   /** An event `availableWhen.surface` keeps from the caller's surface is answered as an unknown one. */
   @Stage('checkAvailability')
   async checkAvailability() {
-    const { event } = this.state.required;
-    if (!isOfferedOnSurface(event.metadata.availableWhen, callSurfaceOf(this.input.ctx))) {
-      throw new EventNotFoundError(this.codes, 'event', event.name);
-    }
+    assertEventAvailable(this.state.required.event, this.input.ctx, this.codes);
   }
 
   /** Refuse a delivery mode other than webhook, and an event that is not offered by webhook. */
   @Stage('requireWebhookMode')
   async requireWebhookMode() {
     const requestedMode = this.input.request.params.delivery.mode ?? 'webhook';
-    const subscribableModes = this.events
-      .deliveryModesOf(this.state.required.event)
-      .filter((mode) => mode === 'webhook');
-    if (requestedMode !== 'webhook' || subscribableModes.length === 0) {
-      throw new EventUnsupportedError(this.codes, 'deliveryMode', requestedMode, subscribableModes);
-    }
+    assertWebhookOffered(this.events, this.state.required.event, requestedMode, this.codes);
   }
 
   /** A webhook subscription has an owner: an anonymous caller cannot create one. */
   @Stage('requireSubscriber')
   async requireSubscriber() {
     const { authInfo, event } = this.state.required;
-    const owner = eventSubscriberOf(authInfo, this.scope.authoritiesContextBuilder);
-    if (!owner)
-      throw new EventForbiddenError(this.codes, event.name, 'a webhook subscription needs a signed-in caller');
-    this.state.set('owner', owner);
+    this.state.set('owner', webhookOwnerOf(this.scope, authInfo, event.name, this.codes));
   }
 
   /** Evaluate the event's `authorities` with the subscription arguments as input. */
@@ -252,33 +244,43 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
   /** Derive the subscription's id and load the one stored under it, ending it first when its lifetime is over. */
   @Stage('findSubscription')
   async findSubscription() {
-    const { owner, event } = this.state.required;
-    const { url } = this.input.request.params.delivery;
-    const identity = this.subscriptions.identityOf(owner.principalKey, url, event.name, this.state.required.arguments);
+    const { event } = this.state.required;
+    const { principalKey } = this.state.required.owner;
+    const { delivery, arguments: sentArguments = {} } = this.input.request.params;
+    const { url } = delivery;
+    const identity = this.subscriptions.identityOf(principalKey, url, event.name, sentArguments);
     this.subscriptions.sweepIfDue();
 
-    let stored = await this.subscriptions.store.get(identity.id);
-    if (stored && (await this.subscriptions.isStoredWithoutTenant(stored))) {
-      // Stored before owner keys had the tenant (`auth.tenant`): ended, never taken over by this caller
-      const { outbox, metrics } = this.events;
-      const error = accessRevokedError(stored.dialect);
-      await terminateEventSubscription({
-        subscriptions: this.subscriptions,
-        outbox,
-        metrics,
-        logger: this.logger,
-        subscription: stored,
-        error,
-      });
-      stored = undefined;
-    }
+    const stored = await this.ownedOrEnded(await this.subscriptions.store.get(identity.id));
+    const key = { id: identity.id, principalKey, url, eventName: event.name };
+    const superseded = await this.ownedOrEnded(
+      await this.subscriptions.storedUnderParsedArguments(key, this.state.required.arguments),
+    );
     const { setupLeaseMs } = this.subscriptions.settings;
     const abandoned = stored && isAbandonedSetup(stored, Date.now(), setupLeaseMs) ? stored : undefined;
     // A refresh waits until onSubscribe of the one it read has returned, or its lease ran out
     if (stored?.ready === false && !abandoned) throw new EventSubscribeConflictError(event.name);
     if (!stored) await this.subscriptions.expire(identity.id);
     const existing = abandoned ? undefined : stored;
-    this.state.set({ subscriptionId: identity.id, argumentsKey: identity.argumentsKey, existing, abandoned });
+    const { id: subscriptionId, argumentsKey } = identity;
+    this.state.set({ subscriptionId, argumentsKey, existing, abandoned, superseded });
+  }
+
+  /** A stored subscription, unless it was stored before owner keys had the tenant (`auth.tenant`): that one is ended. */
+  private async ownedOrEnded(
+    stored: EventSubscriptionRecord | undefined,
+  ): Promise<EventSubscriptionRecord | undefined> {
+    if (!stored || !(await this.subscriptions.isStoredWithoutTenant(stored))) return stored;
+    const { outbox, metrics } = this.events;
+    await terminateEventSubscription({
+      subscriptions: this.subscriptions,
+      outbox,
+      metrics,
+      logger: this.logger,
+      subscription: stored,
+      error: accessRevokedError(stored.dialect),
+    });
+    return undefined;
   }
 
   /** A new subscription counts against the caller's limit; a refresh does not. */
@@ -287,8 +289,9 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
     if (this.state.existing) return;
     const { maxPerPrincipal } = this.subscriptions.settings;
     const counted = await this.subscriptions.store.countByPrincipal(this.state.required.owner.principalKey);
-    // The abandoned subscription this one replaces is the caller's own
-    const held = this.state.abandoned ? counted - 1 : counted;
+    // Those this one replaces are the caller's own
+    const { abandoned, superseded } = this.state;
+    const held = counted - [abandoned, superseded].filter(Boolean).length;
     if (held >= maxPerPrincipal) throw new EventResourceExhaustedError(this.codes, 'subscriptions', maxPerPrincipal);
   }
 
@@ -344,6 +347,7 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
       eventName: event.name,
       arguments: this.state.required.arguments,
       argumentsKey,
+      keyedAsSent: true,
       delivery: this.subscriptions.rotatedDelivery(existing?.delivery, url, secret, now),
       dialect,
       createdAt: existing?.createdAt ?? now,
@@ -364,7 +368,8 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
     const { maxPerPrincipal } = this.subscriptions.settings;
     const expected = existing ?? this.state.abandoned ?? null;
     // Counted again where it is stored: others may have been stored since `enforceLimits`
-    const written = await this.subscriptions.store.upsert(record, expected, existing ? undefined : maxPerPrincipal);
+    const mostHeld = existing ? undefined : maxPerPrincipal;
+    const written = await this.subscriptions.store.upsert(record, expected, mostHeld, this.state.superseded);
     if (written === 'full') throw new EventResourceExhaustedError(this.codes, 'subscriptions', maxPerPrincipal);
     if (written === false) await this.adoptStored(!existing);
     const { createdAt } = this.state.required.record;
@@ -387,18 +392,41 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
     this.logger.verbose(`notifySubscribed: subscription ${record.id} created for event "${event.name}"`);
   }
 
-  /** For an event with `check()`: read its upstream from the request's cursor, or report where a refresh stands. */
+  /**
+   * For an event with `check()`: read its upstream from the request's cursor, or report where a refresh stands. When the
+   * first read of a new subscription fails, the subscription ends again.
+   */
   @Stage('startReplay')
   async startReplay() {
     const { replays } = this.events;
     const { event, record } = this.state.required;
     if (this.state.adopted || !replays?.isReplayable(event)) return;
-    const { cursor = null, maxAgeMs } = this.input.request.params;
+    const { maxAgeMs } = this.input.request.params;
+    // Without a cursor, the replay of the subscription this one takes the place of goes on
+    const cursor = this.input.request.params.cursor ?? this.state.superseded?.replay?.watermark ?? null;
     const step = record.replay
       ? await replays.refresh(record, record.replay)
-      : await replays.begin(event, record, cursor, maxAgeMs);
+      : await replays.begin(event, record, cursor, maxAgeMs).catch((error) => this.takeBack(error));
     this.state.set({ record: { ...record, replay: step.replay }, truncated: step.truncated });
     if ('replaced' in step && step.replaced) await this.adoptStored(true);
+  }
+
+  /** End the subscription this request made, and fail with `cause`: a refused request leaves nothing behind. */
+  private async takeBack(cause: unknown): Promise<never> {
+    const { record, authInfo } = this.state.required;
+    if (!this.state.existing) {
+      await this.subscriptions.unsubscribe(record.id, authInfo, record).catch((error: unknown) => {
+        this.logger.warn(`takeBack: subscription ${record.id} of a refused request is still stored`, error);
+      });
+    }
+    throw cause;
+  }
+
+  /** Remove the subscription this one takes the place of, now that this one stands: a refused request leaves it as it was. */
+  @Stage('removeSuperseded')
+  async removeSuperseded() {
+    const { superseded } = this.state;
+    if (superseded) await this.subscriptions.unsubscribe(superseded.id, this.state.required.authInfo, superseded);
   }
 
   /** Answer with what a concurrent subscribe stored once it is set up and holds what this one asked, else a conflict. */
@@ -425,12 +453,15 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
   @Stage('buildResult')
   async buildResult() {
     const { record } = this.state.required;
+    const { existing } = this.state;
+    // The refresh that ends a suspension tells of it
+    const reported = existing?.active === false ? existing : record;
     this.respond({
       id: record.id,
       refreshBefore: record.expiresAt === null ? null : new Date(record.expiresAt).toISOString(),
       cursor: record.replay?.watermark ?? null,
       truncated: this.state.truncated ?? false,
-      ...(this.state.existing && { deliveryStatus: deliveryStatusOf(record) }),
+      ...(existing && { deliveryStatus: deliveryStatusOf(reported) }),
     });
   }
 

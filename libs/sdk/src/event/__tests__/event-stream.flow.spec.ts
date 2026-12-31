@@ -163,6 +163,7 @@ describe('events:stream', () => {
       params: {
         cursor: expect.stringMatching(/^[0-9a-f]{32}\.\d+$/),
         truncated: false,
+        heartbeatMs: 25_000,
         _meta: { 'io.modelcontextprotocol/subscriptionId': expect.any(Number) },
       },
     });

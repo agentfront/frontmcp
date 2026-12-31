@@ -6295,7 +6295,7 @@ Where a schema of Zod 4.5 or later checks the input, large inputs, and smaller o
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x a webhook delivery is attempted five times within 15 seconds, so an outage of its callback of half a minute loses events. In 2.0 the waits between the attempts are 5 seconds, 20 seconds, 80 seconds and 5 minutes, each less a random part of up to half, on a server that does not set `events.webhook.delivery.backoffMs`: the fifth attempt is made about 3.4 to 6.75 minutes after the first. A delivery whose first attempt failed arrives later, as the second one is made after 2.5 to 5 seconds, not after half a second to one, and it is stored for longer: at one event a second about 310 deliveries while a callback refuses, where 1.x held about 7 before it suspended the subscription. With `backoffMs` set, the wait starts there and doubles with each attempt up to `maxBackoffMs` (60 seconds), as in 1.x. `maxBackoffMs` alone shortens the new waits. A wait no longer goes past the end of `retryWindowMs`: the last attempt is made then. The deliveries of a suspended subscription wait for its next `events/subscribe` in 2.0, and that time does not count against `retryWindowMs`; in 1.x they are given up 15 minutes after their first attempt, also while the subscription is suspended. They start within 30 seconds after the refresh (on a serverless runtime during a later `publish()`), in the order they were queued, so a callback can get events as old as its subscription, and until then they count in `pendingDeliveries` of `/readyz`: up to about 1,600 for each event a second for a callback that hangs for hours while its client refreshes the subscription. They are dropped when the subscription ends. An item of `check()` with an `eventId` is delivered to a SEP-3415 subscription with the same `webhook-id` each time it is queued; in 1.x it got a new one each time. A subscription that ended and is made anew gets new ones, so its receiver takes a replay. To change: a server that wants the waits of 1.x sets `backoffMs: 1000`. A receiver that must not act on an old event compares its `timestamp`. A `check()` gives each event an `eventId` of its own, since a receiver that deduplicates on `webhook-id` takes a second event with the same one for a repeat.
+In 1.x a webhook delivery is attempted five times within 15 seconds, so an outage of its callback of half a minute loses events. In 2.0 the waits between the attempts are 5 seconds, 20 seconds, 80 seconds and 5 minutes, each less a random part of up to half, on a server that does not set `events.webhook.delivery.backoffMs`: the fifth attempt is made about 3.4 to 6.75 minutes after the first. A delivery whose first attempt failed arrives later, as the second one is made after 2.5 to 5 seconds, not after half a second to one, and it is stored for longer: at one event a second about 310 deliveries while a callback refuses, where 1.x held about 7 before it suspended the subscription. With `backoffMs` set, the wait starts there and doubles with each attempt up to `maxBackoffMs` (60 seconds), as in 1.x. `maxBackoffMs` alone shortens the new waits. A wait no longer goes past the end of `retryWindowMs`: the last attempt is made then. The deliveries of a suspended subscription wait for its next `events/subscribe` in 2.0, and that time does not count against `retryWindowMs`; in 1.x they are given up 15 minutes after their first attempt, also while the subscription is suspended. They start within 30 seconds after the refresh (on a serverless runtime during a later `publish()`), in the order they were queued, so a callback can get events as old as its subscription, and until then they count in `pendingDeliveries` of `/readyz`: up to about 1,600 for each event a second for a callback that hangs for hours while its client refreshes the subscription. They are dropped when the subscription ends. An item of `check()` with an `eventId` is delivered to a SEP-3415 subscription with the same `webhook-id` each time it is queued, and so is a published event that is published again with its `eventId`; in 1.x an item got a new one each time. A subscription that ended and is made anew gets new ones, so its receiver takes a replay. To change: a server that wants the waits of 1.x sets `backoffMs: 1000`. A receiver that must not act on an old event compares its `timestamp`. A `check()` gives each event an `eventId` of its own, since a receiver that deduplicates on `webhook-id` takes a second event with the same one for a repeat.
 
 **Before:**
 
@@ -7723,6 +7723,199 @@ orders=$(my-server find-orders)     # sends { "late": false }
 # 2.0: an option left out is not sent, and a tool's error is on stderr
 orders=$(my-server find-orders)     # sends {}
 my-server find-orders --no-late     # sends { "late": false }, as --late false does
+```
+
+**Automatic fix:** no
+
+## BC2-480: No cursor of an event stream or of the events client passes an event that was not received
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x every notification that `events/stream` sends for one `check()` has the cursor after all of its events, `active` included. A stream that ends in between is opened again behind events that were never sent. In 2.0 `active` has the cursor before them, an event has the one its item gives (`cursor`, new and optional) or else the one before it, and the last event has the cursor `check()` returned. After a cut, a client without item cursors gets the events of that `check()` again, so an item needs its own `eventId`: without one it gets a new id at each read, and a client can't tell that it has the event.
+
+Also on a stream: a heartbeat moves on past published events that are not for its reader. `active` comes first also when the first `check()` fails, then `error`. `maxAgeMs` bounds the replay only, and older items that `check()` returns anyway are left out with `truncated: true`. After a gap from slow reading, the cursor is the last one that was sent.
+
+The events client (`client.events`) keeps the cursor of what your code is done with, in `subscription.cursor` and in the `cursorStore`. An occurrence counts once your loop asks for the next one. In 1.x the cursor moves when an answer arrives, so occurrences that your code has not read when the process ends are lost. In 2.0 they come again, and so does the one your code was working on, or left the loop on.
+
+To change: set `eventId`, and `cursor` where the upstream has a position for each event, on the items of `check()`. Make the handling of an occurrence safe to repeat, by its `eventId`. A test that reads `subscription.cursor` right after an occurrence asks for the next one first.
+
+**Before:**
+
+```typescript
+// 1.x: a stream that ends after `active` or the first event goes on after both, so the rest is lost
+async check(args, cursor, limits) {
+  const page = await tickets.changesSince(cursor, { limit: limits?.maxEvents });
+  return { events: page.changes.map((change) => ({ data: change })), cursor: page.position };
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: it goes on after the last event it got; each event keeps its id when it is read again
+async check(args, cursor, limits) {
+  const page = await tickets.changesSince(cursor, { limit: limits?.maxEvents });
+  const events = page.changes.map((change) => ({ data: change, eventId: change.id, cursor: change.position }));
+  return { events, cursor: page.position };
+}
+```
+
+**Automatic fix:** no
+
+## BC2-481: What the server sends for MCP Events follows the schema of the extension
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x three answers of the events methods do not pass the JSON Schema of the MCP Events extension, and a strict client refuses them. In 2.0:
+
+- `events/list` gives every event a `description`: its own, else its `title` (a new option of `@Event`), else its name.
+- `deliveryStatus` of a refresh leaves out `failedSince` when nothing failed, where 1.x sends `null`.
+- `notifications/events/active` has `heartbeatMs`, the interval of the stream. A client may ask for one with `heartbeatMs` in `events/stream`: it is granted from 5 seconds up to `events.push.heartbeatMs`, which stays the default.
+
+The refresh that ends a suspension of a webhook subscription answers `active: false` with the error, once, so the client learns that deliveries waited; 1.x answers `active: true`. The subscription is active from then on.
+
+On stdio, an open `events/stream` no longer holds the exit of the server for 2 seconds when stdin closes.
+
+To change: compare `failedSince` with `undefined`, or test whether it is set. A client that subscribes anew when it reads `active: false` must not do so: the refresh has already reactivated the subscription. A test that compares the whole `active` notification, or an event without `description` in `events/list`, adds the new field.
+
+**Before:**
+
+```typescript
+// 1.x: a healthy webhook subscription, and one that this refresh reactivated, both answer
+const { deliveryStatus } = await subscribeAgain();
+if (deliveryStatus.failedSince !== null) warn(deliveryStatus); // { active: true, failedSince: null, ... }
+```
+
+**After:**
+
+```typescript
+// 2.0: failedSince is there only after a failure, and active: false tells of a suspension, once
+const { deliveryStatus } = await subscribeAgain();
+if (deliveryStatus.failedSince) warn(deliveryStatus); // { active: true, lastError: null, ... }
+```
+
+**Automatic fix:** no
+
+## BC2-482: A webhook subscription is known by its arguments as the client sent them
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the `id` of a webhook subscription is made of its arguments after the event's `inputSchema` parsed them. Two requests that differ as sent and are the same once parsed, by a default, a transform or an unknown key, name one subscription: the second replaces the secret of the first, whose receiver then refuses the deliveries. A changed default also changes the ids of stored subscriptions. In 2.0 the arguments are compared as they were sent, as the MCP Events extension says, so these are two subscriptions. The event's methods get the parsed arguments, as before.
+
+A subscription that 1.x stored and whose id changes is replaced at its next `events/subscribe`: the callback is verified again, the event's `onSubscribe` runs for the new id, and then `onUnsubscribe` with `'unsubscribed'` for the old one. So an event that keeps something for each subscription keeps it by `subscription.id`, not by the arguments. When the request is refused, the old subscription stays. Deliveries of published events that still waited under the old id are dropped; only an event with `check()` gives them again, as it goes on where the old one stood. `events/unsubscribe` finds the old one too.
+
+`events/unsubscribe` for a subscription that does not exist is answered with `NotFound` (`-32023`), as the extension says. In 1.x the answer is `{}`, which ChatGPT (`events.compat: 'sketch'`) still gets. `EventsClient` takes `NotFound` as done; a client of your own that repeats an unsubscribe has to as well.
+
+To change: nothing on most servers. A client sends the same arguments to subscribe, refresh and unsubscribe. A system of yours that keeps the `id` of subscriptions reads the new one from the answer, or from `onSubscribe`.
+
+**Before:**
+
+```typescript
+// 1.x: with limit: z.number().default(10), both name one subscription, and the second replaces the secret of the first
+await subscribe({ name: 'order.created', arguments: {}, delivery });
+await subscribe({ name: 'order.created', arguments: { limit: 10 }, delivery: otherSecret });
+```
+
+**After:**
+
+```typescript
+// 2.0: two subscriptions; a refresh and events/unsubscribe send what the subscribe sent
+await subscribe({ name: 'order.created', arguments: {}, delivery });
+await unsubscribe({ name: 'order.created', arguments: {}, delivery });
+```
+
+**Automatic fix:** no
+
+## BC2-483: The 2026-07-28 client writes its MCP headers itself, and events have the headers of tools
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Over protocol 2026-07-28 a request repeats parts of its body in HTTP headers, and the two have to agree. A configured header of the same name contradicted the request, or joined it into one value such as `tools/call, tools/list`. So `McpStatelessClient`, and a remote app with `protocolVersion: '2026-07-28'` or `'auto'`, now refuse these names in `headers`: `Accept`, `Content-Type`, `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*` and `Mcp-Session-Id`. A server with such a remote app does not start, and the error names the header. Remote apps on the session transports are not checked.
+
+The client leaves out more tools whose `x-mcp-header` annotations break the rules of the specification, with a warning that names the reason: an annotation has to be a string, on an argument of the type `string`, `integer` or `boolean`, reached from the root of the input schema through `properties` only. One behind `items`, `anyOf` or `$ref`, or on an argument without a type, was ignored before, and the tool was listed.
+
+An argument of an event that is marked with `x-mcp-header` works as one of a tool: under protocol 2026-07-28 the server reads its `Mcp-Param-*` header on `events/poll`, `events/stream`, `events/subscribe` and `events/unsubscribe`, and answers `400` with `-32020` when it is missing or says something else than the body. Clients of FrontMCP send it. A client of your own has to, for events with such a mark. The check now covers the first call to a tool of a remote app too, and a request without `Mcp-Name` that names no protocol version, on a server that serves 2026-07-28 by default: such a request may leave the headers out, and one it sends has to agree with the body. A caller whom no list shows the tool or event is not told of the header: it gets the answer for a name the server does not have, or the refusal of the event's `authorities`.
+
+New: `listEvents()` and `registerInputSchema('events', name, inputSchema)` tell the client the marks of events. A call refused with `-32020` is sent once more when the server lists another schema by now. The client keeps the caller's own `_meta` keys, such as `progressToken` and `traceparent`; the protocol version, client name, capabilities and log level stay its own.
+
+**Before:**
+
+```typescript
+App.remote('https://crm.example.com/mcp', {
+  name: 'crm',
+  transportOptions: {
+    protocolVersion: 'auto',
+    headers: { 'X-Tenant': 'acme', Accept: 'application/json' }, // sent beside the client's own Accept
+  },
+});
+```
+
+**After:**
+
+```typescript
+App.remote('https://crm.example.com/mcp', {
+  name: 'crm',
+  transportOptions: {
+    protocolVersion: 'auto',
+    headers: { 'X-Tenant': 'acme' }, // Accept is refused at the start
+  },
+});
+```
+
+**Automatic fix:** no
+
+## BC2-484: The events client asks only servers that announce MCP Events, and follows their heartbeat
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+`client.events` of `connect()` and of `McpTestClient` sends no `events/*` request to a server whose capabilities do not name `io.modelcontextprotocol/events`: `list()` and `subscribe()` reject with `EventsNotSupportedError` (`EVENTS_NOT_SUPPORTED`). In 1.x the request is sent, and the server refuses it with `-32601`. A transport of your own is asked as before, unless it has the new method `serverSettings()`.
+
+A push stream is opened again when it was silent for three of the heartbeat intervals that the server granted. In 1.x it is after 60 seconds, whatever the interval; this stays for a server that grants none, and `heartbeatTimeoutMs` still sets a fixed time. The waits before a retry have a random part: between once and twice the time of 1.x, up to 60 seconds. An event whose `x-mcp-header` marks break the rules is left out of `list()`, with a warning, and `subscribe()` to it rejects with `EVENT_DEFINITION_INVALID`.
+
+After `events.close()` the client takes no new subscription: `subscribe()` rejects with `EVENTS_CLIENT_CLOSED`. An event or a delivery without a `cursor` leaves the position as it was; in 1.x it set it to "from now", so a reconnection skipped what came meanwhile.
+
+New: `httpEventsTransport(client)` subscribes to a remote server over HTTP, on a `McpStatelessClient`. `heartbeatMs` asks the server for an interval. `onListChanged` is told of the event types when they are others than before.
+
+**Before:**
+
+```typescript
+// 1.x: the refusal of a server without events
+const events = await client.events.list().catch((error) => (error.rpcCode === -32601 ? [] : Promise.reject(error)));
+```
+
+**After:**
+
+```typescript
+// 2.0: the client knows before it asks
+const events = await client.events
+  .list()
+  .catch((error) => (error instanceof EventsNotSupportedError ? [] : Promise.reject(error)));
+```
+
+**Automatic fix:** no
+
+## BC2-485: The startup list of state kept in memory names webhook subscriptions
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A production server lists at startup what it keeps in memory. The list now has the webhook subscriptions to events and their deliveries, when the server offers an event by webhook and `events.store` is not set. They end with the process, and clients get no events until they subscribe again. With `storage: { memory: 'error' }` such a server does not start any more.
+
+**Before:**
+
+```typescript
+@FrontMcp({
+  // webhook subscriptions in memory, which the startup did not mention
+  storage: { memory: 'error' },
+})
+```
+
+**After:**
+
+```typescript
+@FrontMcp({
+  storage: { memory: 'error' },
+  events: { store: { redis: { host: 'redis.internal' } } },
+})
 ```
 
 **Automatic fix:** no

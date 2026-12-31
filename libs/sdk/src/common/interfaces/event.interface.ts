@@ -48,8 +48,11 @@ export type EventUnsubscribeReason = 'unsubscribed' | 'expired' | 'closed' | 'te
 /** An event `check()` found; the server gives it an `eventId` and a `timestamp` when it has none. */
 export interface EventCheckItem<Payload> {
   data: Payload;
+  /** The upstream's id of the event. Without one, an event that is read again after a reconnect has another id. */
   eventId?: string;
   timestamp?: string;
+  /** The position after this event: a push stream that ends behind it goes on from here, not from the read's start. */
+  cursor?: string;
 }
 
 export interface EventCheckResult<Payload> {

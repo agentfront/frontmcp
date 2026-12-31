@@ -229,3 +229,37 @@ test.describe('protocol 2026-07-28 — request metadata headers', () => {
     expect(String(body.error.message)).toContain(META_PROTOCOL_VERSION);
   });
 });
+
+test.describe('protocol 2026-07-28 by default — a request that names no version', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-protocol-20260728/src/main.ts',
+    project: 'demo-e2e-protocol-20260728',
+    publicMode: true,
+    env: { DEFAULT_PROTOCOL_2026: '1' },
+  });
+
+  test('may leave the headers out, and those it sends have to agree with the body', async ({ server }) => {
+    const callWith = async (headers: Record<string, string>) => {
+      const response = await fetch(server.info.baseUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...headers },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'region-query', arguments: { region: 'us-west1', query: 'SELECT 1' } },
+        }),
+      });
+      return { status: response.status, text: await response.text() };
+    };
+
+    const [none, right, wrong] = [
+      await callWith({}),
+      await callWith({ 'mcp-param-region': 'us-west1' }),
+      await callWith({ 'mcp-param-region': 'eu-central1' }),
+    ];
+
+    expect([none.status, right.status, wrong.status]).toEqual([200, 200, 400]);
+    expect(wrong.text).toContain(String(HEADER_MISMATCH));
+  });
+});

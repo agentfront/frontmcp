@@ -2181,6 +2181,9 @@ export class Scope extends ScopeEntry {
       tasks: this._taskStore !== undefined && this.taskBackendType === 'memory',
       elicitation: this._elicitationStore !== undefined && this.elicitationBackendType === 'memory' && !this.cliMode,
       eventStore: this._eventStore !== undefined && this.eventStoreInMemory,
+      eventSubscriptions:
+        this.events?.subscriptions?.isDurable === false &&
+        this.events.getServedEvents().some(({ delivery }) => delivery.includes('webhook')),
       jobs: this._jobStateStore !== undefined && this.jobsInMemory,
       credentials:
         vaultEnabled &&

@@ -172,7 +172,7 @@ IP. One more is answered with `429` and `QUOTA_EXCEEDED`; close one, then retry.
 ## Mirrored request headers
 
 Streamable HTTP only; stdio carries everything in the body. The server validates that headers agree with the body and rejects a mismatch
-with `400` + `-32020`. Annotate a tool argument to have it mirrored:
+with `400` + `-32020`. Annotate an argument of a tool or an event to have it mirrored:
 
 ```ts
 const inputSchema = {
@@ -184,6 +184,10 @@ const inputSchema = {
 A conforming client then sends `Mcp-Param-Region: us-west1` alongside
 `MCP-Protocol-Version`, `Mcp-Method`, and `Mcp-Name`. Non-ASCII values travel as
 `=?base64?…?=`. A number travels in decimal, as JSON writes it (`42`, `42.0`, `4.2e1`).
+
+Only annotate an argument of the type string, integer or boolean that is reached through `properties` alone, not within
+an array, a union or a shared definition: clients leave out a tool or event with any other annotation. The value is
+visible to every proxy on the way, so do not annotate an argument that may hold a secret or personal data.
 
 ## Multi Round-Trip Requests (MRTR)
 
@@ -325,6 +329,13 @@ await client.callTool('confirm', { action: 'deploy' });
 
 The MRTR retry loop and task polling are handled internally, so `callTool`
 resolves with the final result either way.
+
+The client writes the MCP headers of each request itself: the protocol version, the method, in `Mcp-Name` the tool,
+prompt, resource, event type or task, and the arguments marked with `x-mcp-header`. It learns the marks from
+`listTools()` and `listEvents()`, or from `registerInputSchema('tools' | 'events', name, inputSchema)`, and leaves out a
+tool or event type whose marks break the rules above, with a warning. `headers` is for your own, such as
+`Authorization`: `Accept`, `Content-Type` and every `Mcp-*` header in it are refused. Keys you put in `_meta`, such as
+`progressToken` or `traceparent`, are kept.
 
 The client reads at most `maxResponseBytes` (default 16 MiB) of one JSON answer, or of one event of an
 event stream, and rejects the request with an `McpStatelessError` past it; a stream of many events is read

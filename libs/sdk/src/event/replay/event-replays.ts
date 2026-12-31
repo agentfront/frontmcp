@@ -12,7 +12,7 @@ import { runDutyIfDue, type ClockedDutyStorage } from '../../duty/clocked-duty';
 import { LeaseHolder } from '../../duty/lease-holder';
 import { outlasts } from '../../provider/provider.lifecycle';
 import { type EventOutbox } from '../delivery/event-outbox';
-import { eventWebhookIdOf } from '../delivery/event-webhook-id';
+import { type EventWebhookIds } from '../delivery/event-webhook-id';
 import { EVENT_DIALECTS } from '../event-dialect';
 import { newEventId } from '../event-publisher';
 import { type EventReauthorization } from '../event-reauthorization';
@@ -35,6 +35,8 @@ export interface EventReplaysOptions {
   maxEvents: number;
   /** The largest body of one delivery, in bytes. */
   maxBodyBytes: number;
+  /** Makes the `webhook-id` of each item. */
+  webhookIdOf: EventWebhookIds;
   /** How long a check of a subscription's owner holds: `events.subscriptions.reauthorizeEveryMs`. */
   reauthorizeEveryMs: number;
   /** Check a subscription's owner again: the event's `authorities`, then its `authorize()`. */
@@ -516,8 +518,7 @@ export class EventReplays {
       return undefined;
     }
     const usesEventId = EVENT_DIALECTS[record.dialect].webhookId === 'eventId';
-    // One made anew has the same id, and its replay is no repeat
-    const subscription = `${record.id}\u0000${record.createdAt}`;
+    const webhookId = usesEventId ? eventId : this.options.webhookIdOf(record, eventId);
     return this.options.outbox.enqueue({
       kind: 'event',
       subscriptionId: record.id,
@@ -525,7 +526,7 @@ export class EventReplays {
       principalKey: record.principalKey,
       eventName: event.name,
       body,
-      webhookId: usesEventId ? eventId : eventWebhookIdOf(subscription, eventId),
+      webhookId,
       priority: event.metadata.priority,
     });
   }

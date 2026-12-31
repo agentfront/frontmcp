@@ -77,6 +77,57 @@ test.describe('App.remote() protocol revisions', () => {
   });
 });
 
+test.describe('the first call of a remote tool that reads an argument from a header too', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-remote/src/main-2026.ts',
+    project: 'demo-e2e-remote',
+    port: 0,
+    publicMode: true,
+    startupTimeout: 60000,
+    env: gatewayEnv,
+  });
+
+  test('is refused for a header that names another value, and runs with the right one', async ({ server }) => {
+    const name = 'modern.region-report';
+    const callFor = async (headerRegion: string) => {
+      const response = await fetch(server.info.baseUrl, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2026-07-28',
+          'mcp-method': 'tools/call',
+          'mcp-name': name,
+          'mcp-param-region': headerRegion,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name,
+            arguments: { region: 'eu' },
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+              'io.modelcontextprotocol/clientInfo': { name: 'remote-e2e', version: '1.0.0' },
+              'io.modelcontextprotocol/clientCapabilities': {},
+            },
+          },
+        }),
+      });
+      return { status: response.status, text: await response.text() };
+    };
+
+    const refused = await callFor('us');
+    const answered = await callFor('eu');
+
+    expect(refused.status).toBe(400);
+    expect(refused.text).toContain('-32020');
+    expect(answered.status).toBe(200);
+    expect(answered.text).not.toContain('"error"');
+  });
+});
+
 const SHARED_SESSION_NOTE = 'one upstream session (one Mcp-Session-Id) carries the calls of every caller';
 
 test.describe("App.remote() with remoteAuth 'mapped'", () => {

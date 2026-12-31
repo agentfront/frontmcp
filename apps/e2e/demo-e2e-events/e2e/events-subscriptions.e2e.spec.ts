@@ -192,7 +192,6 @@ describe('Events subscriptions E2E', () => {
         active: true,
         lastDeliveryAt: null,
         lastError: null,
-        failedSince: null,
       });
       expect(receiver.verifications()).toHaveLength(1);
     });
@@ -348,7 +347,7 @@ describe('Events subscriptions E2E', () => {
   });
 
   describe('events/unsubscribe', () => {
-    it('removes the subscription, succeeds again when it is gone, and lets it be created anew', async () => {
+    it('removes the subscription, answers NotFound when it is gone, and lets it be created anew', async () => {
       const client = await connectAs('nora');
       const key = { name: 'order.created', arguments: { status: 'removal' }, delivery: { url: receiver.url } };
       const first = await rpc(client, 'events/subscribe', subscription('removal'));
@@ -358,7 +357,7 @@ describe('Events subscriptions E2E', () => {
       const recreated = await rpc(client, 'events/subscribe', subscription('removal'));
 
       expect(removed.result).toEqual({});
-      expect(again.result).toEqual({});
+      expect(again.error).toMatchObject({ code: -32023, data: { kind: 'subscription', name: 'order.created' } });
       expect(recreated.result?.['id']).toBe(first.result?.['id']);
       expect(recreated.result?.['deliveryStatus']).toBeUndefined();
     });

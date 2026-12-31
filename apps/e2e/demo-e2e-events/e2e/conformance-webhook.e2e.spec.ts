@@ -16,7 +16,7 @@ import {
   rm,
 } from '@frontmcp/utils';
 
-import { ConformanceServer, ISO_TIMESTAMP, PROTOCOL_PATHS } from './conformance.helpers';
+import { ConformanceServer, delay, ISO_TIMESTAMP, PROTOCOL_PATHS } from './conformance.helpers';
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -134,6 +134,49 @@ describe('Events conformance: webhook subscriptions', () => {
       expect(refreshedByAda.result?.['deliveryStatus']).toEqual(expect.objectContaining({ active: true }));
     });
 
+    it('compares arguments as they were sent: a default that is left out and one that is sent are two', async () => {
+      const ada = await conformance.connect('ada', { path });
+      const params = freshSubscription({ name: 'conformance.replayed' });
+      const { topic } = params['arguments'] as { topic: string };
+      const spelledOut = { ...params, arguments: { topic, wholeReads: false } };
+
+      const left = await conformance.rpc(ada, 'events/subscribe', params);
+      const sent = await conformance.rpc(ada, 'events/subscribe', spelledOut);
+      await conformance.rpc(ada, 'events/unsubscribe', keyOf(params));
+      const leftAgain = await conformance.rpc(ada, 'events/subscribe', params);
+      const refreshed = await conformance.rpc(ada, 'events/subscribe', spelledOut);
+
+      expect(left.result?.['id']).toEqual(expect.stringMatching(/^sub_/));
+      expect(sent.result?.['id']).not.toBe(left.result?.['id']);
+      expect(leftAgain.result?.['deliveryStatus']).toBeUndefined();
+      expect(refreshed.result).toMatchObject({ id: sent.result?.['id'], deliveryStatus: { active: true } });
+    });
+
+    it('keeps a subscription of 1.x while the one that takes its place is refused, and removes it afterwards', async () => {
+      const operator = await conformance.connect('operator', { path });
+      const ada = await conformance.connect('ada', { path });
+      const params = freshSubscription({ name: 'conformance.registered' });
+      const { topic } = params['arguments'] as { topic: string };
+      const emit = () => conformance.control(operator, 'conformance_emit', { event: 'conformance.registered', topic });
+      const deliveredTo = () => receiver.deliveries().map(({ subscriptionId }) => subscriptionId);
+      const { id } = (await conformance.rpc(ada, 'events/subscribe', params)).result as { id: string };
+      const earlier = await conformance.control<{ id: string }>(operator, 'conformance_store_as_earlier', { id });
+      await conformance.control(operator, 'conformance_upstream', { action: 'refuse-registration' });
+
+      const refused = await conformance.rpc(ada, 'events/subscribe', params);
+      await emit();
+      await receiver.waitForDeliveries(1);
+      const renewed = await conformance.rpc(ada, 'events/subscribe', params);
+      await emit();
+      await receiver.waitForDeliveries(2);
+      await delay(200);
+
+      expect(refused.error).toBeDefined();
+      expect(renewed.result?.['id']).toBe(id);
+      expect(earlier.id).not.toBe(id);
+      expect(deliveredTo()).toEqual([earlier.id, id]);
+    });
+
     it('takes no id as input: a subscribe names its subscription by its key alone', async () => {
       const ada = await conformance.connect('ada', { path });
       const eve = await conformance.connect('eve', { path });
@@ -189,7 +232,7 @@ describe('Events conformance: webhook subscriptions', () => {
       expect(endless.result?.['refreshBefore']).toEqual(expect.stringMatching(ISO_TIMESTAMP));
     });
 
-    it('unsubscribes by key with an empty result, and answers a key with no subscription the same way', async () => {
+    it('unsubscribes by key with an empty result, and answers a key with no subscription NotFound', async () => {
       const client = await conformance.connect('frank', { path });
       const params = freshSubscription();
       await conformance.rpc(client, 'events/subscribe', params);
@@ -200,7 +243,7 @@ describe('Events conformance: webhook subscriptions', () => {
       const empty = path === '2026-07-28' ? { resultType: 'complete' } : {};
       expect(removed.result).toEqual(expect.objectContaining(empty));
       expect(Object.keys(removed.result ?? {}).filter((key) => key !== '_meta')).toEqual(Object.keys(empty));
-      expect(again.result).toEqual(removed.result);
+      expect(again.error).toMatchObject({ code: -32023, data: { kind: 'subscription', name: params['name'] } });
     });
 
     it('answers an event that is not offered by webhook with Unsupported', async () => {
@@ -215,6 +258,17 @@ describe('Events conformance: webhook subscriptions', () => {
       expect(refused.error).toMatchObject({ code: -32026, data: { feature: 'deliveryMode', value: 'webhook' } });
       expect(receiver.requests).toHaveLength(0);
     });
+  });
+
+  it('answers a client detected as OpenAI {} each time it unsubscribes, as the design sketch asks', async () => {
+    const client = await conformance.connect('heidi', { platform: 'openai' });
+    const params = freshSubscription();
+    await conformance.rpc(client, 'events/subscribe', params);
+
+    const removed = await conformance.rpc(client, 'events/unsubscribe', keyOf(params));
+    const again = await conformance.rpc(client, 'events/unsubscribe', keyOf(params));
+
+    expect([removed.result, again.result]).toEqual([{}, {}]);
   });
 
   it('refuses a subscribe without a secret, and an unsubscribe by id alone, with InvalidParams under 2026-07-28', async () => {

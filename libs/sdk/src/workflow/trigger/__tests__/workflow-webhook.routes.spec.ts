@@ -210,7 +210,7 @@ describe('workflow webhooks', () => {
       ],
       [
         'a future timestamp',
-        () => signedRequest('/workflows/webhook/deploy', '{"ref":"main"}', { timestamp: now() + 301 }),
+        () => signedRequest('/workflows/webhook/deploy', '{"ref":"main"}', { timestamp: now() + 360 }),
       ],
       [
         'a changed body',

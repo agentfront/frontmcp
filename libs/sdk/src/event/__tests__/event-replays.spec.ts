@@ -2,6 +2,7 @@ import { createMemoryStorage, sha256Hex, type NamespacedStorage } from '@frontmc
 
 import { type EventCheckResult, type EventEntry, type EventSubscriptionRef } from '../../common';
 import { type NewEventDelivery } from '../delivery/event-outbox';
+import { eventWebhookIds } from '../delivery/event-webhook-id';
 import {
   EventReplays,
   MAX_PENDING_BATCHES,
@@ -103,6 +104,7 @@ async function harness(
     checkOwner,
     terminate,
     storedWithoutTenant,
+    webhookIdOf: eventWebhookIds(),
     logger: logger as never,
   };
   const replays = new EventReplays(options);

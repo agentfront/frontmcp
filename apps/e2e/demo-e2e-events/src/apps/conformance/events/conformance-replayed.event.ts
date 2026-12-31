@@ -10,7 +10,10 @@ import { conformanceState } from '../conformance-upstream';
 export const conformanceReplayed = event({
   name: 'conformance.replayed',
   description: 'Test-only: changes of an upstream that can replay',
-  inputSchema: { topic: z.string().optional() },
+  inputSchema: {
+    topic: z.string().optional(),
+    wholeReads: z.boolean().default(false).describe('Give no position for each change, as an upstream without one'),
+  },
   payloadSchema: { seq: z.number().int(), topic: z.string() },
   check(args, cursor, limits) {
     const state = conformanceState;
@@ -30,7 +33,11 @@ export const conformanceReplayed = event({
     const batch = state.changes.slice(position, position + (limits?.maxEvents ?? end));
     const wanted = batch.filter((change) => args.topic === undefined || args.topic === change.topic);
     return {
-      events: wanted.map((change) => ({ data: { seq: change.seq, topic: change.topic } })),
+      events: wanted.map(({ id, seq, topic }) => ({
+        eventId: id,
+        data: { seq, topic },
+        ...(!args.wholeReads && { cursor: String(seq) }),
+      })),
       cursor: String(position + batch.length),
       truncated,
       hasMore: position + batch.length < end,

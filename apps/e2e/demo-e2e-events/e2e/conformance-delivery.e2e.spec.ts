@@ -4,7 +4,7 @@
  * See CONFORMANCE.md for the rows each covers.
  */
 import { expect, WebhookReceiver, type McpTestClient, type ReceivedWebhook } from '@frontmcp/testing';
-import { generateStandardWebhookSecret } from '@frontmcp/utils';
+import { generateStandardWebhookSecret, sha256Hex } from '@frontmcp/utils';
 
 import {
   ConformanceServer,
@@ -142,6 +142,37 @@ describe('Events conformance: webhook delivery', () => {
       expect(request.method).toBe('POST');
       expect(request.headers['content-type']).toContain('application/json');
     }
+  });
+
+  it('sends an event that comes again with its webhook-id, and to a subscription made anew with another', async () => {
+    const client = await conformance.connect('zoe');
+    const topic = freshTopic();
+    const eventId = `upstream-${topic}`;
+    const args = { arguments: { topic } };
+    const created = await subscribe(client, args);
+    const twin = await subscribe(await conformance.connect('yan'), args);
+    const idsOf = ({ result }: RpcReply) =>
+      requestsOf(result?.['id'])
+        .filter(({ kind }) => kind === 'event')
+        .map(({ webhookId }) => String(webhookId));
+    const emitAgain = () => conformance.control(operator, 'conformance_emit', { topic, eventId });
+
+    await emitAgain();
+    await emitAgain();
+    await waitUntil(() => idsOf(created).length === 2 && idsOf(twin).length === 2);
+    const delivery = { mode: 'webhook', url: receiver.url };
+    await conformance.rpc(client, 'events/unsubscribe', { name: 'conformance.emitted', ...args, delivery });
+    const anew = await subscribe(client, args);
+    await emitAgain();
+    await waitUntil(() => idsOf(created).length === 3);
+
+    expect(anew.result?.['id']).toBe(created.result?.['id']);
+    const [first, repeated, afterwards] = idsOf(created);
+    expect(repeated).toBe(first);
+    expect(new Set([first, afterwards, ...idsOf(twin)]).size).toBe(3);
+    // Random, not made from the id of the event
+    const hashed = sha256Hex(`${created.result?.['id']}\u0000${eventId}`).slice(0, 32);
+    expect(first).not.toBe(`msg_${hashed}`);
   });
 
   it('retries a failed delivery with the same webhook-id and a newly signed attempt, up to its last attempt', async () => {

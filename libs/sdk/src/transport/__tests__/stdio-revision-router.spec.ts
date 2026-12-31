@@ -17,6 +17,7 @@ import {
   App,
   Channel,
   ChannelContext,
+  event,
   LogLevel,
   Resource,
   ResourceContext,
@@ -109,6 +110,7 @@ class TodayNoteResource extends ResourceContext {
   name: 'Router',
   tools: [AddTool, ConfirmTool, ChattyTool, WaitForCancelTool, ReportTool, EditNoteTool, ContextCallerTool],
   resources: [TodayNoteResource],
+  events: [event({ name: 'note.edited', payloadSchema: { uri: z.string() } })],
 })
 class RouterApp {}
 
@@ -679,6 +681,21 @@ describe('StdioRevisionRouter', () => {
       }
     });
 
+    it('does not wait for an events/stream, which only a cancellation ends', async () => {
+      const { stdio, router } = await connect(scope);
+      const stream = modernRequest('events/stream', { name: 'note.edited' });
+      stdio.receive(stream);
+      await stdio.waitFor((message) => 'method' in message && message.method === 'notifications/events/active');
+
+      try {
+        const waiting = Symbol('still waiting');
+        const timeout = new Promise((resolve) => setTimeout(() => resolve(waiting), 1_000));
+        await expect(Promise.race([router.whenIdle(60_000), timeout])).resolves.toBeUndefined();
+      } finally {
+        stdio.receive({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: stream.id } });
+      }
+    });
+
     it('stops waiting when the connection closes', async () => {
       const { stdio, router } = await connect(scope);
       stdio.receive(unversionedRequest('tools/call', { name: 'add', arguments: { a: 1, b: 1 } }));
@@ -769,6 +786,23 @@ describe('StdioRevisionRouter', () => {
       expect(errors.map((error) => error?.data?.['requested'])).toEqual(['2026-07-28', '2027-01-01', '2026-07-28']);
       expect(errors.map((error) => error?.data?.['supported'])).toEqual(Array(3).fill(SESSION_REVISIONS));
       await expect(router.whenIdle(60_000)).resolves.toBeUndefined();
+    });
+
+    it.each(['events/stream', 'subscriptions/listen'])('is idle once its refusal of %s is written', async (method) => {
+      const { stdio, router } = await connect(channelScope);
+      let written: () => void = () => undefined;
+      const write = jest.spyOn(stdio, 'send').mockReturnValue(new Promise((resolve) => (written = resolve)));
+      const idle = jest.fn();
+
+      stdio.receive(modernRequest(method, { name: 'note.edited' }));
+      const waiting = router.whenIdle(60_000).then(idle);
+      await settle();
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(idle).not.toHaveBeenCalled();
+
+      written();
+      await waiting;
+      expect(idle).toHaveBeenCalledTimes(1);
     });
 
     it('ignores a 2026-07-28 notification, which leaves the connection open to session broadcasts', async () => {

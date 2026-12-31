@@ -120,7 +120,8 @@ A schema converted from Zod names its JSON Schema dialect in `$schema`. The inpu
 | Field                | Type                            | Default                        | Notes                                                                                   |
 | -------------------- | ------------------------------- | ------------------------------ | --------------------------------------------------------------------------------------- |
 | `name`               | `string`                        | Required                       | Unique in the server. 1 to 128 characters, no whitespace or control characters          |
-| `description?`       | `string`                        | None                           | Tells the client's model what the event means and when it fires                         |
+| `title?`             | `string`                        | None                           | The name `events/list` gives to show to people                                          |
+| `description?`       | `string`                        | The title, else the name       | Tells the client's model what the event means and when it fires                         |
 | `inputSchema?`       | Zod raw shape or `z.object()`   | No arguments                   | The arguments of a subscription: filters and options                                    |
 | `payloadSchema`      | Zod raw shape or `z.object()`   | Required                       | The `data` of each occurrence                                                           |
 | `delivery?`          | `('poll'\|'push'\|'webhook')[]` | Every mode the server performs | Restricts the event to these modes. At least one                                        |
@@ -154,6 +155,9 @@ arguments, declare a new name and serve both for a while.
   `entry.getInputJsonSchema()` and `entry.getPayloadJsonSchema()`.
 - An event without `inputSchema` takes no arguments. Its input JSON Schema is
   `{ "type": "object", "properties": {}, "additionalProperties": false }`.
+- An argument marked with `.meta({ 'x-mcp-header': 'Region' })` travels in an `Mcp-Param-Region` header too, for proxies
+  that route by it. Under protocol 2026-07-28 the server refuses a poll, stream, subscribe or unsubscribe whose header is
+  missing or differs (see [Mirrored request headers](../../frontmcp-deployment/references/protocol-versions.md)).
 - Add optional fields over time. Do not remove, rename or retype a field of a name clients already subscribe to.
 - Keep payloads small: what a client needs to decide what to do, with an id it can pass to a tool for the rest.
 
@@ -322,8 +326,9 @@ with:
 A subscription is identified by its owner, its callback URL, the event name and its arguments: the `id` is `sub_` and
 32 hex characters derived from them, never taken from the request. The owner is the signed-in caller,
 `principal:<iss>#<sub>` (`issuerless-principal:<sub>` when the token has no `iss`, `principal:<sub>` for a user a host
-names in process without one). Arguments are compared after the event's `inputSchema` parsed them and in canonical
-JSON, so another key order is the same subscription.
+names in process without one). Arguments are compared as they were sent, in canonical
+JSON: another key order is the same subscription, but `{}` and `{ "limit": 10 }` are two, also when `limit` defaults to 10. Your methods get the arguments as the event's `inputSchema` parses them. Refresh and unsubscribe with the arguments
+you subscribed with.
 
 Subscribing again with the same identity refreshes the subscription instead of creating a second one. A refresh:
 
@@ -332,7 +337,8 @@ Subscribing again with the same identity refreshes the subscription instead of c
   `events.webhook.rotationGraceMs` (5 minutes)
 - replaces the stored owner (`subscriber`: roles, permissions, scopes, claims, tenant) with the caller as it is now
 - sets the subscription active again
-- adds `deliveryStatus` to the answer: `{ active, lastDeliveryAt, lastError, failedSince }`
+- adds `deliveryStatus` to the answer: `{ active, lastDeliveryAt, lastError, failedSince? }`. `active: false` tells that
+  delivery was suspended until this refresh; the next one answers `true`. `failedSince` is there only after a failure
 
 Two `events/subscribe` calls for one subscription at the same time store it once. The call that loses answers with
 what the other stored, `truncated` included, when both asked for the same secret, `ttlMs`, `cursor` and `maxAgeMs` and
@@ -419,8 +425,10 @@ minute. A stored subscription is removed one hour after its end: when no such re
 
 ### Unsubscribing
 
-`events/unsubscribe` takes the same `name`, `arguments` and `delivery.url`, and answers `{}`. It answers `{}` as well
-when no such subscription exists, so a client can repeat it. An anonymous caller is answered `Forbidden`.
+`events/unsubscribe` takes the same `name`, `arguments` and `delivery.url`, and answers `{}`. When the caller
+holds no such subscription the answer is `NotFound` (`-32023`), so a client that repeats an unsubscribe takes `NotFound`
+as done, as `EventsClient` does. ChatGPT (`events.compat: 'sketch'`) is answered `{}` each time. An anonymous caller is
+answered `Forbidden`.
 
 ### What the event is told
 
@@ -439,7 +447,8 @@ when no such subscription exists, so a client can repeat it. An anonymous caller
 
 ### Where subscriptions are kept
 
-In memory by default: they end with the process. With `events.store.sqlite: { path }` or `events.store.redis` they
+In memory by default: they end with the process, and a production server that offers events by webhook says so in its
+startup warning about state kept in memory (`storage.memory`). With `events.store.sqlite: { path }` or `events.store.redis` they
 are kept, and shared by every process of the server. A kept store holds webhook secrets, so it needs a secret to
 encrypt them with: `MCP_EVENTS_SECRET`, else `MCP_SESSION_SECRET`, else `MCP_SERVER_SECRET`. Without one the server
 refuses to start. Upstash is refused: it has no atomic compare-and-set.
@@ -1099,6 +1108,10 @@ The body is serialized once: the same bytes are signed and sent on every attempt
 dialect the subscription was created in: a message id of its own (`msg_…`) under SEP-3415, the `eventId` under the
 design sketch (ChatGPT). Either way it is the same for one event on one subscription, so an event published again
 with the same `eventId` (a retry of a publish that failed part-way) reaches a receiver that deduplicates only once.
+The server derives the message id from the subscription, the `eventId` and the secret of `events.store`, so it is the
+same whenever and wherever the event is published again, and tells nobody else which event it is of. An event sent to a
+subscription made anew gets a new one: a receiver that must take an event once ever compares the `eventId` in the body
+too, per subscription. A memory store without a secret uses a key of its process.
 
 ### What a response means
 
@@ -1470,7 +1483,11 @@ export const ticketUpdated = event({
     if (cursor === null) return { events: [], cursor: await tickets.currentPosition() };
     const page = await tickets.changesSince(cursor, { queue: args.queue, limit: limits?.maxEvents });
     return {
-      events: page.changes.map((change) => ({ data: { ticketId: change.id, queue: change.queue } })),
+      events: page.changes.map((change) => ({
+        eventId: change.id,
+        data: { ticketId: change.ticketId, queue: change.queue },
+        cursor: change.position,
+      })),
       cursor: page.position,
       hasMore: page.hasMore,
     };
@@ -1479,15 +1496,18 @@ export const ticketUpdated = event({
 ```
 
 - `check(args, null)` returns no events and the current position.
-- Each item is `{ data, eventId?, timestamp? }`. `data` must match `payloadSchema`; an item without an id or a time
-  gets `evt_…` and the time of the poll. Set `eventId` to the upstream's id of the event, a different one for each event:
-  the webhook loop can queue an item a second time, and then sends it with the same `webhook-id`, so a receiver that
-  deduplicates takes it once.
+- Each item is `{ data, eventId?, timestamp?, cursor? }`. `data` must match `payloadSchema`; an item without an id or a
+  time gets `evt_…` and the time of the poll. Set `eventId` to the upstream's id of the event, a different one for each
+  event: a client that reads the event again after a cut stream knows it by that id, while `evt_…` is a new one each time;
+  the webhook loop can queue an item a second time, and then sends it with the same
+  [`webhook-id`](#the-delivery-request), so a receiver that deduplicates takes it once.
+- The `cursor` of an item is the position after it, for an upstream that has one. A [stream](#streaming) that ends in the
+  middle of what one `check()` returned goes on after the last item the client got; without it, those items come again.
 - `limits` is `{ maxEvents, maxAgeMs? }` from the request. `check()` must return at most `limits.maxEvents` items,
   with a cursor after the last one it returned and `hasMore: true` when more are waiting: the server fails a poll
   whose `check()` returned more, with `InvalidEventPublishError` (`check() returned <n> events, more than
 limits.maxEvents (<max>)`), rather than drop events past the cursor. It also leaves out items whose `timestamp` is
-  older than `maxAgeMs`.
+  older than `maxAgeMs`. A stream has `maxAgeMs` for the replay from its cursor only, not for the reads after it.
 - The answer may set `truncated`, `hasMore` and `nextPollMs`; they go to the client as they are.
 - `match()`, `transform()` and `audience` do not apply: `check()` gets the arguments and the subscription, and filters
   itself.
@@ -1574,9 +1594,9 @@ The notifications of a stream, in order:
 
 | Notification                      | When                                                | `params`                                   |
 | --------------------------------- | --------------------------------------------------- | ------------------------------------------ |
-| `notifications/events/active`     | First, and again when a gap is found                | `{ cursor, truncated }`                    |
+| `notifications/events/active`     | First, and again when a gap is found                | `{ cursor, truncated, heartbeatMs }`       |
 | `notifications/events/event`      | For each occurrence the reader may receive          | The occurrence, with the `cursor` after it |
-| `notifications/events/heartbeat`  | Every `events.push.heartbeatMs` (25 seconds)        | `{ cursor }`                               |
+| `notifications/events/heartbeat`  | Every `heartbeatMs` that `active` granted           | `{ cursor }`                               |
 | `notifications/events/error`      | A `check()` failed; the stream stays open           | `{ error }`                                |
 | `notifications/events/terminated` | The server ends the subscription; the stream closes | `{ error }`                                |
 
@@ -1590,11 +1610,17 @@ request. When the server closes the stream, the request is answered with an empt
   stream with `notifications/cancelled` for the request's `id`.
 - A refusal is a JSON-RPC error answer, and no stream opens. The checks and the rule for anonymous callers are those
   of [`events/poll`](#who-may-poll), with `Unsupported` for an event that is not offered by push.
+- A client may ask for a heartbeat interval with `heartbeatMs` in the request. The one it gets is in `active`: its own, but
+  at least 5 seconds and never longer than `events.push.heartbeatMs` (25 seconds), which is also the one of a client that
+  asks for none. A stream that is silent for three of them is dead.
 - A `cursor` replays what the buffer of published events still holds after it (see
-  [Events that are published](#events-that-are-published)); `null`, or none, starts from now. The `cursor` of an
-  `event` or a `heartbeat` is the one to open the next stream, or to poll, from.
+  [Events that are published](#events-that-are-published)); `null`, or none, starts from now. The last `cursor` of a
+  stream, of whatever notification, is the one to open the next stream, or to poll, from: it is never ahead of an event
+  that was not sent. `active` has the one before the events that follow it, and an `event` whose item of `check()` names
+  none has the one before it, until the last of them.
 - An event with `check()` is read by calling it when the stream opens and then at its `nextPollMs`
   (`events.poll.nextPollMs` when it names none), at once while it answers `hasMore`.
+  While 500 notifications wait for a client that does not read, `check()` is not called: your upstream keeps the rest.
 - A reader the event's `authorities` or `authorize()` no longer allow is ended with `terminated` and
   `{ "code": -32024, "message": "Forbidden", "data": { "reason": "Access revoked" } }`. Access is checked again
   every `subscriptions.reauthorizeEveryMs` (see [Over a subscription's life](#over-a-subscriptions-life)).
@@ -1605,7 +1631,7 @@ request. When the server closes the stream, the request is answered with an empt
   expired, `events/stream` is refused with `Forbidden`, its push subscription ends with an
   `EventSubscriptionTerminatedError`, and you connect again with a new one.
 - A client that reads too slowly gets a gap, not memory growth: past 1000 waiting notifications, they are replaced by
-  one `active` with `truncated: true`.
+  one `active` with `truncated: true` and the last cursor it was sent, from which a new stream replays what it missed.
 
 `onSubscribe(args, subscription)` runs when the stream opens, with `subscription.mode` `'push'`; when it throws, the
 request fails. `onUnsubscribe(args, subscription, 'closed')` runs when the stream ends, in a request of its reader
@@ -1660,6 +1686,36 @@ for await (const occurrence of subscription) {
 await subscription.cancel();
 ```
 
+For a server at an address, over Streamable HTTP with protocol 2026-07-28, build it on a `McpStatelessClient`:
+
+```typescript
+import { EventsClient, httpEventsTransport, McpStatelessClient } from '@frontmcp/sdk';
+
+const mcp = new McpStatelessClient({
+  url: 'https://crm.example.com/mcp',
+  headers: { Authorization: `Bearer ${token}` },
+});
+const events = new EventsClient(httpEventsTransport(mcp), { onListChanged: (types) => showTypes(types) });
+const subscription = await events.subscribe('deal.won', { region: 'eu' });
+// ...
+await events.close();
+```
+
+It uses the address, the headers and the size limit of that client; `requestTimeoutMs` bounds each request but not an open
+stream. Arguments the server marked with `x-mcp-header` travel as headers, and a stream or request refused with `-32020`
+is sent once more with the event types listed again. A server that knows only `initialize` sessions is not reached this way.
+
+The client sends no `events/*` request to a server that does not announce MCP Events in its capabilities:
+`list()` and `subscribe()` reject with `EventsNotSupportedError` (`EVENTS_NOT_SUPPORTED`). An own transport tells with
+`serverSettings()`; without that method the client cannot know, and asks. `list()` leaves out an event whose `x-mcp-header`
+marks break the rules, with a warning, and `subscribe()` to it rejects with `EVENT_DEFINITION_INVALID`. With
+`onListChanged`, a client over HTTP listens for changes of the event types where the server announces `listChanged`, reads
+the list again and hands it over when it is another one; FrontMCP servers do not announce it. After `events.close()` the
+client is done: `subscribe()` rejects with `EVENTS_CLIENT_CLOSED`.
+
+A server does not pass on the events of its remote apps (`App.remote()`): a client that wants them subscribes at the
+remote server itself.
+
 `subscribe(name, args, options?)` resolves once the server accepted the subscription and rejects with its refusal
 (`EventRequestError`, with `rpcCode`, `method` and `data`). The subscription is an async iterable of occurrences,
 deduplicated by `eventId`. `cancel()`, or leaving the `for await` loop, ends it; `client.events.close()` ends every
@@ -1669,7 +1725,7 @@ throws an `EventSubscriptionTerminatedError` that carries the server's `error`.
 
 A refusal ends a subscription when it is `-32602`, `NotFound`, `Forbidden` or `Unsupported` (in either dialect).
 `ResourceExhausted`, `CallbackEndpointError` and any other failure are retried: after `pollFloorMs`, doubled after
-each failure in a row, at most 60 seconds (`MAX_RETRY_DELAY_MS`). A subscribe that is refused at once rejects, whatever
+each failure in a row, plus a random part of up to as much again, at most 60 seconds (`MAX_RETRY_DELAY_MS`). A subscribe that is refused at once rejects, whatever
 the code. A webhook subscribe that fails with `EVENT_SUBSCRIBE_CONFLICT` is sent again once, at once.
 
 The delivery mode is the first of these that the event lists and the client can use:
@@ -1687,29 +1743,29 @@ A webhook subscription is one subscription on the server per caller, callback UR
 already holds one refuses a second `subscribe()` to the same event and arguments with
 `DuplicateEventSubscriptionError` (`DUPLICATE_EVENT_SUBSCRIPTION`), also when both calls are made at once: iterate the
 existing subscription, or cancel it first. When the server answers a new subscription with the id of one the client
-holds (arguments that differ only in what the server normalizes), the new one is refused the same way, and the one
+holds (a server that compares arguments after it normalized them), the new one is refused the same way, and the one
 held sends its own secret again at once. `cancel()` waits for an `events/subscribe` still in flight before it sends
 `events/unsubscribe`, so the server cannot revive a cancelled subscription.
 
-| Mode    | What the client does                                                                                                                                                                                                                                                                                                      |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| poll    | Polls again at once while `hasMore` is `true`, else after `nextPollMs`, never sooner than `pollFloorMs` (1000). A failed poll is retried as above                                                                                                                                                                         |
-| push    | Opens one `events/stream`. A stream that ends, or sends nothing for `heartbeatTimeoutMs` (60000), is opened again from the latest cursor after `pollFloorMs`, and retried as above                                                                                                                                        |
-| webhook | Generates a `whsec_` secret, registers it with the receiver, calls `events/subscribe`, and calls it again once 80% of the time to `refreshBefore` has passed (hourly for `null`, or for a `refreshBefore` that is not a date; never later than the longest timer, about 24.8 days). `cancel()` sends `events/unsubscribe` |
+| Mode    | What the client does                                                                                                                                                                                                                                                                                                                                    |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| poll    | Polls again at once while `hasMore` is `true`, else after `nextPollMs`, never sooner than `pollFloorMs` (1000). A failed poll is retried as above                                                                                                                                                                                                       |
+| push    | Opens one `events/stream`. A stream that ends, or sends nothing for three of the heartbeat intervals the server granted (60 seconds when it grants none; `heartbeatTimeoutMs` sets another time), is opened again from the latest cursor, and retried as above. `heartbeatMs` asks for an interval                                                      |
+| webhook | Generates a `whsec_` secret, registers it with the receiver, calls `events/subscribe`, and calls it again once 80% of the time to `refreshBefore` has passed (hourly for `null`, or for a `refreshBefore` that is not a date; never later than the longest timer, about 24.8 days, and never sooner than 100 ms). `cancel()` sends `events/unsubscribe` |
 
-Each subscription keeps the latest cursor it was sent (an occurrence's, a heartbeat's, a poll result's, a subscribe
-result's) in `subscription.cursor` and in the cursor store, keyed by the event name and the arguments, and starts
-from the stored one next time. The default store is in memory; pass `cursorStore: { get(key), set(key, cursor) }` to
-keep cursors across runs. The stored cursor is the latest position the server sent, which is set when an occurrence
-or a poll result arrives, before the application has read it: occurrences received but not yet processed when the
-process stops are not replayed from it (a poll result's occurrences carry no cursor of their own, so the client has no
-position between them to keep). Where losing them matters, record what you processed (its `eventId`, and in push and
-webhook mode its `cursor`) and pass that position as `options.cursor` on restart, and process each occurrence so that
-handling it twice is harmless. `options.cursor` overrides it (`null` is "from now"), and `options.maxAgeMs` bounds the
+Each subscription keeps the cursor of what your code is done with, in `subscription.cursor` and in the cursor store,
+keyed by the event name and the arguments, and starts from the stored one next time. The default store is in memory;
+pass `cursorStore: { get(key), set(key, cursor) }` to keep cursors across runs. An occurrence counts once the iteration
+asks for the next one, so what your code has not read when the process stops, and the occurrence it was working on, come
+again. So does the one you leave the loop on with `break`, and all occurrences of a poll result until the last one is
+done, as they carry no cursor of their own: process each occurrence so that handling it twice is harmless, by its
+`eventId`. In webhook mode the server goes on from its own position while the subscription lives, so an occurrence the
+receiver has answered comes again only to a subscription made anew.
+`options.cursor` overrides the stored cursor (`null` is "from now"), and `options.maxAgeMs` bounds the
 replay of the first request. `options.onTruncated(cursor)` is told when the server skipped events (`truncated`, or a
 `gap` envelope); `options.onError(error)` gets `notifications/events/error`. `options.maxEvents` caps each poll.
 
-Options of the client: `connect(config, { events: { webhook, cursorStore, pollFloorMs, heartbeatTimeoutMs } })`, or
+Options of the client: `connect(config, { events: { webhook, cursorStore, pollFloorMs, heartbeatMs, heartbeatTimeoutMs } })`, or
 `McpTestClient.create(...).withEvents({ ... })`.
 
 ### Servers created with `create()`
@@ -1884,10 +1940,10 @@ published them; on a serverless deployment the server warns at startup, see
 
 `events.push`:
 
-| Field          | Type      | Default | Notes                                                      |
-| -------------- | --------- | ------- | ---------------------------------------------------------- |
-| `enabled?`     | `boolean` | `true`  | `false` turns `events/stream` off                          |
-| `heartbeatMs?` | `number`  | `25000` | How often an open stream sends a heartbeat with its cursor |
+| Field          | Type      | Default | Notes                                                         |
+| -------------- | --------- | ------- | ------------------------------------------------------------- |
+| `enabled?`     | `boolean` | `true`  | `false` turns `events/stream` off                             |
+| `heartbeatMs?` | `number`  | `25000` | The longest interval between two heartbeats of an open stream |
 
 With `enabled: false`, the server logs `Events are disabled (events.enabled: false), so the 2 event(s) apps declare are
 not served.` and `scope.events` is `undefined`. Otherwise `scope.events` is the `EventRegistry`: `getEvents()`,
@@ -1983,7 +2039,7 @@ event are served one after another in a browser build without `AsyncContext`, th
 - [ ] `events/list` offers the event by `poll` and `push`, and by `webhook` too when the server's `auth.mode` is not `public`
 - [ ] `events/subscribe` answers an `id` and a `refreshBefore`, and the callback received one verification request
 - [ ] Subscribing again with the same arguments answers the same `id`
-- [ ] `events/unsubscribe` answers `{}`, twice in a row
+- [ ] `events/unsubscribe` answers `{}`, and `NotFound` when it is repeated
 - [ ] `this.events.publish(...)` answers `matched: 1` for one matching subscription
 - [ ] The callback receives one POST whose `webhook-signature` verifies with the subscription's secret
 - [ ] A callback that answers `503` twice gets a third attempt with the same `webhook-id`

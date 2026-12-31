@@ -289,6 +289,27 @@ describe.each([
       await expect(store.upsert(subscription({ id: 'sub_0003' }), null, 1)).resolves.toBe(true);
     });
 
+    it('leaves out the one that is replaced while it is stored, so that two that replace it get one place', async () => {
+      const [kept, replaced] = ['sub_0001', 'sub_0002'].map((id) => subscription({ id }));
+      await store.upsert(kept);
+      await store.upsert(replaced);
+      const next = (id: string) => store.upsert(subscription({ id }), null, 2, replaced);
+
+      await expect(next('sub_0003')).resolves.toBe(true);
+      await expect(next('sub_0004')).resolves.toBe('full');
+      await store.delete('sub_0002');
+      await expect(next('sub_0004')).resolves.toBe('full');
+      await store.delete('sub_0003');
+      await expect(next('sub_0004')).resolves.toBe(true);
+    });
+
+    it('counts the one that is replaced once it is another revision', async () => {
+      const replaced = subscription({ id: 'sub_0002' });
+      await store.upsert({ ...replaced, revision: 'rev-refreshed' });
+
+      await expect(store.upsert(subscription({ id: 'sub_0003' }), null, 1, replaced)).resolves.toBe('full');
+    });
+
     it('gives up when the turn of the owner never comes', async () => {
       jest.useFakeTimers();
       jest.spyOn(storage, 'expireIfEquals').mockResolvedValue(false);

@@ -102,13 +102,12 @@ export interface McpStatelessResponse {
 /** Derive the `Mcp-Name` header value per the spec's source-field table. */
 export function deriveMcpName(method: string, params: Record<string, unknown> | undefined): string | undefined {
   if (!params) return undefined;
-  if (method === 'tools/call' || method === 'prompts/get') {
-    return typeof params['name'] === 'string' ? (params['name'] as string) : undefined;
-  }
-  if (method === 'resources/read') {
-    return typeof params['uri'] === 'string' ? (params['uri'] as string) : undefined;
-  }
-  return undefined;
+  const eventNamed = method.startsWith('events/') && method !== 'events/list';
+  let source: unknown;
+  if (method === 'tools/call' || method === 'prompts/get' || eventNamed) source = params['name'];
+  if (method === 'resources/read') source = params['uri'];
+  if (['tasks/get', 'tasks/update', 'tasks/cancel'].includes(method)) source = params['taskId'];
+  return typeof source === 'string' ? source : undefined;
 }
 
 export function buildMcpStatelessRequest(opts: McpStatelessCallOptions): {

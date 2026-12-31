@@ -177,7 +177,7 @@ describe('events/subscribe and events/unsubscribe', () => {
       });
       expect(refreshed.result).toMatchObject({
         id: created.result?.['id'],
-        deliveryStatus: { active: true, lastDeliveryAt: null, lastError: null, failedSince: null },
+        deliveryStatus: { active: true, lastDeliveryAt: null, lastError: null },
       });
 
       const verifications = verificationsReceived();
@@ -199,7 +199,7 @@ describe('events/subscribe and events/unsubscribe', () => {
       await close();
     });
 
-    it('removes a subscription, and succeeds again when it is gone', async () => {
+    it('removes a subscription, and answers NotFound when it is gone', async () => {
       const { client, close } = await openSession(ada);
       const { delivery, ...key } = subscription('removal-case');
       await client.request('events/subscribe', { ...key, delivery });
@@ -208,7 +208,7 @@ describe('events/subscribe and events/unsubscribe', () => {
       const again = await client.request('events/unsubscribe', { ...key, delivery: { url: delivery.url } });
 
       expect(removed.result).toEqual({});
-      expect(again.result).toEqual({});
+      expect(again.error).toMatchObject({ code: -32023, data: { kind: 'subscription' } });
       await close();
     });
 

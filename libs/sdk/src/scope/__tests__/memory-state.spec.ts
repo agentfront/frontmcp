@@ -4,7 +4,9 @@
  */
 import 'reflect-metadata';
 
-import { App, DynamicPlugin, LogLevel, Plugin, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
+import { z } from '@frontmcp/lazy-zod';
+
+import { App, DynamicPlugin, event, LogLevel, Plugin, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { InMemoryStateError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { FrontMcpServerInstance } from '../../server/server.instance';
@@ -33,6 +35,14 @@ class NotesPlugin extends DynamicPlugin<Record<string, never>> {
   ];
 }
 
+const payloadSchema = { id: z.string() };
+@App({ id: 'orders', name: 'Orders', events: [event({ name: 'order.created', payloadSchema })] })
+class OrdersApp {}
+
+@App({ id: 'polled', name: 'Polled', events: [event({ name: 'order.polled', payloadSchema, delivery: ['poll'] })] })
+class PolledApp {}
+
+const SUBSCRIPTIONS = '  - webhook subscriptions to events, and their deliveries (set events.store)';
 const SESSIONS = '  - sessions (set redis, or transport.persistence)';
 const RATE_LIMITS = '  - rate-limit counts (set throttle.storage)';
 const TASKS = '  - background tasks (set tasks.redis or tasks.sqlite, or tasks.enabled: false)';
@@ -164,6 +174,7 @@ describe('inMemoryStoresOf()', () => {
       tasks: false,
       elicitation: true,
       eventStore: true,
+      eventSubscriptions: false,
       jobs: false,
       credentials: true,
       plugins: [plugin],
@@ -222,6 +233,24 @@ describe('the stores a production server lists', () => {
     process.env['JWT_SECRET'] = 'memory-state-spec-jwt-0123456789abcdef0123';
 
     expect(await listedStores(extra as Partial<FrontMcpConfigInput>)).toContain(line);
+  });
+
+  it('lists webhook subscriptions only where the server takes some and keeps them in memory', async () => {
+    process.env['JWT_SECRET'] = 'memory-state-spec-jwt-0123456789abcdef0123';
+    process.env['MCP_EVENTS_SECRET'] = 'memory-state-spec-events-0123456789abcdef';
+    const auth = { mode: 'local', login: { unverified: true } } as never;
+    const listed = async (extra: Partial<FrontMcpConfigInput>) =>
+      (await listedStores({ auth, ...extra })).includes(SUBSCRIPTIONS);
+
+    try {
+      expect(await listed({ apps: [OrdersApp] })).toBe(true);
+      expect(await listed({ apps: [OrdersApp], events: { store: { sqlite: { path: ':memory:' } } } })).toBe(false);
+      expect(await listed({ apps: [OrdersApp], events: { webhook: { enabled: false } } })).toBe(false);
+      expect(await listed({ apps: [OrdersApp], auth: { mode: 'public' } })).toBe(false);
+      expect(await listed({ apps: [PolledApp] })).toBe(false);
+    } finally {
+      delete process.env['MCP_EVENTS_SECRET'];
+    }
   });
 
   it('bootstrap() refuses with the restart wording, before the server listens', async () => {

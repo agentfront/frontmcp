@@ -62,11 +62,15 @@ const tenantUpdated = event({
   payloadSchema,
   authorities: { attributes: { conditions: [{ path: 'user.sub', op: 'eq', value: { fromInput: 'tenant' } }] } },
 });
+const openRegion = jest.fn();
+const closeRegion = jest.fn();
 const regionReport = event({
   name: 'region.report',
   inputSchema: { region: z.string().trim().toLowerCase() },
   payloadSchema,
   authorities: { attributes: { conditions: [{ path: 'input.region', op: 'notIn', value: ['eu-restricted'] }] } },
+  onSubscribe: openRegion,
+  onUnsubscribe: closeRegion,
 });
 const agentNote = event({ name: 'agent.note', payloadSchema, availableWhen: { surface: ['agent'] } });
 const pollOnly = event({ name: 'poll.only', payloadSchema, delivery: ['poll'] });
@@ -252,6 +256,117 @@ describe('events:subscribe', () => {
     });
   });
 
+  describe('arguments that differ as sent and are the same once parsed', () => {
+    const report = (region: string, overrides: SubscribeOverrides = {}) =>
+      subscribe(scope, { name: 'region.report', arguments: { region }, ...overrides });
+
+    /** Store the subscription as an earlier version did: under the id of its parsed arguments, without the mark. */
+    async function storeAsEarlier(id: string, args: Record<string, unknown>): Promise<string> {
+      const { store } = subscriptionsOf(scope);
+      const { keyedAsSent: _keyed, ...stored } = (await store.get(id)) as EventSubscriptionRecord;
+      const identity = subscriptionsOf(scope).identityOf(stored.principalKey, CALLBACK, stored.eventName, args);
+      await store.delete(id);
+      await store.upsert({ ...stored, ...identity });
+      return identity.id;
+    }
+
+    it('are two subscriptions, each with its secret and the parsed arguments', async () => {
+      const otherSecret = generateStandardWebhookSecret();
+
+      const first = await report('Sent-Case');
+      const second = await report('sent-case', { delivery: { secret: otherSecret } });
+
+      const { store } = subscriptionsOf(scope);
+      expect(second.id).not.toBe(first.id);
+      expect(second.deliveryStatus).toBeUndefined();
+      expect(await store.get(first.id)).toMatchObject({
+        arguments: { region: 'sent-case' },
+        argumentsKey: '{"region":"Sent-Case"}',
+        delivery: { secret: SECRET },
+      });
+      expect(await store.get(second.id)).toMatchObject({
+        arguments: { region: 'sent-case' },
+        delivery: { secret: otherSecret },
+      });
+    });
+
+    it('take the place of the one an earlier version stored under the id of the parsed arguments, once', async () => {
+      const { store, settings } = subscriptionsOf(scope);
+      const { id } = await report('Earlier');
+      const earlierId = await storeAsEarlier(id, { region: 'earlier' });
+      const held = await store.countByPrincipal('principal:https://auth.example.com#ada');
+      const maxPerPrincipal = jest.replaceProperty(settings, 'maxPerPrincipal', held);
+
+      try {
+        const renewed = await report('Earlier');
+        expect(renewed.id).toBe(id);
+      } finally {
+        maxPerPrincipal.restore();
+      }
+
+      expect(await store.get(earlierId)).toBeUndefined();
+      expect(await store.countByPrincipal('principal:https://auth.example.com#ada')).toBe(held);
+      // The one a client of today made with those arguments is not its predecessor
+      const lowerCase = await report('earlier');
+      await report('Earlier');
+      expect(lowerCase.id).toBe(earlierId);
+      expect(await store.get(earlierId)).toBeDefined();
+    });
+
+    it('get no more than one place for the one they replace, when two replace it at once', async () => {
+      const { store, settings } = subscriptionsOf(scope);
+      const { id } = await report('Twice');
+      const earlierId = await storeAsEarlier(id, { region: 'twice' });
+      const held = await store.countByPrincipal('principal:https://auth.example.com#ada');
+      const maxPerPrincipal = jest.replaceProperty(settings, 'maxPerPrincipal', held);
+
+      try {
+        // Both have read the earlier one before either stores its own
+        let bothVerify: () => void = () => undefined;
+        const bothRead = new Promise<void>((resolve) => (bothVerify = resolve));
+        verify.mockImplementation(async () => {
+          if (verify.mock.calls.length === 2) bothVerify();
+          await bothRead;
+          return { outcome: 'verified', verifiedAt: Date.now() };
+        });
+        verify.mockClear();
+        const outcomes = await Promise.allSettled([report('Twice'), report('TWICE')]);
+
+        expect(outcomes.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
+      } finally {
+        maxPerPrincipal.restore();
+      }
+
+      expect(await store.get(earlierId)).toBeUndefined();
+      expect(await store.countByPrincipal('principal:https://auth.example.com#ada')).toBe(held);
+    });
+
+    it('leave that one as it was when the new one is refused, and remove it once the new one stands', async () => {
+      const { store } = subscriptionsOf(scope);
+      const { id } = await report('Refused');
+      const earlierId = await storeAsEarlier(id, { region: 'refused' });
+      const earlier = await store.get(earlierId);
+      closeRegion.mockClear();
+      openRegion.mockRejectedValueOnce(new Error('upstream registration failed'));
+
+      await expect(report('Refused')).rejects.toThrow('upstream registration failed');
+      expect(await store.get(earlierId)).toEqual(earlier);
+      expect(closeRegion).not.toHaveBeenCalled();
+
+      openRegion.mockImplementationOnce(async () => {
+        expect(await store.get(earlierId)).toBeDefined();
+      });
+      await expect(report('Refused')).resolves.toMatchObject({ id });
+      expect(await store.get(earlierId)).toBeUndefined();
+      expect(closeRegion).toHaveBeenCalledTimes(1);
+      expect(closeRegion).toHaveBeenCalledWith(
+        { region: 'refused' },
+        expect.objectContaining({ id: earlierId }),
+        'unsubscribed',
+      );
+    });
+  });
+
   describe('a refresh', () => {
     it('keeps the id, whatever the order of the argument keys, and reports the delivery status', async () => {
       const first = await subscribe(scope, { arguments: { status: 'paid', region: 'eu' } });
@@ -260,7 +375,7 @@ describe('events:subscribe', () => {
       const second = await subscribe(scope, { arguments: { region: 'eu', status: 'paid' } });
 
       expect(second.id).toBe(first.id);
-      expect(second.deliveryStatus).toEqual({ active: true, lastDeliveryAt: null, lastError: null, failedSince: null });
+      expect(second.deliveryStatus).toEqual({ active: true, lastDeliveryAt: null, lastError: null });
       expect(onSubscribe).not.toHaveBeenCalled();
     });
 
@@ -297,7 +412,7 @@ describe('events:subscribe', () => {
       expect(stored?.delivery.previousSecretUntil).toBeGreaterThanOrEqual(before + 300_000);
     });
 
-    it('reactivates a suspended subscription and replaces the owner snapshot', async () => {
+    it('reactivates a suspended subscription, tells of the suspension once, and replaces the owner snapshot', async () => {
       const first = await subscribe(scope, { arguments: { status: 'reactivation-case' } });
       const store = subscriptionsOf(scope).store;
       const failed = { lastError: 'http_5xx', failedSince: 1000 } as const;
@@ -312,12 +427,19 @@ describe('events:subscribe', () => {
 
       const refreshed = noteRefresh.mock.calls;
       noteRefresh.mockRestore();
-      expect(second.deliveryStatus).toMatchObject({ active: true, lastError: 'http_5xx' });
+      expect(second.deliveryStatus).toEqual({
+        active: false,
+        lastDeliveryAt: null,
+        lastError: 'http_5xx',
+        failedSince: new Date(1000).toISOString(),
+      });
       const stored = await store.get(first.id);
       expect(refreshed).toEqual([[{ subscriptionId: first.id, subscriptionCreatedAt: stored?.createdAt }]]);
       expect(stored).toMatchObject({ active: true, subscriber: { roles: ['admin', 'auditor'] } });
       // Neither the count nor the time that suspended it: the next failure starts a new row
       expect(stored?.status).toEqual(failed);
+      const third = await subscribe(scope, { arguments: { status: 'reactivation-case' } });
+      expect(third.deliveryStatus).toMatchObject({ active: true });
     });
 
     it('of a subscription whose lifetime ended starts a new one, after the old one is told it expired', async () => {
