@@ -1,6 +1,6 @@
 {
   "name": "@frontmcp/plugin-skilled-openapi",
-  "version": "2.0.0-rc.4",
+  "version": "2.0.0-rc.5",
   "description": "FrontMCP plugin that serves a REST API to the model as skills from an OpenAPI-based bundle, behind four tools: search_skill, load_skill, execute_action and run_workflow",
   "author": "AgentFront <info@agentfront.dev>",
   "license": "Apache-2.0",
@@ -50,17 +50,17 @@
     }
   },
   "dependencies": {
-    "@frontmcp/adapter-openapi": "2.0.0-rc.4",
-    "@frontmcp/auth": "2.0.0-rc.4",
-    "@frontmcp/skill-bundles": "2.0.0-rc.4",
-    "@frontmcp/utils": "2.0.0-rc.4"
+    "@frontmcp/adapter-openapi": "2.0.0-rc.5",
+    "@frontmcp/auth": "2.0.0-rc.5",
+    "@frontmcp/skill-bundles": "2.0.0-rc.5",
+    "@frontmcp/utils": "2.0.0-rc.5"
   },
   "peerDependencies": {
     "@enclave-vm/ast": "^2.21.10",
     "@enclave-vm/browser": "^2.21.10",
     "@enclave-vm/core": "^2.21.10",
-    "@frontmcp/lazy-zod": "2.0.0-rc.4",
-    "@frontmcp/sdk": "2.0.0-rc.4",
+    "@frontmcp/lazy-zod": "2.0.0-rc.5",
+    "@frontmcp/sdk": "2.0.0-rc.5",
     "undici": "^8.14.1"
   },
   "peerDependenciesMeta": {
@@ -78,7 +78,7 @@
     }
   },
   "devDependencies": {
-    "@frontmcp/sdk": "2.0.0-rc.4",
+    "@frontmcp/sdk": "2.0.0-rc.5",
     "reflect-metadata": "^0.2.2"
   }
 }

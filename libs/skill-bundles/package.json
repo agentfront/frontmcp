@@ -1,6 +1,6 @@
 {
   "name": "@frontmcp/skill-bundles",
-  "version": "2.0.0-rc.4",
+  "version": "2.0.0-rc.5",
   "description": "Skill bundle tools for FrontMCP: bundle sources and store, schemas, signing, the OpenAPI compiler, the audit log and the deploy manifest",
   "author": "AgentFront <info@agentfront.dev>",
   "license": "Apache-2.0",
@@ -51,14 +51,14 @@
     }
   },
   "dependencies": {
-    "@frontmcp/adapter-openapi": "2.0.0-rc.4",
-    "@frontmcp/auth": "2.0.0-rc.4",
-    "@frontmcp/di": "2.0.0-rc.4",
-    "@frontmcp/sdk": "2.0.0-rc.4",
-    "@frontmcp/utils": "2.0.0-rc.4",
+    "@frontmcp/adapter-openapi": "2.0.0-rc.5",
+    "@frontmcp/auth": "2.0.0-rc.5",
+    "@frontmcp/di": "2.0.0-rc.5",
+    "@frontmcp/sdk": "2.0.0-rc.5",
+    "@frontmcp/utils": "2.0.0-rc.5",
     "mcp-from-openapi": "2.13.1"
   },
   "peerDependencies": {
-    "@frontmcp/lazy-zod": "2.0.0-rc.4"
+    "@frontmcp/lazy-zod": "2.0.0-rc.5"
   }
 }
