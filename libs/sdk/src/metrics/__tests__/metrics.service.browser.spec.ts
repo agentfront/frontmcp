@@ -11,4 +11,10 @@ describe('MetricsService in a browser build without a registered @frontmcp/obser
     expect(() => service.getMetrics()).toThrow(MetricsObservabilityMissingError);
     expect(() => createProcessStatsCollectorIfEnabled({ enabled: true })).toThrow(MetricsObservabilityMissingError);
   });
+
+  it('fails the start also when the endpoint shows no process metrics', () => {
+    expect(() => createProcessStatsCollectorIfEnabled({ enabled: true, include: ['tools'] })).toThrow(
+      MetricsObservabilityMissingError,
+    );
+  });
 });

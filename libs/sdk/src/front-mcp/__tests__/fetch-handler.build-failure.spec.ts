@@ -462,6 +462,24 @@ describe('createDeferredServerBuild', () => {
   });
 });
 
+describe('createFetchHandler() whose start fails after the server was built', () => {
+  it('closes what the server opened', async () => {
+    const onShutdown = jest.fn();
+
+    await expect(
+      FrontMcpInstance.createFetchHandler({
+        ...config,
+        apps: [],
+        tools: [LookupTool],
+        providers: [{ name: 'connection', provide: Symbol('connection'), useValue: { onShutdown } }],
+        metrics: { enabled: true, auth: 'token', tokenEnv: 'UNSET_TOKEN' },
+      }),
+    ).rejects.toThrow('UNSET_TOKEN');
+
+    expect(onShutdown).toHaveBeenCalledTimes(1);
+  });
+});
+
 /** The next timer that repeats, a request's sign that it still runs, is never set. */
 function takeSignsOfLife(): void {
   jest.spyOn(globalThis, 'setInterval').mockReturnValueOnce({} as ReturnType<typeof setInterval>);

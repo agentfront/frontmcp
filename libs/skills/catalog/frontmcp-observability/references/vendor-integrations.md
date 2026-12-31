@@ -191,11 +191,13 @@ Without a registered `MeterProvider`, counters still increment in an in-memory s
 | ----------------- | ------------------------ | -------------------------------------------------------- | ------------------------------------------- |
 | `endpoint`        | `string`                 | `OTEL_EXPORTER_OTLP_ENDPOINT` or `http://localhost:4318` | OTLP endpoint (path `/v1/logs` is appended) |
 | `headers`         | `Record<string, string>` | `{}`                                                     | Auth headers                                |
-| `batchSize`       | `number`                 | `100`                                                    | Max entries before auto-flush               |
-| `flushIntervalMs` | `number`                 | `5000`                                                   | Flush timer interval                        |
+| `batchSize`       | `number`                 | `100`                                                    | Entries at which the sink sends             |
+| `flushIntervalMs` | `number`                 | `5000`                                                   | Longest time between two exports            |
 | `serviceName`     | `string`                 | `OTEL_SERVICE_NAME` or `frontmcp-server`                 | Service name in resource attributes         |
 
 When the server stops, the entries that wait for the next flush are sent, for at most 3 seconds.
+
+On a Cloudflare Worker each request sends its own entries when it ends, and `setupOTel()` does not run: set the `OTEL_EXPORTER_OTLP_*` variables for traces (see `tracing-setup`).
 
 ## Examples
 

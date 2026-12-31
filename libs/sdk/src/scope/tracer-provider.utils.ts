@@ -12,7 +12,8 @@ export function hasRegisteredTracerProvider({ trace, ProxyTracerProvider }: Otel
   return !(provider instanceof ProxyTracerProvider) || provider.getDelegateTracer('frontmcp') !== undefined;
 }
 
-interface SdkTrace {
+/** What the server uses of `@opentelemetry/sdk-trace`, an optional peer whose own types ask for more than it passes. */
+export interface SdkTrace {
   TracerProvider: new (config: { sampler?: unknown; spanProcessors: unknown[] }) => unknown;
   SimpleSpanProcessor: new (options: { exporter: unknown }) => unknown;
 }

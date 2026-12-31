@@ -15,7 +15,7 @@ import { z } from '@frontmcp/lazy-zod';
 import type { CallToolResult } from '@frontmcp/protocol';
 import { setWorkerBindings, workerBinding } from '@frontmcp/utils';
 
-import { Tool, ToolContext } from '../../common';
+import { Tool, ToolContext, type CorsOptions } from '../../common';
 import { App } from '../../common/decorators/app.decorator';
 import { ServerRequestTokens } from '../../common/tokens/server.tokens';
 import { JwtSecretRequiredError, SessionSecretRequiredError } from '../../errors';
@@ -285,6 +285,97 @@ describe('createWebFetchHandler config-driven routing, CORS & SSE', () => {
       }),
     );
     expect(res.headers.get('access-control-allow-origin')).toBeNull();
+  });
+
+  describe('with a function as http.cors.origin', () => {
+    const APP_ORIGIN = 'https://app.example.com';
+    type DecideOrigin = (
+      origin: string | undefined,
+      callback: (error: Error | null, allow?: boolean) => void,
+    ) => void | Promise<void>;
+
+    async function allowedOrigins(decide: DecideOrigin, origin: string): Promise<Array<string | null>> {
+      const handler = createWebFetchHandler(await scopeFor({ http: { cors: { origin: decide, credentials: true } } }));
+      const preflight = await handler(
+        new Request('https://worker.example.com/', { method: 'OPTIONS', headers: { origin } }),
+      );
+      const answer = await handler(
+        new Request('https://worker.example.com/', {
+          method: 'POST',
+          headers: { ...MCP_HEADERS, origin },
+          body: JSON.stringify(INITIALIZE),
+        }),
+      );
+      expect([preflight.status, answer.status]).toEqual([204, 200]);
+      return [preflight, answer].map((response) => response.headers.get('access-control-allow-origin'));
+    }
+
+    it('allows the origins the function allows, and no other', async () => {
+      const decide: DecideOrigin = (origin, callback) => callback(null, origin === APP_ORIGIN);
+
+      await expect(allowedOrigins(decide, APP_ORIGIN)).resolves.toEqual([APP_ORIGIN, APP_ORIGIN]);
+      await expect(allowedOrigins(decide, 'https://other.example')).resolves.toEqual([null, null]);
+    });
+
+    it('calls it with no origin for a request that has none', async () => {
+      const decide = jest.fn<void, Parameters<DecideOrigin>>((_origin, callback) => callback(null, true));
+      const handler = createWebFetchHandler(await scopeFor({ http: { cors: { origin: decide } } }));
+
+      const answer = await handler(mcpRequestAt('/', INITIALIZE));
+
+      expect(decide).toHaveBeenCalledWith(undefined, expect.any(Function));
+      expect(answer.headers.get('access-control-allow-origin')).toBeNull();
+    });
+
+    it.each<[string, DecideOrigin]>([
+      [
+        'throws',
+        () => {
+          throw new Error('origin list unavailable');
+        },
+      ],
+      ['gives an error to its callback', (_origin, callback) => callback(new Error('origin list unavailable'), true)],
+      ['rejects', () => Promise.reject(new Error('origin list unavailable'))],
+    ])('refuses the origin when the function %s, and serves the request', async (_case, decide) => {
+      await expect(allowedOrigins(decide, APP_ORIGIN)).resolves.toEqual([null, null]);
+    });
+  });
+
+  describe('Vary, which keeps a shared cache from giving the answer for one origin to another', () => {
+    const listed = 'https://app.example.com';
+    const varyFor = async (cors: CorsOptions, origin: string | undefined, path = '/') => {
+      const route = {
+        method: 'GET' as const,
+        path: '/prices',
+        fetch: () => new Response('[]', { headers: { vary: 'Accept' } }),
+      };
+      const handler = createWebFetchHandler(await scopeFor({ http: { cors, routes: [route] } }));
+      const headers: Record<string, string> = origin ? { origin } : {};
+      const url = `https://worker.example.com${path}`;
+      const preflight = await handler(new Request(url, { method: 'OPTIONS', headers }));
+      const answer = await handler(new Request(url, { headers }));
+      return [preflight, answer].map((response) => response.headers.get('vary'));
+    };
+
+    it.each<[string, CorsOptions['origin'], string | undefined]>([
+      ['allows', [listed], listed],
+      ['refuses', [listed], 'https://other.example'],
+      ['refuses with a function', (_origin, callback) => callback(null, false), listed],
+      ['takes any, for a request without one', true, undefined],
+    ])('names Origin when the server %s an origin', async (_case, origin, requestOrigin) => {
+      await expect(varyFor({ origin }, requestOrigin)).resolves.toEqual(['Origin', 'Origin']);
+    });
+
+    it('names no Origin when every origin gets the same answer', async () => {
+      await expect(varyFor({ origin: '*' }, listed)).resolves.toEqual([null, null]);
+    });
+
+    it('keeps what the answer of a route varies on', async () => {
+      await expect(varyFor({ origin: [listed] }, 'https://other.example', '/prices')).resolves.toEqual([
+        'Origin',
+        'Accept, Origin',
+      ]);
+    });
   });
 
   it('answers a preflight before it reads a body', async () => {

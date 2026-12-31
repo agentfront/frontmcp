@@ -1,3 +1,4 @@
+import type { RequestLifetime } from '../otlp';
 import type { LogSink, SinkConfig } from './log-sink.interface';
 import { CallbackSink } from './sinks/callback.sink';
 import { ConsoleSink } from './sinks/console.sink';
@@ -8,8 +9,10 @@ import { StdoutSink } from './sinks/stdout.sink';
  *
  * Winston and Pino sinks are instantiated inline to avoid
  * bundling their types when not used.
+ *
+ * With `request`, which the server passes on a Worker, an OTLP sink sends the entries of each request when it ends.
  */
-export function createSink(config: SinkConfig): LogSink {
+export function createSink(config: SinkConfig, request?: RequestLifetime): LogSink {
   switch (config.type) {
     case 'stdout':
       return new StdoutSink({ stream: config.stream, pretty: config.pretty });
@@ -32,16 +35,19 @@ export function createSink(config: SinkConfig): LogSink {
 
     case 'otlp': {
       const { OtlpSink } = require('./sinks/otlp.sink');
-      return new OtlpSink({
-        endpoint:
-          config.endpoint ??
-          (typeof process !== 'undefined' ? process.env?.['OTEL_EXPORTER_OTLP_ENDPOINT'] : undefined) ??
-          'http://localhost:4318',
-        headers: config.headers,
-        batchSize: config.batchSize,
-        flushIntervalMs: config.flushIntervalMs,
-        serviceName: config.serviceName,
-      });
+      return new OtlpSink(
+        {
+          endpoint:
+            config.endpoint ??
+            (typeof process !== 'undefined' ? process.env?.['OTEL_EXPORTER_OTLP_ENDPOINT'] : undefined) ??
+            'http://localhost:4318',
+          headers: config.headers,
+          batchSize: config.batchSize,
+          flushIntervalMs: config.flushIntervalMs,
+          serviceName: config.serviceName,
+        },
+        request,
+      );
     }
 
     default:
@@ -55,9 +61,9 @@ export function createSink(config: SinkConfig): LogSink {
  * Without configs it returns no sinks; `@FrontMcp({ observability: { logging } })` passes a stdout sink
  * (a console sink in a browser) when `logging` names none.
  */
-export function createSinks(configs?: SinkConfig[]): LogSink[] {
+export function createSinks(configs?: SinkConfig[], request?: RequestLifetime): LogSink[] {
   if (configs && configs.length > 0) {
-    return configs.map(createSink);
+    return configs.map((config) => createSink(config, request));
   }
 
   // No default sinks — the StructuredLogTransport runs without output sinks.

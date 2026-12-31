@@ -104,10 +104,11 @@ function loadObservability(): ObservabilityRuntime {
 export function createProcessStatsCollectorIfEnabled(
   config: MetricsOptionsInterface,
 ): ProcessStatsCollector | undefined {
+  // Also without process metrics: a missing package fails the start, not the first scrape
+  const obs = loadObservability();
   const include = config.include;
   const processEnabled = !include || include.length === 0 || include.includes('process');
   if (!processEnabled) return undefined;
-  const obs = loadObservability();
   return new obs.ProcessStatsCollector({ options: config.process });
 }
 
