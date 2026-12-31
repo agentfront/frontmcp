@@ -43,7 +43,23 @@ class CheckFailure extends Error {
   }
 }
 
-async function send(method, url, { headers = {}, body } = {}) {
+// Cloudflare's own answers from a server that does not know the new Worker yet; the request never reached the Worker.
+function isWorkerUnknown({ status, text, json }) {
+  return (status === 404 && json?.error_code === 1042) || (status === 500 && text.includes('Script not found'));
+}
+
+// One such server is enough to fail a check, also after others answered, so ask again for up to a minute.
+async function send(method, url, options) {
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    const exchange = await sendOnce(method, url, options);
+    if (!isWorkerUnknown(exchange) || Date.now() > deadline) return exchange;
+    console.log(`     ${method} ${url}: Cloudflare does not know the Worker yet, asking again`);
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+}
+
+async function sendOnce(method, url, { headers = {}, body } = {}) {
   const request = { method, url, headers, body };
   const response = await fetch(url, {
     method,
