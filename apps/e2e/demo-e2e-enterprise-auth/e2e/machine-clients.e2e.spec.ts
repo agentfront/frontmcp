@@ -70,45 +70,54 @@ describe('replacing what a client signs in with', () => {
     }
   });
 
-  ruleTest(
-    '2.3',
-    'reads the keys of a client from its address, again for a new key, and none once it withdrew them',
-    async () => {
-      let published: JWK[] = [];
-      let reads = 0;
-      keySet = createServer((_request, response) => {
-        reads += 1;
-        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ keys: published }));
-      });
-      await new Promise<void>((resolve) => keySet?.listen(0, '127.0.0.1', resolve));
-      const jwksUri = `http://127.0.0.1:${(keySet.address() as AddressInfo).port}/jwks`;
-      const [first, second] = [await newClientKey(), await newClientKey()];
-      const server = await serverWith({
-        dcr: { clients: [machine({ tokenEndpointAuthMethod: 'private_key_jwt', jwksUri })] },
-      });
-      const statusWithKey = async (key: ClientKey) => {
-        const assertion = assertionForm(await clientAssertion(key, 'robot', server.issuer));
-        return (await askForToken(server.tokenEndpoint, { ...GRANT, ...assertion })).status;
-      };
+  /** A server whose client publishes `keys.now` at its address, and how often that was read. */
+  async function publishingClient() {
+    const keys = { now: [] as JWK[], reads: 0 };
+    keySet = createServer((_request, response) => {
+      keys.reads += 1;
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ keys: keys.now }));
+    });
+    await new Promise<void>((resolve) => keySet?.listen(0, '127.0.0.1', resolve));
+    const jwksUri = `http://127.0.0.1:${(keySet.address() as AddressInfo).port}/jwks`;
+    const server = await serverWith({
+      dcr: { clients: [machine({ tokenEndpointAuthMethod: 'private_key_jwt', jwksUri })] },
+    });
+    const statusWithKey = async (key: ClientKey) => {
+      const assertion = assertionForm(await clientAssertion(key, 'robot', server.issuer));
+      return (await askForToken(server.tokenEndpoint, { ...GRANT, ...assertion })).status;
+    };
+    return { keys, server, statusWithKey };
+  }
 
-      published = [first.publicJwk];
-      expect(await statusWithKey(first)).toBe(200);
-      expect(await statusWithKey(first)).toBe(200);
-      expect(reads).toBe(1);
+  ruleTest('2.3', 'reads the keys of a client from its address, and again for a new key', async () => {
+    const { keys, server, statusWithKey } = await publishingClient();
+    const [first, second] = [await newClientKey(), await newClientKey()];
+    keys.now = [first.publicJwk];
+    expect(await statusWithKey(first)).toBe(200);
+    expect(await statusWithKey(first)).toBe(200);
+    expect(keys.reads).toBe(1);
 
-      published = [first.publicJwk, second.publicJwk];
-      await server.aMinuteLater();
-      expect(await statusWithKey(second)).toBe(200);
-      expect(await statusWithKey(first)).toBe(200);
-      expect(reads).toBe(2);
+    keys.now = [first.publicJwk, second.publicJwk];
+    await server.aMinuteLater();
+    expect(await statusWithKey(second)).toBe(200);
+    expect(await statusWithKey(first)).toBe(200);
+    expect(keys.reads).toBe(2);
+  });
 
-      published = [];
-      await server.aMinuteLater();
-      expect(await statusWithKey(await newClientKey())).toBe(401);
-      expect(await statusWithKey(first)).toBe(401);
-      expect(reads).toBe(3);
-    },
-  );
+  it('takes no key any more that a client withdrew, once its address is read again', async () => {
+    const { keys, server, statusWithKey } = await publishingClient();
+    const [known, unknown] = [await newClientKey(), await newClientKey()];
+    keys.now = [known.publicJwk];
+    expect(await statusWithKey(known)).toBe(200);
+
+    keys.now = [];
+    // One step only: the assertions are made with the clock of this process and live a minute
+    await server.aMinuteLater();
+    expect(await statusWithKey(known)).toBe(200);
+    expect(await statusWithKey(unknown)).toBe(401);
+    expect(keys.reads).toBe(2);
+    expect(await statusWithKey(known)).toBe(401);
+  });
 });
 
 ruleTest('2.4', 'gives a client tokens that live as long as it says', async () => {
