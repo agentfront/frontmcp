@@ -208,7 +208,7 @@ describe("McpClientService — remoteAuth: { mode: 'oauth' }", () => {
     const connecting = service.connect(connectRequest(credentials));
 
     await expect(connecting).rejects.toThrow(
-      /names the resource http:\/\/payroll\.test\/api, which is not http:\/\/remote\.test\/mcp/,
+      /names the resource http:\/\/payroll\.test\/api, which is not the configured address or http:\/\/remote\.test,/,
     );
     expect(tokenRequests).toHaveLength(0);
   });

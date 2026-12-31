@@ -61,6 +61,7 @@ class PingTool extends ToolContext {
 class DemoApp {}
 
 class FakeProcess extends EventEmitter {
+  exitCode?: number;
   readonly exit = jest.fn();
 }
 
@@ -99,7 +100,7 @@ describe('exitOnShutdownSignals({ whenOrphaned })', () => {
 
       expect(shutdown).toHaveBeenCalledTimes(1);
       expect(shutdown).toHaveBeenCalledWith(reason);
-      expect(target.exit).toHaveBeenCalledWith(0);
+      expect(target.exitCode).toBe(0);
       expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('shutting down'));
     },
   );

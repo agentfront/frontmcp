@@ -16,8 +16,11 @@ import {
   readTextWithLimit,
   rename,
   sha256Base64url,
+  SharedRun,
+  shownAddress,
   stat,
   unlink,
+  withShownAddress,
   writeFile,
 } from '@frontmcp/utils';
 
@@ -210,12 +213,12 @@ export class SaasPullSource implements SkillBundleSource, BundlePushReceiver {
   private pullFailureListeners = new Set<BundlePullFailureListener>();
   private pollHandle: NodeJS.Timeout | undefined;
   /** The pull running now, from start, a poll or a refresh; only one runs at a time. */
-  private inFlightPull: Promise<unknown> | undefined;
+  private readonly pull = new SharedRun<ResolvedBundle | undefined>();
   private stopped = false;
   private readonly jwksService = new JwksService({});
   private readonly replayGuard?: WebhookReplayGuard;
   private pushSigningKeys?: { keys: unknown[]; fetchedAt: number };
-  private pushSigningKeysLoading?: Promise<unknown[]>;
+  private readonly pushSigningKeysFetch = new SharedRun<unknown[]>();
   private warnedOfUnboundPushToken = false;
 
   constructor(
@@ -312,19 +315,21 @@ export class SaasPullSource implements SkillBundleSource, BundlePushReceiver {
 
   async start(): Promise<void> {
     // Single flight: a Cron Trigger can call refresh() during a cold start, and its pull is then the one in
-    // flight, so start() skips its own rather than race it. The check and the set have no await between them.
-    if (this.stopped || this.inFlightPull) {
+    // flight, so start() waits for it instead of its own. No await between the last check and the join.
+    let isPulled = false;
+    while (!this.stopped && !isPulled && this.pull.isRunning) isPulled = await this.pull.over();
+    if (this.stopped || isPulled) {
       this.schedulePoll();
       return;
     }
     try {
-      await this.exclusivePull(() => this.pullAtStart());
+      await this.pull.join(() => this.pullAtStart());
     } finally {
       this.schedulePoll();
     }
   }
 
-  private async pullAtStart(): Promise<void> {
+  private async pullAtStart(): Promise<undefined> {
     let bundle: ResolvedBundle | undefined;
     try {
       bundle = await this.fetchOnce();
@@ -346,15 +351,6 @@ export class SaasPullSource implements SkillBundleSource, BundlePushReceiver {
       return;
     }
     await this.notify(bundle);
-  }
-
-  /** Run `pull` as the one pull in flight, so a start, a poll and a refresh never pull at once. */
-  private exclusivePull<T>(pull: () => Promise<T>): Promise<T> {
-    const running = pull().finally(() => {
-      this.inFlightPull = undefined;
-    });
-    this.inFlightPull = running;
-    return running;
   }
 
   onChange(listener: BundleSourceListener): () => void {
@@ -407,11 +403,10 @@ export class SaasPullSource implements SkillBundleSource, BundlePushReceiver {
    */
   async refresh(): Promise<ResolvedBundle | undefined> {
     if (this.stopped) return undefined;
-    if (this.inFlightPull) {
-      await this.inFlightPull.catch(() => undefined);
-      return undefined;
+    while (this.pull.isRunning) {
+      if (await this.pull.over()) return undefined;
     }
-    return this.exclusivePull(async () => {
+    return this.pull.join(async () => {
       const bundle = await this.fetchOnce();
       await this.notify(bundle);
       return bundle;
@@ -420,15 +415,16 @@ export class SaasPullSource implements SkillBundleSource, BundlePushReceiver {
 
   private async pollOnce(): Promise<void> {
     if (this.stopped) return;
-    if (this.inFlightPull) {
+    if (this.pull.isRunning) {
       // Skip; previous poll still running.
       this.schedulePoll();
       return;
     }
     try {
-      await this.exclusivePull(async () => {
+      await this.pull.join(async () => {
         const bundle = await this.fetchOnce();
         await this.notify(bundle);
+        return bundle;
       });
     } catch (e) {
       const failure = describePullFailure(e);
@@ -461,6 +457,7 @@ export class SaasPullSource implements SkillBundleSource, BundlePushReceiver {
       return { status: res.status, body };
     } finally {
       clearTimeout(timer);
+      controller.abort();
     }
   }
 
@@ -487,44 +484,41 @@ export class SaasPullSource implements SkillBundleSource, BundlePushReceiver {
   private signingKeysForPush(): Promise<unknown[]> {
     const cached = this.pushSigningKeys;
     if (cached && Date.now() - cached.fetchedAt < PUSH_SIGNING_KEYS_TTL_MS) return Promise.resolve(cached.keys);
-    this.pushSigningKeysLoading ??= this.fetchSigningKeys()
-      .then((keys) => {
-        this.pushSigningKeys = { keys, fetchedAt: Date.now() };
-        return keys;
-      })
-      .finally(() => {
-        this.pushSigningKeysLoading = undefined;
-      });
-    return this.pushSigningKeysLoading;
+    return this.pushSigningKeysFetch.join(async () => {
+      const keys = await this.fetchSigningKeys();
+      this.pushSigningKeys = { keys, fetchedAt: Date.now() };
+      return keys;
+    });
   }
 
   private async fetchSigningKeys(): Promise<unknown[]> {
     const { jwksUrl } = this.options;
+    const shownJwksUrl = shownAddress(jwksUrl, { path: true });
     // The JWKS is public: never send the pull token with it.
     const { status, body } = await this.httpGet(jwksUrl, {
       Accept: 'application/json',
       'User-Agent': USER_AGENT,
     }).catch((error: unknown) => {
-      throw new SaasJwksUnavailableError(describePullFailure(error), { cause: error });
+      throw new SaasJwksUnavailableError(withShownAddress(describePullFailure(error), jwksUrl), { cause: error });
     });
     if (status < 200 || status >= 300) {
-      throw new SaasJwksUnavailableError(`JWKS ${jwksUrl} responded ${status}`);
+      throw new SaasJwksUnavailableError(`JWKS ${shownJwksUrl} responded ${status}`);
     }
     let jwks: JSONWebKeySet;
     try {
       jwks = JSON.parse(body) as JSONWebKeySet;
     } catch {
-      throw new SaasJwksUnavailableError(`JWKS ${jwksUrl} is not valid JSON`);
+      throw new SaasJwksUnavailableError(`JWKS ${shownJwksUrl} is not valid JSON`);
     }
     if (!jwks || !Array.isArray(jwks.keys) || jwks.keys.length === 0) {
-      throw new SaasJwksUnavailableError(`JWKS ${jwksUrl} has no keys`);
+      throw new SaasJwksUnavailableError(`JWKS ${shownJwksUrl} has no keys`);
     }
     // A JWKS with no key that could verify a token says nothing about the token: treat it like an
     // unreachable JWKS (a pull failure), and keep SaasPullTokenRejectedError for a token that a
     // usable key set refuses.
     const signingKeys = (jwks.keys as unknown[]).filter(isUsableSigningKey);
     if (signingKeys.length === 0) {
-      throw new SaasJwksUnavailableError(`JWKS ${jwksUrl} has no usable signing keys`);
+      throw new SaasJwksUnavailableError(`JWKS ${shownJwksUrl} has no usable signing keys`);
     }
     return signingKeys;
   }
@@ -538,7 +532,7 @@ export class SaasPullSource implements SkillBundleSource, BundlePushReceiver {
     if (!verified.ok || !verified.payload) {
       return {
         ok: false,
-        reason: `not a valid token from issuer "${expectedIssuer}" signed by a key in ${jwksUrl} (${verified.error ?? 'verification failed'})`,
+        reason: `not a valid token from issuer "${expectedIssuer}" signed by a key in ${shownAddress(jwksUrl, { path: true })} (${verified.error ?? 'verification failed'})`,
         tokenFailure: verified.failure ?? 'malformed',
       };
     }

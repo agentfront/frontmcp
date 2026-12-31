@@ -82,6 +82,15 @@ export class StdioJsonRpcProcess {
     return new Promise<number | null>((resolve) => this.child.once('exit', (code) => resolve(code)));
   }
 
+  /** Wait for a line on stdout or stderr. */
+  async logged(line: RegExp, timeoutMs = RESPONSE_TIMEOUT_MS): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (![...this.stdoutLines, ...this.stderrLines].some((one) => line.test(one))) {
+      if (Date.now() > deadline) throw new Error(`no line matches ${line}`);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+
   /** Send SIGTERM, leaving stdin open, and resolve with the exit code. */
   async terminate(): Promise<number | null> {
     if (this.hasExited()) return this.child.exitCode;

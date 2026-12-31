@@ -39,13 +39,14 @@ export function hasSizing(sizing?: WidgetSizing): sizing is WidgetSizing {
  */
 export function buildDataInjectionScript(options: {
   toolName: string;
+  serverName?: string;
   input?: unknown;
   output?: unknown;
   structuredContent?: unknown;
   sizing?: WidgetSizing;
   displayMode?: string;
 }): string {
-  const { toolName, input, output, structuredContent, sizing, displayMode } = options;
+  const { toolName, serverName, input, output, structuredContent, sizing, displayMode } = options;
 
   const lines = [
     `window.__mcpAppsEnabled = true;`,
@@ -54,6 +55,10 @@ export function buildDataInjectionScript(options: {
     `window.__mcpToolOutput = ${safeJsonForScript(output ?? null)};`,
     `window.__mcpStructuredContent = ${safeJsonForScript(structuredContent ?? null)};`,
   ];
+
+  if (serverName) {
+    lines.push(`window.__mcpServerName = ${safeJsonForScript(serverName)};`);
+  }
 
   if (hasSizing(sizing)) {
     lines.push(`window.__mcpWidgetSizing = ${safeJsonForScript(sizing)};`);

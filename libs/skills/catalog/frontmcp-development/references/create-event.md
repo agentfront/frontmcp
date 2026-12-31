@@ -1126,8 +1126,10 @@ delivery whose subscription is gone is dropped, also when one with the same id w
 
 Each attempt has `timeoutMs` (10 seconds), follows no redirect, and connects only to a public address over `https`. With
 all that your own code does in it (the hooks of `events:deliver` and `events:ended`, and `onUnsubscribe()`), it has 30
-seconds more. After that it counts as a failed one, on an edge runtime as not made: the event is sent again, with the
-same `webhook-id`, also when the callback already took it. A browser build without `AsyncContext` has no such limit.
+seconds more. After that it counts as a failed one, on an edge runtime as not made. An attempt whose hook of
+`events:deliver` needs longer is not waited for any longer, and the event is sent again, with the same `webhook-id`,
+also when the callback already took it. When `onUnsubscribe()` or a hook of `events:ended` needs longer, the
+subscription is gone already, and the event is not sent again. A browser build without `AsyncContext` has no such limit.
 At most `concurrency` (16, on a Cloudflare Worker 6) deliveries are in flight in one process, and at most
 `concurrencyPerSubscriber` (a quarter of `concurrency`, at least 1) of them go to the subscriptions of one owner, so the
 deliveries of a subscriber whose callbacks are slow wait for each other, not the deliveries of the others. Deliveries to

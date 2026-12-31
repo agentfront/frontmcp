@@ -99,7 +99,7 @@ async function endsInTime(
   return false;
 }
 
-const ranKeyOf = (key: string) => `${key}:ran`;
+export const ranKeyOf = (key: string) => `${key}:ran`;
 
 /** Note the run that is due as taken; undefined when none is. */
 async function takeDueRun(options: ClockedDutyOptions, storage: ClockedDutyStorage): Promise<TakenRun | undefined> {

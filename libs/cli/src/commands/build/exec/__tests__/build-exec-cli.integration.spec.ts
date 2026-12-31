@@ -36,7 +36,9 @@ jest.mock('../output-package', () => ({
   assertClientInstalled: jest.fn(),
   claimOutputPackage: jest.fn(),
   markCompiledFilesCommonJs: jest.fn(),
+  markCopiedPackage: jest.fn(),
   outputDependencies: jest.fn(),
+  outputPackageFile: jest.requireActual('../output-package').outputPackageFile,
   writeOutputPackage: jest.fn(),
 }));
 
@@ -768,16 +770,33 @@ describe('buildExec() integration', () => {
         '@modelcontextprotocol/client',
         'sharp',
       ]);
-      expect(outputPackage.writeOutputPackage).toHaveBeenCalledWith(outDir, dependencies);
+      expect(outputPackage.writeOutputPackage).toHaveBeenCalledWith(path.join(outDir, 'package.json'), dependencies);
     });
 
-    it('is left alone when no build wrote it', async () => {
+    it('is left alone when no build wrote it, and the list goes into a file of its own', async () => {
+      const dependencies = { dependencies: { '@frontmcp/sdk': '2.0.0' } };
       outputPackage.claimOutputPackage.mockResolvedValueOnce(false);
+      outputPackage.outputDependencies.mockResolvedValueOnce(dependencies);
 
       await build({ cli: false });
 
       expect(outputPackage.markCompiledFilesCommonJs).not.toHaveBeenCalled();
-      expect(outputPackage.writeOutputPackage).not.toHaveBeenCalled();
+      expect(outputPackage.writeOutputPackage.mock.calls).toEqual([
+        [path.join(outDir, 'test-app.package.json'), dependencies],
+      ]);
+      expect(fs.readFileSync(path.join(outDir, 'install-test-app.sh'), 'utf-8')).toContain('test-app.package.json');
+    });
+
+    it.each([
+      ['is marked as a copy when the compile fails, so that the next build claims it', true],
+      ['is left alone when the compile fails and no build wrote it', false],
+    ])('%s', async (_label, isClaimed) => {
+      outputPackage.claimOutputPackage.mockResolvedValueOnce(isClaimed);
+      mockRunCmd.mockRejectedValueOnce(new Error('tsc failed'));
+
+      await expect(build({ cli: false })).rejects.toThrow('tsc failed');
+
+      expect(outputPackage.markCopiedPackage.mock.calls).toEqual(isClaimed ? [[outDir]] : []);
     });
 
     it('is not reached without the MCP client: a CLI build stops before it compiles', async () => {

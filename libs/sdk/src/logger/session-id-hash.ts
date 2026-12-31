@@ -4,3 +4,8 @@ import { sha256Hex } from '@frontmcp/utils';
 export function sessionIdHash(sessionId: string): string {
   return sha256Hex(sessionId).slice(0, 12);
 }
+
+/** What a log shows for the id or the code of a sign-in: a short hash, which finds the log lines of one sign-in. */
+export function signInIdHash(idOrCode: string): string {
+  return sessionIdHash(idOrCode);
+}

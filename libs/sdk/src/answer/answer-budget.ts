@@ -328,7 +328,7 @@ function readerOf(outputSchema: Record<string, unknown>): ListedSchemaReader {
   try {
     parser = z.fromJSONSchema(
       withUndeclaredKeysAllowed(outputSchema) as Parameters<typeof z.fromJSONSchema>[0],
-      { defaultTarget: 'draft-2020-12' } as Parameters<typeof z.fromJSONSchema>[1],
+      { defaultTarget: 'draft-2020-12', registry: z.registry() } as Parameters<typeof z.fromJSONSchema>[1],
     );
   } catch (error) {
     parser = error instanceof Error ? error : new Error(String(error));

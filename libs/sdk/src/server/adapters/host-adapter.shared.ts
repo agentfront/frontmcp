@@ -104,6 +104,15 @@ export interface ExpressHostAdapterOptions {
    */
   requestTimeout?: number;
 
+  /** Connections the listener `start()` opens holds at once; one more is closed. No limit by default. */
+  maxConnections?: number;
+
+  /**
+   * JSON and form requests whose body is still arriving at once; one more answers the one that waits
+   * longest with 503. No limit by default.
+   */
+  maxPendingBodies?: number;
+
   /**
    * Supplemental listener metadata for the default DNS-rebinding allow-list.
    *
@@ -328,10 +337,11 @@ export function answerRequestError(error: unknown, _req: unknown, res: ErrorResp
   writeHttpResponse(res as unknown as ServerResponse, output).catch(() => res.destroy());
 }
 
-/** The request timeouts a host's listener applies: its options, or Node's defaults. */
+/** The limits a host's listener applies: its options, or Node's defaults. */
 export interface RequestTimeouts {
   headersTimeout: number;
   requestTimeout: number;
+  maxConnections?: number;
 }
 
 export function requestTimeouts(options?: ExpressHostAdapterOptions): RequestTimeouts {
@@ -341,6 +351,7 @@ export function requestTimeouts(options?: ExpressHostAdapterOptions): RequestTim
   return {
     requestTimeout,
     headersTimeout: requestTimeout > 0 ? Math.min(headersTimeout, requestTimeout) : headersTimeout,
+    maxConnections: options?.maxConnections,
   };
 }
 
@@ -349,6 +360,7 @@ export function withRequestTimeouts(server: http.Server, timeouts: RequestTimeou
   server.requestTimeout = timeouts.requestTimeout;
   server.headersTimeout = timeouts.headersTimeout;
   server.keepAliveTimeout = 75_000;
+  if (timeouts.maxConnections !== undefined) server.maxConnections = timeouts.maxConnections;
   return server;
 }
 

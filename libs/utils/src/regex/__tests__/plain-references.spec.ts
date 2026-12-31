@@ -364,12 +364,36 @@ describe('readReferences', () => {
     expect(read(schema)).toEqual({ keyword: '$ref', path: '/properties/two/not' });
   });
 
-  it('takes any name of a definition for Zod', () => {
-    expect(read({ $defs: { 'List of A': to }, items: from('#/$defs/List of A') }, 'zod')).toEqual({ from: 'to' });
-    expect(read({ $defs: { 'a%20b': to }, items: from('#/$defs/a%20b') }, 'zod')).toEqual({
-      keyword: '$ref',
-      path: '/items',
+  it.each<[string, string, Json]>([
+    ['with spaces', '#/$defs/List of A', { 'List of A': to }],
+    ['with an escape of a URL, which is none for Zod', '#/$defs/a%20b', { 'a%20b': to, 'a b': {} }],
+    ['with a percent sign alone', '#/$defs/100%', { '100%': to }],
+    ['with a slash and a tilde', '#/$defs/a~1b~01', { 'a/b~1': to }],
+  ])('takes the name of a definition as Zod does: %s', (_name, $ref, $defs) => {
+    expect(read({ $defs, items: from($ref) }, 'zod')).toEqual({ from: 'to' });
+  });
+
+  it('does not follow a name for Zod that no definition has', () => {
+    const unread = { keyword: '$ref', path: '/items' };
+
+    expect(read({ $defs: { 'a b': to }, items: from('#/$defs/a%20b') }, 'zod')).toEqual(unread);
+    expect(read({ $defs: {}, items: from('#/$defs/constructor') }, 'zod')).toEqual(unread);
+    expect(read({ items: from('#/$defs/a') }, 'zod')).toEqual(unread);
+  });
+
+  it('looks for a definition where Zod does, whichever keyword the $ref has', () => {
+    expect(read({ $defs: { a: to }, definitions: { a: {} }, items: from('#/definitions/a') }, 'zod')).toEqual({
+      from: 'to',
     });
+    expect(read({ definitions: { a: to }, items: from('#/definitions/a') }, 'zod')).toEqual({ from: 'to' });
+  });
+
+  it('takes no pointer to `definitions` where the schema has `$defs` too, if any reader can come after it', () => {
+    const schema = { $defs: { a: {} }, definitions: { a: to }, items: from('#/definitions/a') };
+
+    expect(readReferences(schema)).toEqual({ unread: { keyword: '$ref', path: '/items' } });
+    for (const reader of ['ajv', 'cfworker'] as const) expect(read(schema, reader)).toEqual({ from: 'to' });
+    expect(readReferences({ ...schema, $defs: undefined })).toHaveProperty('targets');
   });
 
   it('takes no $id for Zod, which reads none', () => {

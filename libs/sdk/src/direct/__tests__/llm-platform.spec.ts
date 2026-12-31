@@ -111,6 +111,25 @@ describe('llm-platform', () => {
       },
     ];
 
+    it.each([
+      ['openai', false],
+      ['claude', false],
+      ['langchain', false],
+      ['vercel-ai', false],
+      ['raw', true],
+    ] as const)('lists a tool for the app page only in the %s format: %s', (platform, listed) => {
+      const pageTool: McpTool = {
+        name: 'confirm_order',
+        inputSchema: { type: 'object' },
+        _meta: { ui: { visibility: ['app'] } },
+      };
+
+      const formatted = JSON.stringify(formatToolsForPlatform([...createMockTools(), pageTool], platform));
+
+      expect(formatted).toContain('get_weather');
+      expect(formatted.includes('confirm_order')).toBe(listed);
+    });
+
     describe('OpenAI format', () => {
       it('should format tools for OpenAI', () => {
         const tools = createMockTools();

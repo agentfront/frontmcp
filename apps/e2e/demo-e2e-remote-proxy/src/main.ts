@@ -42,12 +42,15 @@ const sqlitePath = process.env['TOKEN_STORAGE_SQLITE_PATH'];
 const entryPath = process.env['ENTRY_PATH'];
 // Other issuers the provider names users with, comma-separated (`providerConfig.additionalIssuers`); none by default.
 const additionalIssuers = process.env['UPSTREAM_ADDITIONAL_ISSUERS']?.split(',').filter(Boolean);
+// The provider's account API the `account` tool calls; `this.fetch()` may reach its host, also a loopback one.
+const accountApi = process.env['UPSTREAM_ACCOUNT_API'];
 
 @FrontMcp({
   info: { name: 'Demo Remote OAuth Proxy', version: '0.1.0' },
   apps: [ProfileApp, NotesApp],
   logging: { level: LogLevel.Warn },
   http: { port, ...(entryPath && { entryPath }) },
+  ...(accountApi && { fetch: { egress: { allow: [new URL(accountApi).hostname] } } }),
   auth: {
     mode: 'remote',
     // The e2e specs sign in with ad-hoc client ids that aren't registered.
@@ -59,6 +62,8 @@ const additionalIssuers = process.env['UPSTREAM_ADDITIONAL_ISSUERS']?.split(',')
     tokenStorage: sqlitePath ? { sqlite: { path: sqlitePath } } : 'memory',
     // The claim `auth.tenant` reads the caller's tenant from; none by default
     ...(process.env['AUTH_TENANT'] && { tenant: process.env['AUTH_TENANT'] }),
+    // INCREMENTAL_AUTH=1 answers a tool of an app the token doesn't cover with an "authorize this app" link
+    ...(process.env['INCREMENTAL_AUTH'] === '1' && { incrementalAuth: { enabled: true } }),
     // AUTH_TENANT_OPTIONAL=1 serves a token without that tenant (`tenantRequired: false`)
     ...(process.env['AUTH_TENANT_OPTIONAL'] === '1' && { tenantRequired: false }),
     providerConfig: {

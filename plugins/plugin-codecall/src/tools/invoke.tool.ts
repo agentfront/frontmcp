@@ -37,6 +37,7 @@ import {
   checkCodeCallToolAccess,
   isBlockedSelfReference,
   isJudgedTool,
+  type AllowedCodeCallTool,
   type CodeCallToolAccess,
 } from '../security';
 import { hidingFromCaller, isOutOfReach } from '../security/codecall-discovery-authorities';
@@ -184,7 +185,7 @@ export default class InvokeTool extends ToolContext {
   /** Runs the call the policy allowed: its budgets, its review, then its tool. */
   private async invoke(
     { tool: toolName, input: toolInput }: InvokeToolInput,
-    decision: CodeCallToolAccess<ToolEntry> & { allowed: true },
+    decision: AllowedCodeCallTool<ToolEntry>,
     access: { directCall: boolean; surface: string | undefined },
     call: CallInRequest,
     executionId: string,
@@ -258,7 +259,7 @@ export default class InvokeTool extends ToolContext {
       },
       {
         name: callName,
-        isJudged: (found) => isJudgedTool(this.scope, config, decision.entry, found, access),
+        isJudged: (found) => isJudgedTool(this.scope, config, decision, found, access),
         logger: this.logger,
       },
     );

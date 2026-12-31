@@ -31,6 +31,9 @@ import { type Scope } from '../../scope/scope.instance';
 import { jobExecutionManagerOf } from '../job-run-access';
 import { StorageJobStateStore } from '../store/storage-job-state.store';
 
+// The first case starts a server whose code is not compiled yet
+jest.setTimeout(30_000);
+
 const ALICE = 'alice-key';
 const BOB = 'bob-key';
 const MINUTE_MS = 60_000;
@@ -646,6 +649,18 @@ describe('the background jobs of one caller', () => {
 
     expect(await slow).toMatchObject({ isError: true, _meta: { code: 'JOB_BACKGROUND_LIMIT' } });
     expect(runs.handedOver).toHaveLength(1);
+  });
+
+  it('are counted for each server on the job store, and for all instances of a server together', async () => {
+    const jobs = { enabled: true, store: { type: 'cloudflare-d1' }, background: { maxRunsPerCaller: 1 } };
+    await startWorker({ jobs });
+    const secondInstance = await startServer({ jobs }, runs);
+    const otherServer = await startServer({ jobs, info: { name: 'shipping', version: '1.0.0' } }, runs);
+    const isRefusedAt = async (server: TestFetchServer) =>
+      !!(await callTool('execute_job', { name: 'export', background: true }, ALICE, server)).isError;
+
+    expect([await isRefusedAt(worker), await isRefusedAt(secondInstance)]).toEqual([false, true]);
+    expect([await isRefusedAt(otherServer), await isRefusedAt(otherServer)]).toEqual([false, true]);
   });
 
   it('are as many as jobs.background.maxRunsPerCaller says', async () => {

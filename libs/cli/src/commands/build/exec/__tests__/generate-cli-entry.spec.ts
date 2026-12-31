@@ -1299,6 +1299,16 @@ describe('generateCliEntry', () => {
       expect(source).toContain('runUnixSocket');
     });
 
+    it.each([true, false])('lets a daemon that failed to start end by itself (selfContained: %s)', (selfContained) => {
+      const failures = generateCliEntry(makeOptions({ selfContained }))
+        .split('\n')
+        .filter((line) => line.includes('Daemon failed:'));
+      expect(failures).toHaveLength(2);
+      for (const line of failures) {
+        expect(line).toContain('process.exitCode = 1; setTimeout(function() { process.exit(1); }, 2000).unref();');
+      }
+    });
+
     it('should spawn process.execPath with daemon mode env in selfContained/SEA mode', () => {
       const source = generateCliEntry(makeOptions({
         appName: 'my-server',

@@ -94,6 +94,12 @@ function normalized(answer: ElicitResult): ElicitResult {
   return answer.status === 'accept' ? { status: 'accept', content: answer.content } : { status: answer.status };
 }
 
+function isSameQuestion(left: QuestionRequest | QuestionRecord, right: QuestionRequest): boolean {
+  return (
+    left.message === right.message && JSON.stringify(left.requestedSchema) === JSON.stringify(right.requestedSchema)
+  );
+}
+
 /**
  * Persistent questions, kept per subject in a storage with atomic compare-and-set: one record per subject and key,
  * whose answer the newest call waiting on it takes, once.
@@ -147,14 +153,16 @@ export class QuestionStore implements HttpRouteTopicSource {
   /**
    * Put back an answer a call took but could not hand on, so the next call that asks gets it. `expiresAt`, the expiry of
    * the question it was taken from, is kept: an answer put back never outlives its question, and one past it is dropped.
+   * So is one whose key has another question by now.
    */
   async restore(request: QuestionRequest, answer: ElicitResult, expiresAt?: number): Promise<void> {
     if (expiresAt !== undefined && expiresAt <= Date.now()) return;
     const storageKey = this.recordKey(request.subject, request.key);
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const current = await this.read(storageKey, request.subject);
-      if (current?.record.answer) return;
       if (current) {
+        // Another question asked under the key since then keeps waiting for an answer of its own
+        if (current.record.answer || !isSameQuestion(current.record, request)) return;
         if (await this.replace(storageKey, current.raw, { ...current.record, answer })) return;
         continue;
       }

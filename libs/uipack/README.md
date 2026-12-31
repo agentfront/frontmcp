@@ -138,7 +138,7 @@ The script detects the host and sets `window.FrontMcpBridge`:
 | `sendMessage(text)`, `openLink(url)`                                         | Add a message to the conversation, open a link, through the host.                            |
 | `requestDisplayMode(mode)`, `setSize({ width?, height? })`, `requestClose()` | Ask for `inline`, `fullscreen` or `pip`, report the widget's size, ask to remove the widget. |
 | `updateModelContext(data, merge?)`                                           | Tell the host what the model should know, where the host supports it.                        |
-| `getWidgetState()`, `setWidgetState(state)`                                  | State kept in `localStorage`.                                                                |
+| `getWidgetState()`, `setWidgetState(state)`                                  | State kept in `localStorage`, for each server and tool.                                      |
 
 ### Fetching TypeScript definitions
 

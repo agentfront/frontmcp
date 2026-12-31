@@ -28,11 +28,12 @@ export interface ProviderTokenRecord {
 /**
  * When a record is dropped. Its access token's expiry, unless it holds a refresh token: the access
  * token is then renewed with it, so the record stays until it hasn't been written for as long as
- * FrontMCP's own refresh tokens live.
+ * FrontMCP's own refresh tokens live. Undefined for an access token without an expiry, which is never
+ * renewed: nothing in the record says how long it is kept.
  */
 export function recordDropAt(record: ProviderTokenRecord): number | undefined {
-  if (!record.refreshToken) return record.expiresAt;
-  return Math.max(record.expiresAt ?? 0, record.updatedAt + REFRESH_TOKEN_TTL_MS);
+  if (!record.refreshToken || record.expiresAt === undefined) return record.expiresAt;
+  return Math.max(record.expiresAt, record.updatedAt + REFRESH_TOKEN_TTL_MS);
 }
 
 /**

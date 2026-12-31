@@ -15,14 +15,14 @@ describe('Dashboard Types', () => {
     it('should have correct defaults', () => {
       const result = cdnConfigSchema.parse({});
 
-      expect(result.react).toBe('https://esm.sh/react@19');
-      expect(result.reactDom).toBe('https://esm.sh/react-dom@19');
-      expect(result.reactDomClient).toBe('https://esm.sh/react-dom@19/client');
-      expect(result.reactJsxRuntime).toBe('https://esm.sh/react@19/jsx-runtime');
-      expect(result.reactRouter).toBe('https://esm.sh/react-router-dom@7');
-      expect(result.xyflow).toBe('https://esm.sh/@xyflow/react@13?external=react,react-dom');
+      expect(result.react).toBe('https://esm.sh/react@19.3.1');
+      expect(result.reactDom).toBe('https://esm.sh/react-dom@19.3.1?external=react');
+      expect(result.reactDomClient).toBe('https://esm.sh/react-dom@19.3.1/client?external=react');
+      expect(result.reactJsxRuntime).toBe('https://esm.sh/react@19.3.1/jsx-runtime');
+      expect(result.reactRouter).toBe('https://esm.sh/react-router-dom@7.18.8?external=react,react-dom');
+      expect(result.xyflow).toBe('https://esm.sh/@xyflow/react@13.1.0?external=react,react-dom');
       expect(result.dagre).toBe('https://esm.sh/dagre@0.8.5');
-      expect(result.xyflowCss).toBe('https://esm.sh/@xyflow/react@13/dist/style.css');
+      expect(result.xyflowCss).toBe('https://esm.sh/@xyflow/react@13.1.0/dist/style.css');
     });
 
     it('should allow custom CDN URLs', () => {
@@ -73,7 +73,7 @@ describe('Dashboard Types', () => {
       expect(result.basePath).toBe('/dashboard');
       expect(result.enabled).toBeUndefined();
       expect(result.auth.enabled).toBe(false);
-      expect(result.cdn.react).toBe('https://esm.sh/react@19');
+      expect(result.cdn.react).toBe('https://esm.sh/react@19.3.1');
     });
 
     it('should accept custom basePath', () => {

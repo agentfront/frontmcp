@@ -19,7 +19,7 @@ describe('cloudflare entry with a clock', () => {
       'const worker = createDecoratedWorker({ clock: {"store":{"type":"cloudflare-d1"}}, bridgeEnv: bridgeEnvToProcess });',
     );
     expect(entry).toContain(
-      '  async scheduled(event, env) {\n    bridgeEnvToProcess(env);\n    await worker.scheduled(event, env);\n  },\n};\n',
+      '  async scheduled(event, env, ctx) {\n    bridgeEnvToProcess(env);\n    await worker.scheduled(event, env, ctx);\n  },\n};\n',
     );
   });
 

@@ -41,6 +41,21 @@ describe('the browser sign-in cookie', () => {
     expect(users).toHaveLength(BROWSER_SIGNIN_MAX_USERS);
   });
 
+  it('counts a sign-in at each server it was at', () => {
+    const atDesk = browserSigninCookieValue([], 'alice', SECRET, undefined, 'desk');
+    const atBoth = browserSigninCookieValue(
+      readBrowserSignins(cookieHeader(atDesk), SECRET),
+      'alice',
+      SECRET,
+      undefined,
+      'support',
+    );
+
+    expect(browserSignedInAs(cookieHeader(atDesk), 'alice', SECRET, { serverName: 'desk' })).toBe(true);
+    expect(browserSignedInAs(cookieHeader(atBoth), 'alice', SECRET, { serverName: 'desk' })).toBe(true);
+    expect(browserSignedInAs(cookieHeader(atBoth), 'alice', SECRET, { serverName: 'support' })).toBe(true);
+  });
+
   it('stops counting a sign-in once it expires', () => {
     const value = browserSigninCookieValue([], 'alice', SECRET, 0);
 

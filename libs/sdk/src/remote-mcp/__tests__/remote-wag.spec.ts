@@ -255,7 +255,7 @@ describe('RemoteWagTokenSource: the authorization server a grant is for', () => 
     await call(source);
 
     const tokenCall = fetchMock.mock.calls.find(([input]) => String(input) === TOKEN_ENDPOINT);
-    expect(tokenCall?.[1]?.redirect).toBe('error');
+    expect(tokenCall?.[1]?.redirect).toBe('manual');
   });
 
   it('asks for a token, and warns once, when the server lists jwt-bearer but not the WAG profile', async () => {

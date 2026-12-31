@@ -413,7 +413,9 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
   ): boolean {
     const localAuth = this.scope.auth as Partial<LocalPrimaryAuth>;
     const bound = localAuth.requiresSignedInBrowser === true;
-    if (requestOpensConnectPage(this.rawInput.request, bound, owner, localAuth.signingSecret ?? '')) return false;
+    const { request } = this.rawInput;
+    const serverName = this.scope.metadata?.info?.name;
+    if (requestOpensConnectPage(request, bound, owner, localAuth.signingSecret ?? '', serverName)) return false;
     onRefused?.();
     const user = account ?? 'the user it was made for';
     this.respond(
@@ -429,10 +431,11 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
     return true;
   }
 
-  /** Verify the signed resume token against the server secret (constant-time + expiry). */
+  /** Verify the signed resume token against the server secret (constant-time + expiry), and that this server made it. */
   private verifyToken(token: string, localAuth: LocalPrimaryAuth): CredentialResumePayload | null {
     const secret = new TextDecoder().decode(localAuth.secret);
-    return verifyCredentialResumeToken(token, secret);
+    const payload = verifyCredentialResumeToken(token, secret);
+    return payload?.server === this.scope.metadata?.info?.name ? payload : null;
   }
 
   /** Resolve the single credential field to render from `login.fields` (first field), or a default. */

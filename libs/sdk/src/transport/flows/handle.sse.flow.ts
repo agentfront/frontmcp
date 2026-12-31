@@ -1,4 +1,5 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
+import { sha256Hex } from '@frontmcp/utils';
 
 import { createSessionId } from '../../auth/session/utils/session-id.utils';
 import {
@@ -267,7 +268,7 @@ export default class HandleSseFlow extends FlowBase<typeof name> {
         // Session existed but was terminated/evicted → HTTP 404 (client should re-initialize)
         logger.info('Session expired - client should re-initialize', {
           sessionId: session.id?.slice(0, 20),
-          tokenHash: token.slice(0, 8),
+          tokenHash: sha256Hex(token).slice(0, 12),
           method: body?.['method'],
           requestId: body?.['id'],
         });
@@ -276,7 +277,7 @@ export default class HandleSseFlow extends FlowBase<typeof name> {
         // Session was never created → HTTP 404 (per user requirement: invalid/missing session = 404)
         logger.warn('Session not initialized - client attempted request without initializing', {
           sessionId: session.id?.slice(0, 20),
-          tokenHash: token.slice(0, 8),
+          tokenHash: sha256Hex(token).slice(0, 12),
           method: body?.['method'],
           requestId: body?.['id'],
           userAgent: (request.headers?.['user-agent'] as string | undefined)?.slice(0, 50),

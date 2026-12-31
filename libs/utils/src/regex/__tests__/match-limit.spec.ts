@@ -28,6 +28,20 @@ describe('matchLimitCheck', () => {
     expect(matchLimitCheck(schema)).toBeUndefined();
   });
 
+  it('counts a pattern with the flags it is matched with', () => {
+    const schema = { pattern: SLOW };
+    const capitals = long.toUpperCase();
+    const checkWith = (...flags: string[]) => matchLimitCheck(schema, 'zod', new Map([[SLOW, new Set(flags)]]));
+
+    expect(matchLimitCheck(schema, 'zod')?.(capitals)).toBeUndefined();
+    expect(checkWith('')?.(capitals)).toBeUndefined();
+    for (const flags of [['i'], ['', 'i'], ['giv']]) expect(checkWith(...flags)?.(capitals)?.path).toEqual([]);
+
+    const onlyWithV = `${SLOW}[[0-9]--[5]]`;
+    const check = matchLimitCheck({ pattern: onlyWithV }, 'zod', new Map([[onlyWithV, new Set(['v'])]]));
+    expect(check?.(long)?.path).toEqual([]);
+  });
+
   it('says what is too long, how long it is and what the limit is', () => {
     const schema = { properties: { to: { items: { pattern: SLOW } } } };
 
@@ -129,6 +143,20 @@ describe('matchLimitCheck', () => {
       expect(
         firstUnmatched(schema, { body: 'a'.repeat(1_000_000), note: 'a'.repeat(1_000_000), to: ['a@'] }),
       ).toBeUndefined();
+    });
+  });
+
+  it('counts the steps of a pattern once for all branches of a union that have it', () => {
+    const pattern = '^[a-z0-9]+(-[a-z0-9]+)*-?[a-z0-9]*[a-z]+$';
+    const unionOf = (branches: number) => ({
+      anyOf: Array.from({ length: branches }, (_, id) => ({ pattern, title: `${id}` })),
+    });
+    const text = 'abcde-'.repeat(3_000) + 'a';
+
+    expect(matchLimitCheck(unionOf(1_000))?.(text)).toBeUndefined();
+    expect(matchLimitCheck(unionOf(100_000))?.(text)).toMatchObject({
+      path: [],
+      pattern: { pattern, path: '/anyOf/0' },
     });
   });
 

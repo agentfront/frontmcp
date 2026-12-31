@@ -48,6 +48,7 @@
     "subpath-exports-must-compile.ts",
     "config-input-must-compile.ts",
     "principal-must-compile.ts",
+    "auth-accessors-must-compile.ts",
     "http-routes-must-compile.ts",
     "direct-server-must-fail.ts"
   ]

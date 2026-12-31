@@ -66,7 +66,8 @@ export interface UIContentSecurityPolicy {
  * `onclick` or a `javascript:` link in markup a template builds (`ctx.helpers.html`, `trustedHtml`,
  * an HTML string) is kept, which is what widgets with inline scripts rely on. Values interpolated
  * into `` html`…` `` are escaped either way, and so are plain string results unless
- * `escapeStringResults: false`.
+ * `escapeStringResults: false`. Escaping keeps a value inside a quoted attribute; it does not check
+ * what the value means there: of URLs, only `javascript:` and `vbscript:` ones are left out.
  *
  * With `contentSecurity` set, even to `{}`, the markup FrontMCP builds on the server from the
  * template is sanitized before it goes into the page. The sanitizer reads the markup as the

@@ -1,5 +1,7 @@
 // file: plugins/plugin-dashboard/src/__tests__/html.generator.spec.ts
 
+import { runInNewContext } from 'node:vm';
+
 import 'reflect-metadata';
 
 import { dashboardPluginOptionsSchema } from '../dashboard.types';
@@ -14,8 +16,8 @@ describe('generateDashboardHtml', () => {
       expect(html).toContain('<!DOCTYPE html>');
       expect(html).toContain('<title>FrontMCP Dashboard</title>');
       expect(html).toContain('importmap');
-      expect(html).toContain('https://esm.sh/react@19');
-      expect(html).toContain('https://esm.sh/react-dom@19');
+      expect(html).toContain('https://esm.sh/react@19.3.1');
+      expect(html).toContain('https://esm.sh/react-dom@19.3.1?external=react');
       expect(html).toContain('@xyflow/react');
       expect(html).toContain('dagre');
     });
@@ -53,7 +55,7 @@ describe('generateDashboardHtml', () => {
       const options = dashboardPluginOptionsSchema.parse({});
       const html = generateDashboardHtml(options);
 
-      expect(html).toContain('<link rel="stylesheet" href="https://esm.sh/@xyflow/react@13/dist/style.css"');
+      expect(html).toContain('<link rel="stylesheet" href="https://esm.sh/@xyflow/react@13.1.0/dist/style.css"');
     });
 
     it('ranks its reset below the XyFlow layer, declared before the stylesheet', () => {
@@ -230,5 +232,29 @@ describe('generateDashboardHtml', () => {
       expect(html).toContain("sseUrl: '/dashboard/sse'");
       expect(html).not.toContain('test-token');
     });
+  });
+});
+
+describe('the address of the page', () => {
+  const addressAfter = (href: string, options: Record<string, unknown> = {}) => {
+    const html = generateDashboardHtml(dashboardPluginOptionsSchema.parse({ enabled: true, ...options }));
+    const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';
+    let address = href;
+    const history = {
+      state: null,
+      replaceState: (_state: unknown, _title: string, next: URL) => (address = next.href),
+    };
+    runInNewContext(script, { URL, location: { href }, history });
+    return address;
+  };
+
+  it.each([
+    ['the built-in page', {}],
+    ['a page of its own bundle', { cdn: { entrypoint: 'https://cdn.example.com/ui.js' } }],
+  ])('loses the token and keeps the rest, on %s', (_name, options) => {
+    expect(addressAfter('http://localhost/dashboard?token=abc&tab=2#top', options)).toBe(
+      'http://localhost/dashboard?tab=2#top',
+    );
+    expect(addressAfter('http://localhost/dashboard?tab=2', options)).toBe('http://localhost/dashboard?tab=2');
   });
 });

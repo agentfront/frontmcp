@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 
-import { FrontMcpConfig, FrontMcpLogger } from '@frontmcp/sdk';
+import { FrontMcpConfig, FrontMcpLogger, ScopeEntry } from '@frontmcp/sdk';
 
 import CachePlugin from '../cache.plugin';
 import { CacheStoreToken } from '../cache.symbol';
@@ -491,6 +491,7 @@ describe('CachePlugin', () => {
       };
       (plugin as any).get = (token: any) => {
         if (token === CacheStoreToken) return mockCacheStore;
+        if (token === ScopeEntry) return { metadata: { info: { name: 'desk' } } };
         return {
           getStore: () => ({ metadata: {} }),
         };
@@ -768,6 +769,7 @@ describe('CachePlugin', () => {
       };
       (plugin as any).get = (token: any) => {
         if (token === CacheStoreToken) return mockCacheStore;
+        if (token === ScopeEntry) return { metadata: { info: { name: 'desk' } } };
         return {
           getStore: () => ({ metadata: {} }),
         };

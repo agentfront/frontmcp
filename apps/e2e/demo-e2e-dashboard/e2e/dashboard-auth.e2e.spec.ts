@@ -76,6 +76,16 @@ describe('Dashboard authentication (GHSA-rgxj-434m-vxh3)', () => {
       expect(res.headers.get('content-type')).toContain('text/html');
     });
 
+    it('lets the page load again without the token in its address, for 12 hours', async () => {
+      const first = await fetch(`${baseUrl}/dashboard?token=${TOKEN}`);
+      const setCookie = first.headers.get('set-cookie') ?? '';
+
+      expect(setCookie).toContain('Max-Age=43200');
+      expect(first.headers.get('cache-control')).toBe('no-store');
+      const again = await fetch(`${baseUrl}/dashboard`, { headers: { cookie: setCookie.split(';')[0] } });
+      expect(again.status).toBe(200);
+    });
+
     it('serves the page for the configured token as a bearer header', async () => {
       // Preferred over the query form: a URL token lands in access logs,
       // Referer headers and browser history.

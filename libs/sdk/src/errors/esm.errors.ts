@@ -111,7 +111,8 @@ export class EsmRegistryAuthError extends PublicMcpError {
 
   constructor(registryUrl?: string, details?: string) {
     super(`Authentication failed for npm registry${details ? `: ${details}` : ''}`, 'ESM_REGISTRY_AUTH_ERROR', 401);
-    this.registryUrl = registryUrl;
+    // Not enumerable: a printed error shows its fields, and an address can hold a key
+    Object.defineProperty(this, 'registryUrl', { value: registryUrl, enumerable: false });
     this.details = details;
   }
 }

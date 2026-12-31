@@ -219,6 +219,22 @@ describe('OtlpSink', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('waits on close for an export that has begun', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    fetchSpy.mockReturnValue(new Promise<Response>((resolve) => (answer = resolve)));
+    const sink = new OtlpSink({ endpoint: 'http://localhost:4318', flushIntervalMs: 0 });
+    sink.write(makeEntry());
+    void sink.flush();
+    const closed = jest.fn();
+    const closing = sink.close().then(closed);
+
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(closed).not.toHaveBeenCalled();
+    answer(new Response('ok', { status: 200 }));
+    await closing;
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('should set scope name', async () => {
     const sink = new OtlpSink({ endpoint: 'http://localhost:4318', flushIntervalMs: 0 });
     sink.write(makeEntry());

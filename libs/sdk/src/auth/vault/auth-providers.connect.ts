@@ -49,6 +49,8 @@ const CARRIED_LINK_MIN_LIFE_MS = 60_000;
  */
 export interface AuthProvidersConnectLink {
   kind: typeof LINK_KIND;
+  /** The `info.name` of the server that made the link: no other server opens it. */
+  server?: string;
   provider: string;
   /** The named connection the page keeps the credential for; absent for the default one (#1678). */
   connection?: string;
@@ -68,6 +70,7 @@ export interface AuthProvidersConnectOptions {
   /** Where each link's single use is recorded: the vault's store, so every instance on it sees the use. */
   storage: StorageAdapter;
   signingSecret: string;
+  serverName?: string;
   scopePath: string;
   fallbackOrigin: string;
   logger: FrontMcpLogger;
@@ -124,6 +127,7 @@ export class AuthProvidersConnect {
 
     const link = (confirm: boolean): AuthProvidersConnectLink => ({
       kind: LINK_KIND,
+      server: this.options.serverName,
       provider: providerName,
       ...(named !== undefined && { connection: named }),
       user: principalOf(user.sub, ctx, this.options.userStoreIssuer),
@@ -179,6 +183,7 @@ export class AuthProvidersConnect {
       return undefined;
     }
     const link = verifyData<AuthProvidersConnectLink>(signed, { secret: this.options.signingSecret });
+    if (link?.server !== this.options.serverName) return undefined;
     if (link?.kind !== LINK_KIND || typeof link.provider !== 'string' || typeof link.jti !== 'string') return undefined;
     if (typeof link.user?.sub !== 'string' || typeof link.account !== 'string') return undefined;
     if (link.confirm !== undefined && link.confirm !== true) return undefined;

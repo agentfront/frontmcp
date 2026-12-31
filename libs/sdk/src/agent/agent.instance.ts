@@ -81,6 +81,7 @@ import {
   buildParsedToolResultAsync,
   normalizeTool,
 } from '../tool/tool.utils';
+import { isAppOnlyTool } from '../tool/ui/app-only-tools';
 import { createAdapter, withProviderToolNames, type ConfigResolver, type CreateAdapterOptions } from './adapters';
 import {
   AGENT_BUILTIN_TOOL_DEFINITIONS,
@@ -843,8 +844,8 @@ export class AgentInstance<
    *    (a nested agent always through that scope's `tools:call-tool` flow, see {@link createToolExecutor});
    * 3. with `swarm.canSeeOtherAgents`, the `invoke_<agent>` tools of the other agents of its scope that it
    *    sees (`swarm.visibleAgents`, and each one's `swarm.isVisible`), run through that scope;
-   * 4. with `execution.inheritParentTools`, the tools of the scope it is registered in, other than agents,
-   *    run through that scope.
+   * 4. with `execution.inheritParentTools`, the tools of the scope it is registered in, other than agents and
+   *    the tools for an MCP Apps page only, run through that scope.
    * A name already taken by an earlier tool is not offered again (an own tool by a built-in's name fails
    * startup instead, see {@link assertNoBuiltinToolClash}). Only tools whose `availableWhen.surface`
    * offers them to agents are included.
@@ -909,7 +910,10 @@ export class AgentInstance<
     return this.scope.agents?.getVisibleAgentsFor(this) ?? [];
   }
 
-  /** With `execution.inheritParentTools`, the tools of the scope this agent is registered in, other than agents. */
+  /**
+   * With `execution.inheritParentTools`, the tools of the scope this agent is registered in, other than agents and the
+   * tools for an MCP Apps page only.
+   */
   private getInheritedTools(): ToolEntry[] {
     if (this.record.metadata.execution?.inheritParentTools !== true) return [];
     const agentTools = new Set<ToolEntry>();
@@ -917,7 +921,9 @@ export class AgentInstance<
       const tool = agent.getToolInstance();
       if (tool) agentTools.add(tool);
     }
-    return (this.scope.tools?.getTools() ?? []).filter((tool) => !agentTools.has(tool));
+    return (this.scope.tools?.getTools() ?? []).filter(
+      (tool) => !agentTools.has(tool) && !isAppOnlyTool(tool.metadata),
+    );
   }
 
   /**

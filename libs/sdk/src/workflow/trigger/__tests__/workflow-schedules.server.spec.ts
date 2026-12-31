@@ -210,6 +210,31 @@ describe('scheduled workflows in a server', () => {
     }
   });
 
+  it('start in each app that has an endpoint of its own, also under one workflow name', async () => {
+    const digestOf = (audience: string) => {
+      @Workflow({
+        name: 'digest',
+        trigger: 'schedule',
+        schedule: { cron: '* * * * * *', input: { audience } },
+        steps: [{ id: 'send', jobName: 'send-digest' }],
+      })
+      class AppDigestWorkflow {}
+
+      @App({ id: audience, name: audience, standalone: true, jobs: [SendDigestJob], workflows: [AppDigestWorkflow] })
+      class DigestApp {}
+      return DigestApp;
+    };
+    const server = await FrontMcpInstance.createDirect({ ...CONFIG, apps: [digestOf('sales'), digestOf('support')] });
+    const audiences = () => new Set(sent.map(({ audience }) => audience));
+    try {
+      await until(() => audiences().size === 2);
+    } finally {
+      await server.dispose();
+    }
+
+    expect([...audiences()].sort()).toEqual(['sales', 'support']);
+  });
+
   it('are listed with their trigger', async () => {
     const server = await FrontMcpInstance.createDirect(CONFIG);
     try {

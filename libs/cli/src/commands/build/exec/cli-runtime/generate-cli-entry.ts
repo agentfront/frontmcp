@@ -36,6 +36,8 @@ export interface CliEntryOptions {
   oauthConfig?: OAuthConfig;
   /** When true, generate static requires that esbuild can resolve (for SEA builds). */
   selfContained?: boolean;
+  /** The file of the build that `install` makes the `package.json` of the installed copy. */
+  packageFile?: string;
   /** `deployments[].env` of the cli target: defaults set before anything runs (#680). */
   env?: Record<string, string>;
   /** The app's Node.js range; the generated `doctor` checks its minimum major. Defaults to the CLI's own. */
@@ -114,7 +116,7 @@ export function generateCliEntry(options: CliEntryOptions): string {
     ] : []),
     generateServeCommand(serverBundleFilename, selfContained),
     generateDoctorCommand(appName, options.nativeDeps, minNodeMajor),
-    generateInstallCommand(appName, options.nativeDeps, selfContained, skilledToolNames && { toolNames: skilledToolNames, topLevel: skilledTopLevel }),
+    generateInstallCommand(appName, options.nativeDeps, selfContained, skilledToolNames && { toolNames: skilledToolNames, topLevel: skilledTopLevel }, options.packageFile),
     generateDaemonCommands(appName, appVersion, serverBundleFilename, selfContained),
     generateFooter(),
   ];
@@ -198,12 +200,12 @@ if (process.env.__FRONTMCP_DAEMON_MODE === '1') {
     process.env.PORT = _dp;
     _FMI.bootstrap(_cfg)
       .then(function() { console.log('Daemon listening on port ' + _port); })
-      .catch(function(e) { console.error('Daemon failed:', e); process.exit(1); });
+      .catch(function(e) { console.error('Daemon failed:', e); process.exitCode = 1; setTimeout(function() { process.exit(1); }, 2000).unref(); });
   } else {
     var _sp = process.env.FRONTMCP_DAEMON_SOCKET;
     _FMI.runUnixSocket(Object.assign({}, _cfg, { socketPath: _sp }))
       .then(function() { console.log('Daemon listening on ' + _sp); })
-      .catch(function(e) { console.error('Daemon failed:', e); process.exit(1); });
+      .catch(function(e) { console.error('Daemon failed:', e); process.exitCode = 1; setTimeout(function() { process.exit(1); }, 2000).unref(); });
   }
   return;
 }
@@ -1624,6 +1626,7 @@ function generateInstallCommand(
   nativeDeps: NonNullable<CliConfig['nativeDeps']>,
   selfContained?: boolean,
   skilled?: SkilledInstall,
+  packageFile = 'package.json',
 ): string {
   const depEntries: string[] = [];
   for (const pkg of nativeDepNames(nativeDeps.brew)) {
@@ -1935,6 +1938,10 @@ program
         fs.cpSync(pathMod.join(SCRIPT_DIR, ent.name), pathMod.join(appDir, ent.name), { recursive: true });
       }
     });
+${packageFile === 'package.json' ? '' : `
+    // The project's own package.json lists more than the program needs
+    fs.copyFileSync(pathMod.join(SCRIPT_DIR, ${JSON.stringify(packageFile)}), pathMod.join(appDir, 'package.json'));
+`}
     console.log('  Copied ' + files.length + ' files to ' + appDir);
 ${selfContained ? '' : `
     // The bundles load the packages package.json lists
@@ -2162,12 +2169,12 @@ ${selfContained ? `    // SEA mode: spawn the binary itself in daemon mode — a
         'process.env.PORT = ' + JSON.stringify(String(opts.port)) + ';' +
         'FrontMcpInstance.bootstrap(config)' +
         '.then(function() { console.log("Daemon listening on port ' + opts.port + '"); })' +
-        '.catch(function(e) { console.error("Daemon failed:", e); process.exit(1); });';
+        '.catch(function(e) { console.error("Daemon failed:", e); process.exitCode = 1; setTimeout(function() { process.exit(1); }, 2000).unref(); });';
     } else {
       daemonScript +=
         'FrontMcpInstance.runUnixSocket(Object.assign({}, config, { socketPath: ' + JSON.stringify(socketPath) + ' }))' +
         '.then(function() { console.log("Daemon listening on " + ' + JSON.stringify(socketPath) + '); })' +
-        '.catch(function(e) { console.error("Daemon failed:", e); process.exit(1); });';
+        '.catch(function(e) { console.error("Daemon failed:", e); process.exitCode = 1; setTimeout(function() { process.exit(1); }, 2000).unref(); });';
     }
 
     var child = spawn('node', ['-e', daemonScript], {

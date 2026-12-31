@@ -2,7 +2,8 @@
  * Which users signed in to this server in a browser (#1694).
  *
  * At the end of a browser sign-in (local and remote mode), the server gives the browser an HttpOnly cookie that names
- * the users who signed in there, each until an expiry, signed with the server's secret. A user of a tenant (`auth.tenant`)
+ * the users who signed in there, each with the server's `info.name` and until an expiry, signed with the server's secret.
+ * Servers on one host share the cookie, and each counts only its own sign-ins. A user of a tenant (`auth.tenant`)
  * is named with their issuer and tenant, so the same subject in another tenant is another user. A connect link names
  * the user it was made for; its page opens only in a browser whose cookie names that user, so a link that reaches
  * anyone else (through the model, a log, or a phishing message) can't be used to read or plant a credential.
@@ -36,6 +37,8 @@ export interface BrowserSignin {
   sub: string;
   /** The subject with its issuer and tenant, for a user of a tenant. */
   qualified?: string;
+  /** The `info.name` of the server the user signed in to. */
+  server?: string;
   exp: number;
 }
 
@@ -48,7 +51,7 @@ export function browserSigninCookieName(options: SigninBindingCookieOptions = {}
   return options.secure ? BROWSER_SIGNIN_SECURE_COOKIE : BROWSER_SIGNIN_COOKIE;
 }
 
-/** The unexpired sign-ins a `Cookie` header's browser sign-in cookie names, when this server signed it. */
+/** The unexpired sign-ins a `Cookie` header's browser sign-in cookie names, to any server that signs with `secret`. */
 export function readBrowserSignins(
   cookieHeader: string | undefined,
   secret: string,
@@ -69,13 +72,14 @@ export function readBrowserSignins(
     (user): user is BrowserSignin =>
       typeof user?.sub === 'string' &&
       (user.qualified === undefined || typeof user.qualified === 'string') &&
+      (user.server === undefined || typeof user.server === 'string') &&
       Number.isFinite(user.exp) &&
       (user.exp as number) > now,
   );
 }
 
 /**
- * The cookie value naming `owner` first, then the earlier sign-ins it keeps: at most {@link BROWSER_SIGNIN_MAX_USERS},
+ * The cookie value naming `owner`, signed in to `serverName`, first, then the earlier sign-ins it keeps: at most {@link BROWSER_SIGNIN_MAX_USERS},
  * fewer when the oldest must go for the cookie to fit {@link BROWSER_SIGNIN_COOKIE_MAX_BYTES}.
  */
 export function browserSigninCookieValue(
@@ -83,14 +87,13 @@ export function browserSigninCookieValue(
   owner: UserStoreOwner,
   secret: string,
   now: number = Date.now(),
+  serverName?: string,
 ): string {
   const exp = now + BROWSER_SIGNIN_MAX_AGE_SECONDS * 1000;
-  const latest: BrowserSignin =
-    typeof owner === 'string' ? { sub: owner, exp } : { sub: owner.sub, qualified: owner.qualified, exp };
-  const users = [latest, ...earlier.filter((user) => !isSameOwner(ownerOfSignin(user), owner))].slice(
-    0,
-    BROWSER_SIGNIN_MAX_USERS,
-  );
+  const names = typeof owner === 'string' ? { sub: owner } : { sub: owner.sub, qualified: owner.qualified };
+  const latest: BrowserSignin = { ...names, server: serverName, exp };
+  const others = earlier.filter((user) => user.server !== serverName || !isSameOwner(ownerOfSignin(user), owner));
+  const users = [latest, ...others].slice(0, BROWSER_SIGNIN_MAX_USERS);
   const encode = () =>
     base64urlEncode(new TextEncoder().encode(signData({ kind: BROWSER_SIGNIN_KIND, users }, { secret })));
   let value = encode();
@@ -101,14 +104,16 @@ export function browserSigninCookieValue(
   return value;
 }
 
-/** Whether the browser of a `Cookie` header signed in to this server as `owner`, with its tenant when it has one. */
+/** Whether the browser of a `Cookie` header signed in to `serverName` as `owner`, with its tenant when it has one. */
 export function browserSignedInAs(
   cookieHeader: string | undefined,
   owner: UserStoreOwner,
   secret: string,
-  options: SigninBindingCookieOptions = {},
+  options: SigninBindingCookieOptions & { serverName?: string } = {},
 ): boolean {
-  return readBrowserSignins(cookieHeader, secret, options).some((user) => isSameOwner(ownerOfSignin(user), owner));
+  return readBrowserSignins(cookieHeader, secret, options).some(
+    (user) => user.server === options.serverName && isSameOwner(ownerOfSignin(user), owner),
+  );
 }
 
 /** What decides whether a connect page opens in the browser that asked for it. */
@@ -119,10 +124,13 @@ export interface ConnectPageBrowser extends SigninBindingCookieOptions {
   owner: UserStoreOwner | undefined;
   cookieHeader: string | undefined;
   secret: string;
+  /** The server's `info.name`: a sign-in to another server does not count. */
+  serverName?: string;
 }
 
 /** Whether a connect page opens in a browser: always on a server that binds no link, else only where its owner signed in. */
-export function connectPageOpensIn({ bound, owner, cookieHeader, secret, secure }: ConnectPageBrowser): boolean {
+export function connectPageOpensIn(browser: ConnectPageBrowser): boolean {
+  const { bound, owner, cookieHeader, secret, secure, serverName } = browser;
   if (!bound) return true;
-  return owner !== undefined && secret !== '' && browserSignedInAs(cookieHeader, owner, secret, { secure });
+  return owner !== undefined && secret !== '' && browserSignedInAs(cookieHeader, owner, secret, { secure, serverName });
 }

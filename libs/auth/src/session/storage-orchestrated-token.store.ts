@@ -19,6 +19,7 @@ import type { NamespacedStorage, StorageAdapter } from '@frontmcp/utils';
 
 import type { TokenStore } from '../authorization/orchestrated.authorization';
 import { EncryptionKeyNotConfiguredError } from '../errors/auth-internal.errors';
+import { REFRESH_TOKEN_TTL_MS } from './authorization.store';
 import {
   decryptRecord,
   deriveKeyForRecord,
@@ -36,8 +37,9 @@ export interface StorageOrchestratedTokenStoreOptions {
   encryptionKey?: Uint8Array;
 
   /**
-   * Default TTL in milliseconds applied when a stored token has no `expiresAt`.
-   * @default undefined (no automatic expiration)
+   * Default TTL in milliseconds applied when a stored token has no `expiresAt`. Without it, such a record is kept for
+   * 30 days after it was last stored, copied or migrated.
+   * @default undefined
    */
   defaultTtlMs?: number;
 
@@ -286,11 +288,9 @@ export class StorageOrchestratedTokenStore implements TokenStore {
     return raw.map((k) => (k.startsWith(stripPrefix) ? k.slice(stripPrefix.length) : k));
   }
 
-  private ttlOptions(expiresAtMs?: number): { ttlSeconds: number } | undefined {
-    if (!expiresAtMs) {
-      return undefined;
-    }
-    const ttl = Math.ceil((expiresAtMs - Date.now()) / 1000);
+  private ttlOptions(dropAtMs?: number): { ttlSeconds: number } {
+    // Each client refresh copies the record, so one without an expiry stays as long as the client can refresh
+    const ttl = Math.ceil((dropAtMs ? dropAtMs - Date.now() : REFRESH_TOKEN_TTL_MS) / 1000);
     return { ttlSeconds: ttl > 0 ? ttl : 1 };
   }
 

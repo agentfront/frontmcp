@@ -18,6 +18,7 @@ import {
   base64urlDecode,
   sha256,
   sha256Base64url,
+  sha256Hex,
   timingSafeEqual,
   TypedStorage,
   type StorageAdapter,
@@ -27,6 +28,7 @@ import { JWT_BEARER_GRANT_TYPE } from '../assertion-grants/assertion-grants.cons
 import type { JSONWebKeySet } from '../common/jwt.types';
 import { AuthInvalidInputError } from '../errors/auth-internal.errors';
 import { REFRESH_TOKEN_TTL_MS } from '../session/authorization.store';
+import { namedRecord, ownRecord, type RecordServer } from '../session/record-server';
 import { isLoopbackRedirectUri } from '../utils/redirect-uri.utils';
 import { storedClientSchema } from './dcr-client.metadata';
 
@@ -100,12 +102,17 @@ export interface DcrClientStoreOptions {
    * issued to is kept for an hour at most.
    */
   ttlSeconds?: number;
+  /**
+   * The server these clients belong to: its `info.name`, the same on all its instances. A client that another server
+   * registered is not found; one kept without a name, as versions before 2.0 did, is. Without it every client is found.
+   */
+  serverName?: string;
   /** Told when the store cannot be read or written; the client is then known to this process only. */
   onError?: (operation: 'read' | 'write', error: unknown) => void;
 }
 
 /** What the token storage keeps of a client registered through DCR: its secret only as a SHA-256 digest. */
-type StoredClient = Omit<RegisteredClient, 'client_secret' | 'dev' | 'preRegistered'>;
+type StoredClient = Omit<RegisteredClient, 'client_secret' | 'dev' | 'preRegistered'> & RecordServer;
 
 /** Default cap on dynamically-registered clients when not configured. */
 const DEFAULT_MAX_DYNAMIC_CLIENTS = 1000;
@@ -115,8 +122,9 @@ const UNUSED_REGISTRATION_TTL_MS = 60 * 60 * 1000;
 
 const storedClientKey = (clientId: string) => `oauth:client:${clientId}`;
 
-/** The token storage counts the registrations of each hour under this key. */
-const registrationCountKey = (hour: number) => `oauth:client-registrations:${hour}`;
+/** The token storage counts the registrations at a server in each hour under this key. */
+const registrationCountKey = (hour: number, serverName: string | undefined) =>
+  `oauth:client-registrations:${serverName === undefined ? '' : `${sha256Hex(serverName).slice(0, 16)}:`}${hour}`;
 
 function toStoredClient(client: RegisteredClient): StoredClient {
   return {
@@ -298,6 +306,7 @@ export class DcrClientRegistry {
     adapter: StorageAdapter;
     storage: TypedStorage<StoredClient>;
     ttlSeconds: number;
+    serverName?: string;
     onError?: DcrClientStoreOptions['onError'];
   };
   /** Configured redirect_uri allowlist globs (matched via `globMatch`). */
@@ -340,6 +349,7 @@ export class DcrClientRegistry {
       adapter: storage,
       storage: new TypedStorage<StoredClient>(storage),
       ttlSeconds: options.ttlSeconds ?? Math.floor(REFRESH_TOKEN_TTL_MS / 1000),
+      serverName: options.serverName,
       onError: options.onError,
     };
   }
@@ -357,14 +367,7 @@ export class DcrClientRegistry {
   async load(clientId: string): Promise<RegisteredClient | undefined> {
     const known = this.get(clientId);
     if (known || !this.store) return known;
-    let stored: StoredClient | null;
-    try {
-      stored = await this.store.storage.get(storedClientKey(clientId));
-    } catch (error) {
-      this.store.onError?.('read', error);
-      return undefined;
-    }
-    const parsed = storedClientSchema.safeParse(stored);
+    const parsed = storedClientSchema.safeParse(await this.readOwnStored(clientId));
     if (!parsed.success || parsed.data.client_id !== clientId || !this.followsRegistrationRules(parsed.data)) {
       return undefined;
     }
@@ -375,6 +378,18 @@ export class DcrClientRegistry {
     }
     this.storedClients.set(clientId, client);
     return client;
+  }
+
+  /** What the token storage keeps of `clientId`, unless another server registered it; null when it cannot be read. */
+  private async readOwnStored(clientId: string): Promise<StoredClient | null> {
+    const { storage, serverName, onError } = this.store!;
+    try {
+      const stored = await storage.get(storedClientKey(clientId));
+      return stored && ownRecord<StoredClient>(stored, serverName, 'accepted');
+    } catch (error) {
+      onError?.('read', error);
+      return null;
+    }
   }
 
   /**
@@ -405,13 +420,13 @@ export class DcrClientRegistry {
    * back, when this hour's and the last hour's reach the cap, so a refused registration counts against no later one.
    */
   private async reserveRegistration(): Promise<number | undefined> {
-    const adapter = this.store!.adapter;
+    const { adapter, serverName } = this.store!;
     const hour = Math.floor(Date.now() / UNUSED_REGISTRATION_TTL_MS);
-    const counted = await adapter.incr(registrationCountKey(hour));
+    const counted = await adapter.incr(registrationCountKey(hour, serverName));
     let admitted = false;
     try {
-      await adapter.expire(registrationCountKey(hour), (2 * UNUSED_REGISTRATION_TTL_MS) / 1000);
-      const previous = Number(await adapter.get(registrationCountKey(hour - 1))) || 0;
+      await adapter.expire(registrationCountKey(hour, serverName), (2 * UNUSED_REGISTRATION_TTL_MS) / 1000);
+      const previous = Number(await adapter.get(registrationCountKey(hour - 1, serverName))) || 0;
       admitted = counted + previous <= this.dynamicClientCap();
     } finally {
       if (!admitted) await this.releaseRegistration(hour);
@@ -421,7 +436,7 @@ export class DcrClientRegistry {
 
   private async releaseRegistration(hour: number): Promise<void> {
     try {
-      await this.store!.adapter.decr(registrationCountKey(hour));
+      await this.store!.adapter.decr(registrationCountKey(hour, this.store!.serverName));
     } catch (error) {
       this.store!.onError?.('write', error);
     }
@@ -430,7 +445,8 @@ export class DcrClientRegistry {
   /** Write the client's row; whether it was written. */
   private async write(client: RegisteredClient, ttlSeconds: number): Promise<boolean> {
     try {
-      await this.store!.storage.set(storedClientKey(client.client_id), toStoredClient(client), { ttlSeconds });
+      const stored = namedRecord(toStoredClient(client), this.store!.serverName);
+      await this.store!.storage.set(storedClientKey(client.client_id), stored, { ttlSeconds });
       return true;
     } catch (error) {
       this.store!.onError?.('write', error);
@@ -446,7 +462,7 @@ export class DcrClientRegistry {
   /**
    * After a token grant to a dynamically registered client, keep it in the token storage for another TTL. That holds
    * when this process no longer has it in memory too: a {@link load} for another client can drop it while the grant
-   * runs, and its refresh token still gets a whole lifetime.
+   * runs, and its refresh token still gets a whole lifetime. A client that another server registered is left as it is.
    */
   async touch(clientId: string): Promise<void> {
     const registered = this.clients.get(clientId);
@@ -457,7 +473,7 @@ export class DcrClientRegistry {
     }
     if (!this.store) return;
     const client = this.get(clientId);
-    if (client && !isDynamicClient(client)) return;
+    if (client ? !isDynamicClient(client) : !(await this.readOwnStored(clientId))) return;
     let extended: boolean;
     try {
       extended = await this.store.storage.expire(storedClientKey(clientId), this.store.ttlSeconds);

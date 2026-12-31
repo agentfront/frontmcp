@@ -156,12 +156,12 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
   const watchedUris = new Set(acknowledged.resourceSubscriptions ?? []);
   const counted: string[] = [];
   const unwatchCounted = () => {
-    for (const uri of counted.splice(0)) scope.resources.unwatchUri(uri);
+    for (const uri of counted.splice(0)) scope.resources.unwatchUri(uri, 'prefix');
   };
   try {
     for (const uri of watchedUris) {
       counted.push(uri);
-      scope.resources.watchUri(uri);
+      scope.resources.watchUri(uri, 'prefix');
     }
   } catch (error) {
     unwatchCounted();

@@ -9,7 +9,7 @@ import {
   type Rpc20260728Options,
   type TestFetchServer,
 } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
-import { App, Tool, ToolContext } from '../../../common';
+import { Agent, AgentContext, App, Tool, ToolContext, type AgentLlmAdapter } from '../../../common';
 import { markTaskRunContext } from '../../../task/helpers/task-run-context';
 
 const MCP_APPS_HOST: Rpc20260728Options = { capabilities: { extensions: { 'io.modelcontextprotocol/ui': {} } } };
@@ -46,7 +46,23 @@ class ShowCanvasTool extends ToolContext {
   }
 }
 
-@App({ id: 'canvas', name: 'Canvas', tools: [CanvasAnswerTool, ShowCanvasTool] })
+let offeredToModel: string[] = [];
+const painterModel: AgentLlmAdapter = {
+  completion: async (_prompt, tools) => {
+    offeredToModel = (tools ?? []).map(({ name }) => name);
+    return { content: 'done', finishReason: 'stop' };
+  },
+};
+
+@Agent({
+  name: 'painter',
+  inputSchema: {},
+  llm: { adapter: painterModel },
+  execution: { inheritParentTools: true },
+})
+class PainterAgent extends AgentContext {}
+
+@App({ id: 'canvas', name: 'Canvas', tools: [CanvasAnswerTool, ShowCanvasTool], agents: [PainterAgent] })
 class CanvasApp {}
 
 describe("a tool for the MCP Apps page only (_meta.ui.visibility: ['app'])", () => {
@@ -78,6 +94,12 @@ describe("a tool for the MCP Apps page only (_meta.ui.visibility: ['app'])", () 
   ])('is listed to and callable by %s', async (_label, client) => {
     expect((await listedTools(client)).map(({ name }) => name)).toContain('canvas_answer');
     expect(await answerFrom(client)).toContain('recorded blue');
+  });
+
+  it('is not inherited by an agent, whose model gets the other tools', async () => {
+    await rpc20260728(server.handler, 'tools/call', { name: 'invoke_painter', arguments: {} }, MCP_APPS_HOST);
+
+    expect(offeredToModel).toEqual(['show_canvas']);
   });
 
   it('is left out of tools/list for a client that renders no app page', async () => {

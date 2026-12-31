@@ -107,9 +107,10 @@ function nodePinningAgent(policy: EgressPolicy): object | null {
   const connectTo = (addresses: LookupAddress[]) =>
     undici.buildConnector({
       allowH2: false,
+      // Answers later, as `dns.lookup` does
       lookup: (_hostname, options, callback) => {
-        if (options.all) return callback(null, addresses);
-        callback(null, addresses[0].address, addresses[0].family);
+        if (options.all) process.nextTick(callback, null, addresses);
+        else process.nextTick(callback, null, addresses[0].address, addresses[0].family);
       },
     });
   // Node's fetch dispatches with the handlers undici 8's Agent takes only through Dispatcher1Wrapper

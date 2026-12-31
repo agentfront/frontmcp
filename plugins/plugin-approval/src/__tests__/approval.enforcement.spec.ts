@@ -98,14 +98,19 @@ async function recordUserDenial(storage: RootStorage, userId: string): Promise<v
 }
 
 const configurations: Array<[string, (storage: RootStorage) => PluginType[]]> = [
-  ['ApprovalPlugin.init()', (storage) => [ApprovalPlugin.init({ storageInstance: storage })]],
+  ['ApprovalPlugin.init()', (storage) => [ApprovalPlugin.init({ storageInstance: storage, namespace: 'approval' })]],
   [
     'ApprovalPlugin.init() with ApprovalCheckPlugin listed explicitly',
-    (storage) => [ApprovalPlugin.init({ storageInstance: storage }), ApprovalCheckPlugin],
+    (storage) => [ApprovalPlugin.init({ storageInstance: storage, namespace: 'approval' }), ApprovalCheckPlugin],
   ],
   [
     'ApprovalPlugin.init({ inject, useFactory })',
-    (storage) => [ApprovalPlugin.init({ inject: () => [], useFactory: () => ({ storageInstance: storage }) })],
+    (storage) => [
+      ApprovalPlugin.init({
+        inject: () => [],
+        useFactory: () => ({ storageInstance: storage, namespace: 'approval' }),
+      }),
+    ],
   ],
 ];
 

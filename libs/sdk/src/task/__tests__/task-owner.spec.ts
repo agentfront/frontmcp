@@ -1,5 +1,5 @@
 import { STATELESS_SESSION_ID } from '../../transport/transport.types';
-import { sessionOfTaskOwner, taskOwnerOf } from '../task-owner';
+import { sessionOfTaskOwner, taskOwnerOf as taskOwnerAt } from '../task-owner';
 
 const ISSUER = 'https://idp.example';
 
@@ -12,6 +12,8 @@ function statelessCaller(sub: string, tenant?: string) {
     extra: tenant === undefined ? {} : { tenant },
   };
 }
+
+const taskOwnerOf = (authInfo: Parameters<typeof taskOwnerAt>[0]) => taskOwnerAt(authInfo, 'desk');
 
 describe('the owner of a task', () => {
   it('is the session a request is served in', () => {
@@ -47,6 +49,11 @@ describe('the owner of a task', () => {
     expect(taskOwnerOf(otherIssuer)).not.toBe(owner);
     expect(taskOwnerOf(statelessCaller('nour', 'acme'))).not.toBe(owner);
     expect(taskOwnerOf(statelessCaller('nour', 'acme'))).not.toBe(taskOwnerOf(statelessCaller('nour', 'globex')));
+  });
+
+  it('is another one on another server, for a signed-in caller', () => {
+    expect(taskOwnerAt(statelessCaller('nour'), 'support')).toMatch(/^principal:/);
+    expect(taskOwnerAt(statelessCaller('nour'), 'support')).not.toBe(taskOwnerAt(statelessCaller('nour'), 'desk'));
   });
 
   it('is nobody for a stateless caller without a subject', () => {

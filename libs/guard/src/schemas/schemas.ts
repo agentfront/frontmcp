@@ -97,7 +97,10 @@ export const ipFilterConfigSchema = z.object({
 export const guardConfigSchema = z.object({
   enabled: z.boolean().describe('Whether the guard system is enabled.'),
   storage: z.looseObject({}).optional().describe('Storage backend configuration.'),
-  keyPrefix: z.string().optional().default('mcp:guard:').describe('Key prefix for all storage keys.'),
+  keyPrefix: z
+    .string()
+    .optional()
+    .describe('Key prefix for all storage keys. A FrontMCP server uses one that names it unless this is set.'),
   global: globalRateLimitConfigSchema.optional().describe('Global rate limit applied to all requests.'),
   globalConcurrency: concurrencyConfigSchema.optional().describe('Global concurrency limit.'),
   defaultRateLimit: rateLimitConfigSchema

@@ -299,7 +299,7 @@ throttle: {
 
 A missing `sqlite.path` or another invalid `sqlite` option fails at startup, even with `fallback: 'memory'`: `GuardStorageUnavailableError` names the option (`Invalid sqlite configuration: sqlite.path: is required ...`). See `setup-sqlite` for journal modes and busy timeouts.
 
-Keys are `<keyPrefix><entity>:<partition>:<kind>:...` (`mcp:guard:export_tickets:global:rl:...`); a trailing `:` on `keyPrefix` is dropped. Before 1.8.6 the default prefix wrote `mcp:guard::...`, so counters briefly split between versions during a rolling deploy.
+Keys are `<keyPrefix><entity>:<partition>:<kind>:...`; a trailing `:` on `keyPrefix` is dropped. By default `keyPrefix` is `mcp:guard:<hash>:`, which names the server by its `info.name`, so servers on one store count apart (in 1.x `mcp:guard:`): `mcp:guard:<hash>:export_tickets:global:rl:...`. To count over two servers, set the same `keyPrefix` on both. Before 1.8.6 the default prefix wrote `mcp:guard::...`, so counters briefly split between versions during a rolling deploy.
 
 ## Verification
 

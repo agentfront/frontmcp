@@ -16,6 +16,8 @@
  */
 import { AsyncContextOverlapError, AsyncLocalStorage, getAsyncContextMode, runRequestExclusive } from '#async-context';
 
+import { outliveRequest } from './cancellable-request';
+
 type AnyStore = AsyncLocalStorage<unknown>;
 
 /** The stores made with {@link createRequestStore}. */
@@ -152,7 +154,8 @@ export function runSharedWork<R>(fn: () => R): R {
 /**
  * {@link runSharedWork} for async work, such as building a server on its first use; it returns the promise of `work`.
  * It needs no turn, so a request can await it, or go on beside it: without native async context that request is left
- * only until the first `await` of `work`, or until `work` ends when it is in a request of its own by then.
+ * only until the first `await` of `work`, or until `work` ends when it is in a request of its own by then. On a Worker
+ * it goes on after the request ended, for as long as `waitUntil` allows.
  * @internal
  */
 export function startSharedWork<T>(work: () => Promise<T>): Promise<T> {
@@ -163,6 +166,7 @@ export function startSharedWork<T>(work: () => Promise<T>): Promise<T> {
     started = work();
     return heldValues().size > 0 ? started : undefined;
   });
+  outliveRequest(started);
   return left ?? started;
 }
 

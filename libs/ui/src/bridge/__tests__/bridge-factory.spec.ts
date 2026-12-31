@@ -230,6 +230,19 @@ describe('FrontMcpBridge', () => {
     });
   });
 
+  describe('links', () => {
+    it('opens links, and refuses those that can run code', async () => {
+      const openLink = jest.spyOn(mockAdapter, 'openLink');
+      const bridge = new FrontMcpBridge({}, registry);
+      await bridge.initialize();
+
+      for (const url of ['https://example.com/', 'mailto:help@example.com', '/docs']) await bridge.openLink(url);
+      await expect(bridge.openLink('javascript:alert(1)')).rejects.toThrow('openLink refuses javascript:');
+
+      expect(openLink.mock.calls.flat()).toEqual(['https://example.com/', 'mailto:help@example.com', '/docs']);
+    });
+  });
+
   describe('disposal', () => {
     it('should dispose adapter on bridge disposal', async () => {
       const bridge = new FrontMcpBridge({}, registry);

@@ -4,7 +4,7 @@ import type { RememberAccessor } from './providers/remember-accessor.provider';
 import type { RememberEraser } from './providers/remember-eraser.provider';
 import type { RememberReindex } from './providers/remember-reindex';
 import type { RememberStoreInterface } from './providers/remember-store.interface';
-import type { RememberPluginOptions } from './remember.types';
+import type { RememberServerOptions } from './remember.types';
 
 /**
  * DI token for the underlying storage provider.
@@ -16,9 +16,9 @@ export const RememberStoreToken: Reference<RememberStoreInterface> = Symbol(
 /**
  * DI token for the plugin configuration.
  */
-export const RememberConfigToken: Reference<RememberPluginOptions> = Symbol(
+export const RememberConfigToken: Reference<RememberServerOptions> = Symbol(
   'plugin:remember:config',
-) as Reference<RememberPluginOptions>;
+) as Reference<RememberServerOptions>;
 
 /**
  * DI token for the context-scoped RememberAccessor.

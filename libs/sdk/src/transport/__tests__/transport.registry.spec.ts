@@ -281,6 +281,13 @@ describe('TransportService', () => {
         );
       });
 
+      it('gives the sessions keys that name the server', async () => {
+        const scope = { ...mockScope, metadata: { info: { name: 'billing', version: '1.0.0' } } };
+        service = new TransportService(scope as never, { sqlite: { path: '/tmp/test-sessions.sqlite' } });
+        await service.ready;
+        expect(service.getSessionKeyPrefix()).toBe('mcp:1194b2bc90eb7961:session:');
+      });
+
       it('names SQLite, not Redis, when persisting a session fails', async () => {
         fakeSqliteStore.set.mockRejectedValueOnce(new Error('SQLITE_BUSY: database is locked'));
         service = new TransportService(mockScope as never, {

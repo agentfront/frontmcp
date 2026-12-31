@@ -58,6 +58,12 @@ export interface ChallengeRecord {
   /** The context the refused call ran in, which a `context_specific` approval is granted for */
   context?: ApprovalContext;
 
+  /** The digest of the one call's arguments the request is for; without it, it is for any call of the tool */
+  argumentsDigest?: string;
+
+  /** The count of pending requests this one is part of */
+  pendingSlot?: string;
+
   /** Requested approval scope */
   requestedScope: string;
 
@@ -119,6 +125,15 @@ export interface WebhookPayload {
 
   /** The signed-in caller, when there is one */
   userId?: string;
+
+  /** The arguments of the call, as the client sent them */
+  arguments?: Record<string, unknown>;
+
+  /** SHA-256 of the arguments as JSON with sorted keys. An approval of an `alwaysPrompt` tool admits a call with these */
+  argumentsDigest?: string;
+
+  /** `true` when `arguments` is left out: over 16 KiB, or with `webhook.includeArguments: false` */
+  argumentsOmitted?: boolean;
 
   /** The path the server takes the decision on */
   callbackPath: string;

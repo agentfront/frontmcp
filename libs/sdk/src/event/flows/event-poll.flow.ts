@@ -34,6 +34,7 @@ import {
 import { newEventId } from '../event-publisher';
 import { subscriptionForCheck } from '../event-subscription-info';
 import type EventRegistry from '../event.registry';
+import { payloadProblemOf } from '../payload-problem';
 import { type BufferedEvent, type EventBuffer } from '../poll/event-buffer';
 import { pollLeaseMs, type EventPollLeases } from '../poll/event-poll-leases';
 import { isInAudience } from './event-publish.flow';
@@ -279,10 +280,9 @@ export default class EventPollFlow extends FlowBase<typeof name> {
     try {
       return event.parsePayload(data);
     } catch (error) {
-      const problem = error instanceof Error ? error.message : String(error);
       throw new InvalidEventPublishError(
         event.name,
-        `check() returned data that does not match payloadSchema: ${problem}`,
+        `check() returned data that does not match payloadSchema: ${payloadProblemOf(error)}`,
       );
     }
   }

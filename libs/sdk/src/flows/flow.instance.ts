@@ -38,6 +38,7 @@ import {
   UnauthorizedError,
 } from '../errors';
 import { findMisconfiguration, misconfigurationBody } from '../errors/misconfiguration';
+import { shortenZodMessage } from '../errors/validation-issues';
 import { entryContextStageOf } from '../hooks/entry-class-hooks';
 import {
   observersOf,
@@ -803,6 +804,7 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
         }
         return { outcome: e.type, control: e };
       }
+      shortenZodMessage(e);
       return { outcome: 'unknown_error', control: e as Error };
     };
 

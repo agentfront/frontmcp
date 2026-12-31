@@ -474,6 +474,40 @@ describe('DistributedSemaphore ticket TTL', () => {
   });
 });
 
+describe('DistributedSemaphore on an edge runtime', () => {
+  const globals = globalThis as Record<string, unknown>;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    globals['EdgeRuntime'] = 'edge-runtime';
+  });
+
+  afterEach(() => {
+    delete globals['EdgeRuntime'];
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it('renews the ticket of a running call every 5 seconds, and frees its slot when it ends', async () => {
+    const storage = createMemoryStorage({ enableSweeper: false });
+    await storage.connect();
+    const renew = jest.spyOn(storage, 'expireIfEquals');
+    const semaphore = new DistributedSemaphore(storage);
+    await semaphore.verifyAtomicSlots();
+    renew.mockClear();
+    const running = await semaphore.acquire('tool:global', 1, 0, 'tool');
+
+    await jest.advanceTimersByTimeAsync(4_999);
+    expect(renew).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(55_001);
+    expect(renew).toHaveBeenCalledTimes(12);
+    expect(await semaphore.acquire('tool:global', 1, 0, 'tool')).toBeNull();
+
+    await running?.release();
+    expect(await semaphore.acquire('tool:global', 1, 0, 'tool')).not.toBeNull();
+  });
+});
+
 describe('DistributedSemaphore storage requirements', () => {
   it.each([
     ['has no compare-and-delete', { deleteIfEquals: undefined }],

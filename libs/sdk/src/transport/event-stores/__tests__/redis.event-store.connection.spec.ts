@@ -1,5 +1,6 @@
 import { REQUIRED_REDIS_CLIENT_METHODS } from '@frontmcp/utils';
 
+import { createEventStore } from '../event-store.factory';
 import { RedisEventStore } from '../redis.event-store';
 
 const constructed: Array<Record<string, unknown>> = [];
@@ -41,6 +42,21 @@ describe('the Redis connection of RedisEventStore', () => {
     expect(constructed).toHaveLength(1);
     expect(constructed[0]).toMatchObject({ host: 'cache.example', port: 6380, password: 'secret', db: 2, tls: true });
     expect(lastClient.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [undefined, 'mcp:events:stream-1'],
+    ['billing:', 'billing:events:stream-1'],
+  ])('keeps the events under the key prefix of the redis option (%s)', async (keyPrefix, key) => {
+    const { eventStore } = createEventStore({
+      enabled: true,
+      provider: 'redis',
+      redis: { host: 'cache.internal', keyPrefix },
+    });
+
+    await eventStore?.storeEvent('stream-1', message);
+
+    expect(lastClient.xadd.mock.calls[0]).toContain(key);
   });
 
   it('connects to the given host as before, lazily and without a ready check', async () => {

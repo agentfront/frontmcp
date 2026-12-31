@@ -790,6 +790,10 @@ export type { default as HandleMcp20260728Flow } from './transport/flows/handle.
 
 // `this.wagRegistry` (`auth.assertionGrants.registry`): a type export, so its augmentation is public and its code stays lazy
 export type { ContextWagRegistry } from './auth/wag/wag-registry.context';
+// The same for `this.orchestration`, `this.secureStore` and `this.credentials`
+export type {} from './auth/authorization/orchestrated.context-extension';
+export type {} from './auth/secure-store/secure-store.context-extension';
+export type {} from './auth/credentials/credentials.context-extension';
 export type { default as HandleSseFlow } from './transport/flows/handle.sse.flow';
 export type { default as HandleStatelessHttpFlow } from './transport/flows/handle.stateless-http.flow';
 export type { default as HandleStreamableHttpFlow } from './transport/flows/handle.streamable-http.flow';
@@ -805,6 +809,7 @@ export type { HookGatedEntry } from './hooks/hook-coverage';
 
 // The tool a name reaches, as tools/call finds it, and whether a tool is for its MCP Apps page only
 export { lookupTool } from './common/utils/tool-lookup.utils';
+export { serverKeyPart } from './common/utils/server-keys.utils';
 export { isAppOnlyTool } from './tool/ui/app-only-tools';
 // For FrontMCP's own plugins, as the tools/call gate judges it: why a tool's `authorities` hide it from a caller, and
 // whether they refuse the caller, for one call or whatever its arguments are

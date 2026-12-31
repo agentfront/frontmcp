@@ -41,6 +41,11 @@ function keep(url: URL, response: Response): void {
   }
 }
 
+/** Forget every cookie, as another browser would start. */
+export function clearBrowserCookies(): void {
+  cookies.clear();
+}
+
 /** `fetch`, with this browser's cookies. An explicit `cookie` header is sent as given. */
 export async function browserFetch(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
   const url = new URL(input instanceof Request ? input.url : input.toString());

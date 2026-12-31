@@ -27,7 +27,7 @@ const touches = (key: string) => (command: string[]) => command.slice(1).include
   let client: McpTestClient;
 
   async function indexKeyOf(key: string): Promise<string> {
-    const [indexKey, ...others] = (await upstash.redis.keys('remember:v2:owner:*')).filter((found) =>
+    const [indexKey, ...others] = (await upstash.redis.keys('remember:*:v2:owner:*')).filter((found) =>
       found.endsWith(`%3A${key}`),
     );
     expect(others).toEqual([]);

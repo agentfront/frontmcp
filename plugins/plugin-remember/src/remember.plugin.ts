@@ -7,6 +7,8 @@ import {
   isUpstashProvider,
   Plugin,
   ProviderScope,
+  ScopeEntry,
+  serverKeyPart,
   storeProvider,
   type FrontMcpConfigType,
   type PluginStoreInBrowser,
@@ -34,8 +36,23 @@ import {
   RememberReindexToken,
   RememberStoreToken,
 } from './remember.symbols';
-import type { RememberPluginOptions, RememberPluginOptionsInput } from './remember.types';
+import type { RememberPluginOptions, RememberPluginOptionsInput, RememberServerOptions } from './remember.types';
 import { createRememberTools } from './tools/remember-tools.factory';
+
+/** The options for one server: with the host's `keyPrefix`, else with one that names the server. */
+function serverOptionsOf(
+  options: RememberPluginOptions,
+  chosenKeyPrefix: string | undefined,
+  serverName: string,
+): RememberServerOptions {
+  if (chosenKeyPrefix !== undefined) return options;
+  const sharedKeyPrefix = options.keyPrefix ?? 'remember:';
+  return {
+    ...options,
+    keyPrefix: `${sharedKeyPrefix}${serverKeyPart(serverName)}:`,
+    earlierKeyPrefix: sharedKeyPrefix,
+  };
+}
 
 /**
  * The options with `defaultTTL` checked (a whole number of seconds, where 0 means no default expiry) and
@@ -345,7 +362,8 @@ export default class RememberPlugin extends DynamicPlugin<RememberPluginOptions,
     providers.push({
       name: 'remember:config',
       provide: RememberConfigToken,
-      useValue: config,
+      inject: () => [ScopeEntry] as const,
+      useFactory: (scope: ScopeEntry) => serverOptionsOf(config, options.keyPrefix, scope.metadata.info.name),
     });
 
     // ─────────────────────────────────────────────────────────────────────────

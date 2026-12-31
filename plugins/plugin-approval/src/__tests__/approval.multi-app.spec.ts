@@ -137,7 +137,7 @@ describe('ApprovalPlugin installed on two apps of one server', () => {
     @App({
       id: 'alpha',
       name: 'Alpha',
-      plugins: [ApprovalPlugin.init({ storageInstance: alphaStorage })],
+      plugins: [ApprovalPlugin.init({ storageInstance: alphaStorage, namespace: 'approval' })],
       tools: [AlphaDeployTool, AlphaGrantTool, AlphaIsApprovedTool],
     })
     class AlphaApp {}
@@ -145,7 +145,7 @@ describe('ApprovalPlugin installed on two apps of one server', () => {
     @App({
       id: 'beta',
       name: 'Beta',
-      plugins: [ApprovalPlugin.init({ storageInstance: betaStorage })],
+      plugins: [ApprovalPlugin.init({ storageInstance: betaStorage, namespace: 'approval' })],
       tools: [BetaDeployTool, BetaGrantTool, BetaIsApprovedTool],
     })
     class BetaApp {}
@@ -237,14 +237,14 @@ describe('ApprovalPlugin installed on the server and on an app, each with its ow
     @App({
       id: 'beta',
       name: 'Beta',
-      plugins: [ApprovalPlugin.init({ storageInstance: appStorage })],
+      plugins: [ApprovalPlugin.init({ storageInstance: appStorage, namespace: 'approval' })],
       tools: [BetaDeployTool, BetaGrantTool],
     })
     class BetaApp {}
 
     @Plugin({
       name: 'server-approvals',
-      plugins: [ApprovalPlugin.init({ storageInstance: serverStorage })],
+      plugins: [ApprovalPlugin.init({ storageInstance: serverStorage, namespace: 'approval' })],
       tools: [ServerGrantTool],
     })
     class ServerApprovalsPlugin {}
@@ -391,6 +391,7 @@ describe('ApprovalPlugin on the server and on an app, each resolving its own con
       plugins: [
         ApprovalPlugin.init({
           storageInstance: appStorage,
+          namespace: 'approval',
           contextFrom: ({ user }) =>
             typeof user?.['tenant'] === 'string' ? { type: 'tenant', identifier: user['tenant'] } : undefined,
         }),
@@ -404,6 +405,7 @@ describe('ApprovalPlugin on the server and on an app, each resolving its own con
       plugins: [
         ApprovalPlugin.init({
           storageInstance: serverStorage,
+          namespace: 'approval',
           contextFrom: ({ user }) =>
             typeof user?.['org'] === 'string' ? { type: 'org', identifier: user['org'] } : undefined,
         }),

@@ -1,7 +1,7 @@
 import type { PreReviewInput, ReviewContext, ReviewerTool } from '@enclave-vm/core/worker';
 
 import type { resultOwnerOf } from '@frontmcp/plugin-result-handles';
-import { getCallSurface, type ToolContext, type ToolEntry } from '@frontmcp/sdk';
+import { callerOf, getCallSurface, type ToolContext, type ToolEntry } from '@frontmcp/sdk';
 
 import { DEFAULT_APPROVAL_MAX_AGE_SECONDS } from '../codecall.types';
 import type CodeCallConfig from '../providers/code-call.config';
@@ -62,11 +62,16 @@ export interface RunReviewCaller {
 /** The tool context a review runs for: the call it serves, and who made it. */
 export type ReviewCallerContext = Parameters<typeof resultOwnerOf>[0];
 
-/** What the review hooks receive as `context`: the verified session, the signed-in subject and the surface. */
+/**
+ * What the review hooks receive as `context`: the verified session, the signed-in subject with its issuer and tenant,
+ * and the surface. A subject is unique only within its issuer, and in its tenant.
+ */
 export function reviewContextOf(caller: ReviewCallerContext, surface: string | undefined): ReviewContext {
-  const session = caller.tryGetContext()?.verifiedSessionId ?? null;
+  const request = caller.tryGetContext();
+  const session = request?.verifiedSessionId ?? null;
   const subject = caller.auth.isAnonymous ? null : (caller.auth.user.sub ?? null);
-  return { session, subject, surface: surface ?? null };
+  const name = subject === null ? undefined : callerOf(request?.authInfo);
+  return { session, subject, issuer: name?.issuer || null, tenant: name?.tenant ?? null, surface: surface ?? null };
 }
 
 function approvalContextOf(authInfo: unknown): { type: string; identifier: string } | undefined {

@@ -13,6 +13,14 @@
 // The slot is *transferred* to the next waiter on release (active count is not
 // dropped to zero while waiters remain), so the limit is never transiently
 // exceeded by a racing acquirer.
+//
+// On an edge runtime each call has a timer of its own: a running call beats, and a waiting call looks for a free slot.
+// Waiting calls are served in no fixed order there.
+
+import { isEdgeRuntime } from '@frontmcp/utils';
+
+const BEAT_MS = 250;
+const MISSED_BEATS = 12;
 
 interface HostGate {
   active: number;
@@ -20,6 +28,12 @@ interface HostGate {
 }
 
 const gates = new Map<string, HostGate>();
+
+interface EdgeSlot {
+  beats: number;
+}
+
+const edgeSlots = new Map<string, Set<EdgeSlot>>();
 
 /**
  * Run `fn` while holding one of at most `limit` concurrent slots for `host`.
@@ -30,6 +44,7 @@ export async function withHostConcurrency<T>(host: string, limit: number, fn: ()
   if (!Number.isFinite(limit) || limit <= 0) {
     return fn();
   }
+  if (isEdgeRuntime()) return withEdgeSlot(host, limit, fn);
 
   let gate = gates.get(host);
   if (!gate) {
@@ -62,7 +77,42 @@ export async function withHostConcurrency<T>(host: string, limit: number, fn: ()
   }
 }
 
+async function withEdgeSlot<T>(host: string, limit: number, fn: () => Promise<T>): Promise<T> {
+  const slot = await takeEdgeSlot(host, limit);
+  const heartbeat = setInterval(() => (slot.beats += 1), BEAT_MS);
+  try {
+    return await fn();
+  } finally {
+    clearInterval(heartbeat);
+    const held = edgeSlots.get(host);
+    held?.delete(slot);
+    if (held?.size === 0) edgeSlots.delete(host);
+  }
+}
+
+async function takeEdgeSlot(host: string, limit: number): Promise<EdgeSlot> {
+  const lastLook = new Map<EdgeSlot, { beats: number; missed: number }>();
+  for (;;) {
+    const held = edgeSlots.get(host) ?? new Set<EdgeSlot>();
+    if (held.size < limit) {
+      const slot: EdgeSlot = { beats: 0 };
+      edgeSlots.set(host, held.add(slot));
+      return slot;
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(() => resolve(), BEAT_MS);
+    });
+    for (const slot of held) {
+      const last = lastLook.get(slot);
+      const missed = last?.beats === slot.beats ? last.missed + 1 : 0;
+      lastLook.set(slot, { beats: slot.beats, missed });
+      if (missed === MISSED_BEATS) held.delete(slot);
+    }
+  }
+}
+
 /** Test-only: reset all gates. */
 export function __resetHostConcurrencyForTests(): void {
   gates.clear();
+  edgeSlots.clear();
 }

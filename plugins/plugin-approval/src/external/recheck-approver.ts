@@ -11,7 +11,9 @@ import type { FrontMcpLogger } from '@frontmcp/sdk';
 import { approvalGrantorSchema, approvalScopeSchema } from '../approval';
 import type { ResolvedRecheck } from '../approval.options';
 import {
+  decisionSubjectOf,
   pendingRequestKey,
+  requestedArgumentsOf,
   type ApprovalDecisionRecorder,
   type ExternalApprovalOutcome,
   type ExternalApprover,
@@ -23,7 +25,7 @@ import { signatureHeaders } from './webhook-signature';
 /** The body of each poll of `recheck.url`. */
 export interface RecheckRequest {
   type: 'approval.status';
-  /** The same for every poll and call of one caller to one tool. */
+  /** The same for every poll and call of one caller to one tool, with the same arguments for an `alwaysPrompt` tool. */
   requestId: string;
   attempt: number;
   toolId: string;
@@ -35,6 +37,12 @@ export interface RecheckRequest {
   allowedScopes?: string[];
   maxTtlMs?: number;
   userId?: string;
+  /** The arguments of the call, as the client sent them. */
+  arguments?: Record<string, unknown>;
+  /** SHA-256 of the arguments as JSON with sorted keys. */
+  argumentsDigest?: string;
+  /** `true` when `arguments` is left out: over 16 KiB, or with `recheck.includeArguments: false`. */
+  argumentsOmitted?: boolean;
   timestamp: number;
 }
 
@@ -108,7 +116,7 @@ export class RecheckApprover implements ExternalApprover {
     // Each approval of an alwaysPrompt tool admits one call: this one.
     if (call.requirement.alwaysPrompt) return true;
     return this.dependencies.decisions.approve(
-      call,
+      decisionSubjectOf(call),
       { scope: answer.scope, ttlMs: answer.ttlMs, decidedBy: answer.grantedBy },
       'recheck',
     );
@@ -119,7 +127,7 @@ export class RecheckApprover implements ExternalApprover {
     const { requirement } = call;
     const request: RecheckRequest = {
       type: 'approval.status',
-      requestId: pendingRequestKey(call),
+      requestId: pendingRequestKey(decisionSubjectOf(call)),
       attempt,
       toolId: call.toolId,
       toolName: call.toolName,
@@ -130,6 +138,7 @@ export class RecheckApprover implements ExternalApprover {
       allowedScopes: requirement.allowedScopes,
       maxTtlMs: requirement.maxTtlMs,
       userId: call.userId,
+      ...requestedArgumentsOf(call, this.recheck.includeArguments),
       timestamp: Date.now(),
     };
     const authorization = await this.authorization(call, request);

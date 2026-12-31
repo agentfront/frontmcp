@@ -55,8 +55,8 @@ function serve(name: string, container?: FrontMcpContainer): Promise<DirectMcpSe
 
 describe("RememberPlugin type: 'storage' shared by two servers", () => {
   it('keeps serving the server still running after the other one stops', async () => {
-    const first = await serve('remember-shared-first');
-    const second = await serve('remember-shared-second');
+    const first = await serve('remember-shared');
+    const second = await serve('remember-shared');
     try {
       await first.callTool('note', { text: 'kept' });
 
@@ -73,8 +73,8 @@ describe("RememberPlugin type: 'storage' shared by two servers", () => {
   it('closes the store once both servers on one container stopped', async () => {
     const close = jest.spyOn(RememberStorageProvider.prototype, 'close');
     const container = await createContainer({ logging: { level: LogLevel.Off } });
-    const first = await serve('remember-container-first', container);
-    const second = await serve('remember-container-second', container);
+    const first = await serve('remember-container', container);
+    const second = await serve('remember-container', container);
     try {
       await first.callTool('note', { text: 'kept' });
 

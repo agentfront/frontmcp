@@ -8,6 +8,17 @@ import { dirname, pathToFileURL } from '@frontmcp/utils';
 import { captureCallerDir, captureCallerFile, declaredIn, firstCallerFile, parseCallerDir } from '../caller-dir.utils';
 
 describe('parseCallerDir (pure stack parser)', () => {
+  it('reads a file URL where node:url cannot be required, as in an ES module, with its drive and spaces', () => {
+    const url = jest.requireActual<typeof import('node:url')>('node:url');
+    const required = jest.spyOn(url, 'fileURLToPath').mockImplementation(() => {
+      throw new ReferenceError('require is not defined');
+    });
+
+    expect(parseCallerDir('Error\n    at file:///C:/my%20app/server.js:1:1')).toBe('C:/my app');
+    expect(parseCallerDir('Error\n    at file:///srv/my%20app/server.js:1:1')).toBe('/srv/my app');
+    required.mockRestore();
+  });
+
   it('always self-skips caller-dir.utils.ts; first non-skipped frame wins', () => {
     const stack = [
       'Error',

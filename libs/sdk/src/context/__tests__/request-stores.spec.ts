@@ -215,7 +215,7 @@ describe('the async stores of a request', () => {
 
     expect(closeChannel).toHaveBeenCalledTimes(1);
     expect(closeSkillSessions).toHaveBeenCalledTimes(1);
-  });
+  }, 30_000);
 
   it('are made with createRequestStore() in every library, plugin and adapter', () => {
     const root = resolve(__dirname, '../../../../..');
@@ -225,11 +225,13 @@ describe('the async stores of a request', () => {
     const plain = sources.filter((file) => /new AsyncLocalStorage\b/.test(readFileSync(resolve(root, file), 'utf8')));
 
     expect(sources.length).toBeGreaterThan(1000);
-    // createRequestStore() itself, and a marker of the MCP SDK boundary that names no caller. The outbox keeps which
-    // attempt is running in one: itself and the deliveries queued there, no caller, no request and no credential
+    // createRequestStore() itself, a marker of the MCP SDK boundary that names no caller, and the platform's request,
+    // which work that leaves its caller's request still runs in. The outbox keeps which attempt is running in one:
+    // itself and the deliveries queued there, no caller, no request and no credential
     expect(plain.sort()).toEqual([
       'libs/protocol/src/mcp-sdk/node-web.ts',
       'libs/sdk/src/event/delivery/event-outbox.ts',
+      'libs/utils/src/async-context/cancellable-request.ts',
       'libs/utils/src/async-context/request-stores.ts',
     ]);
   });

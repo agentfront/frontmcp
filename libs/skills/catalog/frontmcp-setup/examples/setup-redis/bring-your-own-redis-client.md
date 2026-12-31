@@ -29,7 +29,7 @@ export const redisClient = createCluster({
 
 // node-redis throws an 'error' event that has no listener, which ends the process. FrontMCP attaches
 // none to a client you pass in, so listen yourself.
-redisClient.on('error', (error) => console.error('[redis]', error));
+redisClient.on('error', (error) => console.error('[redis]', error.message));
 ```
 
 ```typescript

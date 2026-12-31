@@ -34,6 +34,8 @@ export interface CodeCallReviewOutcome {
   findings?: ReviewFinding[];
   /** Where a failed review failed: before the script (`script`), or at a call, after the calls before it ran. */
   phase?: ReviewRecord['phase'];
+  /** The tool of the call a failed review failed at. */
+  toolName?: string;
   /** The place in the run of the call it stopped at. */
   callIndex?: number;
 }
@@ -142,7 +144,10 @@ export function reviewOutcomeOf(
   runError?: { name?: string; message?: string },
 ): CodeCallReviewOutcome | undefined {
   const failed = decisions.find((record) => record.decision === 'review_failed');
-  if (failed) return { status: 'review_failed', reason: failed.reason, phase: failed.phase };
+  if (failed) {
+    const { reason, phase, toolName } = failed;
+    return { status: 'review_failed', reason, phase, ...(toolName !== undefined && { toolName }) };
+  }
   const stopping = decisions.find(
     (record) => record.decision === 'needs_approval' || (record.phase === 'script' && record.decision !== 'allow'),
   );

@@ -83,6 +83,15 @@ describe('EsmModuleLoader', () => {
       mockFetch.mockReset();
     });
 
+    it('reads no bundle that is larger than 64 MiB', async () => {
+      mockCache.get.mockResolvedValue(undefined);
+      const headers = { 'content-length': String(64 * 1024 * 1024 + 1) };
+      mockFetch.mockResolvedValue(new Response('module.exports = {}', { headers }));
+
+      await expect(loader.load(specifier)).rejects.toThrow('exceeds the limit');
+      expect(mockCache.put).not.toHaveBeenCalled();
+    });
+
     it('returns from cache when hit (no fetch)', async () => {
       const cachedEntry: EsmCacheEntry = {
         packageUrl: 'https://esm.sh/@acme/tools@1.2.0?bundle',

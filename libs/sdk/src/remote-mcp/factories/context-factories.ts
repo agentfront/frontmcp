@@ -14,6 +14,11 @@ import { PromptContext, ResourceContext, ToolContext, type ToolInputType, type T
 import { markRemoteContext } from '../../resource/resource-precedence';
 import type { McpClientService } from '../mcp-client.service';
 
+/** Two apps at one address are one server. */
+function remoteServerKey(mcpClient: McpClientService, remoteAppId: string): string {
+  return mcpClient.urlOf(remoteAppId) || remoteAppId;
+}
+
 /**
  * Creates a remote tool context class with closed-over dependencies.
  *
@@ -31,12 +36,15 @@ export function createRemoteToolContextClass(
   remoteAppId: string,
   remoteToolName: string,
 ): Type<ToolContext<ToolInputType, ToolOutputType, unknown, CallToolResult>> {
-  return class DynamicRemoteToolContext extends ToolContext<ToolInputType, ToolOutputType, unknown, CallToolResult> {
-    async execute(input: unknown): Promise<CallToolResult> {
-      const authContext = { authInfo: this.getAuthInfo() };
-      return mcpClient.callTool(remoteAppId, remoteToolName, input as Record<string, unknown>, authContext);
-    }
-  } as Type<ToolContext<ToolInputType, ToolOutputType, unknown, CallToolResult>>;
+  return markRemoteContext(
+    class DynamicRemoteToolContext extends ToolContext<ToolInputType, ToolOutputType, unknown, CallToolResult> {
+      async execute(input: unknown): Promise<CallToolResult> {
+        const authContext = { authInfo: this.getAuthInfo() };
+        return mcpClient.callTool(remoteAppId, remoteToolName, input as Record<string, unknown>, authContext);
+      }
+    } as Type<ToolContext<ToolInputType, ToolOutputType, unknown, CallToolResult>>,
+    remoteServerKey(mcpClient, remoteAppId),
+  );
 }
 
 /**
@@ -57,6 +65,7 @@ export function createRemoteResourceContextClass<Params extends Record<string, a
         return mcpClient.readResource(remoteAppId, uri, authContext);
       }
     } as Type<ResourceContext<Params, ReadResourceResult>>,
+    remoteServerKey(mcpClient, remoteAppId),
   );
 }
 

@@ -11,6 +11,7 @@ import {
   ProviderRegistry,
   ProviderScope,
   ScopeEntry,
+  serverKeyPart,
   storeProvider,
   type FrontMcpContext,
   type PluginStoreInBrowser,
@@ -45,6 +46,14 @@ import { createApprovalService, type ApprovalRequirementLookup } from './service
 import { ChallengeService } from './services/challenge.service';
 import { ApprovalStorageStore, DEFAULT_MAX_DELEGATION_DEPTH } from './stores/approval-storage.store';
 import type { ApprovalMode } from './types';
+
+/** Where approvals were kept by default before 2.0, whichever server they were for. */
+const EARLIER_NAMESPACE = 'approval';
+
+/** The namespace of a server's approvals: the one its options set, else one that names the server. */
+function approvalNamespaceOf(config: ApprovalPluginOptions, scope: ScopeEntry): string {
+  return config.namespace ?? `${EARLIER_NAMESPACE}:${serverKeyPart(scope.metadata.info.name)}`;
+}
 
 /** The approval policy of the scope's tool with this full name, or `undefined` when there is no such tool. */
 function toolRequirementLookup(scope: ScopeEntry): ApprovalRequirementLookup {
@@ -102,8 +111,8 @@ export interface ApprovalPluginOptions {
   storageInstance?: RootStorage | NamespacedStorage;
 
   /**
-   * Namespace for approval keys.
-   * @default 'approval'
+   * Namespace for approval keys. By default `approval:<hash>`, which names the server (`info.name`), so two servers on
+   * one storage keep their approvals apart. A tool denied before 2.0, under `approval`, is then asked about again.
    */
   namespace?: string;
 
@@ -147,11 +156,14 @@ export interface ApprovalPluginOptions {
     interval?: number;
     /** Most polls per call, 1 to 60; `interval × (maxAttempts − 1)` must be 2 minutes or less. @default 5 */
     maxAttempts?: number;
+    /** Send the call's arguments, as `arguments`; `false` sends their digest alone. @default true */
+    includeArguments?: boolean;
   };
 
   /**
    * Webhook mode: ask an approval system by webhook. With `url`, a call that needs an approval it doesn't have sends
-   * one signed JSON POST (`WebhookPayload`) there per caller and tool, and is refused as pending; the system decides by
+   * one signed JSON POST (`WebhookPayload`) there per caller and tool (and arguments, for an
+   * `alwaysPrompt` tool), and is refused as pending; the system decides by
    * POSTing `{ codeVerifier, approved, scope?, ttlMs?, grantedBy?, reason? }`, signed with the same secret, to
    * `callbackPath`. Needs `mode: 'webhook'`.
    */
@@ -169,6 +181,14 @@ export interface ApprovalPluginOptions {
      * @default false
      */
     includeJwt?: boolean;
+    /** Send the call's arguments, as `arguments`; `false` sends their digest alone. @default true */
+    includeArguments?: boolean;
+    /**
+     * How many requests may wait for a decision: of one signed-in user, and of all callers without a user together.
+     * Past it a call is refused as pending without a request.
+     * @default { perUser: 50, withoutUser: 500 }
+     */
+    maxPendingRequests?: { perUser?: number; withoutUser?: number };
     /** Challenge TTL in seconds: how long a request waits for its decision, and a denial without `ttlMs` lasts */
     challengeTtl?: number;
     /** The path the server takes decisions on (`POST`). @default '/approval/callback' */
@@ -283,7 +303,6 @@ export type RecheckHeaders = (request: RecheckRequest) => Record<string, string>
 })
 export default class ApprovalPlugin extends DynamicPlugin<ApprovalPluginOptions> {
   static defaultOptions: ApprovalPluginOptions = {
-    namespace: 'approval',
     mode: 'recheck',
     enableAudit: false,
     maxDelegationDepth: DEFAULT_MAX_DELEGATION_DEPTH,
@@ -344,7 +363,8 @@ export default class ApprovalPlugin extends DynamicPlugin<ApprovalPluginOptions>
           const store = new ApprovalStorageStore({
             storage: config.storage,
             storageInstance: config.storageInstance,
-            namespace: config.namespace,
+            namespace: approvalNamespaceOf(config, scope),
+            earlierNamespace: config.namespace === undefined ? EARLIER_NAMESPACE : undefined,
             cleanupIntervalSeconds: config.cleanupIntervalSeconds,
             maxDelegationDepth,
             audit: config.enableAudit ? new LoggerAuditSink(scope.logger.child('ApprovalAudit')) : undefined,
@@ -364,12 +384,12 @@ export default class ApprovalPlugin extends DynamicPlugin<ApprovalPluginOptions>
         storeProvider({
           name: 'approval:challenge-service',
           provide: ChallengeServiceToken,
-          inject: () => [] as const,
-          useFactory: async () => {
+          inject: () => [ScopeEntry] as const,
+          useFactory: async (scope: ScopeEntry) => {
             const service = new ChallengeService({
               storage: config.storage,
               storageInstance: config.storageInstance,
-              namespace: `${config.namespace}:challenge`,
+              namespace: `${approvalNamespaceOf(config, scope)}:challenge`,
               defaultTtlSeconds: config.webhook?.challengeTtl ?? 300,
             });
             await service.initialize();

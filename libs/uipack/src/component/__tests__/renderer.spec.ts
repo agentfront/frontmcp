@@ -6,6 +6,8 @@
  * - Non-bundled (URL) path: existing behavior preserved
  */
 
+import { parse } from 'parse5';
+
 import { renderComponent } from '../renderer';
 import type { FileSource } from '../types';
 
@@ -140,6 +142,24 @@ describe('renderComponent with bundled FileSource', () => {
     const esbuild = require('esbuild');
     const buildCall = esbuild.buildSync.mock.calls[0][0];
     expect(buildCall.stdin.contents).toContain('Widget');
+  });
+
+  it('should end the script at its own end tag, whatever text the code holds', () => {
+    const code = 'const page = \'<!-- <script src="x"> <SCRIPT>\';\nlet index = 1;\nindex<scripts.length;';
+    require('esbuild').buildSync.mockReturnValueOnce({ outputFiles: [{ text: code }] });
+
+    const { html } = renderComponent({ source: fileSource }, { toolName: 'test', output: {} });
+
+    const scripts: string[] = [];
+    const visit = (node: { nodeName: string; childNodes?: unknown[]; value?: string }) => {
+      const children = (node.childNodes ?? []) as Array<{ nodeName: string; value?: string }>;
+      if (node.nodeName === 'script') scripts.push(children.map((child) => child.value ?? '').join(''));
+      children.forEach(visit);
+    };
+    visit(parse(html) as unknown as { nodeName: string });
+    const shown = scripts[scripts.length - 1].trim();
+    expect(shown).toContain('index<scripts.length;');
+    expect(new Function('scripts', `${shown}\nreturn page;`)([])).toBe('<!-- <script src="x"> <SCRIPT>');
   });
 
   it('should produce valid hash and size', () => {

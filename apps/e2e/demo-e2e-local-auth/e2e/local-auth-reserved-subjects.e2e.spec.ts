@@ -81,6 +81,7 @@ async function seed<T>(sqlitePath: string, write: (store: StorageAuthorizationSt
     return await write(
       new StorageAuthorizationStore(adapter, {
         keyHashSecret: tokenStorageKeyHashSecret(tokenStorage, new TextEncoder().encode(JWT_SECRET)),
+        serverName: 'Demo E2E Local Auth',
       }),
     );
   } finally {

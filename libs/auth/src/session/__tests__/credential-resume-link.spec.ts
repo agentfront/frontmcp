@@ -60,6 +60,14 @@ describe('credential resume-link', () => {
     expect(verifyCredentialResumeToken(tampered, SECRET)).toBeNull();
   });
 
+  it('names the server that made it, when it was given one', () => {
+    const named = signCredentialResumeToken({ sub: 'user-1', key: 'acme', server: 'desk' }, SECRET);
+    const unnamed = signCredentialResumeToken({ sub: 'user-1', key: 'acme' }, SECRET);
+
+    expect(verifyCredentialResumeToken(named, SECRET)?.server).toBe('desk');
+    expect(verifyCredentialResumeToken(unnamed, SECRET)).not.toHaveProperty('server');
+  });
+
   it('rejects malformed/garbage tokens', () => {
     expect(verifyCredentialResumeToken('not-a-valid-token', SECRET)).toBeNull();
     expect(verifyCredentialResumeToken('', SECRET)).toBeNull();

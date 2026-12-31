@@ -315,6 +315,12 @@ interface SecureStoreCommonConfig {
   scope?: SecureStoreScope;
   /** Default TTL (ms) for stored secrets. @default undefined (no expiry) */
   ttlMs?: number;
+  /**
+   * What the keys of the built-in backings start with. By default `mcp:secret:<hash>:`, which names the server
+   * (`info.name`); a value stored under `mcp:secret:` before 2.0 is then read until its key is set or deleted. With a
+   * prefix of your own, nothing else is read.
+   */
+  keyPrefix?: string;
   /** At-rest encryption settings (built-in backings only). */
   encryption?: SecureStoreEncryptionConfig;
 }
@@ -649,7 +655,8 @@ export interface IncrementalAuthConfig {
    * Opening an "authorize this app" link asks for a sign-in as the user it was made for, unless the browser that opens
    * it signed in here as that user. The sign-in must give a user the same subject every time: with `authenticate()`,
    * return `sub` or use `login.subject` with `strategy: 'per-account'`. `false` adds the app without a sign-in, in
-   * whichever browser opens the link first.
+   * whichever browser opens the link first. In `remote` mode the link always signs the user in at the provider, and
+   * `false` has no effect.
    * @default true
    */
   requireSignIn?: boolean;

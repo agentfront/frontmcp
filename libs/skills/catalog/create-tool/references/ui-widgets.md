@@ -154,7 +154,7 @@ export default function Widget({ output }: { output: { id: string } | null }) {
 
   Only a string can be MDX: a template function's result carries the call's data, and compiling it would run that data as code, so `mdxComponents` on a function (or a `{ file }` widget) fails startup with `TOOL_UI_CONFIGURATION`. The page carries the rendered HTML, not React: `onClick` in MDX doesn't run. Use a `.tsx` FileSource widget for interactivity.
 
-- Author-written markup (template literals, HTML strings, `.tsx`) is trusted and not sanitized unless the tool sets `contentSecurity`. Values interpolated into `` html`…` `` are escaped; plain string results are escaped unless `escapeStringResults: false`.
+- Author-written markup (template literals, HTML strings, `.tsx`) is trusted and not sanitized unless the tool sets `contentSecurity`. Values interpolated into `` html`…` `` are escaped, and a `javascript:` or `vbscript:` URL that fills an attribute such as `href` becomes `#`; plain string results are escaped unless `escapeStringResults: false`.
 - `contentSecurity: {}` sanitizes the markup FrontMCP builds on the server (an HTML, Markdown or MDX string, a template function's result, a component rendered with `uiType: 'react'`) before it goes into the page. It reads the markup as the browser does, decodes each attribute value once, checks it and writes it back escaped, and removes:
   - `<script>`, `on*` handlers, `srcdoc`, `<object>` / `<embed>` / `<applet>`, `<base>`, `<meta>`, comments;
   - SVG animations (`<animate>`, `<set>`, `<animateMotion>`, `<animateTransform>`), which can set an `href` later;
@@ -253,11 +253,12 @@ class CanvasAnswerTool extends ToolContext {
 ```
 
 - A visibility without `'model'` makes it a tool for the page alone. It is listed to and callable by clients that render pages: those that declare the MCP Apps extension (`'ext-apps'`, whether or not they send `clientInfo`) and ChatGPT (`'openai'`), whose hosts keep it from the model.
-- Any other client (Claude Code, Codex, an MCP inspector) has no page to call it, so `tools/list` leaves it out and `tools/call` answers it like an unknown tool. A call in process (`this.callTool()`, an agent, a job) still reaches it, and so does the run of a task, which was checked as the call that created it. The MCP Apps support a client declares (on the request, or at `initialize`) wins over what its user agent suggests. Up to 1.12.2 it was listed to and callable by every client, whose model could then call it.
+- Any other client (Claude Code, Codex, an MCP inspector) has no page to call it, so `tools/list` leaves it out and `tools/call` answers it like an unknown tool. A call in process (`this.callTool()`, a job, an agent that has it in its own `tools`) still reaches it, and so does the run of a task, which was checked as the call that created it. An agent with `execution: { inheritParentTools: true }` does not inherit it. The MCP Apps support a client declares (on the request, or at `initialize`) wins over what its user agent suggests. Up to 1.12.2 it was listed to and callable by every client, whose model could then call it.
+- The formats for a model (`connectOpenAI()`, `connectClaude()`, `connectLangChain()`, `connectVercelAI()`, `formatToolsForPlatform()`) leave it out, whatever the client declares. A client in process that renders pages declares the MCP Apps extension in its `capabilities`, also one named after OpenAI, and lists its tools in the `raw` format.
 - CodeCall never offers it, whatever the client: its tools are the model's. In CodeCall's default mode `codecall_only`, also set `codecall: { visibleInListTools: true }`, so `tools/list` has it for the page. A tool for both names both: `visibility: ['model', 'app']`.
 - To list it to another client, map that client to `'ext-apps'` in `transport.platformDetection.mappings`, or hook the `filterByAppVisibility` stage of `tools:list-tools`.
 - A tool with a widget keeps the `_meta.ui` fields it declares (`visibility` included) next to the `resourceUri` `tools/list` adds.
-- A remote app's tool keeps the `_meta` its server lists, so a remote tool for the page alone stays one.
+- A remote app's tool keeps the `_meta` its server lists, so a remote tool for the page alone stays one. The address of its page is left out, with one warning in the log, when a widget or a resource of this server, or another remote app, answers that address: the host would show the tool's results in a page that is not the tool's. Give each server's pages addresses of their own, such as `ui://<server>/<page>`.
 
 ## CSP origins
 

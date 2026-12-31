@@ -208,6 +208,21 @@ describe('NodeRedisClientAdapter on a client', () => {
     expect(results?.[2][0]?.message).toBe('raw');
   });
 
+  it.each([false, true])(
+    'leaves the arguments of a refused command out of its error (cluster: %s)',
+    async (cluster) => {
+      const { client, state } = fakeNodeRedis();
+      state.isOpen = true;
+      client.sendCommand.mockImplementation(async () => {
+        throw new Error("ERR unknown command 'SET', with args beginning with: 'theme' 'dark'");
+      });
+      const adapter = new NodeRedisClientAdapter(client as unknown as NodeRedisLike, { cluster, owned: false });
+      await expect(adapter.set('theme', 'dark')).rejects.toThrow(/^ERR unknown command 'SET'$/);
+      const results = await adapter.pipeline().set('theme', 'dark').exec();
+      expect(results?.[0][0]?.message).toBe("ERR unknown command 'SET'");
+    },
+  );
+
   it('is not a cluster and has no masters', () => {
     const { client } = fakeNodeRedis();
     const adapter = new NodeRedisClientAdapter(client as unknown as NodeRedisLike, { cluster: false, owned: false });

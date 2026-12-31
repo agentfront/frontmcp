@@ -1,6 +1,6 @@
 import { Duty, type DutyRunContext, type FrontMcpLogger } from '@frontmcp/sdk';
 
-import type { RememberPluginOptions } from '../remember.types';
+import type { RememberServerOptions } from '../remember.types';
 import { allOwnerIndexPattern, parseIndexEntry } from './remember-owner-index';
 import type { RememberStoreInterface } from './remember-store.interface';
 
@@ -13,7 +13,7 @@ export class RememberRetentionSweep {
 
   constructor(
     private readonly store: RememberStoreInterface,
-    private readonly config: RememberPluginOptions,
+    private readonly config: RememberServerOptions,
     private readonly logger?: Pick<FrontMcpLogger, 'info' | 'warn'>,
   ) {
     this.keyPrefix = config.keyPrefix ?? 'remember:';
@@ -22,8 +22,12 @@ export class RememberRetentionSweep {
   /** One sweep; resolves to how many values were deleted. */
   async sweep(now = Date.now(), signal?: AbortSignal): Promise<number> {
     const retention = this.config.retention ?? {};
+    const { earlierKeyPrefix } = this.config;
+    const indexKeys = await this.store.keys(allOwnerIndexPattern(this.keyPrefix));
+    if (earlierKeyPrefix !== undefined)
+      indexKeys.push(...(await this.store.keys(allOwnerIndexPattern(earlierKeyPrefix))));
     let deleted = 0;
-    for (const indexKey of await this.store.keys(allOwnerIndexPattern(this.keyPrefix))) {
+    for (const indexKey of indexKeys) {
       if (signal?.aborted) break;
       const storedIndex = await this.store.getValue<unknown>(indexKey);
       const entry = parseIndexEntry(storedIndex);

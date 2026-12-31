@@ -256,6 +256,21 @@ describe('createWebFetchHandler config-driven routing, CORS & SSE', () => {
     expect(res.headers.get('access-control-allow-origin')).toBe('https://app.example.com');
   });
 
+  it.each<[string, boolean | string | string[], string | null]>([
+    ['a list, for an origin that is not in it', ['https://app.example.com'], 'Origin'],
+    ['a list, for a request without an origin', ['https://app.example.com'], 'Origin'],
+    ['every origin, sent back', true, 'Origin'],
+    ['*', '*', null],
+  ])('says in Vary whether the CORS headers depend on the origin: %s', async (name, origin, vary) => {
+    const handler = createWebFetchHandler(await scopeFor({ http: { cors: { origin } } }));
+    const headers: Record<string, string> = name.includes('without') ? {} : { origin: 'https://other.example.com' };
+
+    for (const method of ['OPTIONS', 'GET']) {
+      const answer = await handler(new Request('https://worker.example.com/healthz', { method, headers }));
+      expect(answer.headers.get('vary')).toBe(vary);
+    }
+  });
+
   it('passes http.cors.maxAge to the preflight; no CORS headers when http.cors is unset', async () => {
     const withMaxAge = createWebFetchHandler(await scopeFor({ http: { cors: { origin: '*', maxAge: 600 } } }));
     const preflight = await withMaxAge(new Request('https://worker.example.com/', { method: 'OPTIONS' }));

@@ -79,7 +79,7 @@ interface CronLedger {
  * A ledger value: `<takenAt>`, or `<takenAt> <scheduledAt> <claimedAt>` while that scheduled time's run is owed, the
  * last field telling one claim of it from the next.
  */
-function readLedger(recorded: string): CronLedger | undefined {
+export function readLedger(recorded: string): CronLedger | undefined {
   const [takenAt, owed] = recorded.split(' ').map(Number);
   if (!Number.isFinite(takenAt)) return undefined;
   return owed !== undefined && Number.isFinite(owed) ? { takenAt, owed } : { takenAt };

@@ -16,6 +16,19 @@ import { expect, McpTestClient, MockAPIServer, TestServer } from '@frontmcp/test
 
 const PETS = [{ petName: 'Rex' }, { petName: 'Tom' }];
 
+/** A parameter whose union has many branches with one pattern, as a generator writes it. */
+const PET_TAG = {
+  name: 'tag',
+  in: 'query',
+  schema: {
+    anyOf: Array.from({ length: 1_000 }, (_, index) => ({
+      type: 'string',
+      pattern: '^[a-z]{1,60}-?[a-z]{0,60}$',
+      title: `tag ${index}`,
+    })),
+  },
+};
+
 function petsSpec(schema: object) {
   return {
     openapi: '3.0.0',
@@ -25,6 +38,7 @@ function petsSpec(schema: object) {
         get: {
           operationId: 'listPets',
           summary: 'List pets',
+          parameters: [PET_TAG],
           responses: { '200': { description: 'Pets', content: { 'application/json': { schema } } } },
         },
       },
@@ -88,6 +102,11 @@ describe('OpenAPI adapter — a spec from a local file', () => {
       const result = await client.tools.call('listPets', {});
       expect(result).toBeSuccessful();
       expect(result).toHaveTextContent('Rex');
+    });
+
+    it('checks a long value with a pattern that many branches of a union share', async () => {
+      expect(await client.tools.call('listPets', { tag: 'small-dogs' })).toBeSuccessful();
+      expect(await client.tools.call('listPets', { tag: 'a'.repeat(5_000) })).toBeError();
     });
 
     it("names the spec's unresolved external $ref once, with the option that resolves it", () => {

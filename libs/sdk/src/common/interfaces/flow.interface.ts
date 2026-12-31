@@ -4,6 +4,7 @@ import { brandClass, isBrandedInstance } from '@frontmcp/utils';
 
 import type { FrontMcpContext, RequestMetadata } from '../../context/frontmcp-context';
 import { FrontMcpContextStorage } from '../../context/frontmcp-context-storage';
+import { shortenZodMessage } from '../../errors/validation-issues';
 import type { ClientInfo } from '../../notification';
 import { type HookEntry, type ScopeEntry } from '../entries';
 import { type FlowMetadata, type FlowName } from '../metadata';
@@ -94,6 +95,7 @@ export class FlowControl extends Error {
   }
 
   static fail(error: Error): never {
+    shortenZodMessage(error);
     // Preserve the original error object on the FlowControl envelope so
     // downstream formatters can extract `PublicMcpError.getPublicMessage()`
     // (or walk the cause/originalError chain). Keeping `output.error` as the

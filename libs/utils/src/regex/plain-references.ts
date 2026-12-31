@@ -44,7 +44,8 @@ const UNREAD = ['$recursiveRef', '__absolute_ref__', '__absolute_recursive_ref__
 
 /** A pointer without what a URL drops, and without escapes that would divide it once they are read. */
 const POINTER = /^#(?:\/(?:[^#%~\s\p{C}]|~[01]| (?!$)|%(?!0|1|2[35f]|7[ef]|e2%80%a[89])[\da-f]{2})+)?$/iu;
-/** The pointers that `z.fromJSONSchema` reads to their end. */
+/** The pointers that `z.fromJSONSchema` reads to their end, and those of them that mean the same to every reader. */
+const DEFINITION_FOR_ZOD = /^#\/(?:\$defs|definitions)\/([^/]+)$/;
 const DEFINITION = /^#(?:\/(?:\$defs|definitions)\/[^/%]+)?$/;
 const NAME = /^[\w-]+$/;
 /** A key that is the same in a pointer, with escapes or without: a validator keeps the place of a name as one. */
@@ -67,7 +68,7 @@ interface Place {
  * - `#`, or a JSON Pointer to a part of the same document, where no `$id` but that of the root stands above. Each key in it
  *   can be escaped, if no other key of the same part is the same text with or without escapes; one of letters, digits, `_`,
  *   `$`, `.`, `~` and `-` without an escape always means itself. For `z.fromJSONSchema`, and where no reader is given, that
- *   is `#/$defs/name` only: Zod reads no more of a longer one.
+ *   is `#/$defs/name` only: Zod reads no more of a longer one, and only `~0` and `~1` as escapes.
  * - A plain name that is the `$id` of one part, where each `$id` in the schema is such a name, and no key above that part
  *   needs an escape in a pointer. TypeBox writes its recursive types so.
  *
@@ -86,10 +87,10 @@ export function readReferences(root: unknown, reader?: SchemaReader): References
   let dynamic: KeywordPlace | undefined;
 
   const targetOf = (reference: string, isBelow: boolean): Place | undefined => {
-    if (reader === 'zod') return DEFINITION.test(reference) ? partAt(root, reference, shared, reader) : undefined;
+    if (reader === 'zod') return definitionForZod(root, reference);
     addresses ??= addressesIn(root, reader);
     if (NAME.test(reference)) return addresses.names.get(reference);
-    const isPlain = POINTER.test(reference) && (reader !== undefined || DEFINITION.test(reference));
+    const isPlain = POINTER.test(reference) && (reader !== undefined || isSameForAll(root, reference));
     const target = isPlain && !isBelow ? partAt(root, reference, shared, reader) : undefined;
     const { pointers } = addresses;
     const pointer = plainPointerOf(reference.slice(1));
@@ -158,6 +159,12 @@ function wrongKeywordIn(schema: Json, reader?: SchemaReader): string | undefined
   return unread ?? NAMED_SCHEMAS.find((keyword) => Array.isArray(schema[keyword]));
 }
 
+/** Whether every reader takes a pointer in the same way: Zod looks for each name in `$defs`, where a schema has them. */
+function isSameForAll(root: unknown, reference: string): boolean {
+  const isElsewhere = reference.startsWith('#/definitions/') && isRecord(root) && Boolean(root['$defs']);
+  return DEFINITION.test(reference) && !isElsewhere;
+}
+
 /** For each part, the texts that more than one of its keys stands for, read with and without escapes. */
 type SharedTexts = Map<object, Set<string>>;
 
@@ -193,6 +200,19 @@ function partAt(root: unknown, pointer: string, shared: SharedTexts, reader?: Sc
     isBelow ||= idOf(part, reader, hasNames) !== undefined;
   }
   return { part, step, isBelow };
+}
+
+/** What `z.fromJSONSchema` reads for a `$ref`: it looks for a name in `$defs`, or in `definitions` where there is none. */
+function definitionForZod(root: unknown, reference: string): Place | undefined {
+  if (reference === '#') return { part: root, step: undefined, isBelow: false };
+  const segment = DEFINITION_FOR_ZOD.exec(reference)?.[1];
+  if (segment === undefined || !isRecord(root)) return undefined;
+  const keyword = root['$defs'] ? '$defs' : 'definitions';
+  const definitions = root[keyword];
+  const name = segment.replaceAll('~1', '/').replaceAll('~0', '~');
+  if (!isRecord(definitions) || !Object.hasOwn(definitions, name)) return undefined;
+  const from: Step = { key: keyword, from: undefined };
+  return { part: definitions[name], step: { key: name, from }, isBelow: false };
 }
 
 /** What stands under the `$id`s and anchors of a schema. */

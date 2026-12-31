@@ -79,8 +79,8 @@ export interface HandleUIResourceOptions {
  * @param toolName - The name of the tool
  * @returns HTML string with a dynamic widget that renders toolOutput
  */
-function generatePlaceholderWidget(toolName: string): string {
-  return createDefaultBaseTemplate({ toolName });
+function generatePlaceholderWidget(toolName: string, serverName?: string): string {
+  return createDefaultBaseTemplate({ toolName, serverName });
 }
 
 /**
@@ -88,7 +88,7 @@ function generatePlaceholderWidget(toolName: string): string {
  * host's result at runtime when none was. Neither holds a call's data.
  */
 export function widgetPageOf(registry: ToolUIRegistry, toolName: string): string {
-  return registry.getStaticWidget(toolName) ?? generatePlaceholderWidget(toolName);
+  return registry.getStaticWidget(toolName) ?? generatePlaceholderWidget(toolName, registry.serverName);
 }
 
 /**

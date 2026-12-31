@@ -13,7 +13,9 @@ import type { ResolvedWebhook } from '../approval.options';
 import type { ChallengeService } from '../services/challenge.service';
 import type { WebhookPayload } from '../types';
 import {
+  decisionSubjectOf,
   pendingRequestKey,
+  requestedArgumentsOf,
   type ApprovalDecisionRecorder,
   type ExternalApprovalOutcome,
   type ExternalApprover,
@@ -30,6 +32,9 @@ import {
 
 /** The largest callback body the route reads, in bytes. */
 export const MAX_CALLBACK_BYTES = 16 * 1024;
+
+/** The least time between two warnings about `maxPendingRequests`. */
+const LIMIT_WARNING_EVERY_MS = 60_000;
 
 const callbackSchema = z.object({
   codeVerifier: z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/),
@@ -78,18 +83,27 @@ export class WebhookApprover implements ExternalApprover {
     private readonly logger: FrontMcpLogger,
   ) {}
 
+  private toldOfLimitAt = -Infinity;
+
   private get challenges(): ChallengeService {
     return this.dependencies.challenges;
   }
 
   /**
-   * Sends the approval request for a refused call, once per caller and tool until it is decided or `challengeTtl`
-   * passes, and reports the call as pending: the decision arrives on the callback route.
+   * Sends the approval request for a refused call, once per caller and tool (and arguments, for an `alwaysPrompt` tool)
+   * until it is decided or `challengeTtl` passes, and reports the call as pending: the decision arrives on the callback
+   * route. Past `maxPendingRequests` it sends nothing.
    */
   async requestApproval(call: PendingApprovalCall): Promise<ExternalApprovalOutcome> {
-    const pendingKey = pendingRequestKey(call);
+    const subject = decisionSubjectOf(call);
+    const pendingKey = pendingRequestKey(subject);
     const ttlSeconds = this.webhook.challengeTtlSeconds;
     if (!(await this.challenges.claimPendingRequest(pendingKey, ttlSeconds))) return 'pending';
+    const pendingSlot = await this.reserveSlot(call, ttlSeconds);
+    if (pendingSlot === 'full') {
+      await this.challenges.releasePendingRequest(pendingKey);
+      return 'pending';
+    }
 
     const { requirement } = call;
     const requestedScope = requirement.defaultScope ?? 'session';
@@ -104,6 +118,8 @@ export class WebhookApprover implements ExternalApprover {
       sessionId: call.sessionId,
       userId: call.userId,
       context: call.context,
+      argumentsDigest: subject.argumentsDigest,
+      pendingSlot,
       requestedScope,
       requestInfo,
       ttlSeconds,
@@ -122,6 +138,7 @@ export class WebhookApprover implements ExternalApprover {
       allowedScopes: requirement.allowedScopes,
       maxTtlMs: requirement.maxTtlMs,
       userId: call.userId,
+      ...requestedArgumentsOf(call, this.webhook.includeArguments),
       callbackPath: this.webhook.callbackPath,
       callbackUrl: publicUrl ? `${publicUrl}${this.webhook.callbackPath}` : undefined,
       expiresAt,
@@ -143,11 +160,27 @@ export class WebhookApprover implements ExternalApprover {
       if (!(error instanceof OutboundRequestError)) throw error;
       await this.challenges.deleteChallenge(codeChallenge);
       await this.challenges.releasePendingRequest(pendingKey);
+      await this.challenges.releasePendingSlot(pendingSlot);
       this.logger.warn(
         `ApprovalPlugin: the approval request for ${call.toolId} to ${originOf(this.webhook.url)} failed: ${error.message}`,
       );
     }
     return 'pending';
+  }
+
+  /** Counts the request against `maxPendingRequests`: per signed-in user, and for all other callers together. */
+  private async reserveSlot(call: PendingApprovalCall, ttlSeconds: number): Promise<string | 'full' | undefined> {
+    const { perUser, withoutUser } = this.webhook.maxPendingRequests;
+    const [group, limit] = call.isSignedIn ? [`user:${call.userId}`, perUser] : ['without-user', withoutUser];
+    const slot = await this.challenges.reservePendingSlot(group, limit, ttlSeconds);
+    if (slot === 'full' && Date.now() - this.toldOfLimitAt >= LIMIT_WARNING_EVERY_MS) {
+      this.toldOfLimitAt = Date.now();
+      this.logger.warn(
+        `ApprovalPlugin: ${limit} approval requests of ${call.isSignedIn ? 'one user' : 'callers without a user'} wait for ` +
+          'a decision, so no more are sent for now: raise `webhook.maxPendingRequests` if that is too few.',
+      );
+    }
+    return slot;
   }
 
   /**
@@ -189,12 +222,14 @@ export class WebhookApprover implements ExternalApprover {
     const pending = await this.challenges.consume(decision.codeVerifier);
     if (!pending) return received();
     await this.challenges.releasePendingRequest(pendingRequestKey(pending));
+    await this.challenges.releasePendingSlot(pending.pendingSlot);
 
     const subject = {
       toolId: pending.toolId,
       sessionId: pending.sessionId,
       userId: pending.userId,
       context: pending.context,
+      argumentsDigest: pending.argumentsDigest,
     };
     const outcome = {
       scope: decision.scope,

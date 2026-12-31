@@ -26,6 +26,16 @@ export function safeStringify(value: unknown, space?: number): string {
   }
 }
 
+/**
+ * An address as an error names it: scheme, host and port, and the path where `path` asks for it. A key can be in the
+ * other parts.
+ */
+export function shownAddress(address: string, { path = false } = {}): string {
+  const url = URL.canParse(address) ? new URL(address) : undefined;
+  if (!url?.host) return 'the configured address';
+  return `${url.protocol}//${url.host}${path ? url.pathname : ''}`;
+}
+
 export function escapeHtml(str: unknown): string {
   if (str === null || str === undefined) {
     return '';

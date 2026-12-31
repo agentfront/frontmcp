@@ -752,7 +752,7 @@ describe('work a WAG principal owns', () => {
       if (!taskId) throw new Error(`no task: ${JSON.stringify(created.message)}`);
       const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()) as Record<string, string>;
       const principal = resolveTaskPrincipal({ clientId: claims['sub'], user: { iss: claims['iss'] } });
-      const ownership = resolveTaskOwner(principal);
+      const ownership = resolveTaskOwner(principal, scope.metadata.info.name);
       if (!ownership.ok) throw new Error(ownership.reason);
 
       const record = await scope.taskStore?.get(taskId, ownership.owner);

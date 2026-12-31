@@ -62,7 +62,7 @@ const DROPPED_TAGS = new Set([
   'set',
 ]);
 
-const URL_ATTRIBUTES = new Set([
+export const URL_ATTRIBUTES = new Set([
   'href',
   'xlink:href',
   'src',
@@ -351,7 +351,7 @@ function readAttribute(markup: string, start: number, attributes: ParsedAttribut
 }
 
 /** An attribute value as the browser reads it: character references decoded, NUL replaced. */
-function decodeAttributeValue(raw: string): string {
+export function decodeAttributeValue(raw: string): string {
   return decodeHTMLAttribute(raw).split('\u0000').join('\ufffd');
 }
 
@@ -411,6 +411,12 @@ function urlAsParsed(value: string): string {
   let start = 0;
   while (start < url.length && (url.charCodeAt(start) <= 0x20 || /\s/.test(url[start]))) start++;
   return url.slice(start);
+}
+
+/** Whether a decoded URL value is code that runs in the page itself, with whatever the page can do. */
+export function isScriptUrl(value: string): boolean {
+  const scheme = URL_SCHEME.exec(urlAsParsed(value))?.[1].toLowerCase();
+  return scheme === 'javascript' || scheme === 'vbscript';
 }
 
 /**

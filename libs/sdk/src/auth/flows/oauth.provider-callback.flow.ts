@@ -74,6 +74,7 @@ import {
 } from '../../common';
 import { InternalMcpError } from '../../errors';
 import { oauthBasePath } from '../../flows/flow.http-path';
+import { signInIdHash } from '../../logger/session-id-hash';
 import { initialAuthorizedApps, withoutSkippedApps } from '../authorized-apps.utils';
 import { clientDetailsOf, isListedClient, resolveClientDisplayName } from '../client-display-name';
 import { projectConsentTools } from '../consent-tools.helper';
@@ -382,7 +383,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     // State format: "federated:{sessionId}:{randomNonce}"
     const stateParts = providerState.split(':');
     if (stateParts.length < 3 || stateParts[0] !== 'federated') {
-      this.logger.warn(`Invalid state format: ${providerState?.slice(0, 20)}...`);
+      this.logger.warn('Provider callback with a state of an unknown format; refused');
       this.respond(this.htmlPage(this.renderErrorPage('invalid_request', 'Invalid state parameter'), 400));
       return;
     }
@@ -403,8 +404,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     const session = await sessionStore.get(federatedSessionId);
 
     if (!session) {
-      const maskedId = federatedSessionId ? `${federatedSessionId.slice(0, 6)}...` : 'unknown';
-      this.logger.warn(`Federated session not found or expired: ${maskedId}`);
+      this.logger.warn(`Federated session not found or expired: ${signInIdHash(federatedSessionId)}`);
       this.respond(
         this.htmlPage(
           this.renderErrorPage('invalid_request', 'Authentication session expired. Please try again.'),
@@ -677,7 +677,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
         issuer: providerIssuer,
       });
 
-      this.logger.info(`Stored tokens for provider ${providerId} (temp auth: ${tempAuthId})`);
+      this.logger.info(`Stored tokens for provider ${providerId} (sign-in ${signInIdHash(session.pendingAuthId)})`);
     }
 
     // Complete the current provider in the session
@@ -1170,13 +1170,14 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     url.searchParams.set('iss', localAuth.issuerFor(this.rawInput.request));
     const request = this.rawInput.request;
     const cookiePath = signinCookiePath(localAuth.issuer, this.scope.fullPath);
+    const serverName = this.scope.metadata?.info?.name;
     const redirect = withCookie(
       httpRespond.redirect(url.toString()),
       clearedSigninBindingCookie(request, session.pendingAuthId, cookiePath),
     );
     this.respond(
       signedIn !== undefined && localAuth.remembersSignedInBrowser
-        ? withCookie(redirect, browserSigninCookie(request, signedIn, localAuth.signingSecret, cookiePath))
+        ? withCookie(redirect, browserSigninCookie(request, signedIn, localAuth.signingSecret, cookiePath, serverName))
         : redirect,
     );
   }

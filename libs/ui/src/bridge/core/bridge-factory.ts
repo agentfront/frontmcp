@@ -23,6 +23,17 @@ import type {
 import { defaultRegistry, type AdapterRegistry } from './adapter-registry';
 import { NoAnswerError } from './no-answer.error';
 
+const REFUSED_LINK_SCHEMES = ['javascript:', 'vbscript:', 'data:', 'blob:', 'file:'];
+
+function isOpenableLink(url: string): boolean {
+  try {
+    return !REFUSED_LINK_SCHEMES.includes(new URL(url).protocol);
+  } catch {
+    // A relative URL
+    return true;
+  }
+}
+
 /**
  * Default bridge configuration.
  */
@@ -377,10 +388,11 @@ export class FrontMcpBridge implements FrontMcpBridgeInterface {
 
   /**
    * Open an external link.
-   * @param url - URL to open
+   * @param url - Any URL but a `javascript:`, `vbscript:`, `data:`, `blob:` or `file:` one
    */
   async openLink(url: string): Promise<void> {
     const adapter = this._ensureInitialized();
+    if (!isOpenableLink(url)) throw new Error('openLink refuses javascript:, vbscript:, data:, blob: and file: URLs');
     return adapter.openLink(url);
   }
 

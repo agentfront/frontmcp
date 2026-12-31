@@ -4,6 +4,7 @@ import { DashboardDisabledError } from '../auth/dashboard-access';
 import {
   createDashboardAuthValidator,
   DASHBOARD_SESSION_COOKIE,
+  DASHBOARD_SESSION_SECONDS,
   deriveDashboardCookieValue,
 } from '../auth/dashboard-auth';
 import { resolveDashboardOptions } from '../dashboard.config-store';
@@ -23,6 +24,9 @@ function isHttps(request: ServerRequest): boolean {
   );
 }
 
+/** The page's address can hold the token: no cache keeps the answer, and no other site is told the address. */
+const PAGE_HEADERS = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' };
+
 /** The page's session cookie, one per path the page and its MCP client use. */
 function sessionCookies(options: DashboardPluginOptions, paths: string[], secure: boolean) {
   const token = options.auth.token;
@@ -32,6 +36,7 @@ function sessionCookies(options: DashboardPluginOptions, paths: string[], secure
     name: DASHBOARD_SESSION_COOKIE,
     value,
     path,
+    maxAge: DASHBOARD_SESSION_SECONDS,
     httpOnly: true,
     sameSite: 'strict' as const,
     secure,
@@ -40,9 +45,10 @@ function sessionCookies(options: DashboardPluginOptions, paths: string[], secure
 
 /**
  * The dashboard page, at `basePath`. It holds no data: its client reads the inventory from the dashboard's MCP
- * endpoint, which the dashboard's `http:request` hook gates. With `auth` on, a page request that shows the token also
- * gets an HttpOnly, `SameSite=Strict` cookie, which is how the page's own MCP client (an `EventSource`, which cannot
- * send headers) authenticates without a token in a URL.
+ * endpoint, which the dashboard's `http:request` hook gates. With `auth` on, a page request that shows the token, or
+ * a cookie that has not ended, gets an HttpOnly, `SameSite=Strict` cookie that ends after 12 hours, which is how the page's own MCP client (an
+ * `EventSource`, which cannot send headers) authenticates without a token in a URL. The page takes `?token=` out of its address itself: after a
+ * redirect the browser would not send the cookie to somebody who followed a link from another site.
  */
 @HttpRoute({ method: 'GET', path: () => resolveDashboardOptions().basePath, auth: 'public' })
 export class DashboardPageRoute extends HttpRouteContext {
@@ -61,6 +67,6 @@ export class DashboardPageRoute extends HttpRouteContext {
 
     const mcpPath = this.scope.fullPath;
     const cookies = sessionCookies(options, [...new Set([mcpPath, options.basePath])], isHttps(this.request));
-    return { ...httpRespond.html(generateDashboardHtml(options, mcpPath)), cookies };
+    return { ...httpRespond.html(generateDashboardHtml(options, mcpPath), 200, PAGE_HEADERS), cookies };
   }
 }

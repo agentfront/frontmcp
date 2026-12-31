@@ -1,6 +1,6 @@
 import { getMetadata, isClass, type Type } from '@frontmcp/di';
 import type { GetPromptResult, ReadResourceResult } from '@frontmcp/protocol';
-import { isProduction, runSharedWork } from '@frontmcp/utils';
+import { isProduction, runSharedWork, SharedRun } from '@frontmcp/utils';
 
 import type AdapterRegistry from '../../adapter/adapter.registry';
 import {
@@ -76,6 +76,15 @@ import { markPlaceholder, type LazyAppLoader } from '../lazy/lazy-placeholders';
 import { AppLocalInstance } from './app.local.instance';
 import { EmptyAdapterRegistry, EmptyPluginRegistry, EmptySkillRegistry } from './empty-app-registries';
 
+/** What an import that did not end yet holds in the server. */
+interface UnfinishedImport {
+  app?: AppLocalInstance;
+  /** Whether the shutdown hooks of `app` were called: the request that waits for them may end before they do. */
+  isShutDown?: boolean;
+  hooksBefore: ReadonlySet<HookEntry>;
+  releaseHooks(): void;
+}
+
 /** Why the next call does not import the app again. */
 interface LoadFailure {
   readonly error: unknown;
@@ -114,7 +123,9 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
   /** What the manifest lists for the app, while its entries are listed from it. */
   private listed?: ListedApp;
   private loaded?: AppLocalInstance;
-  private loading?: Promise<void>;
+  private readonly loading = new SharedRun<void>({ inRequest: true });
+  /** The import in progress. A request that ended leaves its own here, for the next import to clear away. */
+  private unfinished?: UnfinishedImport;
   /** A failure the next call does not retry, answered to every call until it is over. */
   private failure?: LoadFailure;
   /** When a call imports the app again, as the log says it. */
@@ -205,16 +216,16 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
     this.failure = undefined;
     // Only a call holds the turn `runSharedWork()` needs in a browser build: a server starts beside other requests
     const byCall = this.listed !== undefined;
-    this.loading ??= (byCall ? runSharedWork(() => this.importApp()) : this.importApp()).finally(() => {
-      this.loading = undefined;
-    });
-    return this.loading;
+    return this.loading.join(() => (byCall ? runSharedWork(() => this.importApp()) : this.importApp()));
   }
 
   private async importApp(): Promise<void> {
     const scope = this.scope;
+    if (this.unfinished) await this.clearAway(this.unfinished);
     const hooksBefore = new Set(scope.hooks.getHooks());
     const releaseHooks = scope.hooks.holdHooksOf(this.id);
+    const unfinished: UnfinishedImport = { hooksBefore, releaseHooks };
+    this.unfinished = unfinished;
     let app: AppLocalInstance | undefined;
     let mayBringGuards: AppLazyInstance[] = [];
     try {
@@ -230,6 +241,7 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
       if (reasons.length > 0) throw cannotBeLazy(this.id, reasons);
       this.assertServing();
       app = new AppLocalInstance(record, this.scopeProviders);
+      unfinished.app = app;
       await app.ready;
       this.assertCanBeLazy(app, hooksBefore);
       const recorded = recordedListsOfApp(app);
@@ -242,13 +254,20 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
       this.assertServing();
       this.useLoaded(app, imported, recorded);
     } catch (error) {
-      if (app) await this.discard(app, hooksBefore);
+      await this.discard(unfinished);
       this.failure = this.failureOf(error, mayBringGuards);
       this.logFailure(error);
       throw error;
     } finally {
       releaseHooks();
+      this.unfinished = undefined;
     }
+  }
+
+  private async clearAway(unfinished: UnfinishedImport): Promise<void> {
+    await this.discard(unfinished);
+    unfinished.releaseHooks();
+    this.unfinished = undefined;
   }
 
   /** Tells the server's operator why a call is refused, and when one imports the app again. */
@@ -363,11 +382,14 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
   }
 
   /** Undo a failed load: its hooks are unregistered and its providers shut down, so a retry starts clean. */
-  private async discard(app: AppLocalInstance, hooksBefore: ReadonlySet<HookEntry>): Promise<void> {
+  private async discard(unfinished: UnfinishedImport): Promise<void> {
+    const { app, isShutDown, hooksBefore } = unfinished;
+    if (!app) return;
     const scope = this.scope;
     scope.hooks.removeHooks(this.hooksRegisteredBy(app, hooksBefore));
     const providers = app.providers as ProviderRegistry | undefined;
-    await providers?.runShutdownHooks(scope.logger);
+    unfinished.isShutDown = true;
+    if (!isShutDown) await providers?.runShutdownHooks(scope.logger);
     providers?.dispose();
     (app.adapters as AdapterRegistry | undefined)?.dispose();
   }

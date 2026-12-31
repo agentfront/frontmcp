@@ -111,6 +111,18 @@ describe('OAuth Connect Flow (Checkpoint 3b)', () => {
     await adapter.disconnect();
   });
 
+  it('GET renders the page for a link that names the server', async () => {
+    const { scope, adapter } = await makeScope({ seedSub: 'user-1' });
+    Object.assign(scope.metadata, { info: { name: 'desk', version: '1.0.0' } });
+    const link = signCredentialResumeToken({ sub: 'user-1', key: 'acme', server: 'desk' }, SECRET);
+
+    expect(await connect(scope, { method: 'GET', query: { token: link } })).toMatchObject({
+      kind: 'html',
+      status: 200,
+    });
+    await adapter.disconnect();
+  });
+
   it('GET renders the single-field connect page for a valid token', async () => {
     const { scope, adapter } = await makeScope({
       seedSub: 'user-1',

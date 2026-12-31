@@ -266,6 +266,20 @@ describe('QuestionStore', () => {
       });
     });
 
+    it.each([
+      { what: 'message', asked: { message: 'Deploy to staging?' } },
+      {
+        what: 'schema',
+        asked: { requestedSchema: { type: 'object', properties: { region: { type: 'string' } } } },
+      },
+    ])('leaves a newer question under the key with another $what open', async ({ asked }) => {
+      const id = await askedId(store, { waiter: 'newer', ...asked });
+
+      await store.restore(request(), { status: 'accept', content: { approve: true } });
+
+      expect(await store.list('principal:alice')).toEqual([expect.objectContaining({ id, answered: false })]);
+    });
+
     it('leaves an answer that is already waiting', async () => {
       const id = await askedId(store);
       await store.answer('principal:alice', id, { status: 'accept', content: { approve: true } });

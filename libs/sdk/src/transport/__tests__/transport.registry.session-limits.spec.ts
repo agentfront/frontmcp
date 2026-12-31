@@ -35,6 +35,7 @@ jest.mock('../adapters/transport.streamable-http.adapter', () => ({
   ...jest.requireActual('../adapters/transport.streamable-http.adapter'),
   loadStreamableHttpTransport: jest.fn().mockResolvedValue(undefined),
 }));
+jest.mock('../adapters/transport.sse.adapter', () => ({ loadSseTransport: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('../flows/handle.streamable-http.flow', () => ({}));
 jest.mock('../flows/handle.sse.flow', () => ({}));
 jest.mock('../flows/handle.stateless-http.flow', () => ({}));
@@ -77,6 +78,17 @@ describe('TransportService session limits', () => {
   it('defaults to a 30 minute idle timeout and 10000 sessions', () => {
     expect(DEFAULT_SESSION_IDLE_TIMEOUT_MS).toBe(30 * 60 * 1000);
     expect(DEFAULT_MAX_SESSIONS).toBe(10_000);
+  });
+
+  it('says once that SSE sessions take the server over the limit, and opens them', async () => {
+    logger.warn.mockClear();
+    service = serviceWith({ maxSessions: 1 });
+    await service.createTransporter('streamable-http', 'token', 'http', response);
+    for (const id of ['sse-1', 'sse-2']) await service.createTransporter('sse', 'token', id, response);
+
+    expect(service.hasLocalTransporter('sse', 'token', 'sse-2')).toBe(true);
+    const told = logger.warn.mock.calls.filter(([line]) => String(line).includes('more than 1 sessions'));
+    expect(told).toHaveLength(1);
   });
 
   it('releases a session whose id expired', async () => {

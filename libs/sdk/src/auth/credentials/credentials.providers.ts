@@ -48,6 +48,7 @@ export function resolveRequestSub(ctx: FrontMcpContext, userStoreIssuer?: string
  *
  * @param vault - the GLOBAL credential vault singleton.
  * @param signingSecret - server HMAC secret used to sign resume tokens.
+ * @param serverName - the server's `info.name`, which its resume tokens carry.
  * @param basePath - auth scope base path used to build resume URLs.
  * @param resumeTtlMs - optional resume-token TTL override.
  * @param asksForConnectCode - whether the connect page asks for a confirmation code (`asksForConnectCode()`).
@@ -55,13 +56,14 @@ export function resolveRequestSub(ctx: FrontMcpContext, userStoreIssuer?: string
 export function createCredentialsProviders(opts: {
   vault: SessionCredentialVault;
   signingSecret: string;
+  serverName?: string;
   basePath: string;
   resumeTtlMs?: number;
   asksForConnectCode?: boolean;
   /** The issuer the scope's own users are kept under (`userStoreIssuerOf`); none keeps the bare subject. */
   userStoreIssuer?: string;
 }): ProviderType[] {
-  const { vault, signingSecret, basePath, resumeTtlMs, asksForConnectCode, userStoreIssuer } = opts;
+  const { vault, signingSecret, serverName, basePath, resumeTtlMs, asksForConnectCode, userStoreIssuer } = opts;
 
   // GLOBAL: the vault singleton (so other features can resolve it too).
   const vaultProvider: ProviderType = {
@@ -84,6 +86,7 @@ export function createCredentialsProviders(opts: {
           return user && connectAccountOf(user);
         },
         signingSecret,
+        serverName,
         basePath,
         resumeTtlMs,
         ...(asksForConnectCode && {

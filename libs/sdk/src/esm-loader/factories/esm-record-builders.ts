@@ -141,11 +141,11 @@ function packageJsonSchema(schema: JsonSchema): StandardSchemaV1 {
  * reads otherwise than the check is none either, where a text has a limit.
  */
 function zodReaderOf(jsonSchema: JsonSchema): z.ZodType | undefined {
-  if (uncountedKeywordIn(jsonSchema, 'zod')) return undefined;
+  if (uncountedKeywordIn(jsonSchema)) return undefined;
   try {
     return z.fromJSONSchema(
       jsonSchema as Parameters<typeof z.fromJSONSchema>[0],
-      { defaultTarget: 'draft-2020-12' } as Parameters<typeof z.fromJSONSchema>[1],
+      { defaultTarget: 'draft-2020-12', registry: z.registry() } as Parameters<typeof z.fromJSONSchema>[1],
     );
   } catch {
     return undefined;

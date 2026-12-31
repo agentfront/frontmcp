@@ -1,6 +1,6 @@
 // file: libs/sdk/src/skill/decision/decisions-api.decider.ts
 
-import { sha256Hex } from '@frontmcp/utils';
+import { readTextWithLimit, sha256Hex } from '@frontmcp/utils';
 
 import type { SkillDecider, SkillDecision, SkillDecisionCandidate } from './skill-decision.types';
 
@@ -22,6 +22,8 @@ export interface DecisionsApiDeciderOptions {
 
 /** The value of the choice that means none of the skills fits. */
 export const NO_SKILL_CHOICE = '__none__';
+
+const MAX_DECISION_BYTES = 1_048_576;
 
 interface DecisionAnswer {
   type: string;
@@ -83,7 +85,9 @@ export function decisionsApiDecider(options: DecisionsApiDeciderOptions): SkillD
     if (!response.ok) {
       throw new Error(`the Decisions API answered ${response.status}`);
     }
-    const decision = (await response.json()) as { answers?: DecisionAnswer[] };
+    const decision = JSON.parse(await readTextWithLimit(response, MAX_DECISION_BYTES)) as {
+      answers?: DecisionAnswer[];
+    };
     const answer = decision.answers?.[0];
     if (!answer || answer.type !== 'choice' || !Array.isArray(answer.probabilities)) {
       throw new Error(`the Decisions API answered with no choice (${answer?.type ?? 'no answer'})`);

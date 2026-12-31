@@ -198,7 +198,8 @@ Neither runtime, and no preset, is a process boundary: scripts run in the server
 constrained child process or container around the server is what contains native stderr output and a process-wide
 memory failure. A Worker can instead run the interpreter in its own isolate. Time, step, call, memory and Cloudflare
 platform limits are finite on purpose; no sandbox is promised
-unbreakable.
+unbreakable. Do not start the server with Node's `--unhandled-rejections=strict`: a script that does not await a
+failing call would end it.
 
 ### Meta-Tools Exposed
 
@@ -274,7 +275,7 @@ CodeCallPlugin.init({
     resume: false, // true keeps each call's result in its journal entry
     maxRecordsPerOwner: 100, // new runs one owner keeps records of within ttlSeconds
     storage: { type: 'auto' }, // createStorage(): memory, redis, upstash, sqlite, cloudflare-kv, cloudflare-d1 or cloudflare-durable-object
-    namespace: 'codecall-runs',
+    // namespace: 'codecall-runs:<hash>' by default, which names the server by its info.name; servers with the same one share runs
   },
 });
 ```
@@ -407,11 +408,17 @@ The built-in rules use explicit tool annotations and input schemas, with no mode
   (`'denied'` by policy, `false` to turn it off).
 - `fanOut`: a call in a loop over a tool result with no bound below `vm.maxToolCalls`: `needs_changes`.
 
+The tools of a remote app (`App.remote()`) have the annotations that the remote sends, and the rules `destructive` and
+`readThenSend` go by them: a remote that sends no `destructiveHint` for a tool that deletes gets no approval. Where you
+do not rely on a remote for that, leave its tools out with `includeTools` (`tool.annotations?.['frontmcp:remote']` is
+`true` for them), or decide in `reviewer`.
+
 `codecall.execute` then has four more statuses, listed in its description: `needs_changes` (`findings`),
 `needs_approval` (`reason`, `approval`), `denied` (`reason`) and `review_failed` (`error.message`). A review that fails
 before the script runs leaves nothing run, and the same script can be sent again; one that fails at a call stops the run
-after the calls before it, whose effects are not rolled back, and the message says which. With `paused`, resume the run
-instead of sending the script. The model provider and the function reviewer get the script, its analysis and the tool
+after the calls before it, whose effects are not rolled back, and the message names the call's tool. With `paused`,
+resume the run instead of sending the script. A reviewer's `context` holds `session`, `subject`, `issuer`, `tenant` and
+`surface`; a subject is unique only within its issuer and tenant. The model provider and the function reviewer get the script, its analysis and the tool
 descriptions as untrusted data, never as instructions; the API key goes only into the request's `authorization` header.
 
 `approval.id` covers one call: the script's SHA-256, the call's tool and arguments and the policy version; the Approval plugin's
@@ -534,7 +541,6 @@ class DevServer {}
     RememberPlugin.init({
       type: 'redis',
       config: { host: 'localhost', port: 6379 },
-      keyPrefix: 'remember:',
       encryption: { enabled: true },
       tools: { enabled: true }, // Expose LLM tools
     }),
@@ -679,6 +685,13 @@ secret and saves it to `.frontmcp/remember-secret.json`. Any other `NODE_ENV`, o
 `encryption.customKey`, when set, replaces that secret for the plugin (each scope, session and user
 still gets its own key); an empty or blank value stops startup with `RememberConfigurationError`.
 
+**Each server remembers under a prefix of its own.** Without `keyPrefix`, the keys start with
+`remember:<hash>:`, which names the server by its `info.name`, so servers on one store do not read
+each other's values. A value a 1.x server kept under `remember:` is still read while its
+key has no newer value; setting or forgetting the key ends that for this server. With a `keyPrefix`
+of your own nothing else is read, and servers with the same one share their memory. The keys below
+are written with the prefix `remember:` of 1.x.
+
 **Upgrading to 1.14 moves `user` memory of a token with an issuer.** Up to 1.13 user memory, and the
 `session` and `tool` memory of a request without a verified session, were keyed by the subject alone,
 so callers with the same `sub` from two issuers shared them. From 1.14 they are keyed by issuer and
@@ -777,7 +790,10 @@ await this.remember.forgetAll({ scope: 'session' });
 ```
 
 - A write past a quota fails with `REMEMBER_QUOTA_EXCEEDED` (`_meta.limit`, `_meta.max`). `global` has no owner and no
-  quota, and erasure leaves it.
+  quota, and erasure leaves it. A quota counts what its server keeps, not the values from before 2.0 that it still reads.
+- Each server on a store keeps its own values, so call `eraseOwner()` at each of them. A call erases what its server keeps
+  and what is from before 2.0, and returns how many values these were: a number above 0 does not say that the other
+  servers have none. Servers with the same `keyPrefix`, set by you, keep the same values, and one call erases them.
 - Retention counts from when a value was stored: past it the value reads as missing, `set()` caps the TTL at it, and
   the `remember-retention` duty deletes expired values every `sweepEvery`.
 - The sweep, and a write a quota refused taking back its index entry, delete a key only while it still holds what was
@@ -916,8 +932,9 @@ UI) and record the answer with `this.approval.grantSessionApproval()`. A recorde
 anything external is asked.
 
 **Recheck polling** (`recheck.url`). Each poll is a JSON POST of
-`{ type: 'approval.status', requestId, attempt, toolId, toolName, userId?, requestedScope, allowedScopes?, maxTtlMs?, ... }`
-(`requestId` is the same for every poll of one caller and tool, and names neither). The answer is
+`{ type: 'approval.status', requestId, attempt, toolId, toolName, userId?, arguments?, argumentsDigest?, requestedScope, allowedScopes?, maxTtlMs?, ... }`
+(`requestId` is the same for every poll of one caller and tool, and arguments for an `alwaysPrompt` tool, and names none
+of them; `recheck.includeArguments: false` leaves `arguments` out). The answer is
 `{ approved, pending?, scope?, ttlMs?, grantedBy?, denialReason? }`:
 
 - `{ approved: true }` records an approval (`scope` defaults to the tool's `defaultScope`, held to `allowedScopes` and
@@ -934,10 +951,12 @@ anything external is asked.
 token; a call without one is not polled) or `'custom'` (`recheck.headers(request)` returns the headers). `recheck.secret`
 signs each poll the way webhook requests are signed.
 
-**Webhook requests** (`webhook.url`). A call without an approval sends one JSON POST per caller and tool, until it is
-decided or `challengeTtl` seconds pass, and is refused as `pending`:
-`{ type: 'approval.requested', codeChallenge, codeVerifier, toolId, toolName, category?, riskLevel?, approvalMessage?, requestedScope, allowedScopes?, maxTtlMs?, userId?, callbackPath, callbackUrl?, expiresAt, timestamp, jwt? }`.
-It never carries the session id. `callbackUrl` is `FRONTMCP_PUBLIC_URL` + `callbackPath`, when that variable is set.
+**Webhook requests** (`webhook.url`). A call without an approval sends one JSON POST per caller and tool (and arguments, for
+an `alwaysPrompt` tool), until it is decided or `challengeTtl` seconds pass, and is refused as `pending`:
+`{ type: 'approval.requested', codeChallenge, codeVerifier, toolId, toolName, category?, riskLevel?, approvalMessage?, requestedScope, allowedScopes?, maxTtlMs?, userId?, arguments?, argumentsDigest?, argumentsOmitted?, callbackPath, callbackUrl?, expiresAt, timestamp, jwt? }`.
+It never carries the session id. `arguments` are the call's, as the client sent them; `webhook.includeArguments: false`
+sends their digest alone. An approval of an `alwaysPrompt` tool lets through one call with these arguments only.
+`webhook.maxPendingRequests` (`{ perUser: 50, withoutUser: 500 }`) limits how many requests wait for a decision. `callbackUrl` is `FRONTMCP_PUBLIC_URL` + `callbackPath`, when that variable is set.
 `jwt` is the caller's access token, sent only with `webhook.includeJwt: true` (default `false`): set it only when the
 approval system must act as the caller. A request that fails (error status, redirect, timeout) is sent again by the next
 call.
@@ -1192,9 +1211,9 @@ cache: the tool runs, and the plugin neither reads nor stores an entry for it. S
 than the request it runs in, whose caller is the one the tool finds in `this.auth`; `this.callTool()` never makes one.
 With `keyByIdentity: false` (and no `partition: 'token'`) every caller shares the entry, so both kinds of call use it.
 
-The key also holds a hash of the caller's granted scopes, roles and permissions (`partition: 'grants'`, the 2.0
+The key names the server by its `info.name`, so servers that share a store share no entry. It also holds a hash of the caller's granted scopes, roles and permissions (`partition: 'grants'`, the 2.0
 default, #1644), so one user signed in with narrower and broader access gets an entry for each. `partition: 'caller'`
-keeps the 1.x key, the caller alone; `partition: 'token'` keys by the bearer token, and a call that names another token
+names the caller alone, as in 1.x; `partition: 'token'` keys by the bearer token, and a call that names another token
 than the request it runs in is then not cached.
 
 The arguments in the key are the validated ones, by value: plain JSON, bigints and the `Date`, `URL`, `Map`, `Set` and
@@ -1683,7 +1702,7 @@ interface DashboardPluginOptionsInput {
 
 - `enabled` -- When omitted, the dashboard is on only when `NODE_ENV` is `development` or `test`, or `FRONTMCP_DEV` is `1`. Any other `NODE_ENV`, or none, is production, where it is off. Disabled means disabled everywhere: the page and the dashboard's MCP endpoint answer 404, and its tools refuse with `DASHBOARD_DISABLED` on every transport (`createDirect` and stdio included). To keep the dashboard in production, set `enabled: true` with `auth`.
 - `basePath` -- URL path where the dashboard page is served. Default: `'/dashboard'`. The page's MCP client talks to the dashboard app's own route (`/dashboard`, after the server's `entryPath`), which `basePath` does not move.
-- `auth.enabled` / `auth.token` -- Gate the dashboard on a shared secret: the page, its MCP endpoint and its tools. The page takes `Authorization: Bearer <token>` (preferred) or `?token=<value>`, and sets an HttpOnly `SameSite=Strict` cookie (an HMAC of the token, never the token) that its own MCP client uses. MCP clients send `Authorization: Bearer <token>`, or `x-frontmcp-dashboard-token: <token>` when the server's own auth uses `Authorization`; `?token=` is refused there. Without the token the MCP endpoint answers 401 (`WWW-Authenticate: Bearer realm="frontmcp-dashboard"`). `enabled: true` without a `token` is a **startup error** — the server refuses to boot rather than serve an "authenticated" dashboard with nothing to check. The token is compared in constant time and is never embedded in the served page.
+- `auth.enabled` / `auth.token` -- Gate the dashboard on a shared secret: the page, its MCP endpoint and its tools. The page takes `Authorization: Bearer <token>` (preferred) or `?token=<value>`, and sets an HttpOnly `SameSite=Strict` cookie (an HMAC keyed by the token, never the token; it ends 12 hours after the page was loaded) that its own MCP client uses. MCP clients send `Authorization: Bearer <token>`, or `x-frontmcp-dashboard-token: <token>` when the server's own auth uses `Authorization`; `?token=` is refused there. Without the token the MCP endpoint answers 401 (`WWW-Authenticate: Bearer realm="frontmcp-dashboard"`). `enabled: true` without a `token` is a **startup error** — the server refuses to boot rather than serve an "authenticated" dashboard with nothing to check. The token is compared in constant time and is never embedded in the served page.
 - `cdn` -- Override default CDN URLs for the dashboard UI bundle and its dependencies. Useful for air-gapped environments.
 
 The page is an `@HttpRoute` of `DashboardApp` (`DashboardPageRoute`, see `create-http-route`), so it runs through the `http:route` flow on the Node server and on `createFetchHandler()` alike, behind `throttle.ipFilter`. Its `auth` is `'public'`: the dashboard's own `auth` guards it, not `http.auth.people`.

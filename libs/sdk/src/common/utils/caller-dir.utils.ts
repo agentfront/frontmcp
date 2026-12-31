@@ -95,13 +95,15 @@ function callSiteFiles(): string[] {
   }
 }
 
+/** `node:url` is required when used, so browser and Edge builds stay clean of it. */
 function fileUrlToPath(file: string): string {
   if (!file.startsWith('file://')) return file;
   try {
     const { fileURLToPath } = require('node:url') as typeof import('node:url');
     return fileURLToPath(file);
   } catch {
-    return file.replace(/^file:\/\//, '');
+    // No `require` in an ES module: a Windows URL is `/C:/dir/file.ts` here
+    return decodeURIComponent(new URL(file).pathname).replace(/^\/(?=[A-Za-z]:)/, '');
   }
 }
 
@@ -139,17 +141,7 @@ export function parseCallerDir(stack: string | undefined, skipBasenames: readonl
     let file = match[1];
 
     // ESM frames surface URLs; convert to a filesystem path before dirname().
-    if (file.startsWith('file://')) {
-      try {
-        // Lazy-require so browser/Edge builds that never import `node:url` stay clean.
-
-        const { fileURLToPath } = require('node:url');
-        file = fileURLToPath(file);
-      } catch {
-        // node:url unavailable (browser-ish runtimes) — best-effort strip.
-        file = file.replace(/^file:\/\//, '');
-      }
-    }
+    file = fileUrlToPath(file);
 
     if (file.startsWith('node:')) continue;
     if (ALWAYS_SKIP.some((p) => file.includes(p))) continue;

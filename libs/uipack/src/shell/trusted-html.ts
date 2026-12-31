@@ -9,6 +9,7 @@
  */
 
 import { escapeHtml } from '../utils';
+import { withoutInsertedScriptUrls, type Span, type TemplateMarkup } from './template-markup';
 
 // Registered symbol so values made by any bundled copy of uipack are recognised; JSON cannot forge it.
 const TRUSTED_HTML: unique symbol = Symbol.for('@frontmcp/uipack/trusted-html');
@@ -40,11 +41,23 @@ export function isTrustedHtml(value: unknown): value is TrustedHtml {
   );
 }
 
-function interpolate(value: unknown): string {
-  if (isTrustedHtml(value)) return value[TRUSTED_HTML];
-  if (Array.isArray(value)) return value.map(interpolate).join('');
-  if (value === false) return '';
-  return escapeHtml(value);
+/** The values within the result of a template, which the template that takes it in checks where they end up. */
+const insertedSpans = new WeakMap<TrustedHtml, Span[]>();
+
+function insert(template: TemplateMarkup, value: unknown): void {
+  if (Array.isArray(value)) {
+    value.forEach((item) => insert(template, item));
+  } else if (isTrustedHtml(value)) {
+    const start = template.markup.length;
+    for (const span of insertedSpans.get(value) ?? []) {
+      template.inserted.push({ start: start + span.start, end: start + span.end });
+    }
+    template.markup += value[TRUSTED_HTML];
+  } else if (value !== false) {
+    const start = template.markup.length;
+    template.markup += escapeHtml(value);
+    if (template.markup.length > start) template.inserted.push({ start, end: template.markup.length });
+  }
 }
 
 /**
@@ -52,7 +65,9 @@ function interpolate(value: unknown): string {
  *
  * The literal parts are kept as markup. Each interpolated value is HTML-escaped unless it is
  * itself `TrustedHtml`; arrays are joined without a separator and `null`, `undefined` and `false`
- * render nothing. Always quote attribute values.
+ * render nothing. The value of an attribute such as `href` is written as `#` when
+ * its parts make a `javascript:` or `vbscript:` URL, unless the template or `TrustedHtml` begins it as one.
+ * Always quote attribute values.
  *
  * @example
  * ```typescript
@@ -60,9 +75,13 @@ function interpolate(value: unknown): string {
  * ```
  */
 export function html(strings: TemplateStringsArray, ...values: unknown[]): TrustedHtml {
-  let markup = strings[0];
-  for (let index = 0; index < values.length; index++) {
-    markup += interpolate(values[index]) + strings[index + 1];
-  }
-  return trustedHtml(markup);
+  const template: TemplateMarkup = { markup: '', inserted: [] };
+  strings.forEach((literal, index) => {
+    template.markup += literal;
+    if (index < values.length) insert(template, values[index]);
+  });
+  const { markup, inserted } = withoutInsertedScriptUrls(template);
+  const result = trustedHtml(markup);
+  insertedSpans.set(result, inserted);
+  return result;
 }

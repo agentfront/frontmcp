@@ -168,6 +168,13 @@ describe('User-content listener (#1364)', () => {
       },
     );
 
+    const hasIpv6 = Object.values(os.networkInterfaces()).some((all) => all?.some(({ address }) => address === '::1'));
+    (hasIpv6 ? it : it.skip)('answers on both addresses a browser may try for localhost', async () => {
+      const res = await fetch(`http://[::1]:${contentPort}/frame.html`);
+
+      expect(res.status).toBe(200);
+    });
+
     it('refuses a Host it does not answer to', async () => {
       const res = await rawGet(contentPort, '/frame.html', 'evil.attacker.example');
 

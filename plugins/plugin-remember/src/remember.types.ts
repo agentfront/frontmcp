@@ -120,7 +120,11 @@ export interface BaseRememberPluginOptions {
   /** Default TTL in seconds for entries without explicit TTL */
   defaultTTL?: number;
 
-  /** Key prefix for all storage keys */
+  /**
+   * Key prefix for all storage keys. By default `remember:<hash>:`, which names the server (`info.name`), so two
+   * servers on one store keep their values apart; a value stored under `remember:` before 2.0 is then read until its
+   * key is set or forgotten. With a prefix of your own, nothing else is read.
+   */
   keyPrefix?: string;
 
   /**
@@ -335,6 +339,15 @@ export type RememberPluginOptions =
   | UpstashRememberPluginOptions
   | StorageRememberPluginOptions
   | GlobalStoreRememberPluginOptions;
+
+/** The options as one server uses them, which `RememberConfigToken` resolves to. */
+export type RememberServerOptions = RememberPluginOptions & {
+  /**
+   * A prefix earlier values are under: one is read while its key has none under `keyPrefix`, and was neither set nor
+   * forgotten there since. Only the erasure of an owner or a session, and the retention sweep, delete there.
+   */
+  earlierKeyPrefix?: string;
+};
 
 /**
  * Input type for plugin initialization (allows partial options).

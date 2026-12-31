@@ -79,8 +79,24 @@ describe('the dashboard page route', () => {
       expect(response.status).toBe(200);
       expect(await response.text()).not.toContain(TOKEN);
       const cookie = response.headers.get('set-cookie') ?? '';
-      expect(cookie).toMatch(/frontmcp_dashboard=[A-Za-z0-9_-]+; Path=\/dashboard; HttpOnly; SameSite=Strict/);
+      expect(cookie).toMatch(
+        /frontmcp_dashboard=\d+\.[A-Za-z0-9_-]+; Path=\/dashboard; Max-Age=43200; HttpOnly; SameSite=Strict/,
+      );
       expect(cookie).not.toContain(TOKEN);
+    });
+
+    it('lets no cache keep the page, and no other site read its address', async () => {
+      const { headers } = await get(handler, `/dashboard?token=${TOKEN}`);
+
+      expect(headers.get('cache-control')).toBe('no-store');
+      expect(headers.get('referrer-policy')).toBe('no-referrer');
+    });
+
+    it('serves the page again for its cookie, without the token in the address', async () => {
+      const first = await get(handler, `/dashboard?token=${TOKEN}`);
+      const cookie = (first.headers.get('set-cookie') ?? '').split(';')[0];
+
+      expect((await get(handler, '/dashboard', { cookie })).status).toBe(200);
     });
 
     it('sets the cookie Secure over https', async () => {

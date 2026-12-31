@@ -9,6 +9,7 @@
  *
  * FrontMCP never loads node-redis: it only wraps a client the application made.
  */
+import { withoutCommand } from '../utils/client-errors';
 import type {
   FrontMcpRedisClient,
   FrontMcpRedisPipeline,
@@ -115,7 +116,11 @@ export class NodeRedisClientAdapter implements FrontMcpRedisClient {
   private async send(args: RedisArgument[], firstKey?: string, readonly = false): Promise<unknown> {
     const client = await this.ready();
     const argv = args.map(String);
-    return this.isCluster ? client.sendCommand(firstKey, readonly, argv) : client.sendCommand(argv);
+    try {
+      return await (this.isCluster ? client.sendCommand(firstKey, readonly, argv) : client.sendCommand(argv));
+    } catch (error) {
+      throw withoutCommand(error);
+    }
   }
 
   async connect(): Promise<void> {

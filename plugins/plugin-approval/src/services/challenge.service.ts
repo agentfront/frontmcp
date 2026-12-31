@@ -14,6 +14,7 @@ import {
   generateCodeChallenge,
   generatePkcePair,
   randomUUID,
+  sha256Hex,
   StorageNotSupportedError,
   type NamespacedStorage,
   type RootStorage,
@@ -22,6 +23,9 @@ import {
 
 import { ChallengeValidationError } from '../approval';
 import type { ApprovalContext, ChallengeRecord } from '../types';
+
+/** The prefix of the keys that count the pending requests of a group of callers, per time window. */
+const PENDING_COUNT_PREFIX = 'pending-count:';
 
 /** The prefix of the keys that mark a caller's request for a tool as already sent. */
 const PENDING_REQUEST_PREFIX = 'pending:';
@@ -69,6 +73,12 @@ export interface CreateChallengeOptions {
 
   /** The context the call ran in, for a `context_specific` approval */
   context?: ApprovalContext;
+
+  /** The digest of the one call's arguments the request is for; without it, it is for any call of the tool */
+  argumentsDigest?: string;
+
+  /** The slot {@link ChallengeService.reservePendingSlot} gave the request, freed once it is decided */
+  pendingSlot?: string;
 
   /** Requested approval scope */
   requestedScope: string;
@@ -163,6 +173,8 @@ export class ChallengeService {
       sessionId: options.sessionId,
       userId: options.userId,
       context: options.context,
+      argumentsDigest: options.argumentsDigest,
+      pendingSlot: options.pendingSlot,
       requestedScope: options.requestedScope,
       requestInfo: options.requestInfo,
       createdAt: now,
@@ -246,6 +258,37 @@ export class ChallengeService {
   async releasePendingRequest(key: string): Promise<void> {
     this.ensureInitialized();
     await this.storage.delete(`${PENDING_REQUEST_PREFIX}${key}`);
+  }
+
+  /**
+   * Counts one more pending request of `group`, unless `limit` of them were sent within the last one or two
+   * `ttlSeconds` and are not decided. A storage that cannot count sets no limit.
+   *
+   * @returns The slot to free with {@link releasePendingSlot}, or `'full'`, or `undefined` without a limit
+   */
+  async reservePendingSlot(group: string, limit: number, ttlSeconds: number): Promise<string | 'full' | undefined> {
+    this.ensureInitialized();
+    const window = Math.floor(Date.now() / (ttlSeconds * 1000));
+    const slotOf = (index: number) => `${PENDING_COUNT_PREFIX}${sha256Hex(group)}:${index}`;
+    const slot = slotOf(window);
+    try {
+      const count = await this.storage.incr(slot);
+      if (count === 1) await this.storage.expire(slot, ttlSeconds * 2);
+      const earlier = Number((await this.storage.get(slotOf(window - 1))) ?? 0);
+      if (count + earlier <= limit) return slot;
+    } catch (error) {
+      if (!(error instanceof StorageNotSupportedError)) throw error;
+      return undefined;
+    }
+    await this.releasePendingSlot(slot);
+    return 'full';
+  }
+
+  /** Frees a slot of {@link reservePendingSlot}; a count that has expired stays gone. */
+  async releasePendingSlot(slot: string | undefined): Promise<void> {
+    if (slot === undefined) return;
+    this.ensureInitialized();
+    if ((await this.storage.decr(slot)) < 0) await this.storage.delete(slot);
   }
 
   /**

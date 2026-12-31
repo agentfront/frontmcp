@@ -6,7 +6,7 @@ Distributed semaphore for concurrency control, built on the `StorageAdapter` int
 
 Each concurrent execution holds one of `maxConcurrent` slots, stored as `key:slot:<n>`:
 
-1. **Acquire**: Read every slot key with one `mget`, then claim a free one with `set` (`ifNotExists`, with the ticket TTL, default 300 seconds) and read it back to confirm the ticket won it. Another caller that claimed the same slot first sends this one to the next free slot.
+1. **Acquire**: Read every slot key with one `mget`, then claim a free one with `set` (`ifNotExists`, with the ticket TTL, default 300 seconds, or 15 on an edge runtime) and read it back to confirm the ticket won it. Another caller that claimed the same slot first sends this one to the next free slot.
 2. **Reject/Queue**: If no slot is free, the caller is either rejected (returns `null`) or enters a polling queue, depending on `queueTimeoutMs`.
 3. **Hold**: While the ticket is held, its slot's TTL is renewed every third of the TTL (`expireIfEquals`, which renews only a slot that still holds this ticket). An execution that runs longer than the TTL keeps its slot.
 4. **Release**: On release, the renewal stops and the slot key is deleted only while it still holds this ticket (`deleteIfEquals`). If the storage backend supports pub/sub, a message is published to `key:released` to wake up any waiting callers.

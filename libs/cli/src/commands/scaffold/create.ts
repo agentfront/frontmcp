@@ -233,13 +233,13 @@ ${clientBlock}${discover ? '\n  // Tools, resources and prompts in src/tools, sr
 `;
 }
 
-const TEMPLATE_MAIN_TS = `
+const TEMPLATE_MAIN_TS = (serverName: string) => `
 import 'reflect-metadata';
 import { FrontMcp } from '@frontmcp/sdk';
 import { CalcApp } from './calc.app';
 
 @FrontMcp({
-  info: { name: 'Demo 🚀', version: '0.1.0' },
+  info: { name: '${serverName}', version: '0.1.0' },
   apps: [CalcApp],
   auth: { mode: 'public' },
 })
@@ -1816,7 +1816,7 @@ async function scaffoldProject(options: CreateOptions): Promise<void> {
   await runInit(targetDir);
 
   // Scaffold base files
-  await scaffoldFileIfMissing(targetDir, path.join(targetDir, 'src', 'main.ts'), TEMPLATE_MAIN_TS);
+  await scaffoldFileIfMissing(targetDir, path.join(targetDir, 'src', 'main.ts'), TEMPLATE_MAIN_TS(folder));
   await scaffoldFileIfMissing(
     targetDir,
     path.join(targetDir, 'src', 'calc.app.ts'),

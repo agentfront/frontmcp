@@ -16,6 +16,7 @@
  */
 
 import { resourceTemplate } from '../../common/decorators/resource.decorator';
+import { serveOnly } from '../../resource/resource-precedence';
 import { escapeHtml } from './template-helpers';
 
 /**
@@ -60,3 +61,5 @@ export const StaticWidgetResourceTemplate = resourceTemplate({
     ],
   };
 });
+
+serveOnly(StaticWidgetResourceTemplate(), { serves: ({ toolUI }, uri) => toolUI?.hasWidget(uri) === true });

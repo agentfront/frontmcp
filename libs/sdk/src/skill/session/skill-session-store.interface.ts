@@ -54,6 +54,9 @@ export interface SkillSessionStore {
   readonly type: 'memory' | 'redis' | 'custom';
 }
 
+/** How long a session is unused before a full store gives its place to another one. */
+const IDLE_SESSION_MS = 60 * 60 * 1000;
+
 /**
  * In-memory implementation of SkillSessionStore.
  * Suitable for single-instance deployments or testing.
@@ -61,6 +64,8 @@ export interface SkillSessionStore {
 export class MemorySkillSessionStore implements SkillSessionStore {
   readonly type = 'memory' as const;
   private sessions = new Map<string, SkillSessionState>();
+  /** When each session was used last, the one unused the longest first. */
+  private readonly lastUsedAt = new Map<string, number>();
 
   /**
    * Deep-clone the activeSkills Map and its nested Sets.
@@ -82,11 +87,27 @@ export class MemorySkillSessionStore implements SkillSessionStore {
   constructor(private readonly maxSessions = 10_000) {}
 
   async hasRoomFor(sessionId: string): Promise<boolean> {
-    return this.sessions.has(sessionId) || this.sessions.size < this.maxSessions;
+    return this.sessions.has(sessionId) || this.sessions.size < this.maxSessions || this.idleSession() !== undefined;
+  }
+
+  /** The session unused the longest, if that is long enough to release it: a client that left without a `DELETE`. */
+  private idleSession(): string | undefined {
+    const [oldest] = this.lastUsedAt;
+    return oldest && Date.now() - oldest[1] >= IDLE_SESSION_MS ? oldest[0] : undefined;
+  }
+
+  private markUsed(sessionId: string): void {
+    this.lastUsedAt.delete(sessionId);
+    this.lastUsedAt.set(sessionId, Date.now());
+  }
+
+  private forget(sessionId: string): void {
+    this.sessions.delete(sessionId);
+    this.lastUsedAt.delete(sessionId);
   }
 
   async save(session: SkillSessionState): Promise<void> {
-    if (!(await this.hasRoomFor(session.sessionId))) throw this.fullError();
+    this.takePlace(session.sessionId);
     // Clone the session to avoid reference issues
     this.sessions.set(session.sessionId, {
       ...session,
@@ -99,20 +120,27 @@ export class MemorySkillSessionStore implements SkillSessionStore {
   }
 
   async change(sessionId: string, apply: (session: SkillSessionState) => void): Promise<void> {
-    const kept = this.sessions.get(sessionId);
-    if (!kept && this.sessions.size >= this.maxSessions) throw this.fullError();
-    const session = kept ?? createEmptySessionState(sessionId);
+    const session = this.sessions.get(sessionId) ?? createEmptySessionState(sessionId);
+    this.takePlace(sessionId);
     apply(session);
     this.sessions.set(sessionId, session);
   }
 
-  private fullError(): Error {
-    return new Error(`The skill session store keeps its maximum of ${this.maxSessions} sessions`);
+  private takePlace(sessionId: string): void {
+    if (!this.sessions.has(sessionId) && this.sessions.size >= this.maxSessions) {
+      const idle = this.idleSession();
+      if (idle === undefined) {
+        throw new Error(`The skill session store keeps its maximum of ${this.maxSessions} sessions`);
+      }
+      this.forget(idle);
+    }
+    this.markUsed(sessionId);
   }
 
   async get(sessionId: string): Promise<SkillSessionState | null> {
     const session = this.sessions.get(sessionId);
     if (!session) return null;
+    this.markUsed(sessionId);
 
     // Return a clone
     return {
@@ -151,7 +179,7 @@ export class MemorySkillSessionStore implements SkillSessionStore {
   }
 
   async delete(sessionId: string): Promise<void> {
-    this.sessions.delete(sessionId);
+    this.forget(sessionId);
   }
 
   async listActive(options?: { limit?: number }): Promise<SkillSessionState[]> {
@@ -182,7 +210,7 @@ export class MemorySkillSessionStore implements SkillSessionStore {
     for (const [sessionId, session] of this.sessions) {
       // Clean up sessions older than maxAge based on startedAt timestamp
       if (session.startedAt > 0 && now - session.startedAt > maxAge) {
-        this.sessions.delete(sessionId);
+        this.forget(sessionId);
         cleaned++;
       }
     }
@@ -195,6 +223,7 @@ export class MemorySkillSessionStore implements SkillSessionStore {
    */
   clear(): void {
     this.sessions.clear();
+    this.lastUsedAt.clear();
   }
 
   /**

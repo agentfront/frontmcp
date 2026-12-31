@@ -130,6 +130,18 @@ export default [
     },
   },
   {
+    files: ['libs/**/*.ts', 'plugins/**/*.ts', 'adapters/**/*.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "Property[key.name='redirect'] > Literal[value='error']",
+          message: 'Use fetchWithoutRedirect() from @frontmcp/utils for a request that must not be redirected.',
+        },
+      ],
+    },
+  },
+  {
     // Block direct imports of @frontmcp/protocol in consumer code
     files: ['apps/**/*.ts', 'apps/**/*.tsx'],
     rules: {

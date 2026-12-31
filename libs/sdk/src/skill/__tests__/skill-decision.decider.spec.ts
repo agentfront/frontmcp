@@ -24,6 +24,14 @@ function fakeFetch(status: number, body: unknown) {
 }
 
 describe('decisionsApiDecider (#1062)', () => {
+  it('reads no answer larger than 1 MiB', async () => {
+    const large = { ...answer([['pet-catalog', 1]]), padding: 'x'.repeat(1_048_576) };
+    const decide = decisionsApiDecider({ apiKey: 'key', fetch: fakeFetch(200, large) as unknown as typeof fetch });
+
+    const signal = new AbortController().signal;
+    await expect(decide({ query: 'q', notQuery: [], candidates, signal })).rejects.toThrow();
+  });
+
   it('asks one choice question among the candidates and "none", with the catalog as the cacheable input', async () => {
     const fetchMock = fakeFetch(
       200,

@@ -174,7 +174,7 @@ ApprovalPlugin.init({
 | ------------------------ | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `storage`                | `{ type: 'auto' }` | Where approvals are kept: `'memory'`, `'redis'`, `'upstash'`, `'sqlite'`, `'cloudflare-kv'`, `'cloudflare-d1'`, `'cloudflare-durable-object'` or `'auto'`. `'auto'` picks Upstash or Redis from their environment variables, and memory otherwise.                                                         |
 | `storageInstance`        |                    | A storage you made with `createStorage()` from `@frontmcp/utils`. Wins over `storage`.                                                                                                                                                                                                                     |
-| `namespace`              | `'approval'`       | The prefix of the plugin's keys.                                                                                                                                                                                                                                                                           |
+| `namespace`              | `approval:<hash>`  | The prefix of the plugin's keys. By default it names the server by its `info.name`; servers with the same `namespace` share their approvals.                                                                                                                                                               |
 | `cleanupIntervalSeconds` | `60`               | How often expired approvals are deleted; a cleanup that fails is tried again at the next. `0` turns it off.                                                                                                                                                                                                |
 | `mode`                   | `'recheck'`        | `'recheck'` polls `recheck.url` when it is set; `'webhook'` registers a `ChallengeService` and sends requests to `webhook.url` when it is set. Without a URL, neither contacts an external system.                                                                                                         |
 | `recheck`                |                    | See [Recheck mode](#recheck-mode).                                                                                                                                                                                                                                                                         |
@@ -294,15 +294,18 @@ ApprovalPlugin.init({
 });
 ```
 
-| Option                 | Default                | Description                                                                                                                                                                        |
-| ---------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `webhook.url`          |                        | Where requests are POSTed. `https://`; `http://localhost`, `127.0.0.1` or `[::1]` only when `NODE_ENV` is `development` or `test`, or with `FRONTMCP_DEV=1`. No credentials in it. |
-| `webhook.secret`       |                        | Signs each request and verifies each callback. Required with `url`. A `whsec_` secret (Standard Webhooks) is base64 after the prefix.                                              |
-| `webhook.includeJwt`   | `false`                | Adds the caller's access token to the request as `jwt`. Set it only when the approval system must act as the caller.                                                               |
-| `webhook.challengeTtl` | `300`                  | Seconds a request waits for its decision, and a denial without `ttlMs` lasts.                                                                                                      |
-| `webhook.callbackPath` | `'/approval/callback'` | The path the server takes decisions on (`POST`).                                                                                                                                   |
+| Option                       | Default                             | Description                                                                                                                                                                                      |
+| ---------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `webhook.url`                |                                     | Where requests are POSTed. `https://`; `http://localhost`, `127.0.0.1` or `[::1]` only when `NODE_ENV` is `development` or `test`, or with `FRONTMCP_DEV=1`. No credentials in it.               |
+| `webhook.secret`             |                                     | Signs each request and verifies each callback. Required with `url`. A `whsec_` secret (Standard Webhooks) is base64 after the prefix.                                                            |
+| `webhook.includeJwt`         | `false`                             | Adds the caller's access token to the request as `jwt`. Set it only when the approval system must act as the caller.                                                                             |
+| `webhook.includeArguments`   | `true`                              | Adds the call's arguments to the request. `false` sends their digest alone.                                                                                                                      |
+| `webhook.maxPendingRequests` | `{ perUser: 50, withoutUser: 500 }` | How many requests may wait for a decision: of one signed-in user, and of all callers without a user together. Past it a call is refused as pending without a request, with a warning in the log. |
+| `webhook.challengeTtl`       | `300`                               | Seconds a request waits for its decision, and a denial without `ttlMs` lasts.                                                                                                                    |
+| `webhook.callbackPath`       | `'/approval/callback'`              | The path the server takes decisions on (`POST`).                                                                                                                                                 |
 
-The request, sent once per caller and tool until it is decided or `challengeTtl` passes:
+The request, sent once per caller and tool (and arguments, for an `alwaysPrompt` tool) until it is decided or
+`challengeTtl` passes:
 
 ```json
 {
@@ -316,6 +319,8 @@ The request, sent once per caller and tool until it is decided or `challengeTtl`
   "approvalMessage": "…",
   "requestedScope": "session",
   "userId": "user-123",
+  "arguments": { "id": "T-42" },
+  "argumentsDigest": "…",
   "callbackPath": "/approval/callback",
   "callbackUrl": "https://mcp.example.com/approval/callback",
   "expiresAt": 1700000300000,
@@ -325,7 +330,9 @@ The request, sent once per caller and tool until it is decided or `challengeTtl`
 
 It never names the session. `callbackUrl` is there when `FRONTMCP_PUBLIC_URL` is set; `allowedScopes` and `maxTtlMs`
 when the tool limits them; `jwt` only with `includeJwt: true`. Keep `codeVerifier` secret: it is what decides the
-request. A request that fails (an error status, a redirect, no answer in 10 seconds) is sent again by the next call.
+request. `arguments` are the call's, as the client sent them, and `argumentsDigest` is the SHA-256 of their JSON with
+sorted keys. Arguments over 16 KiB, or with `includeArguments: false`, are left out, and `argumentsOmitted` is `true`. A number that JSON has no text for, such as `1e999`, is sent as a text. The arguments can hold what the approval system must not see, such as a password: set
+`includeArguments: false` then, and mind that the digest of a short value can be guessed. A request that fails (an error status, a redirect, no answer in 10 seconds) is sent again by the next call.
 
 The decision, POSTed to `callbackPath` and signed with the same secret:
 
@@ -343,6 +350,9 @@ The decision, POSTed to `callbackPath` and signed with the same secret:
 - An approval is recorded for the caller the request was for, never one the body names, held to the tool's
   `allowedScopes` and `maxTtlMs` (`scope` defaults to `requestedScope`), with `grantedBy` and `origin: 'webhook'`. A
   denial (`approved: false`) is recorded for the caller's session, and lasts `ttlMs`, or `challengeTtl` without it.
+- An approval of an `alwaysPrompt` tool lets one call through, with the arguments the request named: a call with other
+  arguments sends a request of its own. An approval your server grants itself (`this.approval`) names no arguments, and
+  lets any one call through.
 - Each `codeVerifier` works once, until `challengeTtl` passes. A replayed or late decision does nothing.
 - Every signed, well-formed callback gets `202 { "status": "received" }`, whether or not it matched a request, so the
   route never says whether an approval is pending. An unsigned or mis-signed callback, or one signed more than five

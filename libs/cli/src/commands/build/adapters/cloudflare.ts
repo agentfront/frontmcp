@@ -419,7 +419,7 @@ export default {
   async fetch(request, env, ctx) {
 ${bridgeCall}    return worker.fetch(request, env, ctx);
   },
-${clock ? `  async scheduled(event, env) {\n${bridgeCall}    await worker.scheduled(event, env);\n  },\n` : ''}};
+${clock ? `  async scheduled(event, env, ctx) {\n${bridgeCall}    await worker.scheduled(event, env, ctx);\n  },\n` : ''}};
 `;
     }
 

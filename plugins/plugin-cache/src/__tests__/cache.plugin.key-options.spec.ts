@@ -1,11 +1,11 @@
 /**
  * Cache key options (#1629): `keyBy` adds application context, `partition: 'token'` keys by the bearer token, and
  * `keyByGrants` / `keyByCredential` are helpers. The default `partition: 'grants'` adds the caller's grants (#1644);
- * `partition: 'caller'` keeps the 1.x key.
+ * `partition: 'caller'` names the caller alone.
  */
 import 'reflect-metadata';
 
-import { FrontMcpLogger, type FlowCtxOf, type ToolContext } from '@frontmcp/sdk';
+import { FrontMcpLogger, ScopeEntry, type FlowCtxOf, type ToolContext } from '@frontmcp/sdk';
 import { sha256Hex } from '@frontmcp/utils';
 
 import { keyByCredential, keyByGrants } from '../cache.key-helpers';
@@ -22,6 +22,7 @@ function createHarness(options: Partial<CachePluginOptions> = {}) {
   const store = { setValue: jest.fn(), getValue: jest.fn(), delete: jest.fn() };
   (plugin as unknown as { get: (token: unknown) => unknown }).get = (token) => {
     if (token === CacheStoreToken) return store;
+    if (token === ScopeEntry) return { metadata: { info: { name: 'desk' } } };
     if (token === FrontMcpLogger) return logger;
     return { getStore: () => undefined };
   };
@@ -46,9 +47,9 @@ async function keyOf(options: Partial<CachePluginOptions>, authInfo: unknown, ca
 const alice = { clientId: 'alice', token: 'token-1', user: { sub: 'alice' } };
 
 describe('cache key without key options', () => {
-  it('is the same key as before', async () => {
+  it('is made of the server, the caller, the tool and its input', async () => {
     const expected = sha256Hex(
-      JSON.stringify({ identity: 'client:alice', tool: 'test:report', input: { id: 1 }, surface: undefined }),
+      JSON.stringify({ server: 'desk', identity: 'client:alice', tool: 'test:report', input: { id: 1 } }),
     );
 
     await expect(keyOf({}, alice)).resolves.toBe(expected);
@@ -79,6 +80,7 @@ describe("the default key holds the caller's grants (#1644)", () => {
     const grants = grantedTo(['b', 'a'], ['viewer'], ['reports:read']);
     const expected = sha256Hex(
       JSON.stringify({
+        server: 'desk',
         identity: 'client:alice',
         tool: 'test:report',
         input: { id: 1 },
@@ -90,7 +92,7 @@ describe("the default key holds the caller's grants (#1644)", () => {
     await expect(keyWithGrants({}, grants)).resolves.toBe(expected);
   });
 
-  it("keeps the 1.x key with partition: 'caller', for the plugin or one tool", async () => {
+  it("names the caller alone with partition: 'caller', for the plugin or one tool", async () => {
     const callerOnly = await keyWithGrants({ partition: 'caller' }, grantedTo(['reports:read']));
 
     expect(await keyWithGrants({ partition: 'caller' }, grantedTo(['reports:read'], ['admin']))).toBe(callerOnly);

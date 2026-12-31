@@ -14,13 +14,15 @@ export interface SignedInSubject {
 }
 
 /**
- * Whether opening an "authorize this app" link asks for a sign-in as its user outside the browser that signed that user
- * in here (`incrementalAuth.requireSignIn`, on unless false).
+ * Whether opening an "authorize this app" link asks for a sign-in as its user. Local mode asks for one outside the
+ * browser that signed that user in here (`incrementalAuth.requireSignIn`, on unless false). Remote mode always sends the
+ * user to the provider, so that the new token has the provider's token.
  */
 export function incrementalAuthRequiresSignIn(options: object | undefined): boolean {
   const { mode, incrementalAuth } = (options ?? {}) as IncrementalSignInOptions;
   if (mode !== 'local' && mode !== 'remote') return false;
-  return incrementalAuth !== undefined && incrementalAuth.enabled !== false && incrementalAuth.requireSignIn !== false;
+  if (incrementalAuth === undefined || incrementalAuth.enabled === false) return false;
+  return mode === 'remote' || incrementalAuth.requireSignIn !== false;
 }
 
 /**

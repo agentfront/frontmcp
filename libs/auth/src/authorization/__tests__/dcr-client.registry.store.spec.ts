@@ -54,6 +54,21 @@ describe('DcrClientRegistry — clients kept in the token storage', () => {
     expect(restarted.has('c1')).toBe(true);
   });
 
+  it('loads a client registered at another instance of the server, or before clients named theirs, and no other', async () => {
+    const storage = await memoryStorage();
+    const registryOf = (serverName?: string) => {
+      const registry = new DcrClientRegistry({});
+      registry.useStore(storage, { serverName });
+      return registry;
+    };
+    await registerAndPersist(registryOf('desk'), dynamicClient('of-the-desk'));
+    await registerAndPersist(registryOf(), dynamicClient('without-a-name'));
+
+    expect(await registryOf('desk').load('of-the-desk')).toEqual(dynamicClient('of-the-desk'));
+    expect(await registryOf('support').load('of-the-desk')).toBeUndefined();
+    expect(await registryOf('support').load('without-a-name')).toEqual(dynamicClient('without-a-name'));
+  });
+
   it('finds nothing for a client no registry registered', async () => {
     const registry = registryOn(await memoryStorage());
     expect(await registry.load('never-registered')).toBeUndefined();
@@ -120,6 +135,30 @@ describe('DcrClientRegistry — clients kept in the token storage', () => {
 
     expect(await storage.ttl('oauth:client:a')).toBeGreaterThan(590);
   });
+
+  it.each([
+    ['another server registered', 'desk', 'support', false],
+    ['this server registered, and memory lost', 'desk', 'desk', true],
+    ['was registered before clients named their server', undefined, 'support', true],
+  ])(
+    'a token grant to a client that %s: renewed only by its server',
+    async (_client, registeredAt, grantedAt, renewed) => {
+      const storage = await memoryStorage();
+      const registryOf = (serverName?: string) => {
+        const registry = new DcrClientRegistry({});
+        registry.useStore(storage, { serverName, ttlSeconds: 600 });
+        return registry;
+      };
+      await registerAndPersist(registryOf(registeredAt), dynamicClient('c1'));
+      await storage.expire('oauth:client:c1', 60);
+
+      await registryOf(grantedAt).touch('c1');
+
+      const ttl = await storage.ttl('oauth:client:c1');
+      expect(ttl).toBeGreaterThan(renewed ? 590 : 0);
+      expect(ttl).toBeLessThanOrEqual(renewed ? 600 : 60);
+    },
+  );
 
   it('keeps a registration no token was issued to for an hour, and for a refresh token lifetime after a grant', async () => {
     const storage = await memoryStorage();

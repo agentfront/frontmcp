@@ -5,7 +5,7 @@
 import * as os from 'os';
 import * as path from 'path';
 
-import { fileExists, mkdtemp, rm, stat, writeFile } from '../../fs';
+import { fileExists, mkdtemp, readdir, rm, stat, writeFile } from '../../fs';
 import { FileSystemStorageAdapter } from '../adapters/filesystem';
 import { StorageNotConnectedError, StorageOperationError } from '../errors';
 import { escapeGlob } from '../utils/pattern';
@@ -375,6 +375,54 @@ describe('FileSystemStorageAdapter', () => {
       } finally {
         await rm(customDir, { recursive: true, force: true });
       }
+    });
+  });
+
+  describe('One claim for several processes', () => {
+    const attempts = 40;
+
+    async function winnersOf(claimers: FileSystemStorageAdapter[], key: string): Promise<string[]> {
+      const seen = await Promise.all(
+        claimers.map(async (claimer, index) => {
+          await claimer.set(key, `claimer-${index}`, { ifNotExists: true });
+          return (await claimer.get(key)) === `claimer-${index}` ? `claimer-${index}` : undefined;
+        }),
+      );
+      return seen.filter((winner): winner is string => winner !== undefined);
+    }
+
+    it.each(['a new key', 'an expired key'])(
+      'lets one adapter on the folder set %s with ifNotExists',
+      async (state) => {
+        const claimers = [0, 1, 2].map(() => new FileSystemStorageAdapter({ baseDir: testDir }));
+        await Promise.all(claimers.map((claimer) => claimer.connect()));
+        const now = jest.spyOn(Date, 'now');
+        try {
+          for (let attempt = 0; attempt < attempts; attempt++) {
+            const key = `claim:${attempt}`;
+            if (state === 'an expired key') {
+              now.mockReturnValue(1_000_000);
+              await adapter.set(key, 'earlier', { ttlSeconds: 1 });
+              now.mockReturnValue(2_000_000);
+            }
+            expect(await winnersOf(claimers, key)).toHaveLength(1);
+          }
+        } finally {
+          now.mockRestore();
+          await Promise.all(claimers.map((claimer) => claimer.disconnect()));
+        }
+        expect((await readdir(testDir)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+      },
+    );
+
+    it('replaces a file that holds no entry', async () => {
+      await adapter.set('claim', 'earlier');
+      const [file] = await readdir(testDir);
+      await writeFile(path.join(testDir, file), '{');
+
+      await adapter.set('claim', 'mine', { ifNotExists: true });
+
+      expect(await adapter.get('claim')).toBe('mine');
     });
   });
 

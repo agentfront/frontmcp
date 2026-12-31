@@ -35,7 +35,9 @@ import {
   claimOutputPackage,
   CLIENT_PACKAGE,
   markCompiledFilesCommonJs,
+  markCopiedPackage,
   outputDependencies,
+  outputPackageFile,
   writeOutputPackage,
 } from './output-package';
 import { REQUIRED_DECORATOR_FIELDS } from '../../../core/tsconfig';
@@ -149,6 +151,7 @@ export async function buildExec(
   console.log(`${c('cyan', '[build:exec]')} compiling TypeScript...`);
   await ensureDir(outDir);
   const writesPackage = await claimOutputPackage(outDir);
+  const packageFile = outputPackageFile(config.name, writesPackage);
   // Slack covers coarse filesystem mtime granularity.
   const buildStartedAt = Date.now() - 2000;
   const entriesBeforeBuild = new Set(fs.readdirSync(outDir));
@@ -169,7 +172,11 @@ export async function buildExec(
   tscArgs.push('--outDir', outDir);
   tscArgs.push('--skipLibCheck');
 
-  await (hasTsconfig ? runTsc(tscArgs, { cwd }) : runTscOnFiles([entry], tscArgs, { cwd }));
+  try {
+    await (hasTsconfig ? runTsc(tscArgs, { cwd }) : runTscOnFiles([entry], tscArgs, { cwd }));
+  } finally {
+    if (writesPackage) await markCopiedPackage(outDir);
+  }
   console.log(`${c('green', '[build:exec]')} TypeScript compiled.`);
 
   // 5. Bundle with esbuild
@@ -369,6 +376,7 @@ export async function buildExec(
       selfContained: !!seaEnabled,
       env: opts.execOverrides?.env,
       nodeVersion: config.nodeVersion,
+      packageFile,
     });
 
     const cliEntryPath = path.join(tempDir, 'cli-entry.js');
@@ -460,7 +468,8 @@ export async function buildExec(
   );
 
   // A single executable holds its packages; the bundles beside it only need the CommonJS mark.
-  if (writesPackage) await writeOutputPackage(outDir, seaEnabled ? {} : await outputDependencies(cwd, externalImports));
+  const packagePath = path.join(outDir, packageFile);
+  await writeOutputPackage(packagePath, seaEnabled ? {} : await outputDependencies(cwd, externalImports));
 
   // 10. Generate runner script (dispatches to CLI bundle or SEA binary)
   const runnerContent = generateRunnerScript(config, !!cliEnabled, !!seaEnabled);
@@ -474,6 +483,7 @@ export async function buildExec(
   const installerContent = generateInstallerScript(config, {
     target: cliEnabled ? 'cli' : 'node',
     seaEnabled: !!seaEnabled,
+    packageFile,
   });
   const installerPath = path.join(outDir, `install-${config.name}.sh`);
   fs.writeFileSync(installerPath, installerContent, { mode: 0o755 });
@@ -487,6 +497,7 @@ export async function buildExec(
     `${config.name}-cli.bundle.js`,
     `${config.name}.manifest.json`,
     'package.json',
+    packageFile,
     config.name,
     `install-${config.name}.sh`,
     `${config.name}-bin`,
@@ -546,7 +557,7 @@ export async function buildExec(
     console.log(`  ${path.relative(cwd, seaCliResult.executablePath)}  ${c('gray', `(${formatSize(seaCliResult.executableSize)})`)}`);
   }
   console.log(`  ${path.relative(cwd, manifestPath)}`);
-  if (writesPackage) console.log(`  ${path.relative(cwd, path.join(outDir, 'package.json'))}`);
+  console.log(`  ${path.relative(cwd, packagePath)}`);
   console.log(`  ${path.relative(cwd, runnerPath)}`);
   console.log(`  ${path.relative(cwd, installerPath)}`);
 

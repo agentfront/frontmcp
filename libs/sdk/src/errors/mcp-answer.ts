@@ -46,6 +46,7 @@ import {
   type McpError,
   type UrlElicitation,
 } from './mcp.error';
+import { shortenZodMessage } from './validation-issues';
 
 /** JSON-RPC `-32042` (URLElicitationRequiredError): defined by protocol 2025-11-25, retired in 2026-07-28. */
 export const URL_ELICITATION_REQUIRED = -32042;
@@ -220,6 +221,7 @@ export function entryFailure(error: unknown, wrap: (cause: Error | undefined) =>
     return failed;
   }
   if (isClientFacingError(error)) return error;
+  shortenZodMessage(error);
   return wrap(error instanceof Error ? error : undefined);
 }
 

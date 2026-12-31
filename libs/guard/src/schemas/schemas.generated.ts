@@ -113,10 +113,7 @@ export interface GuardConfigInput {
   enabled?: boolean;
   /** Storage backend configuration. */
   storage?: Record<string, unknown>;
-  /**
-   * Key prefix for all storage keys.
-   * @default "mcp:guard:"
-   */
+  /** Key prefix for all storage keys. A FrontMCP server uses one that names it unless this is set. */
   keyPrefix?: string;
   /** Global rate limit applied to all requests. */
   global?: GlobalRateLimitConfigInput;

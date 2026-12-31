@@ -806,7 +806,8 @@ export function wrapContextFetch(options: TracingOptions, flowCtx: any): void {
   const injectsTracingHeaders = extractContext(flowCtx)?.config?.autoInjectTracingHeaders !== false;
 
   toolCtx.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const { url: requestUrl } = Object(input) as { url?: unknown };
+    const url = typeof requestUrl === 'string' ? requestUrl : String(input);
     const redacted = redactedPartsOf(url);
     if (redacted.length > 0) (flowCtx.state[FETCH_REDACTED_KEY] ??= []).push(...redacted);
     const fetchSpan =

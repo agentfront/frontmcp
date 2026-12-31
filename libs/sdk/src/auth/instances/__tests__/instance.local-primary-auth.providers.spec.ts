@@ -348,9 +348,7 @@ describe('LocalPrimaryAuth — exchangeProviderCode upstream validation', () => 
   // linked while the orchestration token store holds an empty credential.
   it('rejects a 200 response that omits access_token', async () => {
     const auth = await authWithGithub();
-    global.fetch = jest
-      .fn()
-      .mockResolvedValue({ ok: true, status: 200, json: async () => ({ token_type: 'Bearer' }) }) as never;
+    global.fetch = jest.fn().mockResolvedValue(Response.json({ token_type: 'Bearer' })) as never;
 
     const result = await auth.exchangeProviderCode('github', 'code-123');
     expect('error' in result).toBe(true);
@@ -359,9 +357,7 @@ describe('LocalPrimaryAuth — exchangeProviderCode upstream validation', () => 
 
   it('rejects a 200 response with an empty access_token', async () => {
     const auth = await authWithGithub();
-    global.fetch = jest
-      .fn()
-      .mockResolvedValue({ ok: true, status: 200, json: async () => ({ access_token: '' }) }) as never;
+    global.fetch = jest.fn().mockResolvedValue(Response.json({ access_token: '' })) as never;
 
     const result = await auth.exchangeProviderCode('github', 'code-123');
     expect('error' in result).toBe(true);
@@ -369,11 +365,8 @@ describe('LocalPrimaryAuth — exchangeProviderCode upstream validation', () => 
 
   it('returns the token payload when access_token is present', async () => {
     const auth = await authWithGithub();
-    global.fetch = jest.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({ access_token: 'gho_abc', token_type: 'Bearer', expires_in: 3600 }),
-    }) as never;
+    const answer = Response.json({ access_token: 'gho_abc', token_type: 'Bearer', expires_in: 3600 });
+    global.fetch = jest.fn().mockResolvedValue(answer) as never;
 
     const result = await auth.exchangeProviderCode('github', 'code-123');
     expect('error' in result).toBe(false);
@@ -382,11 +375,8 @@ describe('LocalPrimaryAuth — exchangeProviderCode upstream validation', () => 
 
   it('sends the code exchange and the refresh to the token endpoint without following a redirect', async () => {
     const auth = await authWithGithub();
-    const fetchMock = jest.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({ access_token: 'gho_abc', token_type: 'Bearer' }),
-    });
+    const answer = { access_token: 'gho_abc', token_type: 'Bearer' };
+    const fetchMock = jest.fn(async (_url: string, _init?: RequestInit) => Response.json(answer));
     global.fetch = fetchMock as never;
 
     await auth.exchangeProviderCode('github', 'code-123');
@@ -395,7 +385,7 @@ describe('LocalPrimaryAuth — exchangeProviderCode upstream validation', () => 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     for (const [url, init] of fetchMock.mock.calls) {
       expect(url).toBe('https://gh.example.com/token');
-      expect(init).toEqual(expect.objectContaining({ method: 'POST', redirect: 'error' }));
+      expect(init).toEqual(expect.objectContaining({ method: 'POST', redirect: 'manual' }));
     }
   });
 

@@ -285,6 +285,12 @@ export interface ApprovalRecord {
   /** Approval metadata (e.g., IP, user agent) */
   metadata?: Record<string, unknown>;
 
+  /**
+   * The digest of the arguments of the one call an approval of an `alwaysPrompt` tool was asked for: it admits a call
+   * with these arguments only. An approval without it admits any call of the tool.
+   */
+  argumentsDigest?: string;
+
   /** When the approval was revoked (timestamp) */
   revokedAt?: number;
 

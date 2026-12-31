@@ -13,16 +13,19 @@
  *   - pre-registered client   → authorize accepts it WITHOUT a DCR round-trip
  *   - default (no dcr)        → register still works (control)
  *   - SQLite tokenStorage     → a registered client is known after a restart (#1478)
+ *                               and kept longer by a sign-in at its own server only
  *   - client_credentials      → a pre-registered agent gets a machine token (#1574)
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { createTokenStorageAdapter } from '@frontmcp/auth';
 import { expect, McpTestClient, TestServer } from '@frontmcp/testing';
 import { generateCodeVerifier, sha256Base64url } from '@frontmcp/utils';
 
 import { browserFetch } from './browser-fetch';
+import { grantRefreshToken } from './sign-in';
 
 const SERVER_ENTRY = 'apps/e2e/demo-e2e-local-auth/src/main.dcr.ts';
 
@@ -297,7 +300,7 @@ describe('#1478 local-AS DCR — registered clients survive a restart on a SQLit
     rmSync(directory, { recursive: true, force: true });
   });
 
-  function startServer(sqlitePath: string, port?: number): Promise<TestServer> {
+  function startServer(sqlitePath: string, port?: number, env?: Record<string, string>): Promise<TestServer> {
     return TestServer.start({
       command: `npx tsx ${SERVER_ENTRY}`,
       project: 'demo-e2e-local-auth',
@@ -307,6 +310,7 @@ describe('#1478 local-AS DCR — registered clients survive a restart on a SQLit
         TOKEN_STORAGE_SQLITE_PATH: sqlitePath,
         REQUIRE_REGISTERED_CLIENTS: 'true',
         JWT_SECRET: 'dcr-clients-e2e-jwt-secret-32-bytes-min',
+        ...env,
       },
       debug: process.env['DEBUG'] === '1',
     });
@@ -380,6 +384,37 @@ describe('#1478 local-AS DCR — registered clients survive a restart on a SQLit
       expect(unknown.status).toBe(400);
     } finally {
       await second.stop();
+    }
+  }, 180000);
+
+  it('keeps a registration longer after a sign-in at the server that took it, not at another one', async () => {
+    const sqlitePath = join(directory, 'two-servers.sqlite');
+    const start = (name: string) =>
+      startServer(sqlitePath, undefined, { SERVER_NAME: name, REQUIRE_REGISTERED_CLIENTS: 'false' });
+    const registrationTtl = async (clientId: string) => {
+      const storage = await createTokenStorageAdapter({ sqlite: { path: sqlitePath } });
+      try {
+        return await storage.ttl(`oauth:client:${clientId}`);
+      } finally {
+        await storage.disconnect();
+      }
+    };
+    const servers: TestServer[] = [];
+    try {
+      const desk = await start('desk');
+      servers.push(desk);
+      const support = await start('support');
+      servers.push(support);
+      const registered = await postRegister(desk.info.baseUrl, { redirect_uris: [REDIRECT] });
+      const { client_id: clientId } = (await registered.json()) as { client_id: string };
+
+      await grantRefreshToken(support.info.baseUrl, { clientId, redirectUri: REDIRECT });
+      expect(await registrationTtl(clientId)).toBeLessThanOrEqual(3600);
+
+      await grantRefreshToken(desk.info.baseUrl, { clientId, redirectUri: REDIRECT });
+      expect(await registrationTtl(clientId)).toBeGreaterThan(24 * 3600);
+    } finally {
+      await Promise.all(servers.map((server) => server.stop()));
     }
   }, 180000);
 });

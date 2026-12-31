@@ -15,6 +15,7 @@ import type {
   Unsubscribe,
   UpstashAdapterOptions,
 } from '../types';
+import { withoutCommand } from '../utils/client-errors';
 import {
   ADD_TO_SET_SCRIPT,
   COMPARE_AND_DELETE_SCRIPT,
@@ -76,24 +77,12 @@ async function loadUpstashRedis(): Promise<UpstashRedisModule> {
   }
 }
 
-/** A failure of `@upstash/redis` without what the client writes after the reason: the command, or the answer it got. */
-function reasonOf(error: unknown): unknown {
-  if (!(error instanceof Error)) return error;
-  const reason = error.message
-    .replace(/, command was: [^]*$/, '')
-    .replace(/^(Unable to parse response body): [^]*$/, '$1');
-  if (reason === error.message) return error;
-  const cut = new Error(reason);
-  cut.name = error.name;
-  return cut;
-}
-
 /** The client, or what it makes (a pipeline, a script, `json`), with failures that give their reason alone. */
 function withReasonsAlone<Client extends object>(client: Client): Client {
   const covered = (value: unknown): unknown => {
     if (value instanceof Promise) {
       return value.catch((error: unknown) => {
-        throw reasonOf(error);
+        throw withoutCommand(error);
       });
     }
     return typeof value === 'object' && value !== null ? withReasonsAlone(value) : value;
@@ -133,13 +122,20 @@ export async function createUpstashClient<TClient = UpstashRedis>(
     );
   }
   const { Redis } = await loadUpstashRedis();
-  return withReasonsAlone(new Redis({ url, token, automaticDeserialization: false })) as unknown as TClient;
+  try {
+    return withReasonsAlone(new Redis({ url, token, automaticDeserialization: false })) as unknown as TClient;
+  } catch (error) {
+    throw withoutCommand(error);
+  }
 }
 
 /**
  * Polling interval for pub/sub in milliseconds.
  */
 const PUBSUB_POLL_INTERVAL_MS = 100;
+
+/** How long a channel's queue stays after its last message, so that one nobody reads does not stay for good. */
+const PUBSUB_QUEUE_TTL_SECONDS = 24 * 60 * 60;
 
 /**
  * Upstash Redis storage adapter.
@@ -220,9 +216,10 @@ export class UpstashStorageAdapter extends BaseStorageAdapter {
       await this.client.exists('__healthcheck__');
       this.connected = true;
     } catch (e) {
+      const cause = withoutCommand(e);
       throw new StorageConnectionError(
         'Failed to connect to Upstash Redis',
-        e instanceof Error ? e : undefined,
+        cause instanceof Error ? cause : undefined,
         'upstash',
       );
     }
@@ -459,9 +456,7 @@ export class UpstashStorageAdapter extends BaseStorageAdapter {
 
     // Use list-based approach to match the polling subscriber
     // Native PUBLISH won't work because subscribe() polls a queue, not native pub/sub
-    const prefixedChannel = this.prefixKey(`__pubsub__:${channel}`);
-    const listKey = `${prefixedChannel}:queue`;
-    await this.getConnectedClient().lpush(listKey, message);
+    await this.publishToQueue(channel, message);
     return 1; // Return 1 to indicate message was published
   }
 
@@ -542,7 +537,10 @@ export class UpstashStorageAdapter extends BaseStorageAdapter {
   async publishToQueue(channel: string, message: string): Promise<void> {
     const prefixedChannel = this.prefixKey(`__pubsub__:${channel}`);
     const listKey = `${prefixedChannel}:queue`;
-    await this.getConnectedClient().lpush(listKey, message);
+    const client = this.getConnectedClient();
+    await client.lpush(listKey, message);
+    // The message is in the queue; the next one sets the expiry again
+    await client.expire(listKey, PUBSUB_QUEUE_TTL_SECONDS).catch(() => undefined);
   }
 
   protected override getPubSubSuggestion(): string {

@@ -2,12 +2,15 @@
 
 import 'reflect-metadata';
 
+import { serverKeyPart } from '@frontmcp/sdk';
+
 import RememberMemoryProvider from '../providers/remember-memory.provider';
 import RememberRedisProvider from '../providers/remember-redis.provider';
 import RememberUpstashProvider from '../providers/remember-upstash.provider';
 import { RememberConfigurationError } from '../remember.errors';
 import RememberPlugin from '../remember.plugin';
 import { RememberAccessorToken, RememberConfigToken, RememberStoreToken } from '../remember.symbols';
+import { type RememberServerOptions } from '../remember.types';
 
 // Mock ioredis
 jest.mock('ioredis', () => {
@@ -296,16 +299,17 @@ describe('RememberPlugin', () => {
     });
 
     describe('config provider', () => {
-      it('should always include config provider', () => {
-        const providers = RememberPlugin.dynamicProviders({ type: 'memory' });
-        const configProvider = providers.find((p) => p.name === 'remember:config') as ValueProvider;
+      it.each([
+        ['one that names the server', undefined, `remember:${serverKeyPart('desk')}:`, 'remember:'],
+        ['the chosen one alone', 'notes:', 'notes:', undefined],
+      ])('provides the key prefix: %s', (_label, chosen, keyPrefix, earlierKeyPrefix) => {
+        const providers = RememberPlugin.dynamicProviders({ type: 'memory', keyPrefix: chosen });
+        const configProvider = providers.find((p) => p.name === 'remember:config') as FactoryProvider;
+        const config = configProvider.useFactory({ metadata: { info: { name: 'desk' } } }) as RememberServerOptions;
 
-        expect(configProvider).toBeDefined();
         expect(configProvider.provide).toBe(RememberConfigToken);
-        expect(configProvider.useValue).toMatchObject({
-          type: 'memory',
-          keyPrefix: 'remember:',
-        });
+        expect(config).toMatchObject({ type: 'memory', keyPrefix });
+        expect(config.earlierKeyPrefix).toBe(earlierKeyPrefix);
       });
     });
 

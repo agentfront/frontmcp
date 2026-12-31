@@ -312,6 +312,32 @@ describe('bridge requests to an MCP Apps host', () => {
     });
   });
 
+  it('opens http, https, mailto and relative links, and refuses any other scheme', async () => {
+    frame = await connect({ openLinks: {} });
+
+    const urls = ['http://example.com/', 'mailto:help@example.com', 'tel:+15550100', 'vscode://file/a.md', '/docs'];
+    for (const url of urls) void frame.bridge.openLink(url);
+    await expect(frame.bridge.openLink('javascript:alert(1)')).rejects.toThrow('openLink refuses javascript:');
+    await frame.settle();
+
+    expect(frame.requests('ui/open-link').map((request) => request.params?.['url'])).toEqual(urls);
+  });
+
+  it.each([
+    ['billing server', 'frontmcp:widget@billing%20server:search'],
+    [undefined, 'frontmcp:widget:search'],
+  ])('keeps the widget state of server %s under %s', async (__mcpServerName, key) => {
+    localStorage.clear();
+    frame = createBridgeFrame({
+      beforeBridge: (win) => Object.assign(win, { __mcpServerName, __mcpToolName: 'search' }),
+    });
+    await frame.settle();
+
+    frame.bridge.setWidgetState({ page: 2 });
+
+    expect(frame.win.localStorage.getItem(key)).toBe('{"page":2}');
+  });
+
   it('sends none of the earlier method names', async () => {
     frame = await connect({ openLinks: {}, updateModelContext: { text: {} }, logging: {} });
 

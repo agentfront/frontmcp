@@ -199,7 +199,7 @@ import { createCluster } from 'redis';
 
 const redisClient = createCluster({ rootNodes: [{ url: process.env['REDIS_URL'] }] });
 // node-redis throws an 'error' event that has no listener, which ends the process
-redisClient.on('error', (error) => console.error('[redis]', error));
+redisClient.on('error', (error) => console.error('[redis]', error.message));
 
 @FrontMcp({
   info: { name: 'my-server', version: '0.1.0' },

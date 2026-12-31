@@ -103,6 +103,7 @@ import {
 } from '../../errors';
 import { answeringErrorOf, entryFailure, failureOf, isInterimSignal } from '../../errors/mcp-answer';
 import { TaskCallerRequiredError } from '../../errors/task.error';
+import { shortenZodMessage } from '../../errors/validation-issues';
 import type { CallFiles, FilesExchange } from '../../files/file-transfers';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
@@ -657,7 +658,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       isAppOnlyTool(tool.metadata) &&
       this.isClientCall() &&
       !this.isTaskRun() &&
-      !rendersAppPages(this.appPagePlatform())
+      !rendersAppPages(this.appPagePlatform(), this.state.authInfo)
     ) {
       this.logger.warn(`findTool: rejecting tools/call of "${name}", a tool for the MCP Apps page only`);
       throw new ToolNotFoundError(name);
@@ -787,7 +788,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
     const authInfo = this.state.authInfo;
     const taskOwner = (this.input.ctx as { taskOwner?: string } | undefined)?.taskOwner;
-    const sessionId = taskOwner ?? taskOwnerOf(authInfo);
+    const sessionId = taskOwner ?? taskOwnerOf(authInfo, this.scope.metadata.info.name);
     // Anonymous callers cannot be safely bound — task records must be session-scoped.
     if (!sessionId) throw new TaskCallerRequiredError();
 
@@ -1246,6 +1247,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       this.logger.verbose('createToolCallContext:done');
     } catch (error) {
       if (error instanceof FlowControl || isClientFacingError(error)) throw error;
+      shortenZodMessage(error);
       this.logger.error('createToolCallContext: failed to create context', error);
       throw new ToolExecutionError(tool.metadata.name, error instanceof Error ? error : undefined);
     }
@@ -1542,6 +1544,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       if (error instanceof InputRequiredSignal || error instanceof MissingClientCapabilityError) {
         throw error;
       }
+      shortenZodMessage(error);
       // Re-throw timeout errors without wrapping, after telling the still-running execute() to stop
       if (error instanceof ExecutionTimeoutError) {
         this.logger.warn('execute: tool execution timed out', {

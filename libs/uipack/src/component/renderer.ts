@@ -115,7 +115,7 @@ function buildModuleContent(
     }
 
     parts.push(`<div id="root">${resolved.serverHtml ?? ''}</div>`);
-    parts.push(`<script type="module">\n${resolved.code}\n</script>`);
+    parts.push(`<script type="module">\n${scriptText(resolved.code)}\n</script>`);
   } else if (resolved.code) {
     // === INLINE MODULE PATH (transpiled .tsx/.jsx, non-bundled) ===
     const importEntries: Record<string, ResolvedImport> = {};
@@ -188,7 +188,7 @@ function buildModuleContent(
 
     // Embed transpiled code + mount code in a single <script type="module">
     const mountCode = generateInlineMountCode(resolved.exportName, mount);
-    parts.push(`<script type="module">\n${resolved.code}\n${mountCode}\n</script>`);
+    parts.push(`<script type="module">\n${scriptText(resolved.code)}\n${mountCode}\n</script>`);
   } else {
     // === URL MODULE PATH (existing behavior) ===
     const importEntries: Record<string, ResolvedImport> = {};
@@ -225,6 +225,14 @@ function buildModuleContent(
   }
 
   return parts.join('\n');
+}
+
+/**
+ * Code as a script element can hold it: after a `<!--`, the HTML parser reads a script tag in a text as a nested one, and
+ * the element does not end at its own `</script>`.
+ */
+function scriptText(code: string): string {
+  return code.includes('<!--') ? code.replace(/<(?=script[\s/>])/gi, '\\x3C') : code;
 }
 
 /**

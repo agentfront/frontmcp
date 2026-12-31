@@ -7,7 +7,7 @@ import { isProduction } from '@frontmcp/utils';
 import type { DpopKey } from '../../dpop/dpop';
 import type { TokenEndpointResponse } from '../../id-jag/id-jag.client';
 import { TOKEN_EXCHANGE_GRANT_TYPE } from '../../id-jag/id-jag.constants';
-import { readTokenAnswer } from '../../utils/token-answer';
+import { readTokenAnswer, TOKEN_ANSWER_TIMEOUT_MS } from '../../utils/token-answer';
 import { JWT_BEARER_GRANT_TYPE } from '../assertion-grants.constants';
 import { isWagLoopbackHost } from './wag.config';
 import { WAG_TOKEN_TYPE } from './wag.constants';
@@ -206,7 +206,8 @@ async function postWagTokenRequest(
       ...request.headers,
     },
     body,
-    redirect: 'error',
+    redirect: 'manual',
+    signal: AbortSignal.timeout(TOKEN_ANSWER_TIMEOUT_MS),
   });
   if (response.status >= REDIRECT_STATUS_MIN && response.status <= REDIRECT_STATUS_MAX) {
     await response.body?.cancel().catch(() => undefined);

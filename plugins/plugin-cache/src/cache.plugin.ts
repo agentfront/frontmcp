@@ -818,13 +818,14 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
       (await this.storeOutages.attempt('generations', async () => cacheStore.readGenerations?.(generationKeys)));
     // Without the generations, an entry can't be told from an invalidated one
     if (generations === STORE_FAILED) return undefined;
-    // Left out until one is renewed, so the key of a call nothing invalidated is the key 1.15.0 built
+    // Left out until one is renewed, so the key of a call nothing invalidated is the same with the option on and off
     const invalidated = generations?.some((generation) => generation !== null) ? generations : undefined;
 
     // Digest rather than concatenate: `hashObject` joined keys and values with `:` and `;`,
     // so distinct inputs could produce the same string, and the key grew with the payload.
     const key = sha256Hex(
       JSON.stringify({
+        server: this.get(ScopeEntry).metadata.info.name,
         identity,
         tool: tool.fullName,
         input: keyedInput,

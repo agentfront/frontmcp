@@ -5,7 +5,7 @@
  * Handles caching, vault storage, lazy loading, and credential refresh.
  */
 
-import { base64Encode } from '@frontmcp/utils';
+import { base64Encode, Turns } from '@frontmcp/utils';
 
 import type { AuthLogger } from '../common/auth-logger.interface';
 import {
@@ -79,7 +79,7 @@ interface SourceDeleteFailure {
 }
 
 /** The changes running per caller, on each vault: a change waits for the caller's earlier ones. */
-const changeQueuesOfVaults = new WeakMap<object, Map<string, Promise<void>>>();
+const changesOfVaults = new WeakMap<object, Turns>();
 
 /** A refresh running on this instance, and until when a refresh asked meanwhile takes its result. */
 interface RunningRefresh {
@@ -508,27 +508,14 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
    * store can't take it atomically or fails to.
    */
   private oneChangeAtATime<T>(change: () => Promise<T>): Promise<T> {
-    let queues = changeQueuesOfVaults.get(this.vault);
-    if (!queues) {
-      queues = new Map();
-      changeQueuesOfVaults.set(this.vault, queues);
-    }
+    const changes = changesOfVaults.get(this.vault) ?? new Turns();
+    changesOfVaults.set(this.vault, changes);
     const callerKey =
       this.userId !== undefined ? `user:${JSON.stringify(this.userId)}` : `session:${this.context.sessionId}`;
-    const earlier = queues.get(callerKey) ?? Promise.resolve();
     const locked = this.source
       ? () => this.withStoreLock(() => this.vault.lockChanges(this.context.sessionId, this.userId), change)
       : change;
-    const run = earlier.then(locked, locked);
-    const settled = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    queues.set(callerKey, settled);
-    void settled.then(() => {
-      if (queues.get(callerKey) === settled) queues.delete(callerKey);
-    });
-    return run;
+    return changes.take(callerKey, locked);
   }
 
   /** Join the caller's refresh of the provider already running on this instance, else run one. */

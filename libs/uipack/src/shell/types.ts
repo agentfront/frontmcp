@@ -99,6 +99,8 @@ export interface ShellDataInjectionDescriptor {
 export interface ShellConfig {
   /** Tool name for data injection */
   toolName: string;
+  /** The server's name, which keeps the widget's saved state apart from that of other servers' tools */
+  serverName?: string;
   /** Import resolver for dependencies */
   resolver?: ImportResolver;
   /** CSP configuration */

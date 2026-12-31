@@ -1,10 +1,9 @@
 import { providerAddressProblem } from '@frontmcp/auth';
 import { type AuthInfo } from '@frontmcp/protocol';
-import { base64Encode, readTextWithLimit, startSharedWork } from '@frontmcp/utils';
+import { base64Encode, fetchWithoutRedirect, readTextWithLimit, SharedRun, shownAddress } from '@frontmcp/utils';
 
 import { RemoteAuthError } from '../errors/remote.errors';
 import { DEFAULT_MAX_RESPONSE_BYTES } from '../transport/mcp-20260728/client/mcp-stateless.client';
-import { remoteUrlForLog } from '../utils/remote-url';
 import { fetchWithinOrigin } from '../utils/same-origin-fetch.utils';
 import { withHeaders, type RemoteTokenSource } from './remote-request-headers';
 
@@ -19,6 +18,11 @@ export interface RemoteOAuthClientCredentials {
 
 /** A token is renewed this long before it expires, so a request never carries one that expires on the way. */
 const EXPIRY_MARGIN_MS = 30_000;
+
+/** How long an authorization server or a remote may take for a token or a metadata document, to the end of its answer. */
+const ANSWER_TIMEOUT_MS = 30_000;
+/** How long finding the token endpoint may take, over all addresses that are tried. */
+export const METADATA_TIMEOUT_MS = 60_000;
 
 interface CachedToken {
   accessToken: string;
@@ -41,8 +45,9 @@ interface TokenEndpoint {
  * the token endpoint must be https, or http on a loopback address.
  */
 export class RemoteOAuthTokenSource implements RemoteTokenSource {
-  private endpoint?: Promise<TokenEndpoint>;
-  private token?: Promise<CachedToken>;
+  private endpoint?: TokenEndpoint;
+  private token?: CachedToken;
+  private tokenRequest = new SharedRun<CachedToken>();
 
   constructor(
     private readonly appId: string,
@@ -52,20 +57,14 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
 
   /** The `Authorization` header value for the next request: the cached token, or a new one once it is about to expire. */
   async authorization(): Promise<string> {
-    const current = this.token;
-    const next = current
-      ? current.then(
-          (cached) => (isFresh(cached) ? cached : this.requestToken()),
-          () => this.requestToken(),
-        )
-      : this.requestToken();
-    this.token = next;
-    return `Bearer ${(await next).accessToken}`;
+    const token = this.token && isFresh(this.token) ? this.token : await this.requestToken();
+    return `Bearer ${token.accessToken}`;
   }
 
   /** Drops the cached token, after the remote refused it. */
   invalidate(): void {
     this.token = undefined;
+    this.tokenRequest = new SharedRun();
   }
 
   /** Sends a request with the token; a request the remote refuses with 401 is sent once more with a new token. */
@@ -88,15 +87,16 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
   }
 
   private requestToken(): Promise<CachedToken> {
-    return startSharedWork(() => this.askForToken());
+    const { tokenRequest } = this;
+    return tokenRequest.join(async () => {
+      const token = await this.askForToken();
+      if (this.tokenRequest === tokenRequest) this.token = token;
+      return token;
+    });
   }
 
   private async askForToken(): Promise<CachedToken> {
-    this.endpoint ??= this.findTokenEndpoint().catch((error: unknown) => {
-      this.endpoint = undefined;
-      throw error;
-    });
-    const endpoint = await this.endpoint;
+    const endpoint = (this.endpoint ??= await this.findTokenEndpoint());
     const { clientId, clientSecret, scope } = this.credentials;
     const body = new URLSearchParams({ grant_type: 'client_credentials', resource: endpoint.resource });
     if (scope) body.set('scope', scope);
@@ -112,7 +112,12 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
       headers['authorization'] = `Basic ${base64Encode(new TextEncoder().encode(pair))}`;
     }
 
-    const response = await fetch(endpoint.url, { method: 'POST', headers, body: body.toString(), redirect: 'error' });
+    const response = await fetchWithoutRedirect(endpoint.url, {
+      method: 'POST',
+      headers,
+      body: body.toString(),
+      signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS),
+    });
     const answer = ((await readJson(response)) ?? {}) as Record<string, unknown>;
     if (!response.ok || typeof answer['access_token'] !== 'string') {
       const reason = typeof answer['error'] === 'string' ? `: ${answer['error']}` : '';
@@ -127,7 +132,7 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
 
   private assertAddress(what: string, url: string): void {
     const problem = providerAddressProblem(url);
-    if (problem) throw new RemoteAuthError(this.appId, `${what} ${url} ${problem}`);
+    if (problem) throw new RemoteAuthError(this.appId, `${what} ${shownAddress(url, { path: true })} ${problem}`);
   }
 
   private async findTokenEndpoint(): Promise<TokenEndpoint> {
@@ -136,12 +141,13 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
     if (configuredTokenUrl) this.assertAddress('remoteAuth.tokenUrl', configuredTokenUrl);
     else if (configuredIssuer) this.assertAddress('remoteAuth.issuer', configuredIssuer);
     const remote = new URL(this.remoteUrl);
-    const resourceMetadata = await firstJson(wellKnownUrls(remote, 'oauth-protected-resource'));
+    const endsAt = Date.now() + METADATA_TIMEOUT_MS;
+    const resourceMetadata = await firstJson(wellKnownUrls(remote, 'oauth-protected-resource'), undefined, endsAt);
     const resource = typeof resourceMetadata?.['resource'] === 'string' ? resourceMetadata['resource'] : this.remoteUrl;
     if (!isResourceOf(resource, remote)) {
       throw new RemoteAuthError(
         this.appId,
-        `the remote's protected resource metadata names the resource ${resource}, which is not ${remoteUrlForLog(this.remoteUrl)} or ${remote.origin}, so no token is asked for it`,
+        `the remote's protected resource metadata names the resource ${resource}, which is not the configured address or ${remote.origin}, so no token is asked for it`,
       );
     }
     if (configuredTokenUrl) return { url: configuredTokenUrl, resource, postsSecret: false };
@@ -164,6 +170,7 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
         new URL(`${issuer.href.replace(/\/$/, '')}/.well-known/openid-configuration`),
       ],
       (metadata) => isSameUrl(metadata['issuer'], expectedIssuer),
+      endsAt,
     );
     const tokenUrl = serverMetadata?.['token_endpoint'];
     if (typeof tokenUrl !== 'string') {
@@ -225,11 +232,12 @@ export function wellKnownUrls(url: URL, name: string): URL[] {
   return path ? [new URL(`/.well-known/${name}${path}`, url.origin), root] : [root];
 }
 
-/** The JSON value of an answer; undefined when it is not JSON, or larger than 16 MiB. */
+/** The JSON value of an answer; undefined when it is not JSON, or larger than 16 MiB. Throws at the time limit. */
 async function readJson(response: Response): Promise<unknown> {
   try {
     return JSON.parse(await readTextWithLimit(response, DEFAULT_MAX_RESPONSE_BYTES));
-  } catch {
+  } catch (error) {
+    if ((error as Error).name === 'TimeoutError') throw error;
     return undefined;
   }
 }
@@ -238,15 +246,21 @@ async function readJson(response: Response): Promise<unknown> {
 export async function firstJson(
   urls: URL[],
   accept: (json: Record<string, unknown>) => boolean = () => true,
+  endsAt = Date.now() + METADATA_TIMEOUT_MS,
 ): Promise<Record<string, unknown> | undefined> {
   for (const url of urls) {
-    const response = await fetchWithinOrigin(url, { headers: { accept: 'application/json' } }).catch(() => undefined);
+    const remainingMs = endsAt - Date.now();
+    if (remainingMs <= 0) break;
+    const signal = AbortSignal.timeout(Math.min(ANSWER_TIMEOUT_MS, remainingMs));
+    const response = await fetchWithinOrigin(url, { headers: { accept: 'application/json' }, signal }).catch(
+      () => undefined,
+    );
     if (!response) continue;
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
       continue;
     }
-    const json = await readJson(response);
+    const json = await readJson(response).catch(() => undefined);
     if (json && typeof json === 'object' && accept(json as Record<string, unknown>)) {
       return json as Record<string, unknown>;
     }

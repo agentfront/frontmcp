@@ -15,9 +15,10 @@
 import {
   getAsyncContextMode,
   ReceivedBytes,
+  runCancellable,
   runRequestExclusive,
   setWorkerBindings,
-  startSharedWork,
+  SharedRun,
 } from '@frontmcp/utils';
 
 import { type HttpMethod, type ServerRequest } from '../common/interfaces/server.interface';
@@ -336,7 +337,8 @@ function buildWebFetchHandler(
     else if (cors!.origin === '*' || cors!.origin === reqOrigin) allowOrigin = cors!.origin as string;
     else if (typeof cors!.origin === 'string') allowOrigin = cors!.origin;
     else if (Array.isArray(cors!.origin)) allowOrigin = cors!.origin.includes(reqOrigin) ? reqOrigin : undefined;
-    if (!allowOrigin) return {};
+    const dependsOnOrigin = cors!.origin === true || Array.isArray(cors!.origin);
+    if (!allowOrigin) return dependsOnOrigin ? { Vary: 'Origin' } : {};
     const h: Record<string, string> = {
       'Access-Control-Allow-Origin': allowOrigin,
       'Access-Control-Allow-Methods': (cors!.methods ?? ['GET', 'POST', 'OPTIONS', 'DELETE']).join(', '),
@@ -350,7 +352,7 @@ function buildWebFetchHandler(
     };
     if (cors!.credentials) h['Access-Control-Allow-Credentials'] = 'true';
     if (cors!.maxAge !== undefined) h['Access-Control-Max-Age'] = String(cors!.maxAge);
-    if (allowOrigin !== '*') h['Vary'] = 'Origin';
+    if (dependsOnOrigin || allowOrigin !== '*') h['Vary'] = 'Origin';
     return h;
   };
 
@@ -358,7 +360,10 @@ function buildWebFetchHandler(
   const withCors = (response: Response, request: Request): Response => {
     if (!corsEnabled || response.headers.has('access-control-allow-origin')) return response;
     const headers = new Headers(response.headers);
-    for (const [k, v] of Object.entries(corsHeadersFor(request))) headers.set(k, v);
+    for (const [k, v] of Object.entries(corsHeadersFor(request))) {
+      if (k === 'Vary') headers.append(k, v);
+      else headers.set(k, v);
+    }
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   };
 
@@ -523,7 +528,7 @@ function buildWebFetchHandler(
     const answer = async () => withSecurityHeaders(await handleRequest(request, ctx, env));
     // What runs before the request's flow (the readiness probes, the session router) leaves the sender's request too.
     // Without native async context, that would touch the request holding the turn, which this one still waits for.
-    return getAsyncContextMode() === 'native' ? leaveRequest(answer) : answer();
+    return getAsyncContextMode() === 'native' ? runCancellable(ctx, () => leaveRequest(answer)) : answer();
   };
 }
 
@@ -854,6 +859,9 @@ const STARTUP_RETRY_MAX_MS = 60_000;
  * A failed build is not retried by every request: the failure is kept, and requests are refused
  * with it, until a retry delay has passed (1 s after the first failure, doubling up to 60 s). The
  * first request after that tries again. A successful build is kept for the isolate's lifetime.
+ *
+ * On a Worker the build goes on when the request that started it ends, as {@link SharedRun} does: a request that waits
+ * for a build the platform ended starts it again.
  */
 export interface DeferredServerBuild<T, A = void> {
   /**
@@ -875,34 +883,33 @@ export function createDeferredServerBuild<T, A = void>(
   options: { onFailure?: (error: unknown) => void; now?: () => number } = {},
 ): DeferredServerBuild<T, A> {
   const now = options.now ?? Date.now;
+  const builds = new SharedRun<T>();
   let built: { value: T } | undefined;
-  let inFlight: Promise<T> | undefined;
   let failure: { error: unknown; retryAt: number; count: number } | undefined;
+
+  const buildOnce = async (arg: A): Promise<T> => {
+    const failures = failure?.count ?? 0;
+    let value: T;
+    try {
+      value = await build(arg);
+    } catch (error) {
+      if (built) return built.value;
+      const delay = Math.min(STARTUP_RETRY_MAX_MS, STARTUP_RETRY_MIN_MS * 2 ** failures);
+      failure = { error, retryAt: now() + delay, count: failures + 1 };
+      options.onFailure?.(error);
+      throw error;
+    }
+    failure = undefined;
+    // Should two builds ever run beside each other, one serves, and what the other holds may be the first one's too
+    built ??= { value };
+    return built.value;
+  };
 
   return {
     get(arg: A): Promise<T> {
       if (built) return Promise.resolve(built.value);
-      if (inFlight) return inFlight;
-      if (failure && now() < failure.retryAt) return Promise.reject(failure.error);
-      const failures = failure?.count ?? 0;
-      inFlight = startSharedWork(() =>
-        build(arg).then(
-          (value) => {
-            built = { value };
-            failure = undefined;
-            inFlight = undefined;
-            return value;
-          },
-          (error: unknown) => {
-            const delay = Math.min(STARTUP_RETRY_MAX_MS, STARTUP_RETRY_MIN_MS * 2 ** failures);
-            failure = { error, retryAt: now() + delay, count: failures + 1 };
-            inFlight = undefined;
-            options.onFailure?.(error);
-            throw error;
-          },
-        ),
-      );
-      return inFlight;
+      if (!builds.isRunning && failure && now() < failure.retryAt) return Promise.reject(failure.error);
+      return builds.join(() => (built ? Promise.resolve(built.value) : buildOnce(arg)));
     },
     retryAfterSeconds(): number {
       if (!failure) return 0;

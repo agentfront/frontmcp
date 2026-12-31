@@ -5,6 +5,7 @@ import { browserFetch } from './browser-fetch';
 import { signInWithApiKey } from './sign-in';
 
 const SERVER_ENTRY = 'apps/e2e/demo-e2e-local-auth/src/main.credentials.ts';
+const SERVER_NAME = 'Demo E2E Local Auth (credentials)';
 const PORT = '53591';
 const JWT_SECRET = 'connect-without-vault-e2e-jwt-secret-32b';
 const CLIENT_ID = 'local-connect-without-vault-client';
@@ -110,7 +111,7 @@ describe('LOCAL-mode connect for a signed-in caller with no credential vault yet
 
   it('refuses a connect link signed for an anonymous caller, and says to sign in', async () => {
     const anonymousLink = `${baseUrl}/oauth/connect?token=${encodeURIComponent(
-      signCredentialResumeToken({ sub: '', key: 'globex' }, JWT_SECRET),
+      signCredentialResumeToken({ server: SERVER_NAME, sub: '', key: 'globex' }, JWT_SECRET),
     )}`;
 
     const page = await browserFetch(anonymousLink, { method: 'GET', redirect: 'manual' });

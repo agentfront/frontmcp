@@ -1,6 +1,8 @@
+import type { ScopeEntry } from '../../common';
 import type { ToolEntry } from '../../common/entries/tool.entry';
 import { lookupTool, type ToolLookupScope } from '../../common/utils/tool-lookup.utils';
 import type { FrontMcpContext } from '../../context/frontmcp-context';
+import { isRemoteResource } from '../../resource/resource-precedence';
 import type { Scope } from '../../scope';
 import { isEntryEnabled, switchesOf } from '../../surface/entry-enabled';
 import { isToolUnknownTo } from '../tool-call-gate';
@@ -8,15 +10,24 @@ import { widgetToolOf, type ToolUIRegistry } from './ui-shared';
 
 /**
  * The tool whose rules the page kept under `toolName` follows. A page made at startup only ever follows the tool it was
- * made for, so none is found once that tool is gone.
+ * made for, or a newer one in its place, so none is found once that tool is gone and only a version for other surfaces
+ * has its name.
  */
 export function toolOfWidget(
   scope: ToolLookupScope,
-  registry: Pick<ToolUIRegistry, 'ownerNameOf'> | undefined,
+  registry: Pick<ToolUIRegistry, 'ownerNameOf' | 'ownerAvailabilityOf'> | undefined,
   toolName: string,
 ): ToolEntry | undefined {
   const owner = registry?.ownerNameOf(toolName);
-  return owner === undefined ? lookupTool(scope, toolName) : widgetToolOf(scope.tools, owner);
+  if (registry === undefined || owner === undefined) return lookupTool(scope, toolName);
+  return widgetToolOf(scope.tools, owner, registry.ownerAvailabilityOf(toolName));
+}
+
+/** Whether a remote server answers a `ui://widget/` address that no tool of this server has. */
+export function isRemotePage(scope: Pick<ScopeEntry, 'toolUI' | 'resources'>, uri: string): boolean {
+  if (scope.toolUI?.hasWidget(uri)) return false;
+  const resource = scope.resources.findResourceForUri(uri)?.instance;
+  return resource !== undefined && isRemoteResource(resource);
 }
 
 /**
@@ -25,7 +36,7 @@ export function toolOfWidget(
  */
 export async function isWidgetServed(
   scope: Scope,
-  registry: Pick<ToolUIRegistry, 'widgetToolName' | 'ownerNameOf'>,
+  registry: Pick<ToolUIRegistry, 'widgetToolName' | 'ownerNameOf' | 'ownerAvailabilityOf'>,
   uri: string,
   ctx: unknown,
   context: FrontMcpContext | undefined,

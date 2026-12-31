@@ -9,6 +9,7 @@ swcJestConfig.swcrc = false;
 module.exports = {
   displayName: '@frontmcp/ui',
   preset: '../../jest.preset.js',
+  roots: require('../../jest.security-specs')(__dirname, 'ui'),
   testEnvironment: 'node',
   transform: {
     '^.+\\.[tj]sx?$': ['@swc/jest', swcJestConfig],

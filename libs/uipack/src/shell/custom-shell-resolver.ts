@@ -9,6 +9,7 @@
  */
 
 import type { ImportResolver } from '../resolver/types';
+import { shownAddress } from '../utils';
 import {
   isInlineShellSource,
   isNpmShellSource,
@@ -139,13 +140,16 @@ async function fetchWithTimeout(url: string, timeoutMs: number): Promise<string>
     const response = await fetch(url, { signal: controller.signal });
 
     if (!response.ok) {
-      throw new Error(`Failed to fetch shell template from ${url}: HTTP ${response.status}`);
+      throw new Error(`Failed to fetch shell template from ${shownAddress(url)}: HTTP ${response.status}`);
     }
 
     return await response.text();
   } catch (err: unknown) {
     if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error(`Shell template fetch timed out after ${timeoutMs}ms: ${url}`);
+      throw new Error(`Shell template fetch timed out after ${timeoutMs}ms: ${shownAddress(url)}`);
+    }
+    if (err instanceof Error && err.message.includes(url)) {
+      throw new Error(err.message.replaceAll(url, shownAddress(url)));
     }
     throw err;
   } finally {

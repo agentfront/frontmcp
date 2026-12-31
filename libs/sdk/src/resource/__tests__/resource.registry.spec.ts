@@ -114,6 +114,23 @@ describe('ResourceRegistry', () => {
     });
   });
 
+  describe('watchUri', () => {
+    it('counts the subscribers of a URI apart from those of a prefix', () => {
+      const registry = new ResourceRegistry(createMockProviderRegistry(), [], createMockOwner());
+      registry.watchUri('board://sum');
+      expect([registry.isWatched('board://sum'), registry.isWatched('board://summary')]).toEqual([true, false]);
+
+      registry.watchUri('board://sum', 'prefix');
+      expect(registry.isWatched('board://summary')).toBe(true);
+      expect(registry.watchedUris()).toEqual(['board://sum']);
+
+      registry.unwatchUri('board://sum');
+      expect(registry.isWatched('board://summary')).toBe(true);
+      registry.unwatchUri('board://sum', 'prefix');
+      expect(registry.isWatched('board://sum')).toBe(false);
+    });
+  });
+
   describe('getResources', () => {
     it('should return all static resources', async () => {
       @Resource({ name: 'static1', uri: 'static1://uri' })

@@ -2,7 +2,7 @@ import { Duty, type DutyRunContext, type FrontMcpLogger } from '@frontmcp/sdk';
 import { randomUUID } from '@frontmcp/utils';
 
 import { deserializeAndDecrypt, getKeySourceForScope } from '../remember.crypto';
-import type { RememberEntry, RememberPluginOptions, RememberScope } from '../remember.types';
+import type { RememberEntry, RememberScope, RememberServerOptions } from '../remember.types';
 import {
   isExpiredIndexEntry,
   keysUnder,
@@ -59,13 +59,20 @@ const STATELESS_USER = 'stateless-user:';
  */
 export class RememberReindex {
   private readonly keyPrefix: string;
+  /** The same for the values under the earlier prefix. */
+  private readonly earlier: RememberReindex | undefined;
 
   constructor(
     private readonly store: RememberStoreInterface,
-    private readonly config: RememberPluginOptions,
+    private readonly config: RememberServerOptions,
     private readonly logger?: Pick<FrontMcpLogger, 'info' | 'warn'>,
   ) {
     this.keyPrefix = config.keyPrefix ?? 'remember:';
+    const { earlierKeyPrefix, ...options } = config;
+    this.earlier =
+      earlierKeyPrefix === undefined
+        ? undefined
+        : new RememberReindex(store, { ...options, keyPrefix: earlierKeyPrefix }, logger);
   }
 
   /** The scopes whose values the accessor indexes under this configuration. */
@@ -80,6 +87,17 @@ export class RememberReindex {
 
   /** One reindex: every value of an indexed scope gets its index entry, unless an earlier run covered them all. */
   async reindex(signal?: AbortSignal, now = Date.now()): Promise<RememberReindexResult> {
+    const own = await this.reindexOwn(signal, now);
+    if (!this.earlier) return own;
+    const earlier = await this.earlier.reindex(signal, now);
+    return {
+      indexed: own.indexed + earlier.indexed,
+      complete: own.complete && earlier.complete,
+      alreadyDone: own.alreadyDone && earlier.alreadyDone,
+    };
+  }
+
+  private async reindexOwn(signal: AbortSignal | undefined, now: number): Promise<RememberReindexResult> {
     const scopes = this.indexedScopes;
     const marker = await this.readMarker();
     if (scopes.every((scope) => marker?.scopes.includes(scope)))

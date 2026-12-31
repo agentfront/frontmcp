@@ -61,6 +61,11 @@ export async function keysUnder(
   );
 }
 
+/** The key that says the value under `earlierStorageKey` (of `earlierKeyPrefix`) no longer counts for this server. */
+export function leftKey(keyPrefix: string, earlierStorageKey: string): string {
+  return `${keyPrefix}${STORAGE_LAYOUT_VERSION}:left:${encodeKeyPart(earlierStorageKey)}`;
+}
+
 /** The index entry key of `storageKey` for `owner`. */
 export function ownerIndexKey(keyPrefix: string, owner: string, storageKey: string): string {
   return ownerIndexPrefix(keyPrefix, owner) + encodeKeyPart(storageKey);

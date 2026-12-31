@@ -966,7 +966,7 @@ describe('ApprovalStorageStore', () => {
           grantedBy: { source: 'user' },
         },
       ];
-      mockStorage.keys.mockResolvedValue(['key1', 'key2', 'key3']);
+      mockStorage.keys.mockResolvedValue(['tool-1:session:s1', 'tool-2:user:u1', 'tool-3:session:s1']);
       mockStorage.mget.mockResolvedValue(records.map((r) => JSON.stringify(r)));
 
       const stats = await store.getStats();

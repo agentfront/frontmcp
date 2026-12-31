@@ -432,7 +432,7 @@ for a bad one.
 | `allowPrivateNetworks`    | `false`              | Allow services on private and loopback addresses. Link-local and cloud metadata addresses stay blocked. Logs a warning.                |
 | `defaultTimeoutMs`        | `30000`              | How long a request may take, in milliseconds. An operation's `timeoutMs` overrides it.                                                 |
 | `defaultMaxResponseBytes` | `262144`             | The largest response read (256 KB). An operation's `maxResponseBytes` overrides it.                                                    |
-| `maxConcurrencyPerHost`   | `10`                 | Requests in flight to one host; more wait their turn.                                                                                  |
+| `maxConcurrencyPerHost`   | `10`                 | Requests in flight to one host; more wait for a free place.                                                                            |
 | `egressProxy`             |                      | A proxy URL every request to your API goes through. Needs `undici` on Node.js.                                                         |
 | `egressProxyConnectTo`    | `'approved-address'` | `'approved-address'` asks the proxy for an address the outbound check approved; `'hostname'` for the hostname (warns; SOCKS needs it). |
 | `errorBodies`             | `'include'`          | `'include'` adds your API's error body, redacted and cut to 2 KB, to a failed call's error; `'status-only'` names the status alone.    |
@@ -836,7 +836,9 @@ for the full model.
 | Skills one `load_skill` call loads             | 10                           | None                                                                   |
 | The question `confirm` asks                    | 8,192 characters             | None                                                                   |
 
-- A request over `maxConcurrencyPerHost` waits for its turn. The time it waits counts against the script's 8 seconds.
+- A request over `maxConcurrencyPerHost` waits for a free place. In a script, that time counts against its 8 seconds. The
+  wait has no limit of its own, since `timeoutMs` starts once the request has its place: `throttle.defaultTimeout` of the
+  server ends a call that waits longer. On Cloudflare Workers, waiting requests are served in no fixed order.
 - An answer that is too large fails the call. Redirects aren't followed.
 - A server runs one Skilled OpenAPI plugin, and a bundle comes from one source.
 - `verifyProvenance` of the `npm` source isn't available yet, and `sourceConflictPolicy` has no effect.

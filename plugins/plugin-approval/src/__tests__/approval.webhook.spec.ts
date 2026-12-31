@@ -15,7 +15,7 @@ import {
   type DirectAuthContext,
   type DirectMcpServer,
 } from '@frontmcp/sdk';
-import { createMemoryStorage, type RootStorage } from '@frontmcp/utils';
+import { createMemoryStorage, sha256Hex, type RootStorage } from '@frontmcp/utils';
 
 import { ApprovalConfigurationError, ApprovalRequiredError } from '../approval';
 import ApprovalPlugin, { type ApprovalPluginOptions } from '../approval.plugin';
@@ -72,6 +72,7 @@ let callbackServer: (request: Request) => Promise<Response>;
 async function startServers(webhook: Partial<NonNullable<ApprovalPluginOptions['webhook']>> = {}) {
   const options: ApprovalPluginOptions = {
     storageInstance: storage,
+    namespace: 'approval',
     mode: 'webhook',
     webhook: { url: receiver.url, secret: SECRET, challengeTtl: 60, ...webhook },
   };
@@ -161,6 +162,8 @@ describe('ApprovalPlugin webhook mode', () => {
       approvalMessage: 'Deploy?',
       requestedScope: 'session',
       userId: 'alice',
+      arguments: { service: 'api' },
+      argumentsDigest: sha256Hex('{"service":"api"}'),
       callbackPath: '/approval/callback',
       expiresAt: expect.any(Number),
       timestamp: expect.any(Number),
@@ -364,7 +367,9 @@ describe('ApprovalPlugin webhook mode', () => {
   it('serves no callback route without webhook.url', async () => {
     const handler = await FrontMcpInstance.createFetchHandler({
       info: { name: 'approval-webhook-off', version: '1.0.0' },
-      apps: [opsApp({ storageInstance: storage, mode: 'webhook', webhook: { challengeTtl: 60 } })],
+      apps: [
+        opsApp({ storageInstance: storage, namespace: 'approval', mode: 'webhook', webhook: { challengeTtl: 60 } }),
+      ],
       logging: { level: LogLevel.Off },
     });
 
@@ -386,6 +391,7 @@ describe('ApprovalPlugin webhook mode', () => {
         apps: [
           opsApp({
             storageInstance: storage,
+            namespace: 'approval',
             mode: 'webhook',
             webhook: { url: receiver.url, secret: SECRET, callbackPath: '/oauth/approval' },
           }),

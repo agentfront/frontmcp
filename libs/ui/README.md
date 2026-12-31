@@ -186,6 +186,8 @@ export const Preview = () => reactJsxRenderer.render(source);
 
 It runs whatever text it is given, so pass it only source you wrote, never a tool's output. The page's Content Security Policy must allow `'unsafe-eval'` and scripts from `https://esm.sh`; a page FrontMCP builds for a widget does not allow `'unsafe-eval'`.
 
+The HTML and Markdown renderers leave out `<style>`, `<link>`, forms and frames, and the attributes that call a tool or act on an element elsewhere in the page. What a form holds stays. What is wider than the renderer's box scrolls in it, and nothing is drawn outside it.
+
 ## Docs
 
 - [Widget components](https://frontmcp.dev/reference/ui/components): building a widget file, the props, hooks, components, theme and renderers

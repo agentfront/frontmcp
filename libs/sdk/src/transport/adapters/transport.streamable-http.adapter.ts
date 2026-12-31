@@ -131,7 +131,7 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
       }
       adapter.logger.verbose('[StreamableHttpAdapter] initialize response', {
         statusCode: res.statusCode,
-        headers: res.getHeaders?.() ?? {},
+        headerNames: Object.keys(res.getHeaders?.() ?? {}),
         bodyLength: responseBody.length,
       });
       return originalEnd.call(this, chunk, encodingOrCb, cb);

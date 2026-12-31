@@ -3,6 +3,8 @@
  * open copies of it, but must never close it (#1503). The guard below makes that hold for every
  * feature, including the ones that "quit their client" on shutdown.
  */
+import { hidingCommandInErrors } from '../utils/client-errors';
+
 /** The methods that close a connection, across ioredis (`quit`, `disconnect`) and node-redis (`close`, `destroy`). */
 const CLOSING_METHODS = new Set<PropertyKey>(['quit', 'disconnect', 'close', 'destroy', 'QUIT']);
 
@@ -15,7 +17,8 @@ export function isBorrowedRedisClient(client: unknown): boolean {
 
 /**
  * `client`, with its closing methods turned into no-ops. Every other property is the client's own,
- * and its methods run with the client itself as `this`, so its internals see no difference.
+ * and its methods run with the client itself as `this`, so its internals see no difference. An error of a command
+ * comes without the command's arguments.
  * `duplicate()` returns the real copy, which belongs to whoever asked for it.
  */
 export function borrowRedisClient<T extends object>(client: T): T {
@@ -27,7 +30,7 @@ export function borrowRedisClient<T extends object>(client: T): T {
         return typeof Reflect.get(target, property, target) === 'function' ? closeNothing : undefined;
       }
       const value = Reflect.get(target, property, target);
-      return typeof value === 'function' ? value.bind(target) : value;
+      return typeof value === 'function' ? hidingCommandInErrors(value.bind(target)) : value;
     },
   });
 }

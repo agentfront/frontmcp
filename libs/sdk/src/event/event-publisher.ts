@@ -13,6 +13,7 @@ import { keepRequestAlive } from '../context/frontmcp-context-storage';
 import { EventNotRegisteredError, InvalidEventPublishError } from '../errors';
 import type EventRegistry from './event.registry';
 import { normalizeEvent } from './event.utils';
+import { payloadProblemOf } from './payload-problem';
 
 const EVENT_ID_RANDOM_BYTES = 18;
 
@@ -64,8 +65,10 @@ export class ScopeEventPublisher implements EventPublisher {
     try {
       payload = entry.parsePayload(data);
     } catch (error) {
-      const problem = error instanceof Error ? error.message : String(error);
-      throw new InvalidEventPublishError(eventName, `its data does not match payloadSchema: ${problem}`);
+      throw new InvalidEventPublishError(
+        eventName,
+        `its data does not match payloadSchema: ${payloadProblemOf(error)}`,
+      );
     }
 
     const occurrence = {

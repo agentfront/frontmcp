@@ -4,7 +4,7 @@ import {
   createChangeFeed,
   createStorage,
   runSharedWork,
-  startSharedWork,
+  SharedRun,
   type ChangeFeed,
   type NamespacedStorage,
   type PublishOptions,
@@ -547,7 +547,7 @@ class ProducedKey<T> extends StoredResourceKey<T> implements ProducedResourceKey
   private producedGeneration = 0;
   /** The store's epoch the stored output was produced in: after a close, the reopened storage may not hold it. */
   private producedEpoch = -1;
-  private run?: Promise<ResourceSnapshot<T>>;
+  private readonly run = new SharedRun<ResourceSnapshot<T>>();
   private runGeneration = 0;
   private runEpoch = -1;
   private timer?: ReturnType<typeof setTimeout>;
@@ -572,7 +572,7 @@ class ProducedKey<T> extends StoredResourceKey<T> implements ProducedResourceKey
 
   /** No one subscribes and no run is due or running: what a family may forget. */
   get idle(): boolean {
-    return this.subscribers === 0 && !this.run && !this.timer;
+    return this.subscribers === 0 && !this.run.isRunning && !this.timer;
   }
 
   markDirty(): void {
@@ -582,16 +582,16 @@ class ProducedKey<T> extends StoredResourceKey<T> implements ProducedResourceKey
 
   override async get(): Promise<ResourceSnapshot<T>> {
     for (;;) {
-      if (!this.run) {
+      if (!this.run.isRunning) {
         if (this.dirty) return this.start();
         const stored = await this.stored();
         if (stored) return stored;
         // The stored output expired or was deleted, so it is produced again.
-        if (!this.run) this.generation++;
+        if (!this.run.isRunning) this.generation++;
         continue;
       }
-      if (this.runGeneration === this.generation && this.runEpoch === this.backend.epoch()) return this.run;
-      await this.run.catch(() => undefined);
+      if (this.runGeneration === this.generation && this.runEpoch === this.backend.epoch()) return this.start();
+      await this.run.over();
     }
   }
 
@@ -629,12 +629,12 @@ class ProducedKey<T> extends StoredResourceKey<T> implements ProducedResourceKey
   }
 
   private schedule(): void {
-    if (this.timer || this.run || !this.dirty) return;
+    if (this.timer || this.run.isRunning || !this.dirty) return;
     const waitMs = Math.max(this.minIntervalMs, this.lastDurationMs * this.costFactor);
     this.timer = setTimeout(
       () => {
         this.timer = undefined;
-        if (this.subscribers > 0 && !this.run && this.dirty) {
+        if (this.subscribers > 0 && !this.run.isRunning && this.dirty) {
           // The run reports its failure; no read waits for it.
           this.start().catch(() => undefined);
         }
@@ -645,7 +645,7 @@ class ProducedKey<T> extends StoredResourceKey<T> implements ProducedResourceKey
   }
 
   private start(): Promise<ResourceSnapshot<T>> {
-    return startSharedWork(() => this.runProducer());
+    return this.run.join(() => this.runProducer());
   }
 
   private runProducer(): Promise<ResourceSnapshot<T>> {
@@ -655,13 +655,13 @@ class ProducedKey<T> extends StoredResourceKey<T> implements ProducedResourceKey
     const epoch = (this.runEpoch = this.backend.epoch());
     const startedAt = performance.now();
     const run = this.produceAndStore(generation, epoch);
-    this.run = run;
     const settle = (produced: boolean) => {
       this.lastEndedAt = performance.now();
       this.lastDurationMs = this.lastEndedAt - startedAt;
-      if (this.run === run) this.run = undefined;
       // A failed run waits for the next dirty mark or read, so a failing producer is not rerun on every interval.
-      if (this.subscribers > 0 && (produced || this.generation !== generation)) this.schedule();
+      if (this.subscribers > 0 && (produced || this.generation !== generation)) {
+        void this.run.over().then(() => this.schedule());
+      }
     };
     // Every failed run is told to onError once, here: one a read started fails that read too.
     run.then(

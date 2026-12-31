@@ -7,7 +7,7 @@
  */
 
 import { type Token } from '@frontmcp/di';
-import { startSharedWork } from '@frontmcp/utils';
+import { SharedRun, shownAddress } from '@frontmcp/utils';
 
 import {
   AppEntry,
@@ -37,7 +37,6 @@ import { buildRemoteConnectRequest, mcpClientServiceOf } from '../../remote-mcp/
 import ResourceRegistry from '../../resource/resource.registry';
 import type { SkillRegistryInterface } from '../../skill/skill.registry';
 import ToolRegistry from '../../tool/tool.registry';
-import { remoteUrlForLog } from '../../utils/remote-url';
 import { appIdOf } from '../app.utils';
 import { EmptyAdapterRegistry, EmptyPluginRegistry, EmptySkillRegistry } from './empty-app-registries';
 
@@ -88,7 +87,7 @@ export class AppRemoteInstance extends AppEntry<RemoteAppMetadata> {
 
   // Lazy loading state
   private capabilitiesLoaded = false;
-  private loadingPromise: Promise<void> | null = null;
+  private readonly loading = new SharedRun<void>();
 
   // Capability change subscription cleanup
   private _unsubscribeCapability?: () => void;
@@ -133,7 +132,7 @@ export class AppRemoteInstance extends AppEntry<RemoteAppMetadata> {
 
   protected async initialize(): Promise<void> {
     const logger = this.scopeProviders.getActiveScope().logger;
-    logger.info(`Initializing remote app: ${this.id} (${remoteUrlForLog(this.metadata.url)})`);
+    logger.info(`Initializing remote app: ${this.id} (${shownAddress(this.metadata.url)})`);
 
     try {
       // Wait for registries to be ready
@@ -185,19 +184,10 @@ export class AppRemoteInstance extends AppEntry<RemoteAppMetadata> {
       return;
     }
 
-    // Check if a loading operation is already in progress
-    if (this.loadingPromise) {
-      return this.loadingPromise;
-    }
-
-    // Start loading
-    this.loadingPromise = startSharedWork(() => this.discoverAndRegisterCapabilities());
-    try {
-      await this.loadingPromise;
+    await this.loading.join(async () => {
+      await this.discoverAndRegisterCapabilities();
       this.capabilitiesLoaded = true;
-    } finally {
-      this.loadingPromise = null;
-    }
+    });
   }
 
   /**

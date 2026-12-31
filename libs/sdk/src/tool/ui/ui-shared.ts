@@ -6,8 +6,9 @@
 
 import type { RenderToolTemplateOptions } from '@frontmcp/uipack/adapters';
 import type { ImportResolver } from '@frontmcp/uipack/resolver';
+import type { EntryAvailability } from '@frontmcp/utils';
 
-import { isOfferedOnSurface } from '../../common/availability/availability.utils';
+import { isOfferedOnSurface, surfacesOverlap } from '../../common/availability/availability.utils';
 import type { ScopeEntry } from '../../common/entries/scope.entry';
 import type { ToolEntry } from '../../common/entries/tool.entry';
 import { resolveToolVisibility, type ToolVisibility } from '../../common/metadata/tool.metadata';
@@ -30,10 +31,14 @@ type WidgetTools = Pick<ScopeEntry['tools'], 'getTools'>;
 
 /**
  * The tool with the full name `fullName` that its page belongs to. Versions of a tool for different surfaces share a full name, and
- * with it a page: that of the version clients can call, and of those the most visible one.
+ * with it a page: that of the version clients can call, and of those the most visible one. Versions share no surface,
+ * so with `madeFor`, the `availableWhen` of one of them, the others are left out.
  */
-export function widgetToolOf(tools: WidgetTools, fullName: string): ToolEntry | undefined {
-  const versions = tools.getTools(true).filter((tool) => tool.fullName === fullName && hasUIConfig(tool.metadata));
+export function widgetToolOf(tools: WidgetTools, fullName: string, madeFor?: EntryAvailability): ToolEntry | undefined {
+  const versions = tools
+    .getTools(true)
+    .filter((tool) => tool.fullName === fullName && hasUIConfig(tool.metadata))
+    .filter((tool) => surfacesOverlap(madeFor, tool.metadata.availableWhen));
   const rankOf = ({ metadata }: ToolEntry): number =>
     (isOfferedOnSurface(metadata.availableWhen, 'mcp') ? 0 : VISIBILITIES.length) +
     VISIBILITIES.indexOf(resolveToolVisibility(metadata));
@@ -54,6 +59,8 @@ export interface ToolUIRegistryOptions {
   escapeStringResults?: boolean;
   /** Receives the one-time string-result notice. Defaults to `console`. */
   logger?: RenderToolTemplateOptions['logger'];
+  /** The server's `info.name`, with which a widget keeps its saved state apart from that of other servers. */
+  serverName?: string;
 }
 
 /** Per-tool resource metadata attached to `ui://widget/{tool}.html` content reads. */
@@ -92,6 +99,7 @@ export class ToolUIRegistry {
   private resourceMeta = new Map<string, UIResourceMeta>();
   private uiTools = new Set<string>();
   private ownerNames = new Map<string, string>();
+  private ownerAvailability = new Map<string, EntryAvailability | undefined>();
   private customUris = new Map<string, string>();
   private listedNames = new Map<string, string>();
   private widgetUrls = new Map<string, WidgetUrlSource>();
@@ -104,14 +112,19 @@ export class ToolUIRegistry {
     this.options = options;
   }
 
+  get serverName(): string | undefined {
+    return this.options.serverName;
+  }
+
   /** Tool-level `ui.escapeStringResults` wins over the server-wide default. */
   private stringResultOptions(
     uiConfig: Record<string, unknown> | undefined,
-  ): Pick<RenderToolTemplateOptions, 'escapeStringResults' | 'logger'> {
+  ): Pick<RenderToolTemplateOptions, 'escapeStringResults' | 'logger' | 'serverName'> {
     const toolSetting = uiConfig?.['escapeStringResults'];
     return {
       escapeStringResults: typeof toolSetting === 'boolean' ? toolSetting : this.options.escapeStringResults,
       logger: this.options.logger,
+      serverName: this.options.serverName,
     };
   }
 
@@ -120,9 +133,16 @@ export class ToolUIRegistry {
    * `tools/list` advertises that URI verbatim, so `resources/read` must resolve it back to the
    * tool; and only registered tools may be served a placeholder widget.
    */
-  registerTool(toolName: string, resourceUri?: string, listedNames: readonly string[] = [], fullName = toolName): void {
+  registerTool(
+    toolName: string,
+    resourceUri?: string,
+    listedNames: readonly string[] = [],
+    fullName = toolName,
+    availableWhen?: EntryAvailability,
+  ): void {
     this.uiTools.add(toolName);
     this.ownerNames.set(toolName, fullName);
+    this.ownerAvailability.set(toolName, availableWhen);
     if (resourceUri) this.customUris.set(resourceUri, toolName);
     for (const listedName of listedNames) if (listedName !== toolName) this.listedNames.set(listedName, toolName);
   }
@@ -135,6 +155,11 @@ export class ToolUIRegistry {
   /** The full name of the tool that the page kept under `toolName` was made for at startup. */
   ownerNameOf(toolName: string): string | undefined {
     return this.ownerNames.get(toolName);
+  }
+
+  /** The `availableWhen` of the tool that the page kept under `toolName` was made for at startup. */
+  ownerAvailabilityOf(toolName: string): EntryAvailability | undefined {
+    return this.ownerAvailability.get(toolName);
   }
 
   /** Loads the rendering machinery (`@frontmcp/uipack`) once a tool with a UI needs it; only rendering needs it. */
@@ -347,6 +372,7 @@ export class ToolUIRegistry {
     const { extractSizing, pageCsp, renderCallPageShell } = this.loadedRenderer;
     const page = renderCallPageShell({
       toolName,
+      serverName: this.options.serverName,
       resolver: this.resolver,
       csp: pageCsp(uiConfig),
       sizing: extractSizing(uiConfig),

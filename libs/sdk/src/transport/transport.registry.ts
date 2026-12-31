@@ -262,6 +262,7 @@ export class TransportService {
   private lastSessionSweepAt = 0;
   /** The holders of new sessions that passed the capacity check and are being created, not yet in `sessionLives`. */
   private readonly reservedSessionPlaces = new Set<Pick<SessionLife, 'holder'>>();
+  private warnedOverLimit = false;
 
   /** Sessions this node is recreating from the store, with how many recreations are in flight. */
   private readonly recreatingSessions = new Map<string, number>();
@@ -302,9 +303,8 @@ export class TransportService {
       this.sessionStoreConfigured = true;
       this.backendKind = 'sqlite';
       const sqliteConfig = persistenceConfig.sqlite;
-      // SQLite keys are managed by SqliteKvStore via keyPrefix; reuse the
-      // same transport-namespace convention Redis uses.
-      this.transportKeyPrefix = 'mcp:transport:';
+      // SQLite has no keyPrefix option, so its keys always start with this server's own prefix
+      this.transportKeyPrefix = sessionKeysPrefix(undefined, scope.metadata?.info?.name ?? '');
       this.resolvedTtlMs = persistenceConfig.defaultTtlMs ?? 3600000;
       this.pendingStoreConfig = {
         sqlite: sqliteConfig,
@@ -1722,6 +1722,17 @@ export class TransportService {
     return tokenBucket.get(key.sessionId);
   }
 
+  /** SSE sessions are not refused at the limit: each ends with its stream, and clients rely on opening one. */
+  private warnOfSessionsOverLimit(): void {
+    if (this.warnedOverLimit || this.maxSessions === undefined || this.localSessionIds.size <= this.maxSessions) return;
+    this.warnedOverLimit = true;
+    this.scope.logger.warn(
+      `[TransportService] The server has more than ${this.maxSessions} sessions with those of legacy SSE clients, which ` +
+        '`transport.sessions.maxSessions` does not limit. Limit the open connections in front of the server, or turn ' +
+        'legacy SSE off (`transport.protocol.sse: false`).',
+    );
+  }
+
   private insertLocal(key: TransportKey, t: Transporter, holder: string): void {
     const typeBucket = this.ensureTypeBucket(key.type);
     const tokenBucket = this.ensureTokenBucket(typeBucket, key.tokenHash);
@@ -1734,6 +1745,7 @@ export class TransportService {
     }
     tokenBucket.set(key.sessionId, t);
     if (key.type === 'streamable-http') this.trackSession(key, holder);
+    if (key.type === 'sse') this.warnOfSessionsOverLimit();
     const generation = this.distributed ? this.scope.haManager?.livenessGeneration() : undefined;
     if (generation !== undefined) this.ownershipGeneration.set(key.sessionId, generation);
 

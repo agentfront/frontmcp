@@ -9,12 +9,12 @@ import {
   wagTokenEndpointProblem,
 } from '@frontmcp/auth';
 import { type AuthInfo } from '@frontmcp/protocol';
-import { isProduction, startSharedWork } from '@frontmcp/utils';
+import { isProduction, SharedRun } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../common';
 import type { RemoteDpopKey, RemoteWagAuthConfig } from '../common/metadata/app.metadata';
 import { RemoteAuthError } from '../errors/remote.errors';
-import { firstJson, isSameUrl, wellKnownUrls } from './remote-oauth';
+import { firstJson, isSameUrl, METADATA_TIMEOUT_MS, wellKnownUrls } from './remote-oauth';
 import { withHeaders, type RemoteTokenSource } from './remote-request-headers';
 
 /** The identity a token is cached under when the config names none. */
@@ -55,9 +55,9 @@ interface WagToken {
   accepted: boolean;
 }
 
-/** A token being asked for, and the token once it is issued. */
+/** The request for a token, in the request of the caller it is for, and the token once it is issued. */
 interface WagCacheEntry {
-  pending: Promise<WagToken>;
+  request: SharedRun<WagToken>;
   token?: WagToken;
 }
 
@@ -83,7 +83,7 @@ export interface RemoteWagTokenSourceDeps {
  * @experimental
  */
 export class RemoteWagTokenSource implements RemoteTokenSource {
-  private server?: Promise<WagServer>;
+  private readonly server = new SharedRun<WagServer>({ keepsResult: true });
   private key?: Promise<RemoteDpopKey | undefined>;
   private tokenEndpointNonce?: string;
   private warnedProfile = false;
@@ -192,7 +192,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
   ): Promise<WagToken> {
     const cached = this.tokens.get(cacheKey);
     if (cached) {
-      const token = cached.token ?? (await cached.pending);
+      const token = cached.token ?? (await this.issue(cacheKey, cached, server, identity, authInfo));
       if (token && token.freshUntil > this.now()) return token;
       if (this.tokens.get(cacheKey) === cached) this.tokens.delete(cacheKey);
       else if (this.tokens.has(cacheKey)) return this.tokenFor(cacheKey, server, identity, authInfo);
@@ -205,17 +205,28 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
         `the remote refused a new access token, so no other one is asked for during the next ${seconds} s`,
       );
     }
-    const entry: WagCacheEntry = { pending: this.requestToken(server, identity, authInfo) };
-    entry.pending.then(
-      (token) => {
-        entry.token = token;
-      },
-      () => {
-        if (this.tokens.get(cacheKey) === entry) this.tokens.delete(cacheKey);
-      },
-    );
+    const entry: WagCacheEntry = { request: new SharedRun({ inRequest: true }) };
     this.remember(cacheKey, entry);
-    return entry.pending;
+    return this.issue(cacheKey, entry, server, identity, authInfo);
+  }
+
+  /** The token of `entry`: a request that asks for it meanwhile gets the same one. */
+  private issue(
+    cacheKey: string,
+    entry: WagCacheEntry,
+    server: WagServer,
+    identity: string,
+    authInfo: Partial<AuthInfo> | undefined,
+  ): Promise<WagToken> {
+    return entry.request.join(async () => {
+      try {
+        entry.token = await this.requestToken(server, identity, authInfo);
+        return entry.token;
+      } catch (error) {
+        if (this.tokens.get(cacheKey) === entry) this.tokens.delete(cacheKey);
+        throw error;
+      }
+    });
   }
 
   private remember(cacheKey: string, entry: WagCacheEntry): void {
@@ -354,11 +365,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
   }
 
   private findServer(): Promise<WagServer> {
-    this.server ??= startSharedWork(() => this.discoverServer()).catch((error: unknown) => {
-      this.server = undefined;
-      throw error;
-    });
-    return this.server;
+    return this.server.join(() => this.discoverServer());
   }
 
   /** The remote URL under the token endpoint's https rule, its resource metadata, then the named server's metadata. */
@@ -368,7 +375,8 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
       throw new RemoteAuthError(this.appId, `the remote URL ${remoteProblem}, so no grant is asked for it`);
     }
     const remote = new URL(this.remoteUrl);
-    const { resourceMetadata, resource } = await this.findResourceMetadata(remote);
+    const endsAt = Date.now() + METADATA_TIMEOUT_MS;
+    const { resourceMetadata, resource } = await this.findResourceMetadata(remote, endsAt);
     const servers = resourceMetadata['authorization_servers'];
     const named = Array.isArray(servers) && typeof servers[0] === 'string' ? servers[0] : undefined;
     const configured = this.config.issuer;
@@ -395,6 +403,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
         new URL(`${issuerUrl.href.replace(/\/$/, '')}/.well-known/openid-configuration`),
       ],
       (metadata) => metadata['issuer'] === issuer,
+      endsAt,
     );
     if (!serverMetadata) {
       throw new RemoteAuthError(
@@ -438,10 +447,11 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
   /** The first resource metadata found; its `resource` must be the identifier its URL was built from (RFC 9728). */
   private async findResourceMetadata(
     remote: URL,
+    endsAt: number,
   ): Promise<{ resourceMetadata: Record<string, unknown>; resource: string }> {
     const metadataUrls = wellKnownUrls(remote, 'oauth-protected-resource');
     for (const [index, metadataUrl] of metadataUrls.entries()) {
-      const resourceMetadata = await firstJson([metadataUrl]);
+      const resourceMetadata = await firstJson([metadataUrl], undefined, endsAt);
       if (!resourceMetadata) continue;
       const identifier = index === metadataUrls.length - 1 ? remote.origin : remote.href;
       const resource = resourceMetadata['resource'];

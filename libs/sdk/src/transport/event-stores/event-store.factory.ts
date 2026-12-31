@@ -177,6 +177,7 @@ export function createEventStore(config: EventStoreConfig | undefined, logger?: 
     return {
       eventStore: new RedisEventStore({
         redis: config.redis,
+        keyPrefix: `${config.redis.keyPrefix ?? 'mcp:'}events:`,
         maxEvents,
         ttlMs,
       }),

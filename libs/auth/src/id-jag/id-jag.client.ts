@@ -3,8 +3,10 @@
  * enterprise identity provider (RFC 8693), then redeem the ID-JAG for an access token at the MCP server's
  * authorization server (RFC 7523).
  */
+import { fetchWithoutRedirect } from '@frontmcp/utils';
+
 import { JWT_BEARER_GRANT_TYPE } from '../assertion-grants/assertion-grants.constants';
-import { readTokenAnswer } from '../utils/token-answer';
+import { readTokenAnswer, TOKEN_ANSWER_TIMEOUT_MS } from '../utils/token-answer';
 import { isSecureIdJagUrl } from './id-jag.config';
 import { ID_JAG_TOKEN_TYPE, ID_TOKEN_TYPE, TOKEN_EXCHANGE_GRANT_TYPE } from './id-jag.constants';
 
@@ -106,12 +108,9 @@ async function postTokenRequest(
   } else {
     body.set('client_id', client.clientId);
   }
-  const response = await (client.fetch ?? fetch)(client.tokenEndpoint, {
-    method: 'POST',
-    headers,
-    body,
-    redirect: 'error',
-  });
+  const signal = AbortSignal.timeout(TOKEN_ANSWER_TIMEOUT_MS);
+  const request = { method: 'POST', headers, body, signal };
+  const response = await fetchWithoutRedirect(client.tokenEndpoint, request, client.fetch);
   const answer = await readTokenAnswer(response);
   if (!response.ok || typeof answer['access_token'] !== 'string') {
     throw new TokenEndpointError(

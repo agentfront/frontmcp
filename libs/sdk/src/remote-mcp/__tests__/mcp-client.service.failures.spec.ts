@@ -1,6 +1,5 @@
 import { createMockLogger } from '../../__test-utils__/fixtures/flow.fixtures';
 import { PublicMcpError } from '../../errors';
-import { remoteUrlForLog } from '../../utils/remote-url';
 import { McpClientService } from '../mcp-client.service';
 import type { McpRemoteAuthConfig } from '../mcp-client.types';
 
@@ -86,16 +85,5 @@ describe('McpClientService: the failures of a remote', () => {
     failure = new Error('the key store did not answer');
     await expect(service.callTool('crm', 'echo', {})).rejects.toThrow(expect.objectContaining({ message: refused }));
     expect(logger.warn).toHaveBeenCalledWith('The remoteAuth mapper of crm failed: the key store did not answer');
-  });
-});
-
-describe('remoteUrlForLog', () => {
-  it.each([
-    ['https://crm.example/mcp', 'https://crm.example/mcp'],
-    ['https://crm.example/mcp?region=eu#top', 'https://crm.example/mcp'],
-    ['https://crm.example#top?region=eu', 'https://crm.example'],
-    ['https://ada:pass@crm.example:8443/a@b', 'https://crm.example:8443/a@b'],
-  ])('%s is written as %s', (url, written) => {
-    expect(remoteUrlForLog(url)).toBe(written);
   });
 });

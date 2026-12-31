@@ -38,7 +38,7 @@ export default class EmployeeRedisProvider {
     });
 
     this.client.on('connect', () => console.log('[EmployeeRedis] Connected'));
-    this.client.on('error', (err) => console.error('[EmployeeRedis] Error:', err));
+    this.client.on('error', (err) => console.error('[EmployeeRedis] Error:', err.message));
   }
 
   // Basic helpers

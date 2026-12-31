@@ -12,6 +12,7 @@ import HtmlCardTool from './tools/html-card.tool';
 import HtmlTableTool from './tools/html-table.tool';
 import HybridStatusTool from './tools/hybrid-status.tool';
 import HydratedCounterTool from './tools/hydrated-counter.tool';
+import JoinedLinkTool from './tools/joined-link.tool';
 import LeakyReportTool from './tools/leaky-report.tool';
 import MarkdownListTool from './tools/markdown-list.tool';
 import MarkdownReportTool from './tools/markdown-report.tool';
@@ -22,6 +23,7 @@ import OwnTextSeatsTool from './tools/own-text-seats.tool';
 import ReactChartTool from './tools/react-chart.tool';
 import ReactFormTool from './tools/react-form.tool';
 import ReactWeatherTool from './tools/react-weather.tool';
+import SalesChartTool from './tools/sales-chart.tool';
 import SanitizedSummaryTool from './tools/sanitized-summary.tool';
 import StaticBadgeTool from './tools/static-badge.tool';
 import StatusCardTool from './tools/status-card.tool';
@@ -53,6 +55,8 @@ import StatusCardTool from './tools/status-card.tool';
     BundledDynamicNoteTool,
     DualPayloadWeatherTool,
     OwnTextSeatsTool,
+    JoinedLinkTool,
+    SalesChartTool,
   ],
   resources: [UiTemplatesResource],
   prompts: [UiShowcasePrompt],

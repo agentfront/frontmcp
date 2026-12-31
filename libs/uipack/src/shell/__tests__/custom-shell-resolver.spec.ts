@@ -101,6 +101,14 @@ describe('resolveShellTemplate - url', () => {
     await expect(resolveShellTemplate({ url: 'https://example.com/missing.html' })).rejects.toThrow('HTTP 404');
   });
 
+  it('names the host of an address that fails, and not its path or query', async () => {
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 404 });
+
+    await expect(resolveShellTemplate({ url: 'https://example.com/keys/k-1.html?token=t-1' })).rejects.toThrow(
+      'Failed to fetch shell template from https://example.com: HTTP 404',
+    );
+  });
+
   it('should throw on fetch timeout', async () => {
     mockFetch.mockImplementationOnce(
       () =>
@@ -115,6 +123,18 @@ describe('resolveShellTemplate - url', () => {
     await expect(resolveShellTemplate({ url: 'https://example.com/slow.html', timeout: 5 })).rejects.toThrow(
       'timed out',
     );
+  });
+
+  it('names the address of a failed request by its host', async () => {
+    const url = 'https://user:word@example.com/private/shell.html?key=value';
+    const message = (request: Promise<unknown>) => request.then(String, (error: Error) => error.message);
+
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 404 });
+    expect(await message(resolveShellTemplate({ url }))).toBe(
+      'Failed to fetch shell template from https://example.com: HTTP 404',
+    );
+    mockFetch.mockRejectedValueOnce(new TypeError(`Request cannot be constructed from ${url}`));
+    expect(await message(resolveShellTemplate({ url }))).toBe('Request cannot be constructed from https://example.com');
   });
 
   it('should throw if URL template missing CONTENT', async () => {

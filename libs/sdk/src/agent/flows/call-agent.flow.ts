@@ -40,6 +40,7 @@ import {
   InvalidOutputError,
   RateLimitError,
 } from '../../errors';
+import { shortenZodMessage } from '../../errors/validation-issues';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
 import { hooksBoundTo } from '../../hooks/hooks.utils';
@@ -474,6 +475,7 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
       this.state.set('agentContext', context);
       this.logger.verbose('createAgentContext:done');
     } catch (error) {
+      shortenZodMessage(error);
       this.logger.error('createAgentContext: failed to create context', error);
       throw new AgentExecutionError(agent.metadata.name, error instanceof Error ? error : undefined);
     }
@@ -629,6 +631,7 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
         this.state.set('abandonedExecution', running);
         throw error;
       }
+      shortenZodMessage(error);
       // Under the invoke tool, its flow reports the agent's error as it reports any tool's, and
       // must see errors it acts on (the elicitation fallback, authority denials) as they are.
       if (this.gatedByToolFlow) throw error;

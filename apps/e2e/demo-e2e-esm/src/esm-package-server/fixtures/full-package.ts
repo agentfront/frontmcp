@@ -31,6 +31,33 @@ export class GreetTool extends ToolContext {
   }
 }
 
+/** The guest book for clients, which version 1.0.0 has beside the one for jobs. */
+@Tool({
+  name: PACKAGE_VERSION === '1.0.0' ? 'guest-book' : 'guest-list',
+  description: 'Shows the guest book',
+  inputSchema: {},
+  availableWhen: { surface: ['mcp'] },
+  ui: { template: '<p>The guest book</p>', servingMode: 'direct-url' },
+})
+export class GuestBookTool extends ToolContext {
+  async execute() {
+    return { guests: ['Ada', 'Grace'] };
+  }
+}
+
+@Tool({
+  name: 'guest-book',
+  description: 'Reads the guest book in a job',
+  inputSchema: {},
+  availableWhen: { surface: ['job'] },
+  ui: { template: '<p>The guest book of a job</p>', servingMode: 'direct-url' },
+})
+export class GuestBookOfJobsTool extends ToolContext {
+  async execute() {
+    return { guests: ['Ada', 'Grace'] };
+  }
+}
+
 @Skill({
   name: SKILL_NAME,
   description: `The ${SKILL_NAME} routine`,

@@ -7,6 +7,7 @@ export {
   runRequestExclusive,
   type AsyncContextMode,
 } from '#async-context';
+export { runCancellable } from './cancellable-request';
 export {
   captureRequest,
   createRequestStore,
@@ -18,3 +19,4 @@ export {
   type ObjectRequestStore,
   type RequestEntry,
 } from './request-stores';
+export { SharedRun, SharedRuns, Turns } from './shared-run';

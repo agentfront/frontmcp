@@ -259,7 +259,7 @@ describe('CodeCall tool policy subject (GHSA-6w3j-82v5-6qrr)', () => {
 
     const access = checkCodeCallToolAccess(scopeWith([entry]), configReader({}), 'get-report');
 
-    expect(access).toEqual({ allowed: true, entry });
+    expect(access).toEqual({ allowed: true, entry, annotations: '{}' });
   });
 
   it('builds the policy subject from a real ToolEntry shape without a cast', () => {
@@ -343,26 +343,34 @@ describe('The tool a name reaches', () => {
 });
 
 describe('judgeEachCallOnce', () => {
+  const allowed = <T>(entry: T) => ({ allowed: true as const, entry, annotations: '{}' });
+
   it('answers a call by its place in the run as it did first, and a name without a call anew', () => {
     const entries = [appEntry('first'), appEntry('second'), appEntry('third')];
-    const judge = judgeEachCallOnce(() => ({ allowed: true, entry: entries.shift() }));
+    const judge = judgeEachCallOnce(() => allowed(entries.shift()));
 
     const ofCall = judge('summary', 0);
 
-    expect(ofCall).toEqual({ allowed: true, entry: expect.objectContaining({ name: 'first' }) });
-    expect(judge('summary')).toEqual({ allowed: true, entry: expect.objectContaining({ name: 'second' }) });
+    expect(ofCall).toEqual(allowed(expect.objectContaining({ name: 'first' })));
+    expect(judge('summary')).toEqual(allowed(expect.objectContaining({ name: 'second' })));
     expect(judge('summary', 0)).toBe(ofCall);
-    expect(judge('summary', 1)).toEqual({ allowed: true, entry: expect.objectContaining({ name: 'third' }) });
+    expect(judge('summary', 1)).toEqual(allowed(expect.objectContaining({ name: 'third' })));
   });
 });
 
 describe('A decision made for one entry of a tool', () => {
   const judged = appEntry('summary', { annotations: { readOnlyHint: true, openWorldHint: false } });
+  const access = checkCodeCallToolAccess(scopeWith([judged]), configReader({}), 'summary');
   const holdsFor = (found: AppEntry, options = {}, values: Record<string, unknown> = {}) =>
-    isJudgedTool(scopeWith([found]), configReader(values), judged, found, options);
+    access.allowed && isJudgedTool(scopeWith([found]), configReader(values), access, found, options);
 
-  it('holds for that entry', () => {
+  it('holds for that entry until its annotations change', () => {
+    const { annotations } = judged.metadata;
     expect(holdsFor(judged)).toBe(true);
+
+    judged.metadata.annotations = { destructiveHint: true };
+    expect(holdsFor(judged)).toBe(false);
+    judged.metadata.annotations = annotations;
   });
 
   it('holds for a new entry of the tool, such as one a lazy app loaded, that the policy allows with the same annotations', () => {

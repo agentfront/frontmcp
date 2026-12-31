@@ -14,9 +14,11 @@ import {
   base64urlEncode,
   decryptAesGcm,
   encryptAesGcm,
+  fetchWithoutRedirect,
   hkdfSha256,
   isProduction,
   randomBytes,
+  readTextWithLimit,
   sha256Hex,
   StorageNotSupportedError,
   type StorageAdapter,
@@ -29,6 +31,7 @@ import { normalizeIssuer, trimSlash } from '../jwks/jwks.utils';
 const STORAGE_KEY_PREFIX = 'upstream-client:';
 const HKDF_SALT = new TextEncoder().encode('frontmcp-upstream-client');
 const DEFAULT_TIMEOUT_MS = 10_000;
+const MAX_ANSWER_BYTES = 1_048_576;
 const SECRET_EXPIRY_MARGIN_SECONDS = 60;
 const SUPPORTED_AUTH_METHODS = ['client_secret_post', 'none'];
 
@@ -145,7 +148,7 @@ async function registerUpstreamClient(options: UpstreamClientRegistrationOptions
     );
   }
 
-  const responseBody: unknown = await response.json().catch(() => undefined);
+  const responseBody = await readJson(response).catch(() => undefined);
   if (!response.ok) {
     throw new UpstreamClientRegistrationError(
       options.provider,
@@ -214,8 +217,11 @@ async function fetchMetadata(
   assertFetchableUrl(options.provider, metadataUrl);
   try {
     const response = await fetchWithTimeout(options, metadataUrl, { headers: { Accept: 'application/json' } });
-    if (!response.ok) return undefined;
-    const parsed = metadataSchema.safeParse(await response.json());
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return undefined;
+    }
+    const parsed = metadataSchema.safeParse(await readJson(response));
     return parsed.success ? parsed.data : undefined;
   } catch {
     return undefined;
@@ -345,18 +351,18 @@ function assertFetchableUrl(provider: string, url: string): void {
   }
 }
 
-async function fetchWithTimeout(
+/** `fetch` whose time limit holds to the end of the answer. */
+function fetchWithTimeout(
   options: UpstreamClientRegistrationOptions,
   url: string,
   init: RequestInit,
 ): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-  try {
-    return await fetch(url, { ...init, redirect: 'error', signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
+  const signal = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  return fetchWithoutRedirect(url, { ...init, signal });
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  return JSON.parse(await readTextWithLimit(response, MAX_ANSWER_BYTES));
 }
 
 function describeOAuthError(body: unknown): string {

@@ -7,6 +7,7 @@
  * @packageDocumentation
  */
 
+import { shownAddress } from '../utils';
 import { globalTypeCache, type TypeCacheAdapter } from './cache';
 import { getPackageFromSpecifier, getSubpathFromSpecifier, parseDtsImports, parseImportStatement } from './dts-parser';
 import {
@@ -571,7 +572,7 @@ export class TypeFetcher {
         const response = await request(target, 'manual');
         if (response.type === 'opaqueredirect') {
           throw new Error(
-            `${target} redirects, and this runtime does not say where to, so it is not followed; set cdnBaseUrl to the address it redirects to.`,
+            `${shownAddress(target, { path: true })} redirects, and this runtime does not say where to, so it is not followed; set cdnBaseUrl to the address it redirects to.`,
           );
         }
         if (response.url) assertSameOrigin(response.url, cdnOrigin);
@@ -580,7 +581,9 @@ export class TypeFetcher {
         if (!location) return response;
         await response.body?.cancel().catch(() => undefined);
         if (redirects === MAX_REDIRECTS) {
-          throw new Error(`${url} redirected more than ${MAX_REDIRECTS} times, so it is not fetched.`);
+          throw new Error(
+            `${shownAddress(url, { path: true })} redirected more than ${MAX_REDIRECTS} times, so it is not fetched.`,
+          );
         }
         target = new URL(location, target).toString();
       }
@@ -690,7 +693,9 @@ function isRequestablePackage(packageName: string, subpath: string | undefined, 
 /** Throws unless `url` is on `origin`, the origin of the CDN that declarations are fetched from. */
 function assertSameOrigin(url: string, origin: string): void {
   if (new URL(url).origin !== origin) {
-    throw new Error(`${url} is outside ${origin}, the origin of cdnBaseUrl, so it is not fetched.`);
+    throw new Error(
+      `${shownAddress(url, { path: true })} is outside ${origin}, the origin of cdnBaseUrl, so it is not fetched.`,
+    );
   }
 }
 

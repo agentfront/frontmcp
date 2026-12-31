@@ -14,6 +14,7 @@ import * as path from 'node:path';
 import { fileExists, randomUUID } from '@frontmcp/utils';
 
 import { App, frontMcpMetadataSchema, LogLevel, Tool, ToolContext } from '../../common';
+import type LoggerRegistry from '../../logger/logger.registry';
 import { type Scope } from '../../scope/scope.instance';
 import { FrontMcpInstance } from '../front-mcp';
 import { exitOnShutdownSignals } from '../shutdown-signals';
@@ -29,6 +30,7 @@ class PingTool extends ToolContext {
 class DemoApp {}
 
 class FakeProcess extends EventEmitter {
+  exitCode?: number;
   readonly exit = jest.fn();
 }
 
@@ -37,7 +39,7 @@ function flush(): Promise<void> {
 }
 
 describe('exitOnShutdownSignals', () => {
-  it.each(['SIGTERM', 'SIGINT'] as const)('shuts down once on %s and exits 0', async (signal) => {
+  it.each(['SIGTERM', 'SIGINT'] as const)('shuts down once on %s and ends with code 0', async (signal) => {
     const target = new FakeProcess();
     const shutdown = jest.fn().mockResolvedValue(undefined);
     exitOnShutdownSignals(shutdown, { target });
@@ -47,10 +49,10 @@ describe('exitOnShutdownSignals', () => {
     await flush();
 
     expect(shutdown).toHaveBeenCalledTimes(1);
-    expect(target.exit).toHaveBeenCalledWith(0);
+    expect(target.exitCode).toBe(0);
   });
 
-  it('exits 1 when the shutdown fails', async () => {
+  it('ends with code 1 when the shutdown fails', async () => {
     const target = new FakeProcess();
     exitOnShutdownSignals(jest.fn().mockRejectedValue(new Error('redis gone')), {
       target,
@@ -60,7 +62,24 @@ describe('exitOnShutdownSignals', () => {
     target.emit('SIGTERM');
     await flush();
 
-    expect(target.exit).toHaveBeenCalledWith(1);
+    expect(target.exitCode).toBe(1);
+  });
+
+  it('forces a process that something holds open after half a second', async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] });
+    try {
+      const target = new FakeProcess();
+      exitOnShutdownSignals(jest.fn().mockResolvedValue(undefined), { target });
+      target.emit('SIGTERM');
+      await flush();
+
+      jest.advanceTimersByTime(499);
+      expect(target.exit).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(1);
+      expect(target.exit).toHaveBeenCalledWith(0);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('exits 1 at the deadline when the shutdown hangs', async () => {
@@ -162,6 +181,23 @@ describe('FrontMcpInstance.shutdown()', () => {
 
     expect(server.listening).toBe(false);
     expect(disposed).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the added log transports write out last, also when one fails or does not finish', async () => {
+    const { instance } = await startServer();
+    const registry = Reflect.get(instance, 'logger') as LoggerRegistry;
+    const order: string[] = [];
+    (instance.getScopes()[0] as Scope).onDispose(() => void order.push('scope'));
+    const transport = { log: () => undefined };
+    registry.addTransport(transport, async () => void order.push('logs'));
+    registry.addTransport(transport, () => Promise.reject(new Error('collector gone')));
+    registry.addTransport(transport, () => new Promise(() => undefined));
+
+    const started = Date.now();
+    await instance.shutdown();
+
+    expect(order).toEqual(['scope', 'logs']);
+    expect(Date.now() - started).toBeLessThan(4_500);
   });
 
   it('shuts down once however often it is called', async () => {

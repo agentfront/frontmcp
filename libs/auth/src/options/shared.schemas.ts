@@ -660,6 +660,8 @@ const secureStoreCommonFields = {
   scope: secureStoreScopeSchema.optional(),
   /** Default TTL (ms) for stored secrets. @default undefined (no expiry) */
   ttlMs: z.number().int().positive().optional(),
+  /** What the keys of the built-in backings start with. @default `mcp:secret:<hash of info.name>:` */
+  keyPrefix: z.string().min(1).optional(),
   /** At-rest encryption settings (built-in backings only). */
   encryption: secureStoreEncryptionSchema.optional(),
 };
@@ -925,7 +927,8 @@ export const incrementalAuthConfigSchema = z.object({
    * Opening an "authorize this app" link asks for a sign-in as the user it was made for, unless the browser that opens
    * it signed in here as that user. The sign-in must give a user the same subject every time: with `authenticate()`,
    * return `sub` or use `login.subject` with `strategy: 'per-account'`. `false` adds the app without a sign-in, in
-   * whichever browser opens the link first.
+   * whichever browser opens the link first. In `remote` mode the link always signs the user in at the provider, and
+   * `false` has no effect.
    * @default true
    */
   requireSignIn: z.boolean().optional(),

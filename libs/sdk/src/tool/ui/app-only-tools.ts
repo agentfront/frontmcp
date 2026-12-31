@@ -21,10 +21,15 @@ export function clientRendersAppPages(
   const { sessionId, sessionIdPayload } = authInfo;
   const ofSession =
     typeof sessionId === 'string' ? scope.notifications?.getPlatformType(sessionId, authInfo) : undefined;
-  return rendersAppPages(knownPlatformOf(context?.platformType, ofSession, sessionIdPayload?.platformType));
+  return rendersAppPages(knownPlatformOf(context?.platformType, ofSession, sessionIdPayload?.platformType), authInfo);
 }
 
-/** Whether a client on this platform renders MCP Apps pages, so a tool for the page alone is listed and callable. */
-export function rendersAppPages(platformType: string | undefined): boolean {
-  return platformType === 'ext-apps' || platformType === 'openai';
+/**
+ * Whether a client on this platform renders MCP Apps pages, so a tool for the page alone is listed and callable. ChatGPT
+ * is known by its name; a client in process, such as that of `connectOpenAI()`, does when it declares MCP Apps.
+ */
+export function rendersAppPages(platformType: string | undefined, authInfo: object | undefined): boolean {
+  if (platformType === 'ext-apps') return true;
+  const { transport } = (authInfo ?? {}) as { transport?: { type?: string } };
+  return platformType === 'openai' && transport?.type !== 'in-memory';
 }

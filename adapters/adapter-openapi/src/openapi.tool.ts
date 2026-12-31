@@ -359,6 +359,7 @@ export function createOpenApiTool(
       throw failure;
     } finally {
       clearTimeout(timeoutId);
+      controller.abort();
     }
   });
 }

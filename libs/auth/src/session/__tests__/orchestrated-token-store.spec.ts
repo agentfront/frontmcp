@@ -415,6 +415,20 @@ describe('InMemoryOrchestratedTokenStore', () => {
       store.dispose();
     });
 
+    it('keeps a record without an expiry for as long as it is copied, also with a refresh token', async () => {
+      const store = createStore();
+      await store.storeTokens('auth-1', 'github', { accessToken: 'tok', refreshToken: 'ref' });
+      const start = Date.now();
+      const now = jest.spyOn(Date, 'now').mockReturnValue(start + REFRESH_TOKEN_TTL_MS - 1000);
+      await store.migrateTokens('auth-1', 'auth-2');
+      now.mockReturnValue(start + REFRESH_TOKEN_TTL_MS + 1000);
+
+      expect(await store.getAccessToken('auth-2', 'github')).toBe('tok');
+
+      jest.restoreAllMocks();
+      store.dispose();
+    });
+
     it('stops returning a refreshable access token refreshSkewMs before it expires', async () => {
       const store = new InMemoryOrchestratedTokenStore({ cleanupIntervalMs: 999999999, refreshSkewMs: 60_000 });
       await store.storeTokens('auth-1', 'renewable', {

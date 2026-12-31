@@ -109,36 +109,56 @@ export function pinnedFetch(addresses: readonly LookupAddress[]): PinnedFetch {
       outgoingHeaders[name] = value;
     });
 
-    const incoming = await new Promise<Http.IncomingMessage>((resolve, reject) => {
-      const outgoing = transport.request(
-        url,
-        {
-          method: init.method,
-          headers: outgoingHeaders,
-          signal: init.signal ?? undefined,
-          lookup,
-          agent: false,
-        },
-        resolve,
-      );
-      outgoing.on('error', reject);
-      outgoing.end(body);
-    });
-
-    const status = incoming.statusCode ?? 0;
-    const statusText = incoming.statusMessage ?? '';
-    const responseHeaders = new Headers();
-    for (let index = 0; index < incoming.rawHeaders.length; index += 2) {
-      responseHeaders.append(incoming.rawHeaders[index], incoming.rawHeaders[index + 1]);
+    const { method, signal } = init;
+    const options = { method, headers: outgoingHeaders, signal: signal ?? undefined, lookup, agent: false };
+    const incoming = await answerFrom(transport, url, options, body);
+    try {
+      return responseOf(incoming, method, stream, zlib);
+    } catch (error) {
+      incoming.destroy();
+      throw error;
     }
-    if (NULL_BODY_STATUSES.has(status) || init.method?.toUpperCase() === 'HEAD') {
-      incoming.resume();
-      return new Response(null, { status, statusText, headers: responseHeaders });
-    }
-    const decoded = decodeBody(incoming, stream, zlib);
-    const responseBody = stream.Readable.toWeb(decoded) as unknown as ReadableStream<Uint8Array>;
-    return new Response(responseBody, { status, statusText, headers: responseHeaders });
   };
+}
+
+/** Sends a request with Node's client and resolves to the final answer of the host. */
+export function answerFrom(
+  transport: Pick<typeof Http, 'request'>,
+  url: URL,
+  options: Http.RequestOptions,
+  body?: string | Uint8Array,
+): Promise<Http.IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    const outgoing = transport.request(url, options, (incoming) => {
+      if (incoming.statusCode === 101) outgoing.destroy(new Error('the host gave no final answer'));
+      else resolve(incoming);
+    });
+    outgoing.on('error', reject);
+    outgoing.on('close', () => reject(new Error('the host gave no final answer')));
+    outgoing.end(body);
+  });
+}
+
+/** The answer as `fetch` gives it, with its body decoded. */
+function responseOf(
+  incoming: Http.IncomingMessage,
+  method: string | undefined,
+  stream: typeof Stream,
+  zlib: typeof Zlib,
+): Response {
+  const status = incoming.statusCode ?? 0;
+  const statusText = incoming.statusMessage ?? '';
+  const headers = new Headers();
+  for (let index = 0; index < incoming.rawHeaders.length; index += 2) {
+    headers.append(incoming.rawHeaders[index], incoming.rawHeaders[index + 1]);
+  }
+  if (NULL_BODY_STATUSES.has(status) || method?.toUpperCase() === 'HEAD') {
+    incoming.destroy();
+    return new Response(null, { status, statusText, headers });
+  }
+  const decoded = decodeBody(incoming, stream, zlib);
+  const responseBody = stream.Readable.toWeb(decoded) as unknown as ReadableStream<Uint8Array>;
+  return new Response(responseBody, { status, statusText, headers });
 }
 
 /**
@@ -164,14 +184,17 @@ function decodeBody(incoming: Http.IncomingMessage, stream: typeof Stream, zlib:
   return decoders[decoders.length - 1];
 }
 
-/** A `lookup` that answers with the checked addresses only, in whichever shape the connection asks for. */
+/**
+ * A `lookup` that answers with the checked addresses only, in whichever shape the connection asks for. Answers later, as
+ * `dns.lookup` does.
+ */
 export function pinnedLookup(addresses: readonly LookupAddress[]): LookupFunction {
   return (_hostname, options, callback) => {
     if (options.all) {
-      callback(null, [...addresses]);
+      process.nextTick(callback, null, [...addresses]);
       return;
     }
     const [first] = addresses;
-    callback(null, first.address, first.family);
+    process.nextTick(callback, null, first.address, first.family);
   };
 }

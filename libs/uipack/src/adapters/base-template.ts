@@ -22,6 +22,8 @@ export interface DefaultBaseTemplateOptions {
   csp?: CSPConfig;
   /** The tool's sizing options, `autoResize: false` among them. */
   sizing?: WidgetSizing;
+  /** The server's name, which keeps the widget's saved state apart from that of other servers' tools */
+  serverName?: string;
 }
 
 /**
@@ -41,7 +43,7 @@ export interface DefaultBaseTemplateOptions {
  * and with the same host connection. Any other result is shown as JSON.
  */
 export function createDefaultBaseTemplate(options: DefaultBaseTemplateOptions): string {
-  const { toolName, csp, sizing } = options;
+  const { toolName, serverName, csp, sizing } = options;
 
   // The name reaches here straight from a `resources/read` URI, so it is caller-controlled
   // (GHSA-xp6r-ggxc-j7q8). A template must escape what it interpolates rather than trust its
@@ -95,6 +97,7 @@ ${bridgeScript}
 
   const result = buildShell(content, {
     toolName,
+    serverName,
     includeBridge: false, // Bridge already included via inline script above
     title: `Widget: ${toolName}`,
     csp,

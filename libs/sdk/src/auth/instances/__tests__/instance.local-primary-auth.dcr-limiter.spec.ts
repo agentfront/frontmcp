@@ -7,6 +7,7 @@ import 'reflect-metadata';
 import { remoteAuthSchema } from '@frontmcp/auth';
 import { createGuardManager, type GuardManager } from '@frontmcp/guard';
 
+import { serverKeyPart } from '../../../common/utils/server-keys.utils';
 import { LocalPrimaryAuth } from '../instance.local-primary-auth';
 
 jest.mock('@frontmcp/guard', () => {
@@ -73,7 +74,11 @@ describe('the dcr.rateLimit limiter', () => {
     expect((await auth.checkDcrRegistrationRate('203.0.113.7'))?.allowed).toBe(true);
 
     expect(createGuardManagerMock).toHaveBeenCalledTimes(1);
-    expect(createGuardManagerMock.mock.calls[0][0].config).toEqual({ enabled: true, storage });
+    expect(createGuardManagerMock.mock.calls[0][0].config).toEqual({
+      enabled: true,
+      storage,
+      keyPrefix: `mcp:guard:${serverKeyPart('Test')}:`,
+    });
     await dispose();
   });
 

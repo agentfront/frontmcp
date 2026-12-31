@@ -324,6 +324,11 @@ export class RunJournal {
     return outcome === 'unfinished' && this.goesOn(position);
   }
 
+  /** Whether the run ended with this call approved, and not in its tool yet. */
+  isApprovedOnItsWay(entry: CodeCallJournalEntry): boolean {
+    return this.isUnderWay(entry) && !this.enteredPositions.has(entry.position);
+  }
+
   /** Whether the run ended before this tool call got to its tool: it does not run once {@link callOff} is called. */
   isOnItsWay({ kind, outcome, position }: CodeCallJournalEntry): boolean {
     if (this.calledOffPositions.has(position)) return true;

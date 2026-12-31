@@ -303,4 +303,24 @@ describe('McpClientService: failures of a remote', () => {
     expect(remote.opened).toBe(3);
     expect(remote.calledOn).toEqual(['session-2', 'session-2', 'session-3']);
   });
+
+  it('is tried again after a pause that doubles up to a longest one, for as long as it is away', async () => {
+    const remote = fakeRemote();
+    const logger = createMockLogger();
+    service = new McpClientService(logger, { autoReconnectDelayMs: 4, maxAutoReconnectAttempts: 3 });
+    await service.connect(connectRequest());
+    remote.down = () => Promise.reject(new Error('Connection lost'));
+    await service.callTool('crm', 'lookup', {}).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+
+    const lines = jest.mocked(logger.info).mock.calls.map(([line]) => line);
+    const pauses = lines.flatMap((line) => /auto-reconnect for crm in (\d+)ms/.exec(line)?.[1] ?? []);
+    expect(pauses.slice(0, 5)).toEqual(['4', '8', '16', '16', '16']);
+    const warnings = jest.mocked(logger.warn).mock.calls.map(([line]) => line);
+    expect(warnings.filter((line) => line.includes('is still away after 3'))).toHaveLength(1);
+
+    remote.down = undefined;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(await service.callTool('crm', 'lookup', {})).toEqual({ content: [] });
+  });
 });

@@ -19,6 +19,7 @@ import { utf8JsonParser } from './utf8-json.parser';
 const {
   answerRequestError,
   applyMachineIdHeader,
+  corsOriginInTime,
   DEFAULT_EXPRESS_BODY_LIMIT,
   HttpListener,
   isJson,
@@ -26,6 +27,7 @@ const {
   joinSmallPieces,
   keepBodyBytes,
   markCorsPreflight,
+  pendingBodiesOf,
   planHostValidation,
   requestTimeouts,
   resolveSecurityHeaders,
@@ -79,7 +81,7 @@ export class ExpressHostAdapter extends HostServerAdapter {
     // refuse to surface the structured 413 body to JS (CodeRabbit on PR #422).
     // CORS middleware is only enabled when an explicit origin is provided —
     // prevents accidental enabling with `{ credentials: true }` alone.
-    const corsOptions = options?.cors;
+    const corsOptions = options?.cors && { ...options.cors, origin: corsOriginInTime(options.cors.origin) };
     const corsEnabled = corsOptions?.origin !== undefined && corsOptions.origin !== false;
     if (corsEnabled) {
       const configuredCors = cors({
@@ -107,6 +109,8 @@ export class ExpressHostAdapter extends HostServerAdapter {
 
     const jsonLimit = options?.bodyLimit ?? DEFAULT_EXPRESS_BODY_LIMIT;
     const formLimit = options?.urlencodedLimit ?? jsonLimit;
+    const pendingBodies = pendingBodiesOf(options);
+    if (pendingBodies) this.app.use(pendingBodies.begin);
     this.app.use((req, _res, next) => {
       if (isUrlencoded(req) || isJson(req)) joinSmallPieces(req);
       next();
@@ -114,6 +118,7 @@ export class ExpressHostAdapter extends HostServerAdapter {
     this.app.use(express.urlencoded({ extended: true, limit: formLimit, type: isUrlencoded, verify: keepBodyBytes }));
     this.app.use(utf8JsonParser(jsonLimit));
     this.app.use(express.json({ limit: jsonLimit, type: isJson, verify: keepBodyBytes }));
+    if (pendingBodies) this.app.use(pendingBodies.end);
     // A body the parsers refuse is answered by `answerRequestError`, which `prepare()` adds after the routes.
 
     // When creating the HTTP(S) server that hosts /mcp:

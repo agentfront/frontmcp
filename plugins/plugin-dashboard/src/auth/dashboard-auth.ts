@@ -77,12 +77,28 @@ export function tokenMatches(presented: string, expected: string): boolean {
 
 const encoder = new TextEncoder();
 
+/** How long the page's cookie is accepted after the page was loaded. */
+export const DASHBOARD_SESSION_SECONDS = 12 * 60 * 60;
+
+function nowInSeconds(): number {
+  return Math.floor(Date.now() / 1000);
+}
+
 /**
- * The session cookie's value: an HMAC of a fixed label keyed by the token, so the cookie
- * never holds the token itself and cannot be computed without it.
+ * The session cookie's value: when it ends, in seconds, and an HMAC of that keyed by the token, so the cookie
+ * never holds the token itself and cannot be computed or changed without it. Loading the page sets a new one.
  */
-export function deriveDashboardCookieValue(token: string): string {
-  return base64urlEncode(hmacSha256(encoder.encode(token), encoder.encode('frontmcp-dashboard-session:v1')));
+export function deriveDashboardCookieValue(
+  token: string,
+  endsAt: number = nowInSeconds() + DASHBOARD_SESSION_SECONDS,
+): string {
+  const signature = hmacSha256(encoder.encode(token), encoder.encode(`frontmcp-dashboard-session:v2:${endsAt}`));
+  return `${endsAt}.${base64urlEncode(signature)}`;
+}
+
+function isSessionCookie(cookie: string, token: string): boolean {
+  const endsAt = Number(cookie.split('.')[0]);
+  return endsAt > nowInSeconds() && tokenMatches(cookie, deriveDashboardCookieValue(token, endsAt));
 }
 
 /**
@@ -123,10 +139,9 @@ export function createDashboardAuthValidator(
   // here without one would be a bug rather than a configuration mistake. Fail
   // closed regardless: serving the dashboard is the wrong way to handle it.
   const expected = auth.token;
-  const expectedCookie = expected ? deriveDashboardCookieValue(expected) : undefined;
 
   return (req) => {
-    if (!expected || !expectedCookie) {
+    if (!expected) {
       return { authorized: false, status: 401, message: 'Dashboard authentication is misconfigured' };
     }
 
@@ -142,7 +157,7 @@ export function createDashboardAuthValidator(
     }
 
     const cookie = getCookie(readHeader(req.headers, 'cookie'), DASHBOARD_SESSION_COOKIE);
-    if (cookie && tokenMatches(cookie, expectedCookie)) return AUTHORIZED;
+    if (cookie && isSessionCookie(cookie, expected)) return AUTHORIZED;
 
     return { authorized: false, status: 401, message: 'Unauthorized' };
   };

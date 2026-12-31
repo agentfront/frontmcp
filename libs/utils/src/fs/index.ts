@@ -8,6 +8,7 @@ export {
   appendFile,
   mkdir,
   rename,
+  link,
   unlink,
   stat,
   lstat,

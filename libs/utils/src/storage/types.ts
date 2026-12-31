@@ -22,7 +22,7 @@ export interface SetOptions {
   ttlSeconds?: number;
 
   /**
-   * Only set if key doesn't exist (NX in Redis).
+   * Only set if key doesn't exist (NX in Redis). Of several callers, in any process on the store, one sets the key.
    * Mutually exclusive with `ifExists`.
    */
   ifNotExists?: boolean;

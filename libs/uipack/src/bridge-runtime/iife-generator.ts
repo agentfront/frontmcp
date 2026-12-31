@@ -1226,9 +1226,23 @@ function FrontMcpBridge() {
   this._loadWidgetState();
 }
 
+function widgetStateKey() {
+  var server = window.__mcpServerName ? '@' + encodeURIComponent(window.__mcpServerName) : '';
+  return 'frontmcp:widget' + server + ':' + (window.__mcpToolName || 'unknown');
+}
+
+function isOpenableLink(url) {
+  try {
+    return !/^(javascript|vbscript|data|blob|file):$/.test(new URL(url).protocol);
+  } catch(e) {
+    // A relative URL
+    return true;
+  }
+}
+
 FrontMcpBridge.prototype._loadWidgetState = function() {
   try {
-    var key = 'frontmcp:widget:' + (window.__mcpToolName || 'unknown');
+    var key = widgetStateKey();
     var stored = localStorage.getItem(key);
     if (stored) this._context.widgetState = JSON.parse(stored);
   } catch(e) {}
@@ -1236,7 +1250,7 @@ FrontMcpBridge.prototype._loadWidgetState = function() {
 
 FrontMcpBridge.prototype._saveWidgetState = function() {
   try {
-    var key = 'frontmcp:widget:' + (window.__mcpToolName || 'unknown');
+    var key = widgetStateKey();
     localStorage.setItem(key, JSON.stringify(this._context.widgetState));
   } catch(e) {}
 };
@@ -1378,6 +1392,7 @@ FrontMcpBridge.prototype.sendMessage = function(content) {
 
 FrontMcpBridge.prototype.openLink = function(url) {
   if (!this._adapter) return Promise.reject(new Error('Not initialized'));
+  if (!isOpenableLink(url)) return Promise.reject(new Error('openLink refuses javascript:, vbscript:, data:, blob: and file: URLs'));
   return this._adapter.openLink(this._context, url);
 };
 
