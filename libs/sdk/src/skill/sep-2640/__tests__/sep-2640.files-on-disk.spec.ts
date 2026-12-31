@@ -47,6 +47,7 @@ async function serverWith(...skills: unknown[]) {
   };
   return {
     server,
+    call,
     entryOf: async (uri: string) => (await call('skills/get', { uri }))['skill'] as Entry,
     read: async (uri: string) => ((await call('resources/read', { uri }))['contents'] ?? [])[0] as Content | undefined,
     children: async (uri: string) => {
@@ -248,11 +249,35 @@ describe('two skills at one skill:// path', () => {
     @Skill({ id: 'two', name: 'runbook', description: 'Second', instructions: '2', ...second })
     class SecondSkill {}
 
-    const { server, entryOf, read } = await serverWith(FirstSkill, SecondSkill);
+    const { entryOf, read } = await serverWith(FirstSkill, SecondSkill);
 
     expect((await entryOf('skill://runbook/SKILL.md')).frontmatter).toMatchObject({ description: 'Second' });
     expect((await read('skill://runbook/SKILL.md'))?.text).toContain('Second');
-    const third = { id: 'three', name: 'runbook', description: 'Third', instructions: '3', tools: [] };
-    await expect(scopeOf(server).skills.registerSkillContent(third)).rejects.toThrow('are both at skill://runbook');
+  });
+
+  it('are one served and one not, when a skill registered at run time takes the path of one declared in code', async () => {
+    @Skill({ id: 'one', name: 'runbook', description: 'First', instructions: '1' })
+    class FirstSkill {}
+    const { server, read, call } = await serverWith(FirstSkill);
+    const uri = 'skill://runbook/SKILL.md';
+    const { skills } = scopeOf(server);
+    const contentOf = (id: string) => ({ id, name: 'runbook', description: `At ${id}`, instructions: '2', tools: [] });
+    const descriptions = async () => {
+      const { skills: listed } = (await call('skills/list', {})) as unknown as { skills: Entry[] };
+      const { resources } = (await call('resources/list', {})) as unknown as {
+        resources: Array<Record<string, string>>;
+      };
+      const ofResource = resources.filter((resource) => resource['uri'] === uri).map(({ description }) => description);
+      return [listed.map(({ frontmatter }) => frontmatter['description']), ofResource];
+    };
+
+    await skills.registerSkillContent(contentOf('two'));
+    expect(await descriptions()).toEqual([['At two'], ['At two']]);
+    expect((await read(uri))?.text).toContain('At two');
+    await expect(skills.registerSkillContent(contentOf('three'))).rejects.toThrow('"two" and "three" are both at');
+
+    await skills.unregisterSkill('two');
+    expect(await descriptions()).toEqual([['First'], ['First']]);
+    expect((await read(uri))?.text).toContain('First');
   });
 });

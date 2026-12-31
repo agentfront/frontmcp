@@ -46,6 +46,7 @@ describe('Skills MCP Handlers', () => {
     name,
     metadata: { id: name, name },
     getSkillPathSegments: () => [name],
+    getSkillPath: () => name,
     load: async () => ({ name }),
     getResources: () => undefined,
     getBaseDir: () => undefined,

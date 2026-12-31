@@ -124,11 +124,16 @@ export default class ListSkillsFlow extends FlowBase<typeof name> {
     await assertSkillCatalogLoaded(this.scope);
   }
 
-  /** A skill with `visibility: 'http'` is discovered over HTTP only. */
+  /** The skills MCP serves: not one for HTTP only, nor one whose path a skill registered at run time has taken. */
   @Stage('findSkills')
   async findSkills() {
     const registry = this.scope.skills as SkillRegistryInterface;
-    const listed = (await listMcpSkills(this.scope, registry)).filter((metadata) => metadata.visibility !== 'http');
+    const served = new Set(registry.getSkills({ visibility: 'mcp', includeHidden: true }));
+    const others = registry.getSkills({ includeHidden: true }).filter((skill) => !served.has(skill));
+    const notServed = new Set(others.map(({ metadata }) => metadata.id ?? metadata.name));
+    const listed = (await listMcpSkills(this.scope, registry)).filter(
+      ({ visibility, id, name }) => visibility !== 'http' && !notServed.has(id ?? name),
+    );
     this.state.set({ listed });
   }
 

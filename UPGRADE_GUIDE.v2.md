@@ -5574,7 +5574,8 @@ find . -name SKILL.md -not -path '*/node_modules/*' -exec dirname {} \; | while 
 rg -n "^\s*<<:|: [0-9]{4}-[0-9]{2}-[0-9]{2}" -g 'SKILL.md' -g '!node_modules'
 ```
 
-**Change:** give one of two skills at one path another `name` or `skillPath`. Write out the keys that `<<` merged. Code
+**Change:** give one of two skills at one path another `name` or `skillPath`, also when a skill has files below the path
+of another one and the log says that it is served without them. Write out the keys that `<<` merged. Code
 that read a frontmatter date as a `Date` gets text.
 
 **Verify:** the server starts, and logs no `Hosts of the Skills extension may refuse`.
