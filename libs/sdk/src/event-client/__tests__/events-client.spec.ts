@@ -183,7 +183,57 @@ describe('EventsClient', () => {
         maxEvents: 2,
       });
       expect(polls[1]).toEqual({ name: 'order.created', arguments: { status: 'paid' }, cursor: 'c0', maxEvents: 2 });
-      expect(subscription.cursor).toBe('c3');
+    });
+
+    it('keeps the cursor of what the application is done with: of an occurrence once it asks for the next one', async () => {
+      const results = [
+        { events: [occurrenceOf('e1'), occurrenceOf('e2')], cursor: 'c2', nextPollMs: 1 },
+        { events: [], cursor: 'c3', nextPollMs: 1 },
+        { events: [occurrenceOf('e3')], cursor: 'c4', nextPollMs: 60000 },
+      ];
+      const { transport, calls } = transportOf({ 'events/poll': () => results.shift() });
+      const cursorStore = { get: () => 'c0', set: jest.fn() };
+      const subscription = await new EventsClient(transport, { ...FAST, cursorStore }).subscribe('order.created');
+      await until(() => results.length === 0);
+      const reader = subscription[Symbol.asyncIterator]();
+      const cursors: Array<string | null> = [];
+
+      for (let count = 0; count < 3; count++) {
+        await reader.next();
+        cursors.push(subscription.cursor);
+      }
+      const waiting = reader.next();
+      cursors.push(subscription.cursor);
+
+      // The poll that gave e1 and e2 has one cursor for both, and an empty one came before e3
+      expect(cursors).toEqual(['c0', 'c0', 'c3', 'c4']);
+      expect(cursorStore.set.mock.calls.map(([, cursor]) => cursor)).toEqual(['c3', 'c4']);
+      expect(calls.filter(({ method }) => method === 'events/poll').map(({ params }) => params['cursor'])).toEqual([
+        'c0',
+        'c2',
+        'c3',
+      ]);
+      await subscription.cancel();
+      await waiting;
+    });
+
+    it('starts again at an occurrence the application left the iteration on, or never read', async () => {
+      const { transport, calls } = transportOf({
+        'events/poll': ({ cursor }) =>
+          cursor === 'c0'
+            ? { events: [occurrenceOf('e1'), occurrenceOf('e2')], cursor: 'c2', nextPollMs: 60000 }
+            : { events: [], cursor: 'c0', nextPollMs: 1 },
+      });
+      const client = new EventsClient(transport, FAST);
+
+      const first = await client.subscribe('order.created');
+      await take(first, 1);
+      await first.cancel();
+      const again = await client.subscribe('order.created');
+
+      expect(calls.at(-1)?.params['cursor']).toBe('c0');
+      expect((await take(again, 2)).map(({ eventId }) => eventId)).toEqual(['e1', 'e2']);
+      await again.cancel();
     });
 
     it('starts from the stored cursor unless one is given', async () => {
@@ -290,7 +340,6 @@ describe('EventsClient', () => {
       await subscription.cancel();
 
       expect(occurrence.eventId).toBe('e1');
-      expect(subscription.cursor).toBe('c1');
     });
 
     it('cancels every subscription it holds on close', async () => {
@@ -365,8 +414,11 @@ describe('EventsClient', () => {
       expect(occurrence).toEqual(occurrenceOf('e1', 'c1'));
       expect(onTruncated).toHaveBeenCalledWith('c0');
       expect(onError).toHaveBeenCalledWith({ code: -32603, message: 'Upstream 503' });
+      expect(subscription.cursor).toBe('c0');
+      const waiting = subscription[Symbol.asyncIterator]().next();
       expect(subscription.cursor).toBe('c2');
       await subscription.cancel();
+      await waiting;
       expect(streams[0].signal.aborted).toBe(true);
     });
 

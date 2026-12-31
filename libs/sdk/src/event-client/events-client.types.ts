@@ -28,7 +28,7 @@ export interface EventsClientTransport {
 export interface EventCursorStore {
   /** The cursor last kept under `key`; undefined when none was. */
   get(key: string): Promise<string | null | undefined> | string | null | undefined;
-  /** Keep the latest cursor under `key`. */
+  /** Keep, under `key`, the cursor after the occurrences the application is done with. */
   set(key: string, cursor: string | null): Promise<void> | void;
 }
 
@@ -74,7 +74,10 @@ export interface EventSubscription extends AsyncIterable<EventOccurrence> {
   readonly arguments: Record<string, unknown>;
   /** The delivery mode in use. */
   readonly mode: EventDeliveryMode;
-  /** The latest cursor received. */
+  /**
+   * The position after the occurrences the application is done with, as the cursor store has it: an occurrence counts
+   * once the next one is asked for.
+   */
   readonly cursor: string | null;
   /** The id the server derived, for a webhook subscription. */
   readonly id: string | undefined;

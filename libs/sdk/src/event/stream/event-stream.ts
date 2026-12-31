@@ -63,6 +63,14 @@ export interface EventStreamOptions {
   logger: FrontMcpLogger;
 }
 
+/** What one `check()` gave a stream. */
+interface CheckedEvents extends Omit<EventCheckResult<Record<string, unknown>>, 'events'> {
+  /** The events to deliver, each with the cursor after it where `check()` gave one. */
+  occurrences: Array<{ occurrence: EventOccurrence; cursor?: string }>;
+  /** `check()` threw. */
+  failed?: boolean;
+}
+
 /** The longest delay a timer keeps. */
 const MAX_TIMER_MS = 2_147_483_647;
 
@@ -78,7 +86,12 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   private readonly closeListeners: Array<() => void> = [];
   private wake?: () => void;
   private closed = false;
+  /** The position after the last event queued or left out: what is queued next must not be behind it. */
   private cursor: string | null;
+  /** The cursor of the last notification that left the queue. */
+  private sentCursor: string | null;
+  /** `maxAgeMs`, until the replay from the request's cursor is read. */
+  private replayMaxAgeMs: number | undefined;
   private lastAuthorizedAt = Date.now();
   /** The last check of the reader's access could not be made: nothing is delivered or dequeued until one is. */
   private accessUnchecked = false;
@@ -104,6 +117,8 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   /** Takes the request's options, holds delivery behind a buffer replay, and closes when `signal` aborts. */
   constructor(private readonly options: EventStreamOptions) {
     this.cursor = options.cursor ?? null;
+    this.sentCursor = this.cursor;
+    this.replayMaxAgeMs = this.cursor === null ? undefined : options.maxAgeMs;
     this.delivering = options.buffer
       ? new Promise<void>((resolve) => (this.releaseDelivery = resolve))
       : Promise.resolve();
@@ -208,13 +223,14 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     started.catch((error: unknown) => logger.warn(`Work of stream ${this.subscription.id} failed`, error));
   }
 
-  /** End a refused reader's stream: queued events are dropped, then `terminated` with the reason and the final frame. */
+  /**
+   * End a refused reader's stream: queued events are dropped, with the cursors behind them, then `terminated` with the
+   * reason and the final frame.
+   */
   terminate(error: EventError): void {
     if (this.closed) return;
-    const controlNotifications = this.queue.filter(
-      (notification) => notification.method !== EVENTS_NOTIFICATIONS.event,
-    );
-    this.queue.splice(0, this.queue.length, ...controlNotifications);
+    const firstEvent = this.queue.findIndex((notification) => notification.method === EVENTS_NOTIFICATIONS.event);
+    if (firstEvent !== -1) this.queue.length = firstEvent;
     this.push(EVENTS_NOTIFICATIONS.terminated, { error });
     this.close();
   }
@@ -259,13 +275,13 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
         if (isEvent && !this.closed && !(await this.ownerAllows())) continue;
         if (this.queue[0] !== head) continue;
         this.queue.shift();
+        if (typeof head.params['cursor'] === 'string') this.sentCursor = head.params['cursor'];
         return { value: head, done: false };
       }
       if (this.closed) {
-        if (!head) return { value: undefined, done: true };
-        // A stream that ends while its reader is unchecked sends none of the events it held
-        this.queue.shift();
-        continue;
+        // A stream that ends while its reader is unchecked sends none of the events it held, and no cursor behind them
+        this.queue.length = 0;
+        return { value: undefined, done: true };
       }
       await new Promise<void>((resolve) => (this.wake = resolve));
       this.wake = undefined;
@@ -312,43 +328,42 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     }
     this.lastSequence = buffered.sequence;
     const occurrence = await this.occurrenceFor(buffered);
-    if (!occurrence) return;
-    const { buffer } = this.options;
-    if (buffer) this.cursor = buffer.cursorAt(buffered.sequence);
-    this.pushEvent(occurrence);
+    const cursor = this.options.buffer?.cursorAt(buffered.sequence) ?? this.cursor;
+    if (occurrence) this.pushEvent(occurrence, cursor);
+    this.cursor = cursor;
   }
 
   /** Start a `check()` stream; while the reader's entry can't be checked, it confirms at the request's cursor. */
   private async openOnCheck(): Promise<void> {
     const checked = (await this.ownerAllows()) ? await this.check() : undefined;
-    this.pushActive(checked?.truncated === true);
-    if (checked) this.pushChecked(checked);
-    this.scheduleCheck(checked?.nextPollMs);
+    if (checked) this.pushChecked(checked, true);
+    else this.pushActive(false);
+    this.scheduleCheck(checked);
   }
 
-  /** Call the event's `check()` from the stream's cursor; a failure is reported on the stream, which stays open. */
-  private async check(): Promise<EventCheckResult<Record<string, unknown>> | undefined> {
-    const { context, checkMaxEvents, maxAgeMs } = this.options;
+  /** Call the event's `check()` from the stream's cursor; a failure is an answer without events that carries it. */
+  private async check(): Promise<CheckedEvents> {
+    const { context, checkMaxEvents } = this.options;
     const check = context.check as NonNullable<EventContext['check']>;
-    const limits = { maxEvents: checkMaxEvents, ...(this.cursor !== null && maxAgeMs !== undefined && { maxAgeMs }) };
+    const maxAgeMs = this.replayMaxAgeMs;
+    const oldest = maxAgeMs === undefined ? undefined : Date.now() - maxAgeMs;
+    const limits = { maxEvents: checkMaxEvents, ...(maxAgeMs !== undefined && { maxAgeMs }) };
     try {
       const subscription = subscriptionForCheck(this.subscription);
       const checked = await check.call(context, this.options.arguments, this.cursor, limits, subscription);
-      this.cursor = checked.cursor;
-      return checked;
+      if (!checked.hasMore) this.replayMaxAgeMs = undefined;
+      return this.checkedEvents(checked, oldest);
     } catch (error) {
       this.options.logger.warn(`check() of event "${this.eventName}" failed for stream ${this.subscription.id}`, error);
-      this.push(EVENTS_NOTIFICATIONS.error, {
-        error: { code: -32603, message: 'UpstreamError', data: { reason: 'check() failed' } },
-      });
-      return undefined;
+      return { occurrences: [], cursor: this.cursor, truncated: false, failed: true };
     }
   }
 
-  /** Call `check()` again after its interval, for as long as the stream is open. */
-  private scheduleCheck(nextPollMs: number | undefined): void {
+  /** Call `check()` again after its interval, or at once when it has more, for as long as the stream is open. */
+  private scheduleCheck(checked: CheckedEvents | undefined): void {
     if (this.closed) return;
-    this.checkTimer = setTimeout(() => this.start(() => this.runCheck()), nextPollMs ?? this.options.checkIntervalMs);
+    const waitMs = checked?.hasMore ? 0 : (checked?.nextPollMs ?? this.options.checkIntervalMs);
+    this.checkTimer = setTimeout(() => this.start(() => this.runCheck()), waitMs);
     this.checkTimer.unref?.();
   }
 
@@ -360,26 +375,49 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
       return;
     }
     const checked = await this.check();
-    if (checked?.truncated) this.pushActive(true);
-    if (checked) this.pushChecked(checked);
-    this.scheduleCheck(checked?.hasMore ? 0 : checked?.nextPollMs);
+    this.pushChecked(checked, false);
+    this.scheduleCheck(checked);
   }
 
-  /** Deliver the items a `check()` returned, each validated against the payload schema. */
-  private pushChecked(checked: EventCheckResult<Record<string, unknown>>): void {
+  /** The items of a `check()` as occurrences, without those `maxAgeMs` skips and those that are not the payload. */
+  private checkedEvents(checked: EventCheckResult<Record<string, unknown>>, oldest: number | undefined): CheckedEvents {
     const { event } = this.options;
-    for (const item of checked.events) {
+    const occurrences: CheckedEvents['occurrences'] = [];
+    let truncated = checked.truncated === true;
+    for (const { data, eventId = newEventId(), timestamp = new Date().toISOString(), cursor } of checked.events) {
+      if (oldest !== undefined && Date.parse(timestamp) < oldest) {
+        truncated = true;
+        continue;
+      }
       try {
-        this.pushEvent({
-          eventId: item.eventId ?? newEventId(),
-          name: event.name,
-          timestamp: item.timestamp ?? new Date().toISOString(),
-          data: event.parsePayload(item.data),
-        });
+        const occurrence = { eventId, name: event.name, timestamp, data: event.parsePayload(data) };
+        occurrences.push({ occurrence, cursor });
       } catch (error) {
         this.options.logger.warn(`check() of event "${event.name}" returned data that is not its payload`, error);
       }
     }
+    return { ...checked, occurrences, truncated };
+  }
+
+  /**
+   * Deliver what a `check()` gave. Only its last event has the cursor after all of them, and `active` has the one before
+   * them, so a stream that is cut in between loses none.
+   */
+  private pushChecked({ occurrences, cursor, truncated, failed }: CheckedEvents, isFirst: boolean): void {
+    if (occurrences.length === 0) this.cursor = cursor;
+    if (isFirst || truncated) this.pushActive(truncated === true);
+    if (failed) {
+      this.push(EVENTS_NOTIFICATIONS.error, {
+        error: { code: -32603, message: 'UpstreamError', data: { reason: 'check() failed' } },
+      });
+    }
+    const last = occurrences.at(-1);
+    for (const checked of occurrences) {
+      const cursorAfter = checked === last ? cursor : (checked.cursor ?? this.cursor);
+      this.pushEvent(checked.occurrence, cursorAfter);
+      this.cursor = cursorAfter;
+    }
+    this.cursor = cursor;
   }
 
   /** A published occurrence as this stream's reader receives it; undefined when it is not for it. */
@@ -490,15 +528,19 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
 
   /** Queue the confirmation of the stream, or of a gap in it, with the cursor delivery continues from. */
   private pushActive(truncated: boolean): void {
+    if (this.queue.length === 0) this.sentCursor = this.cursor;
     this.push(EVENTS_NOTIFICATIONS.active, { cursor: this.cursor, truncated });
   }
 
   /** Queue one occurrence, with the cursor after it. */
-  private pushEvent(occurrence: EventOccurrence): void {
-    this.push(EVENTS_NOTIFICATIONS.event, { ...occurrence, cursor: this.cursor });
+  private pushEvent(occurrence: EventOccurrence, cursor: string | null): void {
+    this.push(EVENTS_NOTIFICATIONS.event, { ...occurrence, cursor });
   }
 
-  /** Queue a notification tagged with the stream's id; a queue a slow client let fill up is replaced by a gap. */
+  /**
+   * Queue a notification tagged with the stream's id. A queue a slow client let fill up is replaced by a gap, with the
+   * last cursor that was sent: a client that opens the stream again from it gets what was dropped.
+   */
   private push(method: string, params: Record<string, unknown>): void {
     if (this.closed) return;
     const meta = { [MCP_20260728_META.subscriptionId]: this.options.requestId };
@@ -506,7 +548,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
       this.queue.length = 0;
       this.queue.push({
         method: EVENTS_NOTIFICATIONS.active,
-        params: { cursor: this.cursor, truncated: true, _meta: meta },
+        params: { cursor: this.sentCursor, truncated: true, _meta: meta },
       });
     }
     this.queue.push({ method, params: { ...params, _meta: meta } });

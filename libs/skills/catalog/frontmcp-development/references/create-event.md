@@ -1470,7 +1470,11 @@ export const ticketUpdated = event({
     if (cursor === null) return { events: [], cursor: await tickets.currentPosition() };
     const page = await tickets.changesSince(cursor, { queue: args.queue, limit: limits?.maxEvents });
     return {
-      events: page.changes.map((change) => ({ data: { ticketId: change.id, queue: change.queue } })),
+      events: page.changes.map((change) => ({
+        eventId: change.id,
+        data: { ticketId: change.ticketId, queue: change.queue },
+        cursor: change.position,
+      })),
       cursor: page.position,
       hasMore: page.hasMore,
     };
@@ -1479,15 +1483,18 @@ export const ticketUpdated = event({
 ```
 
 - `check(args, null)` returns no events and the current position.
-- Each item is `{ data, eventId?, timestamp? }`. `data` must match `payloadSchema`; an item without an id or a time
-  gets `evt_…` and the time of the poll. Set `eventId` to the upstream's id of the event, a different one for each event:
+- Each item is `{ data, eventId?, timestamp?, cursor? }`. `data` must match `payloadSchema`; an item without an id or a
+  time gets `evt_…` and the time of the poll. Set `eventId` to the upstream's id of the event, a different one for each
+  event: a client that reads the event again after a cut stream knows it by that id, while `evt_…` is a new one each time;
   the webhook loop can queue an item a second time, and then sends it with the same `webhook-id`, so a receiver that
   deduplicates takes it once.
+- The `cursor` of an item is the position after it, for an upstream that has one. A [stream](#streaming) that ends in the
+  middle of what one `check()` returned goes on after the last item the client got; without it, those items come again.
 - `limits` is `{ maxEvents, maxAgeMs? }` from the request. `check()` must return at most `limits.maxEvents` items,
   with a cursor after the last one it returned and `hasMore: true` when more are waiting: the server fails a poll
   whose `check()` returned more, with `InvalidEventPublishError` (`check() returned <n> events, more than
 limits.maxEvents (<max>)`), rather than drop events past the cursor. It also leaves out items whose `timestamp` is
-  older than `maxAgeMs`.
+  older than `maxAgeMs`. A stream has `maxAgeMs` for the replay from its cursor only, not for the reads after it.
 - The answer may set `truncated`, `hasMore` and `nextPollMs`; they go to the client as they are.
 - `match()`, `transform()` and `audience` do not apply: `check()` gets the arguments and the subscription, and filters
   itself.
@@ -1591,8 +1598,10 @@ request. When the server closes the stream, the request is answered with an empt
 - A refusal is a JSON-RPC error answer, and no stream opens. The checks and the rule for anonymous callers are those
   of [`events/poll`](#who-may-poll), with `Unsupported` for an event that is not offered by push.
 - A `cursor` replays what the buffer of published events still holds after it (see
-  [Events that are published](#events-that-are-published)); `null`, or none, starts from now. The `cursor` of an
-  `event` or a `heartbeat` is the one to open the next stream, or to poll, from.
+  [Events that are published](#events-that-are-published)); `null`, or none, starts from now. The last `cursor` of a
+  stream, of whatever notification, is the one to open the next stream, or to poll, from: it is never ahead of an event
+  that was not sent. `active` has the one before the events that follow it, and an `event` whose item of `check()` names
+  none has the one before it, until the last of them.
 - An event with `check()` is read by calling it when the stream opens and then at its `nextPollMs`
   (`events.poll.nextPollMs` when it names none), at once while it answers `hasMore`.
 - A reader the event's `authorities` or `authorize()` no longer allow is ended with `terminated` and
@@ -1605,7 +1614,7 @@ request. When the server closes the stream, the request is answered with an empt
   expired, `events/stream` is refused with `Forbidden`, its push subscription ends with an
   `EventSubscriptionTerminatedError`, and you connect again with a new one.
 - A client that reads too slowly gets a gap, not memory growth: past 1000 waiting notifications, they are replaced by
-  one `active` with `truncated: true`.
+  one `active` with `truncated: true` and the last cursor it was sent, from which a new stream replays what it missed.
 
 `onSubscribe(args, subscription)` runs when the stream opens, with `subscription.mode` `'push'`; when it throws, the
 request fails. `onUnsubscribe(args, subscription, 'closed')` runs when the stream ends, in a request of its reader
@@ -1697,15 +1706,15 @@ held sends its own secret again at once. `cancel()` waits for an `events/subscri
 | push    | Opens one `events/stream`. A stream that ends, or sends nothing for `heartbeatTimeoutMs` (60000), is opened again from the latest cursor after `pollFloorMs`, and retried as above                                                                                                                                        |
 | webhook | Generates a `whsec_` secret, registers it with the receiver, calls `events/subscribe`, and calls it again once 80% of the time to `refreshBefore` has passed (hourly for `null`, or for a `refreshBefore` that is not a date; never later than the longest timer, about 24.8 days). `cancel()` sends `events/unsubscribe` |
 
-Each subscription keeps the latest cursor it was sent (an occurrence's, a heartbeat's, a poll result's, a subscribe
-result's) in `subscription.cursor` and in the cursor store, keyed by the event name and the arguments, and starts
-from the stored one next time. The default store is in memory; pass `cursorStore: { get(key), set(key, cursor) }` to
-keep cursors across runs. The stored cursor is the latest position the server sent, which is set when an occurrence
-or a poll result arrives, before the application has read it: occurrences received but not yet processed when the
-process stops are not replayed from it (a poll result's occurrences carry no cursor of their own, so the client has no
-position between them to keep). Where losing them matters, record what you processed (its `eventId`, and in push and
-webhook mode its `cursor`) and pass that position as `options.cursor` on restart, and process each occurrence so that
-handling it twice is harmless. `options.cursor` overrides it (`null` is "from now"), and `options.maxAgeMs` bounds the
+Each subscription keeps the cursor of what your code is done with, in `subscription.cursor` and in the cursor store,
+keyed by the event name and the arguments, and starts from the stored one next time. The default store is in memory;
+pass `cursorStore: { get(key), set(key, cursor) }` to keep cursors across runs. An occurrence counts once the iteration
+asks for the next one, so what your code has not read when the process stops, and the occurrence it was working on, come
+again. So does the one you leave the loop on with `break`, and all occurrences of a poll result until the last one is
+done, as they carry no cursor of their own: process each occurrence so that handling it twice is harmless, by its
+`eventId`. In webhook mode the server goes on from its own position while the subscription lives, so an occurrence the
+receiver has answered comes again only to a subscription made anew.
+`options.cursor` overrides the stored cursor (`null` is "from now"), and `options.maxAgeMs` bounds the
 replay of the first request. `options.onTruncated(cursor)` is told when the server skipped events (`truncated`, or a
 `gap` envelope); `options.onError(error)` gets `notifications/events/error`. `options.maxEvents` caps each poll.
 

@@ -7727,6 +7727,41 @@ my-server find-orders --no-late     # sends { "late": false }, as --late false d
 
 **Automatic fix:** no
 
+## BC2-480: No cursor of an event stream or of the events client passes an event that was not received
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x every notification that `events/stream` sends for one `check()` has the cursor after all of its events, `active` included. A stream that ends in between is opened again behind events that were never sent. In 2.0 `active` has the cursor before them, an event has the one its item gives (`cursor`, new and optional) or else the one before it, and the last event has the cursor `check()` returned. After a cut, a client without item cursors gets the events of that `check()` again, so an item needs its own `eventId`: without one it gets a new id at each read, and a client can't tell that it has the event.
+
+Also on a stream: a heartbeat moves on past published events that are not for its reader. `active` comes first also when the first `check()` fails, then `error`. `maxAgeMs` bounds the replay only, and older items that `check()` returns anyway are left out with `truncated: true`. After a gap from slow reading, the cursor is the last one that was sent.
+
+The events client (`client.events`) keeps the cursor of what your code is done with, in `subscription.cursor` and in the `cursorStore`. An occurrence counts once your loop asks for the next one. In 1.x the cursor moves when an answer arrives, so occurrences that your code has not read when the process ends are lost. In 2.0 they come again, and so does the one your code was working on, or left the loop on.
+
+To change: set `eventId`, and `cursor` where the upstream has a position for each event, on the items of `check()`. Make the handling of an occurrence safe to repeat, by its `eventId`. A test that reads `subscription.cursor` right after an occurrence asks for the next one first.
+
+**Before:**
+
+```typescript
+// 1.x: a stream that ends after `active` or the first event goes on after both, so the rest is lost
+async check(args, cursor, limits) {
+  const page = await tickets.changesSince(cursor, { limit: limits?.maxEvents });
+  return { events: page.changes.map((change) => ({ data: change })), cursor: page.position };
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: it goes on after the last event it got; each event keeps its id when it is read again
+async check(args, cursor, limits) {
+  const page = await tickets.changesSince(cursor, { limit: limits?.maxEvents });
+  const events = page.changes.map((change) => ({ data: change, eventId: change.id, cursor: change.position }));
+  return { events, cursor: page.position };
+}
+```
+
+**Automatic fix:** no
+
 ## BC2-359: createEdgeMcp() serves every app at its own path, and /metrics
 
 **Package:** `@frontmcp/edge` | **Category:** change | **Severity:** low

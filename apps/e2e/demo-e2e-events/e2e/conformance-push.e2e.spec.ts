@@ -212,6 +212,44 @@ describe('Events conformance: push', () => {
     expect(active.params).toMatchObject({ cursor: null, truncated: false });
   });
 
+  it.each([
+    [1, false],
+    [2, false],
+    [3, false],
+    [4, false],
+    [1, true],
+    [2, true],
+    [3, true],
+    [4, true],
+  ])('loses no event when a stream breaks after %i notifications (whole reads: %s)', async (count, wholeReads) => {
+    const params = { name: 'conformance.replayed', arguments: { wholeReads } };
+    await conformance.control(operator, 'conformance_upstream', { action: 'append', count: 3 });
+    const seqsOf = (messages: WireMessage[]) =>
+      messages.filter(isNotification(EVENT)).map((message) => (message.params?.['data'] as { seq: number }).seq);
+
+    const { stream } = await openConfirmed('judy', { ...params, cursor: '0' });
+    await waitForCount(stream, EVENT, 3);
+    const received = stream.messages.slice(0, count);
+    await stream.close();
+    const resumed = await openConfirmed('judy', { ...params, cursor: received.at(-1)?.params?.['cursor'] });
+    await resumed.stream.waitFor(isNotification(HEARTBEAT));
+
+    const missing = [1, 2, 3].slice(count - 1);
+    const replayed = seqsOf(resumed.stream.messages);
+    expect(seqsOf(received)).toEqual([1, 2, 3].slice(0, count - 1));
+    expect(replayed).toEqual(wholeReads && missing.length > 0 ? [1, 2, 3] : missing);
+    expect(resumed.active.params).toMatchObject({ truncated: false });
+  });
+
+  it('confirms a stream before it tells that the first read of the upstream failed', async () => {
+    await conformance.control(operator, 'conformance_upstream', { action: 'fail', count: 1 });
+
+    const { stream } = await openConfirmed('ken', { name: 'conformance.replayed', cursor: '0' });
+    await stream.waitFor(isNotification('notifications/events/error'));
+
+    expect(stream.messages.slice(0, 2).map(({ method }) => method)).toEqual([ACTIVE, 'notifications/events/error']);
+  });
+
   it('replays from a cursor, leaving out what is older than maxAgeMs and saying truncated', async () => {
     const topic = freshTopic();
     const first = await openConfirmed('judy', { name: 'conformance.emitted', arguments: { topic } });

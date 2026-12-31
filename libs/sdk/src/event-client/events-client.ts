@@ -120,16 +120,27 @@ class MemoryCursorStore implements EventCursorStore {
   }
 }
 
+/** An occurrence for the application, with the position after it where the server gave one. */
+interface QueuedOccurrence {
+  occurrence: EventOccurrence;
+  cursor?: string | null;
+}
+
 /** The occurrences of one subscription, deduplicated by `eventId`, consumed by one async iteration. */
 class OccurrenceQueue implements AsyncIterable<EventOccurrence> {
-  private readonly items: EventOccurrence[] = [];
+  private readonly items: QueuedOccurrence[] = [];
+  /** The occurrence the application works on, until it asks for the next one. */
+  private inHand?: QueuedOccurrence;
   private readonly seen = new Set<string>();
   private waiter?: { resolve: (result: IteratorResult<EventOccurrence>) => void; reject: (error: Error) => void };
   private ended = false;
   private failure?: Error;
 
-  /** Calls `onReturn` when the consumer leaves the iteration early. */
-  constructor(private readonly onReturn: () => Promise<void>) {}
+  /** Calls `onReturn` when the consumer leaves the iteration early, and `onHandled` with each position it is done with. */
+  constructor(
+    private readonly onReturn: () => Promise<void>,
+    private readonly onHandled: (cursor: string | null) => void,
+  ) {}
 
   /** Queue an occurrence, unless it was seen or the queue ended. */
   push(occurrence: EventOccurrence): void {
@@ -138,8 +149,21 @@ class OccurrenceQueue implements AsyncIterable<EventOccurrence> {
     if (this.seen.size > DEDUPE_WINDOW) this.seen.delete(this.seen.values().next().value as string);
     const waiter = this.waiter;
     this.waiter = undefined;
-    if (waiter) waiter.resolve({ value: occurrence, done: false });
-    else this.items.push(occurrence);
+    const queued: QueuedOccurrence = { occurrence };
+    if (!waiter) {
+      this.items.push(queued);
+      return;
+    }
+    this.inHand = queued;
+    waiter.resolve({ value: occurrence, done: false });
+  }
+
+  /** The server's position is `cursor` now: the application's is, once it is done with what is queued. */
+  reach(cursor: string | null): void {
+    if (this.ended) return;
+    const last = this.items.at(-1) ?? this.inHand;
+    if (last) last.cursor = cursor;
+    else this.onHandled(cursor);
   }
 
   /** End the iteration: at once when cancelled, or with `failure` once the queued occurrences are read. */
@@ -166,10 +190,12 @@ class OccurrenceQueue implements AsyncIterable<EventOccurrence> {
     };
   }
 
-  /** The next occurrence, once there is one. */
+  /** The next occurrence, once there is one; the application is done with the one before. */
   private next(): Promise<IteratorResult<EventOccurrence>> {
-    const item = this.items.shift();
-    if (item) return Promise.resolve({ value: item, done: false });
+    const handled = this.inHand;
+    this.inHand = this.items.shift();
+    if (handled?.cursor !== undefined) this.onHandled(handled.cursor);
+    if (this.inHand) return Promise.resolve({ value: this.inHand.occurrence, done: false });
     if (this.failure) return Promise.reject(this.failure);
     if (this.ended) return Promise.resolve({ value: undefined, done: true });
     return new Promise((resolve, reject) => {
@@ -199,6 +225,8 @@ class ClientEventSubscription implements EventSubscription {
   readonly arguments: Record<string, unknown>;
   readonly mode: EventDeliveryMode;
   cursor: string | null;
+  /** The latest cursor the server sent: the next request goes on from it. */
+  private receivedCursor: string | null;
   id: string | undefined;
   deliveryStatus: EventDeliveryStatus | undefined;
   private readonly queue: OccurrenceQueue;
@@ -219,7 +247,11 @@ class ClientEventSubscription implements EventSubscription {
     this.arguments = settings.arguments;
     this.mode = settings.mode;
     this.cursor = settings.cursor;
-    this.queue = new OccurrenceQueue(() => this.cancel());
+    this.receivedCursor = settings.cursor;
+    this.queue = new OccurrenceQueue(
+      () => this.cancel(),
+      (cursor) => this.keepCursor(cursor),
+    );
   }
 
   /** The iterator of its occurrences. */
@@ -288,16 +320,22 @@ class ClientEventSubscription implements EventSubscription {
     this.queue.end(new EventSubscriptionTerminatedError(this.name, error));
   }
 
-  /** Keep a cursor the server sent, and report a skip. */
+  /** Go on from a cursor the server sent, after the occurrences before it are queued, and report a skip. */
   private advance(cursor: string | null | undefined, truncated?: boolean): void {
-    this.cursor = cursor ?? null;
+    this.receivedCursor = cursor ?? null;
+    this.queue.reach(this.receivedCursor);
+    if (truncated) this.settings.options.onTruncated?.(this.receivedCursor);
+  }
+
+  /** Keep the position of what the application is done with: another run starts from it. */
+  private keepCursor(cursor: string | null): void {
+    this.cursor = cursor;
     const key = canonicalJson({ name: this.name, arguments: this.arguments });
     try {
-      Promise.resolve(this.settings.cursorStore.set(key, this.cursor)).catch(() => undefined);
+      Promise.resolve(this.settings.cursorStore.set(key, cursor)).catch(() => undefined);
     } catch {
-      // A store that throws must not lose what the caller is about to queue
+      // A store that throws must not end the subscription
     }
-    if (truncated) this.settings.options.onTruncated?.(this.cursor);
   }
 
   /** The wait before the next retry: the poll floor, doubled after each failure in a row, at most a minute. */
@@ -310,7 +348,11 @@ class ClientEventSubscription implements EventSubscription {
   /** The parameters every request of the subscription carries, with the replay bound on the first one only. */
   private subscriptionParams(): Record<string, unknown> {
     const { maxAgeMs } = this.settings.options;
-    const params: Record<string, unknown> = { name: this.name, arguments: this.arguments, cursor: this.cursor };
+    const params: Record<string, unknown> = {
+      name: this.name,
+      arguments: this.arguments,
+      cursor: this.receivedCursor,
+    };
     if (this.firstRequest && maxAgeMs !== undefined) params['maxAgeMs'] = maxAgeMs;
     this.firstRequest = false;
     return params;
@@ -321,8 +363,8 @@ class ClientEventSubscription implements EventSubscription {
     const { maxEvents } = this.settings.options;
     const params = { ...this.subscriptionParams(), ...(maxEvents !== undefined && { maxEvents }) };
     const result = PollEventsResultSchema.parse(await this.settings.transport.request(EVENTS_METHODS.poll, params));
-    this.advance(result.cursor, result.truncated);
     for (const occurrence of result.events) this.queue.push(occurrence);
+    this.advance(result.cursor, result.truncated);
     this.failedAttempts = 0;
     if (result.hasMore) return 0;
     return Math.max(result.nextPollMs ?? this.settings.pollFloorMs, this.settings.pollFloorMs);
@@ -410,8 +452,8 @@ class ClientEventSubscription implements EventSubscription {
       const { _meta: _subscriptionMeta, ...fields } = params;
       const occurrence = EventOccurrenceSchema.safeParse(fields);
       if (!occurrence.success) return;
-      this.advance(occurrence.data.cursor);
       this.queue.push(occurrence.data);
+      this.advance(occurrence.data.cursor);
     } else if (method === EVENTS_NOTIFICATIONS.error || method === EVENTS_NOTIFICATIONS.terminated) {
       const error = EventErrorSchema.safeParse(params['error']);
       if (!error.success) return;
@@ -429,8 +471,8 @@ class ClientEventSubscription implements EventSubscription {
       secret,
       listener: {
         onEvent: (occurrence) => {
-          this.advance(occurrence.cursor);
           this.queue.push(occurrence);
+          this.advance(occurrence.cursor);
         },
         onGap: (cursor) => this.advance(cursor, true),
         onTerminated: (error) => this.terminate(error),

@@ -1,5 +1,9 @@
+import { randomUUID } from '@frontmcp/utils';
+
 /** One change of the test upstream that `conformance.replayed` reads. */
 export interface UpstreamChange {
+  /** The upstream's id of the change, also when it is read again. */
+  id: string;
   seq: number;
   topic: string;
 }
@@ -20,7 +24,9 @@ class ConformanceState {
 
   /** Add `count` changes to the upstream for a topic. */
   append(topic: string, count: number): void {
-    for (let index = 0; index < count; index++) this.changes.push({ seq: this.changes.length + 1, topic });
+    for (let index = 0; index < count; index++) {
+      this.changes.push({ id: randomUUID(), seq: this.changes.length + 1, topic });
+    }
   }
 
   /** Forget everything, between tests. */
