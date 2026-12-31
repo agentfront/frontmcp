@@ -2,9 +2,9 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import { UnsubscribeEventRequestSchema, UnsubscribeEventResultSchema, type AuthInfo } from '@frontmcp/protocol';
 
 import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
-import { EventForbiddenError } from '../../errors';
 import { answerWithoutSubscription, callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-dialect';
-import { eventSubscriberOf, type EventSubscriberIdentity } from '../event-subscriber';
+import { webhookOwnerOf } from '../event-gates';
+import { type EventSubscriberIdentity } from '../event-subscriber';
 import type EventRegistry from '../event.registry';
 import {
   subscriptionWithoutSecrets,
@@ -90,13 +90,8 @@ export default class EventUnsubscribeFlow extends FlowBase<typeof name> {
   @Stage('requireSubscriber')
   async requireSubscriber() {
     const { authInfo, dialect } = this.state.required;
-    const owner = eventSubscriberOf(authInfo, this.scope.authoritiesContextBuilder);
-    if (!owner) {
-      const eventName = this.input.request.params.name;
-      const codes = EVENT_DIALECTS[dialect].errorCodes;
-      throw new EventForbiddenError(codes, eventName, 'a webhook subscription needs a signed-in caller');
-    }
-    this.state.set('owner', owner);
+    const { errorCodes } = EVENT_DIALECTS[dialect];
+    this.state.set('owner', webhookOwnerOf(this.scope, authInfo, this.input.request.params.name, errorCodes));
   }
 
   /** Remove the subscription the caller's key names, tell its event and `events:ended`; keep it in the state. */

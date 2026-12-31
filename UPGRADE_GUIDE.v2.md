@@ -5576,14 +5576,15 @@ marked argument sends the argument in its `Mcp-Param-*` header too.
 
 **Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-484-the-events-client-asks-only-servers-that-announce-mcp-events-and-follows-their-heartbeat)
 
-**Applies when:** code catches what `client.events` throws for a server without events, or a test counts on the time of a reconnection:
+**Applies when:** code catches what `client.events` throws for a server without events, subscribes after `client.events.close()`, or a test
+counts on the time of a reconnection:
 
 ```bash
 rg -n "events\.(list|subscribe)\(|heartbeatTimeoutMs|EventRequestError" -g '*.{ts,js,mts,mjs}' -g '!node_modules'
 ```
 
 **Change:** where the code tests `rpcCode === -32601`, test for `EventsNotSupportedError`. Set `heartbeatTimeoutMs: 60_000` for the
-fixed time of 1.x.
+fixed time of 1.x. Make a new client instead of one that was closed.
 
 **Verify:** against a server without events, `client.events.list()` rejects with `EVENTS_NOT_SUPPORTED`.
 

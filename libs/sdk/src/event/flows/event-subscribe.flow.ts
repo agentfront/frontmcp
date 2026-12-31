@@ -17,9 +17,9 @@ import {
   type EventErrorCodes,
 } from '../../errors';
 import { callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-dialect';
-import { assertEventAuthorities } from '../event-gates';
+import { assertEventAuthorities, webhookOwnerOf } from '../event-gates';
 import { ownerIdentityOf } from '../event-owner';
-import { eventSubscriberOf, type EventSubscriberIdentity } from '../event-subscriber';
+import { type EventSubscriberIdentity } from '../event-subscriber';
 import type EventRegistry from '../event.registry';
 import { accessRevokedError, terminateEventSubscription } from '../subscription/event-subscription-termination';
 import {
@@ -199,10 +199,7 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
   @Stage('requireSubscriber')
   async requireSubscriber() {
     const { authInfo, event } = this.state.required;
-    const owner = eventSubscriberOf(authInfo, this.scope.authoritiesContextBuilder);
-    if (!owner)
-      throw new EventForbiddenError(this.codes, event.name, 'a webhook subscription needs a signed-in caller');
-    this.state.set('owner', owner);
+    this.state.set('owner', webhookOwnerOf(this.scope, authInfo, event.name, this.codes));
   }
 
   /** Evaluate the event's `authorities` with the subscription arguments as input. */

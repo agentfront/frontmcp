@@ -1619,6 +1619,7 @@ request. When the server closes the stream, the request is answered with an empt
   none has the one before it, until the last of them.
 - An event with `check()` is read by calling it when the stream opens and then at its `nextPollMs`
   (`events.poll.nextPollMs` when it names none), at once while it answers `hasMore`.
+  While 500 notifications wait for a client that does not read, `check()` is not called: your upstream keeps the rest.
 - A reader the event's `authorities` or `authorize()` no longer allow is ended with `terminated` and
   `{ "code": -32024, "message": "Forbidden", "data": { "reason": "Access revoked" } }`. Access is checked again
   every `subscriptions.reauthorizeEveryMs` (see [Over a subscription's life](#over-a-subscriptions-life)).
@@ -1706,8 +1707,13 @@ is sent once more with the event types listed again. A server that knows only `i
 The client sends no `events/*` request to a server that does not announce MCP Events in its capabilities:
 `list()` and `subscribe()` reject with `EventsNotSupportedError` (`EVENTS_NOT_SUPPORTED`). An own transport tells with
 `serverSettings()`; without that method the client cannot know, and asks. `list()` leaves out an event whose `x-mcp-header`
-marks break the rules, with a warning. With `onListChanged`, a client over HTTP listens for changes of the event types
-where the server announces `listChanged`, reads the list again and hands it over; FrontMCP servers do not announce it.
+marks break the rules, with a warning, and `subscribe()` to it rejects with `EVENT_DEFINITION_INVALID`. With
+`onListChanged`, a client over HTTP listens for changes of the event types where the server announces `listChanged`, reads
+the list again and hands it over when it is another one; FrontMCP servers do not announce it. After `events.close()` the
+client is done: `subscribe()` rejects with `EVENTS_CLIENT_CLOSED`.
+
+A server does not pass on the events of its remote apps (`App.remote()`): a client that wants them subscribes at the
+remote server itself.
 
 `subscribe(name, args, options?)` resolves once the server accepted the subscription and rejects with its refusal
 (`EventRequestError`, with `rpcCode`, `method` and `data`). The subscription is an async iterable of occurrences,

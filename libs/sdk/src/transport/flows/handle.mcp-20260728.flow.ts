@@ -19,6 +19,7 @@ import { resolvePartitionKey } from '@frontmcp/guard';
 import { safeParseInput, internalZ as z } from '@frontmcp/lazy-zod';
 import {
   MCP_20260728_META,
+  PROTOCOL_2026_07_28,
   StreamEventsRequestSchema,
   type LoggingLevel,
   type SubscriptionFilter,
@@ -47,6 +48,7 @@ import { resolvePlatformType, supportsChannels, type ClientCapabilities, type Cl
 import { hasExpiredCaller, MAX_RESOURCE_SUBSCRIPTIONS, sessionCallerOf } from '../../notification/notification.service';
 import { type Scope } from '../../scope';
 import { composeCallerInstructions } from '../../skill/skill-instructions.helper';
+import { toolCallRefusal } from '../../tool/tool-call-gate';
 import {
   countListenStream,
   createSubscriptionStream,
@@ -62,6 +64,7 @@ import {
   validate20260728Request,
   watchRequestCancellation,
   type JsonRpcErrorPayload,
+  type UnknownEntryAnswer,
 } from '../mcp-20260728';
 import { clientSupportsTasks, TASKS_EXTENSION_ID, tasksExtensionRequired } from '../mcp-20260728/tasks-extension';
 import { mcpRequestSurface } from '../mcp-handlers/mcp-surface';
@@ -113,6 +116,8 @@ export const stateSchema = z.object({
   isAnonymous: z.boolean().default(true),
   /** Whether the client declared this revision itself (not served under it by default). */
   clientDeclaredRevision: z.boolean().optional(),
+  /** Set for a caller who may not know the tool or event the request names: the answer in place of running it. */
+  answerAsUnknown: (z.any() as z.ZodType<UnknownEntryAnswer>).optional(),
 });
 
 const name = 'handle:mcp-202607280728' as const;
@@ -310,13 +315,15 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       strictHeaders: clientDeclaredRevision && !this.stdioOrigin,
     });
 
-    if (!result.ok) {
+    const answerAsUnknown = !result.ok && result.tellsOfEntry ? await this.answerAsUnknown(body) : undefined;
+    if (!result.ok && !answerAsUnknown) {
       this.log.info('validate: rejected', { code: result.error.code, message: result.error.message });
       this.respond(errorResponse(result.status, result.error, body['id']));
       return;
     }
 
-    this.state.set('version', result.version);
+    this.state.set('answerAsUnknown', answerAsUnknown);
+    this.state.set('version', result.ok ? result.version : PROTOCOL_2026_07_28);
     this.state.set('clientDeclaredRevision', clientDeclaredRevision);
   }
 
@@ -350,6 +357,60 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
   private findInputSchema(scope: Scope, method: string, name: string): Record<string, unknown> | null {
     const entry = method === 'tools/call' ? lookupTool(scope, name) : scope.events?.findByName(name);
     return entry?.getInputJsonSchema() ?? null;
+  }
+
+  /**
+   * What the caller of a request with a wrong `Mcp-Param-*` header is answered when no list shows it the tool or event:
+   * the header error would tell that there is one, and of its argument. Undefined for a caller who may know.
+   */
+  private async answerAsUnknown(body: Record<string, unknown>): Promise<UnknownEntryAnswer | undefined> {
+    const {
+      name,
+      arguments: args = {},
+      _meta: requestMeta,
+    } = body['params'] as {
+      name: string;
+      arguments?: Record<string, unknown>;
+      _meta?: Record<string, unknown>;
+    };
+    this.identifyClient(requestMeta);
+    const ctx = { authInfo: this.callerAuthInfo(), surface: mcpRequestSurface(this.scope) };
+    if (body['method'] === 'tools/call') {
+      const refusal = await toolCallRefusal(this.scope as unknown as Scope, { name, args, requestMeta, ctx });
+      return refusal && { refusal };
+    }
+    const platform = this.tryGetContext()?.platformType;
+    return this.scope.events?.answerOfUnusableEvent({
+      method: String(body['method']),
+      name,
+      arguments: args,
+      ctx,
+      platform,
+    });
+  }
+
+  /** Record who sends the request; a client that sends no clientInfo still has the platform its capabilities declare. */
+  private identifyClient(meta: Record<string, unknown> = {}): void {
+    const clientInfo = toClientInfo(meta[MCP_20260728_META.clientInfo]);
+    const clientCapabilities = (meta[MCP_20260728_META.clientCapabilities] ?? {}) as ClientCapabilities;
+    const platformDetection = this.scope.metadata.transport?.platformDetection;
+    this.tryGetContext()?.setClientInfo(
+      clientInfo,
+      resolvePlatformType(clientInfo, clientCapabilities, platformDetection),
+    );
+  }
+
+  /**
+   * The caller as the shared handlers get it. No session is presented: this revision has none, so the request has no
+   * verified session (`extra.sessionId`), and anything kept across requests falls back to the authenticated caller. The
+   * handlers still key per-request state (provider views, notifications) off an id: it names the request only (#629).
+   */
+  private callerAuthInfo() {
+    const auth = this.rawInput.request[ServerRequestTokens.auth] as Authorization | undefined;
+    const sessionId = auth?.session?.id ?? this.tryGetContext()?.sessionId;
+    if (auth) return { ...authInfoFromAuthorization(auth), sessionId };
+    // A stdio caller presents no credential, so the handlers get only the per-request id
+    return this.stdioOrigin && { sessionId };
   }
 
   @Stage('router')
@@ -526,23 +587,8 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       return;
     }
 
-    const meta = ((body['params'] as { _meta?: Record<string, unknown> } | undefined)?._meta ?? {}) as Record<
-      string,
-      unknown
-    >;
-    // A client that sends no clientInfo still has the platform its capabilities declare (MCP Apps)
-    const clientInfo = toClientInfo(meta[MCP_20260728_META.clientInfo]);
-    const clientCapabilities = (meta[MCP_20260728_META.clientCapabilities] ?? {}) as ClientCapabilities;
-    const platformDetection = this.scope.metadata.transport?.platformDetection;
-    this.tryGetContext()?.setClientInfo(
-      clientInfo,
-      resolvePlatformType(clientInfo, clientCapabilities, platformDetection),
-    );
-
-    const auth = request[ServerRequestTokens.auth] as Authorization | undefined;
-    const authInfo = auth
-      ? { ...authInfoFromAuthorization(auth), sessionId: auth.session?.id ?? this.tryGetContext()?.sessionId }
-      : {};
+    this.identifyClient((body['params'] as { _meta?: Record<string, unknown> } | undefined)?._meta);
+    const authInfo = (request[ServerRequestTokens.auth] && this.callerAuthInfo()) || {};
     const controller = new AbortController();
     const abort = () => controller.abort();
     (response as unknown as { on?: (event: string, cb: () => void) => void })?.on?.('close', abort);
@@ -551,7 +597,9 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     else stdioSignal?.addEventListener('abort', abort, { once: true });
 
     let opened;
+    const { answerAsUnknown } = this.state;
     try {
+      if (answerAsUnknown) throw answerAsUnknown.refusal;
       opened = await this.scope.runFlowForOutput('events:stream', {
         request: streamRequest.data,
         ctx: { authInfo, surface: mcpRequestSurface(this.scope) },
@@ -649,13 +697,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       typeof rawProgressToken === 'string' || typeof rawProgressToken === 'number' ? rawProgressToken : undefined;
     const sink = new RequestNotificationSink(logLevel, progressToken);
 
-    const clientInfo = toClientInfo(meta[MCP_20260728_META.clientInfo]);
-    const platformType = resolvePlatformType(
-      clientInfo,
-      clientCapabilities as ClientCapabilities,
-      this.scope.metadata.transport?.platformDetection,
-    );
-    this.tryGetContext()?.setClientInfo(clientInfo, platformType);
+    this.identifyClient(meta);
 
     const sentWebRequest = request[ServerRequestTokens.sentWebRequest] as Request | undefined;
     const cancellation = watchRequestCancellation(response, stdio ?? sentWebRequest);
@@ -665,19 +707,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       body,
       clientCapabilities,
       frontmcpContext: this.tryGetContext(),
-      authInfo: auth
-        ? {
-            // No session is presented: this revision has none, so the request has no verified
-            // session (`extra.sessionId`), and anything kept across requests falls back to the
-            // authenticated caller.
-            ...authInfoFromAuthorization(auth),
-            // The shared handlers still key per-request state (provider views, notifications)
-            // off an id. It names the request only, the same per-request id as the request
-            // context's `sessionId`; the request context does not vouch for it (#629).
-            sessionId: auth.session?.id ?? this.tryGetContext()?.sessionId,
-          }
-        : // A stdio caller presents no credential, so the handlers get only the per-request id.
-          stdio && { sessionId: this.tryGetContext()?.sessionId },
+      authInfo: this.callerAuthInfo(),
       isAnonymous: this.state.required.isAnonymous,
       transportPrincipal: stdio?.principal,
       viaStdio: stdio !== undefined,
@@ -692,6 +722,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
         }),
       notificationSink: sink,
       traceContext: extractTraceContext(meta),
+      answerAsUnknown: this.state.answerAsUnknown,
     } satisfies Parameters<typeof dispatch20260728>[0];
 
     // When the client opted into request-scoped notifications AND accepts SSE

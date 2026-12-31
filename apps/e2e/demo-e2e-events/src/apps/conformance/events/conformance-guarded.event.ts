@@ -40,3 +40,11 @@ export const conformanceRegistered = event({
     throw new Error('the test upstream refuses the registration');
   },
 });
+
+/** Test-only: an event no MCP client is offered, with an argument that travels in a header. */
+export const conformanceAgentOnly = event({
+  name: 'conformance.agent-only',
+  inputSchema: { region: z.string().meta({ 'x-mcp-header': 'Region' }) },
+  payloadSchema: { seq: z.number().int() },
+  availableWhen: { surface: ['agent'] },
+});

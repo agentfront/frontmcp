@@ -28,7 +28,13 @@ export interface JsonRpcErrorPayload {
   data?: unknown;
 }
 
-export type ValidationFailure = { ok: false; status: number; error: JsonRpcErrorPayload };
+export type ValidationFailure = {
+  ok: false;
+  status: number;
+  error: JsonRpcErrorPayload;
+  /** The refusal tells of an argument of the tool or event the request names, which its caller may not know of. */
+  tellsOfEntry?: boolean;
+};
 export type ValidationSuccess = { ok: true; version: string };
 export type ValidationResult = ValidationSuccess | ValidationFailure;
 
@@ -285,7 +291,7 @@ export function validate20260728Request(options: Validate20260728Options): Valid
   const target = params['name'];
   if (ARGUMENTS_AS_HEADERS.includes(method) && typeof target === 'string') {
     const failure = validateParamHeaders(headers, params, lookupInputSchema?.(method, target), strictHeaders);
-    if (failure) return failure;
+    if (failure) return { ...failure, tellsOfEntry: true };
   }
 
   return { ok: true, version: declaredVersion ?? IMPLEMENTED_PROTOCOL_VERSION };

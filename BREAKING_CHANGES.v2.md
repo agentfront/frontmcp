@@ -7834,9 +7834,9 @@ Over protocol 2026-07-28 a request repeats parts of its body in HTTP headers, an
 
 The client leaves out more tools whose `x-mcp-header` annotations break the rules of the specification, with a warning that names the reason: an annotation has to be a string, on an argument of the type `string`, `integer` or `boolean`, reached from the root of the input schema through `properties` only. One behind `items`, `anyOf` or `$ref`, or on an argument without a type, was ignored before, and the tool was listed.
 
-An argument of an event that is marked with `x-mcp-header` works as one of a tool: under protocol 2026-07-28 the server reads its `Mcp-Param-*` header on `events/poll`, `events/stream`, `events/subscribe` and `events/unsubscribe`, and answers `400` with `-32020` when it is missing or says something else than the body. Clients of FrontMCP send it. A client of your own has to, for events with such a mark.
+An argument of an event that is marked with `x-mcp-header` works as one of a tool: under protocol 2026-07-28 the server reads its `Mcp-Param-*` header on `events/poll`, `events/stream`, `events/subscribe` and `events/unsubscribe`, and answers `400` with `-32020` when it is missing or says something else than the body. Clients of FrontMCP send it. A client of your own has to, for events with such a mark. A caller whom no list shows the tool or event is not told of the header: it gets the answer for a name the server does not have, or the refusal of the event's `authorities`.
 
-New: requests about a task name it in `Mcp-Name`, as the tasks extension asks, so the client works with the tasks of other servers. `listEvents()` and `registerInputSchema('events', name, inputSchema)` tell the client the marks of events. A call refused with `-32020` is sent once more when the server lists another schema by now. The client keeps the caller's own `_meta` keys, such as `progressToken` and `traceparent`; the protocol version, client name, capabilities and log level stay its own.
+New: `listEvents()` and `registerInputSchema('events', name, inputSchema)` tell the client the marks of events. A call refused with `-32020` is sent once more when the server lists another schema by now. The client keeps the caller's own `_meta` keys, such as `progressToken` and `traceparent`; the protocol version, client name, capabilities and log level stay its own.
 
 **Before:**
 
@@ -7870,9 +7870,11 @@ App.remote('https://crm.example.com/mcp', {
 
 `client.events` of `connect()` and of `McpTestClient` sends no `events/*` request to a server whose capabilities do not name `io.modelcontextprotocol/events`: `list()` and `subscribe()` reject with `EventsNotSupportedError` (`EVENTS_NOT_SUPPORTED`). In 1.x the request is sent, and the server refuses it with `-32601`. A transport of your own is asked as before, unless it has the new method `serverSettings()`.
 
-A push stream is opened again when it was silent for three of the heartbeat intervals that the server granted. In 1.x it is after 60 seconds, whatever the interval; this stays for a server that grants none, and `heartbeatTimeoutMs` still sets a fixed time. The waits before a retry have a random part: between once and twice the time of 1.x, up to 60 seconds. An event whose `x-mcp-header` marks break the rules is left out of `list()`, with a warning.
+A push stream is opened again when it was silent for three of the heartbeat intervals that the server granted. In 1.x it is after 60 seconds, whatever the interval; this stays for a server that grants none, and `heartbeatTimeoutMs` still sets a fixed time. The waits before a retry have a random part: between once and twice the time of 1.x, up to 60 seconds. An event whose `x-mcp-header` marks break the rules is left out of `list()`, with a warning, and `subscribe()` to it rejects with `EVENT_DEFINITION_INVALID`.
 
-New: `httpEventsTransport(client)` subscribes to a remote server over HTTP, on a `McpStatelessClient`. `heartbeatMs` asks the server for an interval. `onListChanged` is told of the event types when the server says they changed.
+After `events.close()` the client takes no new subscription: `subscribe()` rejects with `EVENTS_CLIENT_CLOSED`. An event or a delivery without a `cursor` leaves the position as it was; in 1.x it set it to "from now", so a reconnection skipped what came meanwhile.
+
+New: `httpEventsTransport(client)` subscribes to a remote server over HTTP, on a `McpStatelessClient`. `heartbeatMs` asks the server for an interval. `onListChanged` is told of the event types when they are others than before.
 
 **Before:**
 

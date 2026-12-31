@@ -105,3 +105,14 @@ export class ConformanceEarlierTool extends ToolContext {
     return { id: identity.id };
   }
 }
+
+const agentOnlyInput = { region: z.string().meta({ 'x-mcp-header': 'Region' }) };
+
+/** Test-only: a tool no MCP client is offered, with an argument that travels in a header. */
+@Tool({ name: 'conformance_agent_only', inputSchema: agentOnlyInput, availableWhen: { surface: ['agent'] } })
+export class ConformanceAgentOnlyTool extends ToolContext {
+  /** Answer the region. */
+  async execute({ region }: z.infer<z.ZodObject<typeof agentOnlyInput>>) {
+    return { region };
+  }
+}

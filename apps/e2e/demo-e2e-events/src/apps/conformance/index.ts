@@ -2,6 +2,7 @@ import { App } from '@frontmcp/sdk';
 
 import { conformanceEmitted, conformanceRouted } from './events/conformance-emitted.event';
 import {
+  conformanceAgentOnly,
   conformanceGuarded,
   conformancePollOnly,
   conformanceRegistered,
@@ -9,6 +10,7 @@ import {
 } from './events/conformance-guarded.event';
 import { conformanceReplayed, conformanceUnreplayable } from './events/conformance-replayed.event';
 import {
+  ConformanceAgentOnlyTool,
   ConformanceEarlierTool,
   ConformanceEmitTool,
   ConformanceRevokeTool,
@@ -28,7 +30,14 @@ import {
     conformanceWebhookOnly,
     conformancePollOnly,
     conformanceRegistered,
+    conformanceAgentOnly,
   ],
-  tools: [ConformanceEmitTool, ConformanceUpstreamTool, ConformanceRevokeTool, ConformanceEarlierTool],
+  tools: [
+    ConformanceEmitTool,
+    ConformanceUpstreamTool,
+    ConformanceRevokeTool,
+    ConformanceEarlierTool,
+    ConformanceAgentOnlyTool,
+  ],
 })
 export class ConformanceApp {}

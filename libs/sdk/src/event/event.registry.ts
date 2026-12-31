@@ -23,6 +23,7 @@ import { type EventMetrics } from './delivery/event-metrics';
 import { type EventOutbox } from './delivery/event-outbox';
 import { namedSubscriber } from './event-reauthorization';
 import { webhookSubscriptionInfoOf, type EventSubscriptionInfo } from './event-subscription-info';
+import { answerOfUnusableEvent, type NamedEventRequest } from './event-visibility';
 import { EventInstance } from './event.instance';
 import { normalizeEvent } from './event.utils';
 import { type EventBuffer } from './poll/event-buffer';
@@ -175,6 +176,11 @@ export default class EventRegistry
   /** Whether any event is registered. */
   hasAny(): boolean {
     return this.eventsByName.size > 0;
+  }
+
+  /** What the caller of a request is answered who may not use the event it names (see `answerOfUnusableEvent`). */
+  answerOfUnusableEvent(request: NamedEventRequest): Promise<{ refusal?: Error } | undefined> {
+    return answerOfUnusableEvent(this.providers.getActiveScope(), this, request);
   }
 
   /** Record that this server can deliver events in `mode`. The part that implements a mode calls it at startup. */

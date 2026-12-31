@@ -23,7 +23,7 @@ import {
   type EventErrorCodes,
 } from '../errors';
 import { STATELESS_SESSION_ID } from '../transport/transport.types';
-import { eventSubscriberOf } from './event-subscriber';
+import { eventSubscriberOf, type EventSubscriberIdentity } from './event-subscriber';
 import type EventRegistry from './event.registry';
 
 /** Who polls or streams an event: a signed-in caller, or the anonymous callers of a public server together. */
@@ -74,6 +74,18 @@ export function eventReaderOf(
   // A new object for each request: the event's methods get it, and a change one makes stays with that request
   const subscriber: EventSubscriber = { sub: '', roles: [], permissions: [], scopes: [], claims: {} };
   return { principalKey: undefined, ...(quotaKey && { quotaKey }), subscriber };
+}
+
+/** The owner of a webhook subscription: an anonymous caller has none. */
+export function webhookOwnerOf(
+  scope: ScopeEntry,
+  authInfo: Partial<AuthInfo>,
+  eventName: string,
+  codes: EventErrorCodes,
+): EventSubscriberIdentity {
+  const owner = eventSubscriberOf(authInfo, scope.authoritiesContextBuilder);
+  if (!owner) throw new EventForbiddenError(codes, eventName, 'a webhook subscription needs a signed-in caller');
+  return owner;
 }
 
 /** The session the server verified for the request (`authInfo.extra.sessionId`); a stateless request has none. */
