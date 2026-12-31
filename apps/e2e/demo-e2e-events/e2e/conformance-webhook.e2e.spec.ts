@@ -16,7 +16,7 @@ import {
   rm,
 } from '@frontmcp/utils';
 
-import { ConformanceServer, ISO_TIMESTAMP, PROTOCOL_PATHS } from './conformance.helpers';
+import { ConformanceServer, delay, ISO_TIMESTAMP, PROTOCOL_PATHS } from './conformance.helpers';
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -150,6 +150,31 @@ describe('Events conformance: webhook subscriptions', () => {
       expect(sent.result?.['id']).not.toBe(left.result?.['id']);
       expect(leftAgain.result?.['deliveryStatus']).toBeUndefined();
       expect(refreshed.result).toMatchObject({ id: sent.result?.['id'], deliveryStatus: { active: true } });
+    });
+
+    it('keeps a subscription of 1.x while the one that takes its place is refused, and removes it afterwards', async () => {
+      const operator = await conformance.connect('operator', { path });
+      const ada = await conformance.connect('ada', { path });
+      const params = freshSubscription({ name: 'conformance.registered' });
+      const { topic } = params['arguments'] as { topic: string };
+      const emit = () => conformance.control(operator, 'conformance_emit', { event: 'conformance.registered', topic });
+      const deliveredTo = () => receiver.deliveries().map(({ subscriptionId }) => subscriptionId);
+      const { id } = (await conformance.rpc(ada, 'events/subscribe', params)).result as { id: string };
+      const earlier = await conformance.control<{ id: string }>(operator, 'conformance_store_as_earlier', { id });
+      await conformance.control(operator, 'conformance_upstream', { action: 'refuse-registration' });
+
+      const refused = await conformance.rpc(ada, 'events/subscribe', params);
+      await emit();
+      await receiver.waitForDeliveries(1);
+      const renewed = await conformance.rpc(ada, 'events/subscribe', params);
+      await emit();
+      await receiver.waitForDeliveries(2);
+      await delay(200);
+
+      expect(refused.error).toBeDefined();
+      expect(renewed.result?.['id']).toBe(id);
+      expect(earlier.id).not.toBe(id);
+      expect(deliveredTo()).toEqual([earlier.id, id]);
     });
 
     it('takes no id as input: a subscribe names its subscription by its key alone', async () => {

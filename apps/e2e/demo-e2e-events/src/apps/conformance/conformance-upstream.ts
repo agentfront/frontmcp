@@ -21,6 +21,8 @@ class ConformanceState {
   /** Whether the next `check()` skips what is pending and reports a gap. */
   gapNext = false;
   readonly revokedSubjects = new Set<string>();
+  /** How many of the next `onSubscribe` calls of `conformance.registered` throw. */
+  refusedRegistrations = 0;
 
   /** Add `count` changes to the upstream for a topic. */
   append(topic: string, count: number): void {
@@ -36,6 +38,7 @@ class ConformanceState {
     this.failuresLeft = 0;
     this.gapNext = false;
     this.revokedSubjects.clear();
+    this.refusedRegistrations = 0;
   }
 }
 

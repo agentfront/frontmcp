@@ -79,6 +79,7 @@ const plan = {
     'upsertSubscription',
     'notifySubscribed',
     'startReplay',
+    'removeSuperseded',
   ],
   post: ['buildResult'],
   finalize: ['finalize'],
@@ -374,13 +375,12 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
       ...(this.subscriptions.keysByTenant && { tenantKeyed: true }),
     };
     this.state.set('record', record);
-    const { superseded } = this.state;
-    if (superseded) await this.subscriptions.unsubscribe(superseded.id, authInfo, superseded);
     // Written only over what findSubscription read; only an explicit false is a write another subscribe won
     const { maxPerPrincipal } = this.subscriptions.settings;
     const expected = existing ?? this.state.abandoned ?? null;
-    // Counted again where it is stored: others may have been stored since `enforceLimits`
-    const written = await this.subscriptions.store.upsert(record, expected, existing ? undefined : maxPerPrincipal);
+    // Counted again where it is stored: others may have been stored since `enforceLimits`. The one it replaces still is
+    const mostHeld = maxPerPrincipal + (this.state.superseded ? 1 : 0);
+    const written = await this.subscriptions.store.upsert(record, expected, existing ? undefined : mostHeld);
     if (written === 'full') throw new EventResourceExhaustedError(this.codes, 'subscriptions', maxPerPrincipal);
     if (written === false) await this.adoptStored(!existing);
     const { createdAt } = this.state.required.record;
@@ -417,6 +417,13 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
       : await replays.begin(event, record, cursor, maxAgeMs);
     this.state.set({ record: { ...record, replay: step.replay }, truncated: step.truncated });
     if ('replaced' in step && step.replaced) await this.adoptStored(true);
+  }
+
+  /** Remove the subscription this one takes the place of, now that this one stands: a refused request leaves it as it was. */
+  @Stage('removeSuperseded')
+  async removeSuperseded() {
+    const { superseded } = this.state;
+    if (superseded) await this.subscriptions.unsubscribe(superseded.id, this.state.required.authInfo, superseded);
   }
 
   /** Answer with what a concurrent subscribe stored once it is set up and holds what this one asked, else a conflict. */

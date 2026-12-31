@@ -25,3 +25,18 @@ export const conformancePollOnly = event({
   payloadSchema: { seq: z.number().int() },
   delivery: ['poll'],
 });
+
+/** Test-only: an event that registers each webhook subscription at an upstream, which can refuse it. */
+export const conformanceRegistered = event({
+  name: 'conformance.registered',
+  description: 'Test-only: a subscription is registered at an upstream',
+  inputSchema: { topic: z.string(), region: z.string().default('eu') },
+  payloadSchema: { seq: z.number().int(), topic: z.string() },
+  delivery: ['webhook'],
+  match: (occurrence, args) => args.topic === occurrence.data.topic,
+  onSubscribe() {
+    if (conformanceState.refusedRegistrations === 0) return;
+    conformanceState.refusedRegistrations -= 1;
+    throw new Error('the test upstream refuses the registration');
+  },
+});

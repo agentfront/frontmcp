@@ -62,11 +62,15 @@ const tenantUpdated = event({
   payloadSchema,
   authorities: { attributes: { conditions: [{ path: 'user.sub', op: 'eq', value: { fromInput: 'tenant' } }] } },
 });
+const openRegion = jest.fn();
+const closeRegion = jest.fn();
 const regionReport = event({
   name: 'region.report',
   inputSchema: { region: z.string().trim().toLowerCase() },
   payloadSchema,
   authorities: { attributes: { conditions: [{ path: 'input.region', op: 'notIn', value: ['eu-restricted'] }] } },
+  onSubscribe: openRegion,
+  onUnsubscribe: closeRegion,
 });
 const agentNote = event({ name: 'agent.note', payloadSchema, availableWhen: { surface: ['agent'] } });
 const pollOnly = event({ name: 'poll.only', payloadSchema, delivery: ['poll'] });
@@ -307,6 +311,31 @@ describe('events:subscribe', () => {
       await report('Earlier');
       expect(lowerCase.id).toBe(earlierId);
       expect(await store.get(earlierId)).toBeDefined();
+    });
+
+    it('leave that one as it was when the new one is refused, and remove it once the new one stands', async () => {
+      const { store } = subscriptionsOf(scope);
+      const { id } = await report('Refused');
+      const earlierId = await storeAsEarlier(id, { region: 'refused' });
+      const earlier = await store.get(earlierId);
+      closeRegion.mockClear();
+      openRegion.mockRejectedValueOnce(new Error('upstream registration failed'));
+
+      await expect(report('Refused')).rejects.toThrow('upstream registration failed');
+      expect(await store.get(earlierId)).toEqual(earlier);
+      expect(closeRegion).not.toHaveBeenCalled();
+
+      openRegion.mockImplementationOnce(async () => {
+        expect(await store.get(earlierId)).toBeDefined();
+      });
+      await expect(report('Refused')).resolves.toMatchObject({ id });
+      expect(await store.get(earlierId)).toBeUndefined();
+      expect(closeRegion).toHaveBeenCalledTimes(1);
+      expect(closeRegion).toHaveBeenCalledWith(
+        { region: 'refused' },
+        expect.objectContaining({ id: earlierId }),
+        'unsubscribed',
+      );
     });
   });
 
