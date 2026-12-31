@@ -1,6 +1,6 @@
 {
   "name": "@frontmcp/adapters",
-  "version": "1.15.13",
+  "version": "1.15.14",
   "description": "Deprecated: install @frontmcp/adapter-openapi or @frontmcp/skill-bundles instead, which this package re-exports",
   "author": "AgentFront <info@agentfront.dev>",
   "homepage": "https://frontmcp.dev/reference/adapters/openapi",
@@ -70,10 +70,10 @@
     "node": ">=24.0.0"
   },
   "dependencies": {
-    "@frontmcp/adapter-openapi": "1.15.13",
-    "@frontmcp/skill-bundles": "1.15.13"
+    "@frontmcp/adapter-openapi": "1.15.14",
+    "@frontmcp/skill-bundles": "1.15.14"
   },
   "peerDependencies": {
-    "@frontmcp/lazy-zod": "1.15.13"
+    "@frontmcp/lazy-zod": "1.15.14"
   }
 }
