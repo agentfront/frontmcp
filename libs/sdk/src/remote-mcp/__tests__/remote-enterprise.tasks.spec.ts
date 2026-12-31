@@ -101,6 +101,43 @@ describe('a long call at an enterprise remote', () => {
     expect(world.issuedTo(ada)).toBe(2);
   });
 
+  it('leaves no token when its client session ends after the one of a later call', async () => {
+    let isDone = false;
+    world.answerCall = (method, _params, person) => {
+      if (method === 'tools/call') return requestsAbout('tools/call').length === 1 ? started : undefined;
+      return isDone ? doneFor(person) : TASK;
+    };
+    await connect({ maxWaitMs: 60_000 });
+    const [caller, later] = ['long', 'later'].map((sessionId) => ({ sessionId }));
+    const person = await world.signIn(ada);
+    const longCall = call({ ...person, ...caller });
+    while (requestsAbout('tasks/get').length < 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    await call({ ...person, ...later });
+    service.endClientSession(later.sessionId);
+    const pollsBefore = requestsAbout('tasks/get').length;
+    while (requestsAbout('tasks/get').length < pollsBefore + 2) await new Promise((resolve) => setTimeout(resolve, 20));
+    isDone = true;
+    expect(await longCall).toMatchObject({ content: [{ text: 'ada' }] });
+
+    service.endClientSession(caller.sessionId);
+    const issuedBefore = world.issuedTo(ada);
+    await call({ ...person, ...later });
+    expect(world.issuedTo(ada)).toBe(issuedBefore + 1);
+  });
+
+  it('ends when its client session ends, and asks the remote to stop the task', async () => {
+    world.answerCall = (method) => (method === 'tools/call' ? started : method === 'tasks/get' ? TASK : {});
+    await connect({ maxWaitMs: 60_000 });
+    const caller = await world.signIn(ada);
+    const longCall = call(caller).catch((error: unknown) => error);
+    while (requestsAbout('tasks/get').length < 1) await new Promise((resolve) => setTimeout(resolve, 20));
+
+    service.endClientSession(caller.sessionId);
+    expect(await longCall).toMatchObject({ signIn: 'ended' });
+    expect(requestsAbout('tasks/cancel')).toEqual(['remote tasks/cancel ada']);
+    expect(world.issuedTo(ada)).toBe(1);
+  });
+
   it('ends when the person signs out during it, and asks the remote to stop the task', async () => {
     world.answerCall = (method) => (method === 'tools/call' ? started : method === 'tasks/get' ? TASK : {});
     await connect({ maxWaitMs: 60_000 });

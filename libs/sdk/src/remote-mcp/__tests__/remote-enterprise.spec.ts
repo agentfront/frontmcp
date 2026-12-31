@@ -10,6 +10,7 @@ import {
   EnterpriseWorld,
   nameOf,
   REMOTE,
+  REMOTE_AS,
   type Person,
 } from '../../__test-utils__/helpers/enterprise-remote.helpers';
 import type { RemoteEnterpriseAuthConfig } from '../../common/metadata/app.metadata';
@@ -150,6 +151,39 @@ describe.each(['legacy', '2026-07-28'] as const)('an enterprise remote on protoc
     service.endClientSession(a.sessionId);
     await call(a);
     expect([world.issuedTo(ada), world.issuedTo(grace)]).toEqual([2, 1]);
+  });
+
+  it('ends a sign-in that runs when the client ends its session, and keeps nothing of it', async () => {
+    await connect();
+    const caller = await world.signIn(ada);
+    let release = () => undefined as void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input instanceof Request ? input.url : input) === `${REMOTE_AS}/token`) await held;
+      return world.fetch(input, init);
+    });
+    const first = call(caller).catch((error: unknown) => error);
+    await waitFor(() => world.sent.includes('idp'));
+
+    service.endClientSession(caller.sessionId);
+    release();
+    expect(await first).toMatchObject({ signIn: 'ended' });
+    expect(world.sent).toEqual(['idp', 'as']);
+    await call(caller);
+    expect(world.issuedTo(ada)).toBe(2);
+  });
+
+  it('goes on with a sign-in that another client session of the person waits for', async () => {
+    await connect();
+    const first = await world.signIn(ada);
+    const second = { ...first, sessionId: 'another-client-session' };
+    const calls = [call(first), call(second)];
+    await waitFor(() => world.sent.includes('idp'));
+    service.endClientSession(first.sessionId);
+
+    await expect(calls[1]).resolves.toBe('ada reads whoami');
+    await calls[0].catch(() => undefined);
+    expect(world.issuedTo(ada)).toBe(1);
   });
 
   it('uses no token that arrives after the sign-in here has ended', async () => {

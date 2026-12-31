@@ -580,9 +580,8 @@ export class McpClientService {
       if (capabilities && Date.now() - capabilities.fetchedAt.getTime() < maxAgeMs) return capabilities;
       const discovery = (session.discovery ??= new SharedRun({ inRequest: true }));
       return await discovery.join(async () => {
-        const listed = await withRemoteRequestHeaders(connection.requestScopes, {}, () =>
-          this.listEverything(appId, connection),
-        );
+        const list = () => this.listEverything(appId, connection);
+        const listed = await withRemoteRequestHeaders(connection.requestScopes, {}, list, authInfo);
         if (session.discovery === discovery) session.capabilities = listed;
         return listed;
       });
@@ -1159,6 +1158,7 @@ export class McpClientService {
       headers: callerHeaders,
       inFlight: 0,
       person,
+      clientSessionId: authInfo?.sessionId,
     }));
     if (lease.session && authInfo?.sessionId) lease.session.clientSessionId = authInfo.sessionId;
     return lease;
