@@ -17,7 +17,6 @@ import {
   McpStatelessClient,
   RemoteTaskCancelledError,
   RemoteTaskFailedError,
-  RemoteTaskWaitError,
   type McpStatelessClientOptions,
   type McpStatelessInputHandlers,
   type RemoteTask,
@@ -51,9 +50,8 @@ export interface RemoteClientLike {
 /** The longest a failed call waits for the remote to hear that its task is not needed. */
 const CANCEL_WAIT_MS = 2_000;
 
-/** Whether the task ended by itself, or the remote gives no answer: it may be away for a moment while the task runs. */
+/** Whether the task ended by itself. One whose remote gives no answer may still run. */
 function hasEnded(error: unknown): boolean {
-  if (error instanceof RemoteTaskWaitError) return error.cause !== undefined;
   return error instanceof RemoteTaskFailedError || error instanceof RemoteTaskCancelledError;
 }
 

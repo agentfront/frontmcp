@@ -219,6 +219,17 @@ describe('a remote app that answers with tasks', () => {
     expect(called()).toEqual(['tools/call', 'tasks/get']);
   });
 
+  it('asks a remote that gives no answer until the end of the wait to stop the task', async () => {
+    const { service, called } = await remote(
+      ({ method }) => (method === 'tools/call' ? { ...TASK, resultType: 'task' } : new TypeError('fetch failed')),
+      { maxWaitMs: 300 },
+    );
+
+    await expect(service.callTool('far', 'export', {})).rejects.toThrow('Remote tool "export" on "far" failed');
+    expect(called().at(-1)).toBe('tasks/cancel');
+    expect(called().filter((method) => method === 'tools/call')).toHaveLength(1);
+  });
+
   it('sends no answer that comes after maxWaitMs, and does not call the tool again', async () => {
     const onElicit = () => new Promise<Json>((resolve) => setTimeout(() => resolve({ action: 'decline' }), 300));
     const { service, called } = await remote(
