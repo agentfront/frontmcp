@@ -134,6 +134,24 @@ describe('Events conformance: webhook subscriptions', () => {
       expect(refreshedByAda.result?.['deliveryStatus']).toEqual(expect.objectContaining({ active: true }));
     });
 
+    it('compares arguments as they were sent: a default that is left out and one that is sent are two', async () => {
+      const ada = await conformance.connect('ada', { path });
+      const params = freshSubscription({ name: 'conformance.replayed' });
+      const { topic } = params['arguments'] as { topic: string };
+      const spelledOut = { ...params, arguments: { topic, wholeReads: false } };
+
+      const left = await conformance.rpc(ada, 'events/subscribe', params);
+      const sent = await conformance.rpc(ada, 'events/subscribe', spelledOut);
+      await conformance.rpc(ada, 'events/unsubscribe', keyOf(params));
+      const leftAgain = await conformance.rpc(ada, 'events/subscribe', params);
+      const refreshed = await conformance.rpc(ada, 'events/subscribe', spelledOut);
+
+      expect(left.result?.['id']).toEqual(expect.stringMatching(/^sub_/));
+      expect(sent.result?.['id']).not.toBe(left.result?.['id']);
+      expect(leftAgain.result?.['deliveryStatus']).toBeUndefined();
+      expect(refreshed.result).toMatchObject({ id: sent.result?.['id'], deliveryStatus: { active: true } });
+    });
+
     it('takes no id as input: a subscribe names its subscription by its key alone', async () => {
       const ada = await conformance.connect('ada', { path });
       const eve = await conformance.connect('eve', { path });

@@ -14,6 +14,8 @@ import { App, event, LogLevel, type FrontMcpConfigInput } from '../../common';
 import { FrontMcpContextStorage } from '../../context';
 import { EventForbiddenError, EventSubscribeConflictError, EventUnsupportedError } from '../../errors';
 import { type Scope } from '../../scope/scope.instance';
+import { type EventSubscriptionRecord } from '../subscription/event-subscription.store';
+import { type EventSubscriptions } from '../subscription/event-subscriptions';
 
 jest.mock('@frontmcp/utils', () => {
   const actual = jest.requireActual('@frontmcp/utils');
@@ -31,6 +33,7 @@ const CUT_CURSOR = 'cut';
 
 const ticketUpdated = event({
   name: 'ticket.updated',
+  inputSchema: { queue: z.string().default('all') },
   payloadSchema: { ticketId: z.string() },
   check(_args, cursor) {
     if (cursor === null) return { events: [], cursor: String(tickets.length) };
@@ -195,6 +198,27 @@ describe('webhook subscriptions of an event with check()', () => {
     expect(delivered.map((delivery) => delivery.json.data.ticketId)).toEqual(['t-overlap']);
     const stored = await scope.events?.subscriptions?.store.get(subscribed.id);
     expect(stored?.replay?.cursor).toBe(String(tickets.length));
+  });
+
+  it('goes on where the subscription stood that an earlier version stored under another id', async () => {
+    const subscriptions = scope.events?.subscriptions as EventSubscriptions;
+    const { store } = subscriptions;
+    const { id } = await subscribe('earlier');
+    const { keyedAsSent: _keyed, ...stored } = (await store.get(id)) as EventSubscriptionRecord;
+    const watermark = String(tickets.length);
+    await store.delete(id);
+    tickets.push('t-waiting');
+    const { principalKey, delivery: held, eventName } = stored;
+    const earlier = subscriptions.identityOf(principalKey, held.url, eventName, { queue: 'all' });
+    const replay = { ...stored.replay, cursor: watermark, watermark } as EventSubscriptionRecord['replay'];
+    // Suspended, so that no turn of the loop reads for it meanwhile
+    await store.upsert({ ...stored, ...earlier, replay, active: false });
+
+    const renewed = await subscribe('earlier');
+    const [delivery] = await deliveredTo(renewed.id, 1);
+
+    expect(renewed.id).not.toBe(earlier.id);
+    expect(delivery.json.data.ticketId).toBe('t-waiting');
   });
 
   it('replays from the cursor of the request for a subscription created with one', async () => {

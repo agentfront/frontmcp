@@ -54,7 +54,7 @@ export interface EventSubscriptionEnding {
 
 export interface EventSubscriptionIdentity {
   id: string;
-  /** The canonical JSON of the arguments. */
+  /** The canonical JSON of the arguments as sent. */
   argumentsKey: string;
 }
 
@@ -128,7 +128,7 @@ export class EventSubscriptions {
     return subscriber !== undefined && (await this.options.mayKeepOwner?.({ ...named, subscriber })) === false;
   }
 
-  /** The identity of a subscription: the same owner, callback, event and arguments always give the same id. */
+  /** The identity of a subscription: the same owner, callback, event and arguments, as sent, always give the same id. */
   identityOf(
     principalKey: string,
     url: string,
@@ -137,6 +137,39 @@ export class EventSubscriptions {
   ): EventSubscriptionIdentity {
     const canonicalKey = canonicalJson({ principalKey, url, name: eventName, arguments: args });
     return { id: `sub_${sha256Hex(canonicalKey).slice(0, 32)}`, argumentsKey: canonicalJson(args) };
+  }
+
+  /**
+   * What an earlier version stored for the same owner, callback and event under an id made of the parsed arguments:
+   * with a default or a transform in the event's schema it is another id than `id`.
+   */
+  async storedUnderParsedArguments(
+    { id, principalKey, url, eventName }: { id: string; principalKey: string; url: string; eventName: string },
+    parsedArguments: Record<string, unknown>,
+  ): Promise<EventSubscriptionRecord | undefined> {
+    let earlierId: string;
+    try {
+      earlierId = this.identityOf(principalKey, url, eventName, parsedArguments).id;
+    } catch {
+      // Arguments that JSON cannot hold never had an id
+      return undefined;
+    }
+    if (earlierId === id) return undefined;
+    const stored = await this.store.get(earlierId);
+    return stored?.keyedAsSent ? undefined : stored;
+  }
+
+  /** Remove a subscription at its owner's request, and tell its event and `events:ended`; undefined when it is gone. */
+  async unsubscribe(
+    id: string,
+    authInfo: Partial<AuthInfo>,
+    revision?: EventSubscriptionRecord,
+  ): Promise<EventSubscriptionRecord | undefined> {
+    const removed = await this.store.delete(id, revision);
+    if (!removed) return undefined;
+    await this.notifyUnsubscribed(removed, 'unsubscribed', authInfo);
+    await this.notifyEnded({ record: removed, reason: 'unsubscribed' });
+    return removed;
   }
 
   /** When a subscription that asks for `requestedTtlMs` ends: `null` only for a granted request for no expiry. */

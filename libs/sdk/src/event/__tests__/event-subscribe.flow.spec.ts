@@ -252,6 +252,64 @@ describe('events:subscribe', () => {
     });
   });
 
+  describe('arguments that differ as sent and are the same once parsed', () => {
+    const report = (region: string, overrides: SubscribeOverrides = {}) =>
+      subscribe(scope, { name: 'region.report', arguments: { region }, ...overrides });
+
+    /** Store the subscription as an earlier version did: under the id of its parsed arguments, without the mark. */
+    async function storeAsEarlier(id: string, args: Record<string, unknown>): Promise<string> {
+      const { store } = subscriptionsOf(scope);
+      const { keyedAsSent: _keyed, ...stored } = (await store.get(id)) as EventSubscriptionRecord;
+      const identity = subscriptionsOf(scope).identityOf(stored.principalKey, CALLBACK, stored.eventName, args);
+      await store.delete(id);
+      await store.upsert({ ...stored, ...identity });
+      return identity.id;
+    }
+
+    it('are two subscriptions, each with its secret and the parsed arguments', async () => {
+      const otherSecret = generateStandardWebhookSecret();
+
+      const first = await report('Sent-Case');
+      const second = await report('sent-case', { delivery: { secret: otherSecret } });
+
+      const { store } = subscriptionsOf(scope);
+      expect(second.id).not.toBe(first.id);
+      expect(second.deliveryStatus).toBeUndefined();
+      expect(await store.get(first.id)).toMatchObject({
+        arguments: { region: 'sent-case' },
+        argumentsKey: '{"region":"Sent-Case"}',
+        delivery: { secret: SECRET },
+      });
+      expect(await store.get(second.id)).toMatchObject({
+        arguments: { region: 'sent-case' },
+        delivery: { secret: otherSecret },
+      });
+    });
+
+    it('take the place of the one an earlier version stored under the id of the parsed arguments, once', async () => {
+      const { store, settings } = subscriptionsOf(scope);
+      const { id } = await report('Earlier');
+      const earlierId = await storeAsEarlier(id, { region: 'earlier' });
+      const held = await store.countByPrincipal('principal:https://auth.example.com#ada');
+      const maxPerPrincipal = jest.replaceProperty(settings, 'maxPerPrincipal', held);
+
+      try {
+        const renewed = await report('Earlier');
+        expect(renewed.id).toBe(id);
+      } finally {
+        maxPerPrincipal.restore();
+      }
+
+      expect(await store.get(earlierId)).toBeUndefined();
+      expect(await store.countByPrincipal('principal:https://auth.example.com#ada')).toBe(held);
+      // The one a client of today made with those arguments is not its predecessor
+      const lowerCase = await report('earlier');
+      await report('Earlier');
+      expect(lowerCase.id).toBe(earlierId);
+      expect(await store.get(earlierId)).toBeDefined();
+    });
+  });
+
   describe('a refresh', () => {
     it('keeps the id, whatever the order of the argument keys, and reports the delivery status', async () => {
       const first = await subscribe(scope, { arguments: { status: 'paid', region: 'eu' } });

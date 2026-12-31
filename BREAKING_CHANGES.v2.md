@@ -7796,6 +7796,34 @@ if (deliveryStatus.failedSince) warn(deliveryStatus); // { active: true, lastErr
 
 **Automatic fix:** no
 
+## BC2-482: A webhook subscription is known by its arguments as the client sent them
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the `id` of a webhook subscription is made of its arguments after the event's `inputSchema` parsed them. Two requests that differ as sent and are the same once parsed, by a default, a transform or an unknown key, name one subscription: the second replaces the secret of the first, whose receiver then refuses the deliveries. A changed default also changes the ids of stored subscriptions. In 2.0 the arguments are compared as they were sent, as the MCP Events extension says, so these are two subscriptions. The event's methods get the parsed arguments, as before.
+
+A subscription that 1.x stored and whose id changes is replaced at its next `events/subscribe`: the event's `onSubscribe` runs for the new id and `onUnsubscribe` with `'unsubscribed'` for the old one, the callback is verified again, and an event with `check()` goes on where the old one stood. Deliveries of published events that still waited under the old id are dropped. `events/unsubscribe` finds the old one too.
+
+To change: nothing on most servers. A client sends the same arguments to subscribe, refresh and unsubscribe. A system of yours that keeps the `id` of subscriptions reads the new one from the answer, or from `onSubscribe`.
+
+**Before:**
+
+```typescript
+// 1.x: with limit: z.number().default(10), both name one subscription, and the second replaces the secret of the first
+await subscribe({ name: 'order.created', arguments: {}, delivery });
+await subscribe({ name: 'order.created', arguments: { limit: 10 }, delivery: otherSecret });
+```
+
+**After:**
+
+```typescript
+// 2.0: two subscriptions; a refresh and events/unsubscribe send what the subscribe sent
+await subscribe({ name: 'order.created', arguments: {}, delivery });
+await unsubscribe({ name: 'order.created', arguments: {}, delivery });
+```
+
+**Automatic fix:** no
+
 ## BC2-359: createEdgeMcp() serves every app at its own path, and /metrics
 
 **Package:** `@frontmcp/edge` | **Category:** change | **Severity:** low

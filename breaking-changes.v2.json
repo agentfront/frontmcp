@@ -3257,6 +3257,17 @@
     "migration": "In 1.x three answers of the events methods do not pass the JSON Schema of the MCP Events extension, and a strict client refuses them. In 2.0:\n\n- `events/list` gives every event a `description`: its own, else its `title` (a new option of `@Event`), else its name.\n- `deliveryStatus` of a refresh leaves out `failedSince` when nothing failed, where 1.x sends `null`.\n- `notifications/events/active` has `heartbeatMs`, the interval of the stream. A client may ask for one with `heartbeatMs` in `events/stream`: it is granted from 5 seconds up to `events.push.heartbeatMs`, which stays the default.\n\nThe refresh that ends a suspension of a webhook subscription answers `active: false` with the error, once, so the client learns that deliveries waited; 1.x answers `active: true`. The subscription is active from then on.\n\nOn stdio, an open `events/stream` no longer holds the exit of the server for 2 seconds when stdin closes.\n\nTo change: compare `failedSince` with `undefined`, or test whether it is set. A client that subscribes anew when it reads `active: false` must not do so: the refresh has already reactivated the subscription. A test that compares the whole `active` notification, or an event without `description` in `events/list`, adds the new field."
   },
   {
+    "id": "BC2-482",
+    "title": "A webhook subscription is known by its arguments as the client sent them",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: with limit: z.number().default(10), both name one subscription, and the second replaces the secret of the first\nawait subscribe({ name: 'order.created', arguments: {}, delivery });\nawait subscribe({ name: 'order.created', arguments: { limit: 10 }, delivery: otherSecret });",
+    "new": "// 2.0: two subscriptions; a refresh and events/unsubscribe send what the subscribe sent\nawait subscribe({ name: 'order.created', arguments: {}, delivery });\nawait unsubscribe({ name: 'order.created', arguments: {}, delivery });",
+    "migration": "In 1.x the `id` of a webhook subscription is made of its arguments after the event's `inputSchema` parsed them. Two requests that differ as sent and are the same once parsed, by a default, a transform or an unknown key, name one subscription: the second replaces the secret of the first, whose receiver then refuses the deliveries. A changed default also changes the ids of stored subscriptions. In 2.0 the arguments are compared as they were sent, as the MCP Events extension says, so these are two subscriptions. The event's methods get the parsed arguments, as before.\n\nA subscription that 1.x stored and whose id changes is replaced at its next `events/subscribe`: the event's `onSubscribe` runs for the new id and `onUnsubscribe` with `'unsubscribed'` for the old one, the callback is verified again, and an event with `check()` goes on where the old one stood. Deliveries of published events that still waited under the old id are dropped. `events/unsubscribe` finds the old one too.\n\nTo change: nothing on most servers. A client sends the same arguments to subscribe, refresh and unsubscribe. A system of yours that keeps the `id` of subscriptions reads the new one from the answer, or from `onSubscribe`."
+  },
+  {
     "id": "BC2-359",
     "title": "createEdgeMcp() serves every app at its own path, and /metrics",
     "package": "@frontmcp/edge",

@@ -104,15 +104,17 @@ export default class EventUnsubscribeFlow extends FlowBase<typeof name> {
   async removeSubscription() {
     const { name: eventName, delivery } = this.input.request.params;
     const { owner, authInfo } = this.state.required;
-    const identity = this.subscriptions.identityOf(owner.principalKey, delivery.url, eventName, this.storedArguments());
+    const { principalKey } = owner;
+    const sentArguments = this.input.request.params.arguments ?? {};
+    const { id } = this.subscriptions.identityOf(principalKey, delivery.url, eventName, sentArguments);
     this.subscriptions.sweepIfDue();
 
-    const removed = await this.subscriptions.store.delete(identity.id);
-    this.state.set({ subscriptionId: identity.id, removed: removed && subscriptionWithoutSecrets(removed) });
-    if (!removed) return;
-    await this.subscriptions.notifyUnsubscribed(removed, 'unsubscribed', authInfo);
-    await this.subscriptions.notifyEnded({ record: removed, reason: 'unsubscribed' });
-    this.logger.verbose(`removeSubscription: subscription ${removed.id} removed from event "${eventName}"`);
+    const key = { id, principalKey, url: delivery.url, eventName };
+    const earlier = await this.subscriptions.storedUnderParsedArguments(key, this.parsedArguments(sentArguments));
+    const removedEarlier = earlier && (await this.subscriptions.unsubscribe(earlier.id, authInfo, earlier));
+    const removed = (await this.subscriptions.unsubscribe(id, authInfo)) ?? removedEarlier;
+    this.state.set({ subscriptionId: id, removed: removed && subscriptionWithoutSecrets(removed) });
+    if (removed) this.logger.verbose(`removeSubscription: ${removed.id} removed from event "${eventName}"`);
   }
 
   /** Answer with an empty result, whether or not a subscription was removed. */
@@ -127,11 +129,10 @@ export default class EventUnsubscribeFlow extends FlowBase<typeof name> {
     this.logger.verbose('finalize');
   }
 
-  /** The arguments as `events/subscribe` stored them: parsed by the event's schema, or as sent when that fails. */
-  private storedArguments(): Record<string, unknown> {
-    const { name: eventName, arguments: sentArguments = {} } = this.input.request.params;
+  /** The arguments as the event's schema parses them, or as sent when it refuses them or the event is unknown. */
+  private parsedArguments(sentArguments: Record<string, unknown>): Record<string, unknown> {
     try {
-      return this.events.findByName(eventName)?.parseArguments(sentArguments) ?? sentArguments;
+      return this.events.findByName(this.input.request.params.name)?.parseArguments(sentArguments) ?? sentArguments;
     } catch {
       return sentArguments;
     }

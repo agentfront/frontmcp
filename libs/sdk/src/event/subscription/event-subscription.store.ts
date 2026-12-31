@@ -56,7 +56,7 @@ export interface EventReplayState {
 }
 
 export interface EventSubscriptionRecord {
-  /** `sub_` and 32 hex characters, derived from the owner, the callback, the event and its arguments. */
+  /** `sub_` and 32 hex characters, derived from the owner, the callback, the event and the arguments as sent. */
   id: string;
   principalKey: string;
   /** The owner as the server knew them at the last `events/subscribe`. */
@@ -67,9 +67,12 @@ export interface EventSubscriptionRecord {
    */
   owner?: Partial<EventOwnerIdentity>;
   eventName: string;
+  /** The arguments, as the event's input schema parsed them. */
   arguments: Record<string, unknown>;
-  /** The canonical JSON of `arguments`. */
+  /** The canonical JSON of the arguments as sent. */
   argumentsKey: string;
+  /** Absent on one an earlier version stored, whose id is made of the parsed arguments. */
+  keyedAsSent?: true;
   delivery: EventWebhookDelivery;
   dialect: EventDialect;
   createdAt: number;

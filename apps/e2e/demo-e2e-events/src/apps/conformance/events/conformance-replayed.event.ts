@@ -12,7 +12,7 @@ export const conformanceReplayed = event({
   description: 'Test-only: changes of an upstream that can replay',
   inputSchema: {
     topic: z.string().optional(),
-    wholeReads: z.boolean().optional().describe('Give no position for each change, as an upstream without one'),
+    wholeReads: z.boolean().default(false).describe('Give no position for each change, as an upstream without one'),
   },
   payloadSchema: { seq: z.number().int(), topic: z.string() },
   check(args, cursor, limits) {

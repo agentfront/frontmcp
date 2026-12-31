@@ -47,6 +47,8 @@ const stateSchema = z.object({
   existing: z.any() as z.ZodType<EventSubscriptionRecord | undefined>,
   /** A subscription whose setup stopped before `onSubscribe` returned: this request creates it anew over it. */
   abandoned: z.any() as z.ZodType<EventSubscriptionRecord | undefined>,
+  /** What an earlier version stored for this request under another id: this one takes its place. */
+  superseded: z.any() as z.ZodType<EventSubscriptionRecord | undefined>,
   verifiedAt: z.number(),
   expiresAt: z.number().nullable(),
   record: z.any() as z.ZodType<EventSubscriptionRecord>,
@@ -252,33 +254,43 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
   /** Derive the subscription's id and load the one stored under it, ending it first when its lifetime is over. */
   @Stage('findSubscription')
   async findSubscription() {
-    const { owner, event } = this.state.required;
-    const { url } = this.input.request.params.delivery;
-    const identity = this.subscriptions.identityOf(owner.principalKey, url, event.name, this.state.required.arguments);
+    const { event } = this.state.required;
+    const { principalKey } = this.state.required.owner;
+    const { delivery, arguments: sentArguments = {} } = this.input.request.params;
+    const { url } = delivery;
+    const identity = this.subscriptions.identityOf(principalKey, url, event.name, sentArguments);
     this.subscriptions.sweepIfDue();
 
-    let stored = await this.subscriptions.store.get(identity.id);
-    if (stored && (await this.subscriptions.isStoredWithoutTenant(stored))) {
-      // Stored before owner keys had the tenant (`auth.tenant`): ended, never taken over by this caller
-      const { outbox, metrics } = this.events;
-      const error = accessRevokedError(stored.dialect);
-      await terminateEventSubscription({
-        subscriptions: this.subscriptions,
-        outbox,
-        metrics,
-        logger: this.logger,
-        subscription: stored,
-        error,
-      });
-      stored = undefined;
-    }
+    const stored = await this.ownedOrEnded(await this.subscriptions.store.get(identity.id));
+    const key = { id: identity.id, principalKey, url, eventName: event.name };
+    const superseded = await this.ownedOrEnded(
+      await this.subscriptions.storedUnderParsedArguments(key, this.state.required.arguments),
+    );
     const { setupLeaseMs } = this.subscriptions.settings;
     const abandoned = stored && isAbandonedSetup(stored, Date.now(), setupLeaseMs) ? stored : undefined;
     // A refresh waits until onSubscribe of the one it read has returned, or its lease ran out
     if (stored?.ready === false && !abandoned) throw new EventSubscribeConflictError(event.name);
     if (!stored) await this.subscriptions.expire(identity.id);
     const existing = abandoned ? undefined : stored;
-    this.state.set({ subscriptionId: identity.id, argumentsKey: identity.argumentsKey, existing, abandoned });
+    const { id: subscriptionId, argumentsKey } = identity;
+    this.state.set({ subscriptionId, argumentsKey, existing, abandoned, superseded });
+  }
+
+  /** A stored subscription, unless it was stored before owner keys had the tenant (`auth.tenant`): that one is ended. */
+  private async ownedOrEnded(
+    stored: EventSubscriptionRecord | undefined,
+  ): Promise<EventSubscriptionRecord | undefined> {
+    if (!stored || !(await this.subscriptions.isStoredWithoutTenant(stored))) return stored;
+    const { outbox, metrics } = this.events;
+    await terminateEventSubscription({
+      subscriptions: this.subscriptions,
+      outbox,
+      metrics,
+      logger: this.logger,
+      subscription: stored,
+      error: accessRevokedError(stored.dialect),
+    });
+    return undefined;
   }
 
   /** A new subscription counts against the caller's limit; a refresh does not. */
@@ -287,8 +299,9 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
     if (this.state.existing) return;
     const { maxPerPrincipal } = this.subscriptions.settings;
     const counted = await this.subscriptions.store.countByPrincipal(this.state.required.owner.principalKey);
-    // The abandoned subscription this one replaces is the caller's own
-    const held = this.state.abandoned ? counted - 1 : counted;
+    // Those this one replaces are the caller's own
+    const { abandoned, superseded } = this.state;
+    const held = counted - [abandoned, superseded].filter(Boolean).length;
     if (held >= maxPerPrincipal) throw new EventResourceExhaustedError(this.codes, 'subscriptions', maxPerPrincipal);
   }
 
@@ -344,6 +357,7 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
       eventName: event.name,
       arguments: this.state.required.arguments,
       argumentsKey,
+      keyedAsSent: true,
       delivery: this.subscriptions.rotatedDelivery(existing?.delivery, url, secret, now),
       dialect,
       createdAt: existing?.createdAt ?? now,
@@ -360,6 +374,8 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
       ...(this.subscriptions.keysByTenant && { tenantKeyed: true }),
     };
     this.state.set('record', record);
+    const { superseded } = this.state;
+    if (superseded) await this.subscriptions.unsubscribe(superseded.id, authInfo, superseded);
     // Written only over what findSubscription read; only an explicit false is a write another subscribe won
     const { maxPerPrincipal } = this.subscriptions.settings;
     const expected = existing ?? this.state.abandoned ?? null;
@@ -393,7 +409,9 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
     const { replays } = this.events;
     const { event, record } = this.state.required;
     if (this.state.adopted || !replays?.isReplayable(event)) return;
-    const { cursor = null, maxAgeMs } = this.input.request.params;
+    const { maxAgeMs } = this.input.request.params;
+    // Without a cursor, the replay of the subscription this one takes the place of goes on
+    const cursor = this.input.request.params.cursor ?? this.state.superseded?.replay?.watermark ?? null;
     const step = record.replay
       ? await replays.refresh(record, record.replay)
       : await replays.begin(event, record, cursor, maxAgeMs);

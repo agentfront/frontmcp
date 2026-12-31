@@ -10,6 +10,7 @@ import { EventUnsubscribeHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
 import {
   subscriptionWithoutSecrets,
+  type EventSubscriptionRecord,
   type EventSubscriptionWithoutSecrets,
 } from '../subscription/event-subscription.store';
 import { type EventSubscriptions } from '../subscription/event-subscriptions';
@@ -127,18 +128,33 @@ describe('events:unsubscribe', () => {
     expect(onUnsubscribe).not.toHaveBeenCalled();
   });
 
-  it('finds the subscription whatever the order of the argument keys, and whatever unknown keys are sent', async () => {
+  it('finds the subscription whatever the order of the argument keys', async () => {
     const id = await subscribe({ arguments: { status: 'paid', region: 'eu' } });
 
-    await unsubscribe({ arguments: { region: 'eu', status: 'paid', unknown: 'dropped' } });
+    await unsubscribe({ arguments: { region: 'eu', status: 'paid' } });
 
     await expect(subscriptions().store.get(id)).resolves.toBeUndefined();
+  });
+
+  it('finds a subscription an earlier version stored under the id of the parsed arguments', async () => {
+    const sent = { status: 'paid', unknown: 'dropped' };
+    const id = await subscribe({ arguments: sent });
+    const { keyedAsSent: _keyed, ...stored } = (await subscriptions().store.get(id)) as EventSubscriptionRecord;
+    const earlier = subscriptions().identityOf(stored.principalKey, CALLBACK, 'order.created', { status: 'paid' });
+    await subscriptions().store.delete(id);
+    await subscriptions().store.upsert({ ...stored, ...earlier });
+
+    await unsubscribe({ arguments: sent });
+
+    await expect(subscriptions().store.get(earlier.id)).resolves.toBeUndefined();
+    expect(onUnsubscribe).toHaveBeenCalledTimes(1);
   });
 
   it.each([
     ['of another caller', { arguments: { status: 'kept' }, ctx: asBob }],
     ['to another callback', { arguments: { status: 'kept' }, url: 'https://hooks.example.com/other' }],
     ['with other arguments', { arguments: { status: 'other' } }],
+    ['with arguments that only parse to the same', { arguments: { status: 'kept', unknown: 'dropped' } }],
     ['with arguments the event refuses', { arguments: { status: 7 } }],
     ['to an event the server does not have', { name: 'order.refunded', arguments: { status: 'kept' } }],
   ])('leaves a subscription alone for a request %s', async (_label, overrides) => {
