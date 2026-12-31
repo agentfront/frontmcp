@@ -76,16 +76,6 @@ function providerIdOf(auth: ProviderSignIns | undefined, idp: RemoteIdentityProv
   });
 }
 
-/** Whether a remote app of the scope exchanges the ID tokens of people who sign in through the provider `issuer`. */
-export function keepsProviderIdTokens(scope: Pick<ScopeEntry, 'apps' | 'auth'>, issuer: string | undefined): boolean {
-  if (issuer === undefined || !scope.auth || !isOrchestratedMode(scope.auth.options)) return false;
-  return scope.apps.getApps().some(({ metadata }) => {
-    const remoteAuth = 'remoteAuth' in metadata ? metadata.remoteAuth : undefined;
-    if (remoteAuth?.mode !== 'enterprise' || remoteAuth.subjectToken) return false;
-    return normalizeIssuer(remoteAuth.idp.issuer) === normalizeIssuer(issuer);
-  });
-}
-
 /**
  * Stops a server that nobody can ever use a remote app of with `remoteAuth: { mode: 'enterprise' }`.
  * @throws AuthConfigurationError which names the app and the option

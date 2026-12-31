@@ -29,9 +29,9 @@ import {
   type Transport,
 } from '@frontmcp/protocol';
 
-import type { SignInProofs } from '../auth/provider-sign-in-proofs';
 import type { RemoteEnterpriseAuthConfig, RemoteWagAuthConfig } from '../common/metadata/app.metadata';
 import type { RemoteClientOptions, RemoteInputCall } from '../common/metadata/remote-client.metadata';
+import type { SignInProofs } from './provider-sign-in-proofs';
 import type { RemoteRequestScopes } from './remote-request-headers';
 
 // ═══════════════════════════════════════════════════════════════════

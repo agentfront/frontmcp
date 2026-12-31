@@ -15,10 +15,10 @@ import {
 import { isSecureIdJagUrl } from '@frontmcp/auth/schemas';
 import { escapeControlCharacters, redactSecrets, SharedRun, shownAddress } from '@frontmcp/utils';
 
-import type { SignInProofs } from '../auth/provider-sign-in-proofs';
 import type { FrontMcpLogger } from '../common';
 import type { RemoteClientCredentials, RemoteEnterpriseAuthConfig } from '../common/metadata/app.metadata';
 import { callFailureText, RemoteAuthError } from '../errors/remote.errors';
+import type { SignInProofs } from './provider-sign-in-proofs';
 import { findIssuerMetadata, findResourceMetadata, METADATA_TIMEOUT_MS } from './remote-discovery';
 import { remoteClientKey } from './remote-oauth';
 import { withHeaders, type RemoteTokenSource } from './remote-request-headers';

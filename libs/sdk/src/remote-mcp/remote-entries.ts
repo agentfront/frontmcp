@@ -1,6 +1,5 @@
 import { sha256Hex } from '@frontmcp/utils';
 
-import type { SignInProofs } from '../auth/provider-sign-in-proofs';
 import {
   remoteClientOptionsSchema,
   type FrontMcpLogger,
@@ -37,6 +36,7 @@ import type {
   McpRemoteCapabilities,
   McpTransportType,
 } from './mcp-client.types';
+import type { SignInProofs } from './provider-sign-in-proofs';
 
 interface ScopeWithMcpClient {
   logger: FrontMcpLogger;

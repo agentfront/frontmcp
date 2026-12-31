@@ -10,7 +10,6 @@ import { type Token } from '@frontmcp/di';
 import type { AuthInfo } from '@frontmcp/protocol';
 import { SharedRun, shownAddress } from '@frontmcp/utils';
 
-import { providerSignInProofs } from '../../auth/provider-sign-in-proofs';
 import {
   AppEntry,
   type AdapterRegistryInterface,
@@ -36,6 +35,7 @@ import {
   createRemoteToolInstance,
 } from '../../remote-mcp/factories';
 import type { McpRemoteCapabilities, McpTransportType } from '../../remote-mcp/mcp-client.types';
+import { providerSignInProofs } from '../../remote-mcp/provider-sign-in-proofs';
 import { buildRemoteConnectRequest, mcpClientServiceOf } from '../../remote-mcp/remote-entries';
 import { unlistedPagesOf } from '../../remote-mcp/unlisted-pages';
 import type { ResourceInstance } from '../../resource/resource.instance';

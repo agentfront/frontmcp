@@ -21,7 +21,6 @@ import { AuthRegistry, type PrimaryAuthFactory } from '../auth/auth.registry';
 import { DirectPublicAuth } from '../auth/direct-public-auth';
 import { dpopOptionsOf } from '../auth/dpop-binding';
 import { type LocalPrimaryAuth } from '../auth/instances/instance.local-primary-auth';
-import { assertEnterpriseRemotes } from '../auth/provider-sign-in-proofs';
 import { warnSharedPublicAccessNames } from '../auth/public-access.utils';
 import { layoutScopeOf, signInIssuerOf, userStoreIssuerOf } from '../auth/user-store-issuer';
 import { CREDENTIAL_CHANGES } from '../auth/vault/credential-changes.token';
@@ -815,7 +814,14 @@ export class Scope extends ScopeEntry {
     if (tasksPromise) batch1.push(tasksPromise);
     if (rateLimitPromise) batch1.push(rateLimitPromise);
     await Promise.all([...batch1, handedOverTasksPromise]);
-    assertEnterpriseRemotes(this);
+    if (
+      this.scopeApps
+        .getApps()
+        .some(({ metadata }) => 'remoteAuth' in metadata && metadata.remoteAuth?.mode === 'enterprise')
+    ) {
+      const { assertEnterpriseRemotes } = await import('../remote-mcp/provider-sign-in-proofs.js');
+      assertEnterpriseRemotes(this);
+    }
     if (this.metadata.authProvidersVault) {
       const { registerAuthProvidersVault } = await import('../auth/vault/auth-providers.providers.js');
       const closeVaultStorage = await registerAuthProvidersVault(

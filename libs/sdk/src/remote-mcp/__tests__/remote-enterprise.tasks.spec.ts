@@ -9,11 +9,11 @@ import {
   REMOTE,
   type Person,
 } from '../../__test-utils__/helpers/enterprise-remote.helpers';
-import { providerSignInProofs } from '../../auth/provider-sign-in-proofs';
 import type { RemoteClientOptions } from '../../common';
 import type { RemoteInputCall } from '../../common/metadata/remote-client.metadata';
 import { RemoteAuthError } from '../../errors/remote.errors';
 import { McpClientService } from '../mcp-client.service';
+import { providerSignInProofs } from '../provider-sign-in-proofs';
 
 const ada: Person = { sub: 'ada' };
 const grace: Person = { sub: 'grace' };

@@ -32,6 +32,7 @@ import {
   isSameSubject,
   isSessionComplete,
   isUnverifiedEmail,
+  normalizeIssuer,
   rememberedConsentUser,
   startNextProvider,
   subjectFromProvider,
@@ -71,6 +72,7 @@ import {
   StageHookOf,
   type FlowPlan,
   type FlowRunOptions,
+  type ScopeEntry,
 } from '../../common';
 import { InternalMcpError } from '../../errors';
 import { oauthBasePath } from '../../flows/flow.http-path';
@@ -84,7 +86,6 @@ import {
   type ConsentMetadata,
   type UserInfo,
 } from '../instances/instance.local-primary-auth';
-import { keepsProviderIdTokens } from '../provider-sign-in-proofs';
 import { requiredProviderIds } from '../required-providers.utils';
 import { parseFormBody } from './form-body.utils';
 import {
@@ -1488,3 +1489,13 @@ function timingSafeEqualStr(a: string, b: string): boolean {
 }
 
 export { OauthProviderCallbackFlow };
+
+/** Whether a remote app of the scope exchanges the ID tokens of people who sign in through the provider `issuer`. */
+function keepsProviderIdTokens(scope: Pick<ScopeEntry, 'apps' | 'auth'>, issuer: string | undefined): boolean {
+  if (issuer === undefined || !scope.auth || !isOrchestratedMode(scope.auth.options)) return false;
+  return scope.apps.getApps().some(({ metadata }) => {
+    const remoteAuth = 'remoteAuth' in metadata ? metadata.remoteAuth : undefined;
+    if (remoteAuth?.mode !== 'enterprise' || remoteAuth.subjectToken) return false;
+    return normalizeIssuer(remoteAuth.idp.issuer) === normalizeIssuer(issuer);
+  });
+}
