@@ -118,6 +118,11 @@ export class StorageOrchestratedTokenStore implements TokenStore {
     await this.storage.set(this.storageKey(compositeKey), value, ttl);
   }
 
+  /**
+   * On a store that cannot compare and set, the write is made over a record that is there, and looked at after. Between
+   * two processes on files, and on Cloudflare KV, a sign-in that ends during that one write may keep the new tokens until
+   * they expire.
+   */
   async replaceTokens(authorizationId: string, providerId: string, tokens: StoredTokens): Promise<boolean> {
     const compositeKey = this.compositeKey(authorizationId, providerId);
     const key = this.storageKey(compositeKey);
@@ -131,9 +136,11 @@ export class StorageOrchestratedTokenStore implements TokenStore {
       } catch (error) {
         if (!(error instanceof StorageNotSupportedError)) throw error;
       }
-      // A store that cannot compare: the record was there a moment ago
-      await this.storage.set(key, value, ttl);
-      return true;
+      await this.storage.set(key, value, { ...ttl, ifExists: true }).catch((error: unknown) => {
+        if (!(error instanceof StorageNotSupportedError)) throw error;
+        return this.storage.set(key, value, ttl);
+      });
+      return (await this.storage.get(key)) !== null;
     }
     return false;
   }
