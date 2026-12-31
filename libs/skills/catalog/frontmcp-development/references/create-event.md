@@ -155,6 +155,9 @@ arguments, declare a new name and serve both for a while.
   `entry.getInputJsonSchema()` and `entry.getPayloadJsonSchema()`.
 - An event without `inputSchema` takes no arguments. Its input JSON Schema is
   `{ "type": "object", "properties": {}, "additionalProperties": false }`.
+- An argument marked with `.meta({ 'x-mcp-header': 'Region' })` travels in an `Mcp-Param-Region` header too, for proxies
+  that route by it. Under protocol 2026-07-28 the server refuses a poll, stream, subscribe or unsubscribe whose header is
+  missing or differs (see [Mirrored request headers](../../frontmcp-deployment/references/protocol-versions.md)).
 - Add optional fields over time. Do not remove, rename or retype a field of a name clients already subscribe to.
 - Keep payloads small: what a client needs to decide what to do, with an id it can pass to a tool for the rest.
 
@@ -1678,6 +1681,31 @@ for await (const occurrence of subscription) {
 await subscription.cancel();
 ```
 
+For a server at an address, over Streamable HTTP with protocol 2026-07-28, build it on a `McpStatelessClient`:
+
+```typescript
+import { EventsClient, httpEventsTransport, McpStatelessClient } from '@frontmcp/sdk';
+
+const mcp = new McpStatelessClient({
+  url: 'https://crm.example.com/mcp',
+  headers: { Authorization: `Bearer ${token}` },
+});
+const events = new EventsClient(httpEventsTransport(mcp), { onListChanged: (types) => showTypes(types) });
+const subscription = await events.subscribe('deal.won', { region: 'eu' });
+// ...
+await events.close();
+```
+
+It uses the address, the headers and the size limit of that client; `requestTimeoutMs` bounds each request but not an open
+stream. Arguments the server marked with `x-mcp-header` travel as headers, and a stream or request refused with `-32020`
+is sent once more with the event types listed again. A server that knows only `initialize` sessions is not reached this way.
+
+The client sends no `events/*` request to a server that does not announce MCP Events in its capabilities:
+`list()` and `subscribe()` reject with `EventsNotSupportedError` (`EVENTS_NOT_SUPPORTED`). An own transport tells with
+`serverSettings()`; without that method the client cannot know, and asks. `list()` leaves out an event whose `x-mcp-header`
+marks break the rules, with a warning. With `onListChanged`, a client over HTTP listens for changes of the event types
+where the server announces `listChanged`, reads the list again and hands it over; FrontMCP servers do not announce it.
+
 `subscribe(name, args, options?)` resolves once the server accepted the subscription and rejects with its refusal
 (`EventRequestError`, with `rpcCode`, `method` and `data`). The subscription is an async iterable of occurrences,
 deduplicated by `eventId`. `cancel()`, or leaving the `for await` loop, ends it; `client.events.close()` ends every
@@ -1687,7 +1715,7 @@ throws an `EventSubscriptionTerminatedError` that carries the server's `error`.
 
 A refusal ends a subscription when it is `-32602`, `NotFound`, `Forbidden` or `Unsupported` (in either dialect).
 `ResourceExhausted`, `CallbackEndpointError` and any other failure are retried: after `pollFloorMs`, doubled after
-each failure in a row, at most 60 seconds (`MAX_RETRY_DELAY_MS`). A subscribe that is refused at once rejects, whatever
+each failure in a row, plus a random part of up to as much again, at most 60 seconds (`MAX_RETRY_DELAY_MS`). A subscribe that is refused at once rejects, whatever
 the code. A webhook subscribe that fails with `EVENT_SUBSCRIBE_CONFLICT` is sent again once, at once.
 
 The delivery mode is the first of these that the event lists and the client can use:
@@ -1705,15 +1733,15 @@ A webhook subscription is one subscription on the server per caller, callback UR
 already holds one refuses a second `subscribe()` to the same event and arguments with
 `DuplicateEventSubscriptionError` (`DUPLICATE_EVENT_SUBSCRIPTION`), also when both calls are made at once: iterate the
 existing subscription, or cancel it first. When the server answers a new subscription with the id of one the client
-holds (arguments that differ only in what the server normalizes), the new one is refused the same way, and the one
+holds (a server that compares arguments after it normalized them), the new one is refused the same way, and the one
 held sends its own secret again at once. `cancel()` waits for an `events/subscribe` still in flight before it sends
 `events/unsubscribe`, so the server cannot revive a cancelled subscription.
 
-| Mode    | What the client does                                                                                                                                                                                                                                                                                                      |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| poll    | Polls again at once while `hasMore` is `true`, else after `nextPollMs`, never sooner than `pollFloorMs` (1000). A failed poll is retried as above                                                                                                                                                                         |
-| push    | Opens one `events/stream`. A stream that ends, or sends nothing for `heartbeatTimeoutMs` (60000), is opened again from the latest cursor after `pollFloorMs`, and retried as above                                                                                                                                        |
-| webhook | Generates a `whsec_` secret, registers it with the receiver, calls `events/subscribe`, and calls it again once 80% of the time to `refreshBefore` has passed (hourly for `null`, or for a `refreshBefore` that is not a date; never later than the longest timer, about 24.8 days). `cancel()` sends `events/unsubscribe` |
+| Mode    | What the client does                                                                                                                                                                                                                                                                                                                                    |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| poll    | Polls again at once while `hasMore` is `true`, else after `nextPollMs`, never sooner than `pollFloorMs` (1000). A failed poll is retried as above                                                                                                                                                                                                       |
+| push    | Opens one `events/stream`. A stream that ends, or sends nothing for three of the heartbeat intervals the server granted (60 seconds when it grants none; `heartbeatTimeoutMs` sets another time), is opened again from the latest cursor, and retried as above. `heartbeatMs` asks for an interval                                                      |
+| webhook | Generates a `whsec_` secret, registers it with the receiver, calls `events/subscribe`, and calls it again once 80% of the time to `refreshBefore` has passed (hourly for `null`, or for a `refreshBefore` that is not a date; never later than the longest timer, about 24.8 days, and never sooner than 100 ms). `cancel()` sends `events/unsubscribe` |
 
 Each subscription keeps the cursor of what your code is done with, in `subscription.cursor` and in the cursor store,
 keyed by the event name and the arguments, and starts from the stored one next time. The default store is in memory;
@@ -1727,7 +1755,7 @@ receiver has answered comes again only to a subscription made anew.
 replay of the first request. `options.onTruncated(cursor)` is told when the server skipped events (`truncated`, or a
 `gap` envelope); `options.onError(error)` gets `notifications/events/error`. `options.maxEvents` caps each poll.
 
-Options of the client: `connect(config, { events: { webhook, cursorStore, pollFloorMs, heartbeatTimeoutMs } })`, or
+Options of the client: `connect(config, { events: { webhook, cursorStore, pollFloorMs, heartbeatMs, heartbeatTimeoutMs } })`, or
 `McpTestClient.create(...).withEvents({ ... })`.
 
 ### Servers created with `create()`

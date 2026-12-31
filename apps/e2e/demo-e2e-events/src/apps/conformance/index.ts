@@ -1,6 +1,6 @@
 import { App } from '@frontmcp/sdk';
 
-import { conformanceEmitted } from './events/conformance-emitted.event';
+import { conformanceEmitted, conformanceRouted } from './events/conformance-emitted.event';
 import { conformanceGuarded, conformancePollOnly, conformanceWebhookOnly } from './events/conformance-guarded.event';
 import { conformanceReplayed, conformanceUnreplayable } from './events/conformance-replayed.event';
 import { ConformanceEmitTool, ConformanceRevokeTool, ConformanceUpstreamTool } from './tools/conformance-control.tools';
@@ -11,6 +11,7 @@ import { ConformanceEmitTool, ConformanceRevokeTool, ConformanceUpstreamTool } f
   description: 'Test-only events and controls for the MCP Events conformance specs',
   events: [
     conformanceEmitted,
+    conformanceRouted,
     conformanceReplayed,
     conformanceUnreplayable,
     conformanceGuarded,

@@ -1,4 +1,10 @@
-import type { EventDeliveryMode, EventDeliveryStatus, EventError, EventOccurrence } from '@frontmcp/protocol';
+import type {
+  EventDefinition,
+  EventDeliveryMode,
+  EventDeliveryStatus,
+  EventError,
+  EventOccurrence,
+} from '@frontmcp/protocol';
 
 import type { EventWebhookReceiver } from './event-webhook-receiver';
 
@@ -8,20 +14,36 @@ export interface EventsStreamNotification {
   params?: Record<string, unknown>;
 }
 
+/** What a server announces for MCP Events in its capabilities. */
+export interface EventsServerSettings {
+  /** Whether it tells when its event types change. */
+  listChanged?: boolean;
+}
+
 /** How the events client reaches a server: JSON-RPC requests, and optionally a long-lived `events/stream`. */
 export interface EventsClientTransport {
   /** Send one request; resolve with its result, or reject with an `EventRequestError` for a JSON-RPC error. */
   request(method: string, params: Record<string, unknown>): Promise<unknown>;
   /**
-   * Hold an `events/stream` request open and hand each of its notifications to `onNotification`. Resolves when the
-   * stream ends or `signal` aborts it; rejects with an `EventRequestError` when the server refuses it. Absent when the
-   * transport cannot hold a stream.
+   * Hold an `events/stream` request open and hand each of its notifications to `onNotification`, without a deadline of
+   * its own: the client aborts a stream that went silent. Resolves when the stream ends or `signal` aborts it; rejects
+   * with an `EventRequestError` when the server refuses it. Absent when the transport cannot hold a stream.
    */
   openStream?(
     params: Record<string, unknown>,
     onNotification: (notification: EventsStreamNotification) => void,
     signal: AbortSignal,
   ): Promise<void>;
+  /**
+   * What the server announces for the events extension; undefined when it announces none, and then no events request is
+   * sent. Absent when the transport cannot tell.
+   */
+  serverSettings?(): Promise<EventsServerSettings | undefined>;
+  /**
+   * Call `onChange` whenever the server says that its event types changed. Resolves when the server ends the
+   * notifications or `signal` aborts them. Absent when the transport cannot receive them.
+   */
+  watchList?(onChange: () => void, signal: AbortSignal): Promise<void>;
 }
 
 /** Where the cursor of each subscription is kept between runs. Nothing is persisted by default. */
@@ -49,8 +71,18 @@ export interface EventsClientOptions {
   cursorStore?: EventCursorStore;
   /** The shortest wait between two polls, and between two reconnections. @default 1000 */
   pollFloorMs?: number;
-  /** A push stream silent for this long is treated as dead and reopened from its cursor. @default 60000 */
+  /** The heartbeat interval asked for on a push stream, in milliseconds; the server decides. @default the server's */
+  heartbeatMs?: number;
+  /**
+   * A push stream silent for this long is treated as dead and reopened from its cursor. @default three times the
+   * interval the server granted; 60000 until it has granted one
+   */
   heartbeatTimeoutMs?: number;
+  /**
+   * Told of the event types after the server said that they changed. The client listens for it from its first request
+   * until `close()`, when the server announces `listChanged` and the transport can.
+   */
+  onListChanged?: (events: EventDefinition[]) => void;
 }
 
 export interface EventSubscribeOptions {

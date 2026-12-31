@@ -54,6 +54,8 @@ export {
   EventsClient,
   createEventWebhookReceiver,
   EventRequestError,
+  EventsNotSupportedError,
+  httpEventsTransport,
   EventSubscriptionTerminatedError,
   DuplicateEventSubscriptionError,
   NoCompatibleDeliveryModeError,

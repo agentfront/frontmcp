@@ -1,7 +1,12 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { EVENTS_METHODS, MCP_20260728_META } from '@frontmcp/protocol';
 
-import { EventRequestError, type EventsClientTransport, type EventsStreamNotification } from '../event-client';
+import {
+  EventRequestError,
+  eventsSettingsIn,
+  type EventsClientTransport,
+  type EventsStreamNotification,
+} from '../event-client';
 
 /** The longest timer a runtime accepts: an `events/stream` has no request timeout, its heartbeat is its liveness. */
 const NO_TIMEOUT_MS = 2_147_483_647;
@@ -32,8 +37,12 @@ function requestErrorOf(method: string, error: unknown): unknown {
 export function directEventsTransport(
   client: ProtocolRequester,
   notifications: NotificationSource,
+  capabilities: unknown,
 ): EventsClientTransport {
   return {
+    /** What the server announced when the client connected. */
+    serverSettings: async () => eventsSettingsIn(capabilities),
+
     /** Send one events request, turning an MCP error into an EventRequestError. */
     async request(method, params) {
       try {

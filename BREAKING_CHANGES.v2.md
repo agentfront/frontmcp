@@ -7862,6 +7862,34 @@ App.remote('https://crm.example.com/mcp', {
 
 **Automatic fix:** no
 
+## BC2-484: The events client asks only servers that announce MCP Events, and follows their heartbeat
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+`client.events` of `connect()` and of `McpTestClient` sends no `events/*` request to a server whose capabilities do not name `io.modelcontextprotocol/events`: `list()` and `subscribe()` reject with `EventsNotSupportedError` (`EVENTS_NOT_SUPPORTED`). In 1.x the request is sent, and the server refuses it with `-32601`. A transport of your own is asked as before, unless it has the new method `serverSettings()`.
+
+A push stream is opened again when it was silent for three of the heartbeat intervals that the server granted. In 1.x it is after 60 seconds, whatever the interval; this stays for a server that grants none, and `heartbeatTimeoutMs` still sets a fixed time. The waits before a retry have a random part: between once and twice the time of 1.x, up to 60 seconds. An event whose `x-mcp-header` marks break the rules is left out of `list()`, with a warning.
+
+New: `httpEventsTransport(client)` subscribes to a remote server over HTTP, on a `McpStatelessClient`. `heartbeatMs` asks the server for an interval. `onListChanged` is told of the event types when the server says they changed.
+
+**Before:**
+
+```typescript
+// 1.x: the refusal of a server without events
+const events = await client.events.list().catch((error) => (error.rpcCode === -32601 ? [] : Promise.reject(error)));
+```
+
+**After:**
+
+```typescript
+// 2.0: the client knows before it asks
+const events = await client.events
+  .list()
+  .catch((error) => (error instanceof EventsNotSupportedError ? [] : Promise.reject(error)));
+```
+
+**Automatic fix:** no
+
 ## BC2-359: createEdgeMcp() serves every app at its own path, and /metrics
 
 **Package:** `@frontmcp/edge` | **Category:** change | **Severity:** low

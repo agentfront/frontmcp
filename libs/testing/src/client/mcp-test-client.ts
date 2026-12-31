@@ -4,6 +4,7 @@
  */
 
 import {
+  EVENTS_EXTENSION_ID,
   FILES_EXTENSION_ID,
   MCP_20260728_META,
   PROTOCOL_2026_07_28,
@@ -801,6 +802,10 @@ export class McpTestClient {
   /** The events client's way to the server: this client's requests, and `events/stream` over Streamable HTTP. */
   private eventsTransport(): EventsClientTransport {
     const transport: EventsClientTransport = {
+      serverSettings: async () => {
+        const settings = this.capabilities.extensions?.[EVENTS_EXTENSION_ID];
+        return settings && { listChanged: settings['listChanged'] === true };
+      },
       request: async (method, params) => {
         const response = await this.request<unknown>(method, params);
         if (!response.success) {

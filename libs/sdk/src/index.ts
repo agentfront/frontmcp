@@ -525,12 +525,15 @@ export {
   EventsClient,
   createEventWebhookReceiver,
   EventRequestError,
+  EventsNotSupportedError,
+  httpEventsTransport,
   EventSubscriptionTerminatedError,
   DuplicateEventSubscriptionError,
   NoCompatibleDeliveryModeError,
 } from './subsystems';
 export type {
   EventCursorStore,
+  EventsServerSettings,
   EventsClientOptions,
   EventsClientTransport,
   EventSubscribeOptions,

@@ -1,4 +1,5 @@
 import {
+  EventActiveNotificationSchema,
   EventErrorSchema,
   EventOccurrenceSchema,
   EVENTS_ERROR_CODES,
@@ -14,13 +15,15 @@ import {
   type EventError,
   type EventOccurrence,
 } from '@frontmcp/protocol';
-import { canonicalJson, generateStandardWebhookSecret } from '@frontmcp/utils';
+import { canonicalJson, escapeControlCharacters, generateStandardWebhookSecret } from '@frontmcp/utils';
 
 import { listAllPages } from '../common/utils/list-all-pages.utils';
 import { EVENT_SUBSCRIBE_CONFLICT } from '../errors/event.errors';
+import { validateHeaderParams } from '../transport/mcp-20260728/client/header-params';
 import {
   DuplicateEventSubscriptionError,
   EventRequestError,
+  EventsNotSupportedError,
   EventSubscriptionTerminatedError,
   NoCompatibleDeliveryModeError,
 } from './event-client.errors';
@@ -29,6 +32,7 @@ import type {
   EventCursorStore,
   EventsClientOptions,
   EventsClientTransport,
+  EventsServerSettings,
   EventsStreamNotification,
   EventSubscribeOptions,
   EventSubscription,
@@ -36,11 +40,16 @@ import type {
 } from './events-client.types';
 
 export const DEFAULT_POLL_FLOOR_MS = 1000;
+/** How long a push stream may be silent until the server has granted a heartbeat interval. */
 export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 60000;
+/** A stream is dead once this many of its heartbeats are missing. */
+const MISSED_HEARTBEATS = 3;
 /** How often a subscription granted no expiry is refreshed anyway, to read its cursor and delivery status. */
 export const NO_EXPIRY_REFRESH_MS = 3_600_000;
 /** A webhook subscription is refreshed once this share of its remaining lifetime has passed. */
 const REFRESH_AT_SHARE = 0.8;
+/** A grant shorter than the poll floor is refreshed in time, but no sooner than this. */
+const MIN_REFRESH_DELAY_MS = 100;
 /** The event ids one subscription remembers to drop duplicates. */
 const DEDUPE_WINDOW = 1000;
 
@@ -89,6 +98,12 @@ function sameArguments(
   const keyOf = ({ name, arguments: args }: Pick<EventSubscription, 'name' | 'arguments'>) =>
     canonicalJson({ name, arguments: args });
   return keyOf(first) === keyOf(second);
+}
+
+/** The wait before a retry: `floorMs` doubled with each failure, and up to as much again, so clients do not come at once. */
+function retryDelayOf(floorMs: number, failures: number): number {
+  const shortestMs = Math.max(Math.min(floorMs * 2 ** failures, MAX_RETRY_DELAY_MS / 2), floorMs);
+  return Math.min(shortestMs * (1 + Math.random()), MAX_TIMER_MS);
 }
 
 /** Wait `ms`, or less when `signal` aborts. */
@@ -208,7 +223,8 @@ interface SubscriptionSettings {
   transport: EventsClientTransport;
   cursorStore: EventCursorStore;
   pollFloorMs: number;
-  heartbeatTimeoutMs: number;
+  heartbeatMs: number | undefined;
+  heartbeatTimeoutMs: number | undefined;
   webhook: EventsWebhookConfig | undefined;
   name: string;
   arguments: Record<string, unknown>;
@@ -338,11 +354,9 @@ class ClientEventSubscription implements EventSubscription {
     }
   }
 
-  /** The wait before the next retry: the poll floor, doubled after each failure in a row, at most a minute. */
+  /** The wait before the next retry, longer after each failure in a row. */
   private retryDelayMs(): number {
-    const delayMs = Math.min(this.settings.pollFloorMs * 2 ** this.failedAttempts, MAX_RETRY_DELAY_MS);
-    this.failedAttempts += 1;
-    return delayMs;
+    return retryDelayOf(this.settings.pollFloorMs, this.failedAttempts++);
   }
 
   /** The parameters every request of the subscription carries, with the replay bound on the first one only. */
@@ -392,14 +406,24 @@ class ClientEventSubscription implements EventSubscription {
     const controller = new AbortController();
     this.streamController = controller;
     let confirmed = false;
+    const { heartbeatMs, heartbeatTimeoutMs, pollFloorMs } = this.settings;
+    let silenceMs = heartbeatTimeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS;
     let watchdog: ReturnType<typeof setTimeout> | undefined;
     const resetWatchdog = () => {
       clearTimeout(watchdog);
-      watchdog = setTimeout(() => controller.abort(), this.settings.heartbeatTimeoutMs);
+      watchdog = setTimeout(() => controller.abort(), silenceMs);
+    };
+    const takeGrant = (notification: EventsStreamNotification) => {
+      const active = EventActiveNotificationSchema.safeParse(notification);
+      const grantedMs = active.success ? active.data.params.heartbeatMs : undefined;
+      if (grantedMs === undefined || heartbeatTimeoutMs !== undefined) return;
+      silenceMs = Math.min(Math.max(grantedMs * MISSED_HEARTBEATS, pollFloorMs), MAX_TIMER_MS);
     };
 
     return new Promise<void>((confirm, refuse) => {
       const onNotification = (notification: EventsStreamNotification) => {
+        if (controller.signal.aborted) return;
+        takeGrant(notification);
         resetWatchdog();
         if (notification.method === EVENTS_NOTIFICATIONS.active) {
           confirmed = true;
@@ -408,7 +432,8 @@ class ClientEventSubscription implements EventSubscription {
         this.onStreamNotification(notification);
       };
       resetWatchdog();
-      openStream({ ...this.subscriptionParams() }, onNotification, controller.signal).then(
+      const params = { ...this.subscriptionParams(), ...(heartbeatMs !== undefined && { heartbeatMs }) };
+      openStream(params, onNotification, controller.signal).then(
         () => this.streamEnded(confirmed, watchdog, refuse, undefined),
         (error: unknown) => this.streamEnded(confirmed, watchdog, refuse, error),
       );
@@ -504,7 +529,9 @@ class ClientEventSubscription implements EventSubscription {
     this.failedAttempts = 0;
     const remainingMs = result.refreshBefore === null ? Number.NaN : Date.parse(result.refreshBefore) - Date.now();
     const delayMs = Number.isNaN(remainingMs) ? NO_EXPIRY_REFRESH_MS : remainingMs * REFRESH_AT_SHARE;
-    this.scheduleRefresh(Math.min(Math.max(delayMs, this.settings.pollFloorMs), MAX_TIMER_MS));
+    const { pollFloorMs } = this.settings;
+    const shortestMs = delayMs > 0 ? Math.min(pollFloorMs, MIN_REFRESH_DELAY_MS) : pollFloorMs;
+    this.scheduleRefresh(Math.min(Math.max(delayMs, shortestMs), MAX_TIMER_MS));
   }
 
   /** Send `events/subscribe`, and once more when a concurrent one for the same subscription won. */
@@ -545,6 +572,8 @@ export class EventsClient {
   private readonly cursorStore: EventCursorStore;
   private definitions?: Map<string, EventDefinition>;
   private readonly subscriptions = new Set<ClientEventSubscription>();
+  private settings?: Promise<EventsServerSettings | undefined>;
+  private listWatch?: AbortController;
 
   /** A client sending its requests through `transport`. */
   constructor(
@@ -554,16 +583,75 @@ export class EventsClient {
     this.cursorStore = options.cursorStore ?? new MemoryCursorStore();
   }
 
-  /** Every event type the server lists to this caller, all pages. */
+  /**
+   * Every event type the server lists to this caller, all pages. One whose `x-mcp-header` marks break the rules of the
+   * protocol is left out with a warning.
+   * @throws EventsNotSupportedError when the server does not announce MCP Events
+   */
   async list(): Promise<EventDefinition[]> {
-    const events = await listAllPages(EVENTS_METHODS.list, async (cursor) => {
+    await this.requireSupport();
+    const listed = await listAllPages(EVENTS_METHODS.list, async (cursor) => {
       const result = ListEventsResultSchema.parse(
         await this.transport.request(EVENTS_METHODS.list, cursor ? { cursor } : {}),
       );
       return { items: result.events, nextCursor: result.nextCursor };
     });
+    const events = listed.filter(({ name, inputSchema }) => {
+      const { valid, reason } = validateHeaderParams(inputSchema);
+      if (!valid) console.warn(escapeControlCharacters(`[EventsClient] Rejecting event "${name}": ${reason}`));
+      return valid;
+    });
     this.definitions = new Map(events.map((definition) => [definition.name, definition]));
     return events;
+  }
+
+  /** Before the first events request: whether the server announces them, asked until it has said so once. */
+  private async requireSupport(): Promise<void> {
+    if (!this.transport.serverSettings) return;
+    this.settings ??= this.transport.serverSettings();
+    let settings: EventsServerSettings | undefined;
+    try {
+      settings = await this.settings;
+    } finally {
+      if (!settings) this.settings = undefined;
+    }
+    if (!settings) throw new EventsNotSupportedError();
+    if (settings.listChanged && this.options.onListChanged && !this.listWatch) void this.watchList();
+  }
+
+  /** Listen for changes of the event types until `close()`; after a break the types are read again. */
+  private async watchList(): Promise<void> {
+    const { transport, options } = this;
+    if (!transport.watchList) return;
+    const watch = new AbortController();
+    this.listWatch = watch;
+    const { pollFloorMs = DEFAULT_POLL_FLOOR_MS } = options;
+    let failures = 0;
+    let reading = Promise.resolve();
+    let readIsDue = false;
+    const readList = async () => {
+      readIsDue = false;
+      if (watch.signal.aborted) return;
+      const events = await this.list();
+      if (!watch.signal.aborted) options.onListChanged?.(events);
+      await sleep(pollFloorMs, watch.signal);
+    };
+    /** Changes that come while a read waits for its turn are in what it reads. */
+    const readAgain = () => {
+      this.definitions = undefined;
+      if (readIsDue) return;
+      readIsDue = true;
+      reading = reading.then(readList).catch(() => undefined);
+    };
+    const onChange = () => {
+      failures = 0;
+      readAgain();
+    };
+    while (!watch.signal.aborted) {
+      await transport.watchList(onChange, watch.signal).catch(() => undefined);
+      await sleep(retryDelayOf(pollFloorMs, failures++), watch.signal);
+      if (!watch.signal.aborted) readAgain();
+    }
   }
 
   /** Subscribe to an event; resolves once the server accepted the subscription, rejects when it refuses it. */
@@ -578,7 +666,8 @@ export class EventsClient {
       transport: this.transport,
       cursorStore: this.cursorStore,
       pollFloorMs: this.options.pollFloorMs ?? DEFAULT_POLL_FLOOR_MS,
-      heartbeatTimeoutMs: this.options.heartbeatTimeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS,
+      heartbeatMs: this.options.heartbeatMs,
+      heartbeatTimeoutMs: this.options.heartbeatTimeoutMs,
       webhook: this.options.webhook,
       name,
       arguments: args,
@@ -613,8 +702,9 @@ export class EventsClient {
     return [...this.subscriptions].find((held) => held.mode === 'webhook' && matches(held));
   }
 
-  /** Cancel every subscription the client holds, as before its connection closes. */
+  /** Cancel every subscription the client holds and stop listening, as before its connection closes. */
   async close(): Promise<void> {
+    this.listWatch?.abort();
     await Promise.all([...this.subscriptions].map((subscription) => subscription.cancel()));
   }
 
@@ -624,7 +714,8 @@ export class EventsClient {
     if (this.options.webhook) usable.push('webhook');
     if (this.transport.openStream) usable.push('push');
     usable.push('poll');
-    if (!this.definitions) await this.list();
+    // A name the last list did not have may be new
+    if (!this.definitions?.has(name)) await this.list();
     const offered = this.definitions?.get(name)?.delivery ?? usable;
     const mode = forced ?? usable.find((candidate) => offered.includes(candidate));
     if (!mode || !usable.includes(mode) || !offered.includes(mode)) {

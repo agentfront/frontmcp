@@ -12,10 +12,17 @@ import {
 import {
   DuplicateEventSubscriptionError,
   EventRequestError,
+  EventsNotSupportedError,
   EventSubscriptionTerminatedError,
   NoCompatibleDeliveryModeError,
 } from '../event-client.errors';
-import type { EventsClientTransport, EventsStreamNotification, EventSubscription } from '../events-client.types';
+import type {
+  EventsClientOptions,
+  EventsClientTransport,
+  EventsServerSettings,
+  EventsStreamNotification,
+  EventSubscription,
+} from '../events-client.types';
 
 const ALL_MODES = ['poll', 'push', 'webhook'];
 const FAST = { pollFloorMs: 5, heartbeatTimeoutMs: 200 };
@@ -113,6 +120,122 @@ describe('EventsClient', () => {
 
       expect(events.map((definition) => definition.name)).toEqual(['a', 'b']);
       expect(requests).toEqual([{}, { cursor: 'p2' }]);
+    });
+
+    it('leaves out an event whose x-mcp-header marks are invalid, with a warning', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const marked = (header: string) => ({ properties: { region: { type: 'string', 'x-mcp-header': header } } });
+      const { transport } = transportOf({}, [
+        { ...definitionOf('bad\n'), inputSchema: marked('no token') },
+        { ...definitionOf('good'), inputSchema: marked('Region') },
+      ]);
+
+      const events = await new EventsClient(transport).list();
+
+      expect(events.map(({ name }) => name)).toEqual(['good']);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toMatch(/^\[EventsClient\] Rejecting event "bad\S*": x-mcp-header/);
+      warn.mockRestore();
+    });
+
+    it('is read again for an event the last list did not have', async () => {
+      const definitions = [definitionOf('order.created', ['poll'])];
+      const { transport, calls } = transportOf({ 'events/poll': () => ({ events: [], cursor: null }) }, definitions);
+      const client = new EventsClient(transport, FAST);
+      await client.list();
+      definitions.push(definitionOf('order.shipped', ['poll']));
+
+      await (await client.subscribe('order.shipped')).cancel();
+      await (await client.subscribe('order.created')).cancel();
+
+      expect(calls.filter(({ method }) => method === 'events/list')).toHaveLength(2);
+    });
+  });
+
+  describe('what the server announces', () => {
+    it('is asked for until it names the extension, and no events request is sent before', async () => {
+      const { transport, calls } = transportOf({});
+      const serverSettings = jest.fn(async (): Promise<EventsServerSettings | undefined> => undefined);
+      transport.serverSettings = serverSettings;
+      const client = new EventsClient(transport, FAST);
+
+      await expect(client.list()).rejects.toBeInstanceOf(EventsNotSupportedError);
+      await expect(client.subscribe('order.created')).rejects.toBeInstanceOf(EventsNotSupportedError);
+      expect(calls).toEqual([]);
+
+      serverSettings.mockResolvedValue({});
+      await client.list();
+      await client.list();
+      expect(calls).toHaveLength(2);
+      expect(serverSettings).toHaveBeenCalledTimes(3);
+    });
+
+    it('is asked for again after a failure', async () => {
+      const { transport } = transportOf({});
+      transport.serverSettings = jest.fn(async () => ({})).mockRejectedValueOnce(new Error('unreachable'));
+      const client = new EventsClient(transport, FAST);
+
+      await expect(client.list()).rejects.toThrow('unreachable');
+      await expect(client.list()).resolves.toHaveLength(1);
+    });
+
+    /** A client that is told of changes, and each time it began to listen for them. */
+    function watchingClient(listChanged: boolean) {
+      const definitions = [definitionOf('order.created')];
+      const { transport, calls } = transportOf({}, definitions);
+      const watches: Array<{ change: () => void; end: () => void; signal: AbortSignal }> = [];
+      transport.serverSettings = async () => ({ listChanged });
+      transport.watchList = (change, signal) =>
+        new Promise<void>((resolve) => {
+          signal.addEventListener('abort', () => resolve(), { once: true });
+          watches.push({ change, end: resolve, signal });
+        });
+      const onListChanged = jest.fn();
+      const client = new EventsClient(transport, { ...FAST, onListChanged });
+      return { client, definitions, calls, watches, onListChanged };
+    }
+
+    it('tells the application of the new list after a change, and after the notifications broke off', async () => {
+      const { client, definitions, watches, onListChanged } = watchingClient(true);
+      await client.list();
+      await until(() => watches.length === 1);
+
+      definitions.push(definitionOf('order.shipped'));
+      onListChanged.mockImplementationOnce(() => {
+        throw new Error('of the application');
+      });
+      watches[0].change();
+      await until(() => onListChanged.mock.calls.length === 1);
+      watches[0].end();
+      await until(() => watches.length === 2 && onListChanged.mock.calls.length === 2);
+      await client.close();
+
+      expect(onListChanged.mock.calls[0][0].map(({ name }: { name: string }) => name)).toEqual([
+        'order.created',
+        'order.shipped',
+      ]);
+      expect(watches[1].signal.aborted).toBe(true);
+    });
+
+    it('reads the list once for changes that come together', async () => {
+      const { client, calls, watches, onListChanged } = watchingClient(true);
+      await client.list();
+      await until(() => watches.length === 1);
+
+      for (let count = 0; count < 100; count++) watches[0].change();
+      await until(() => onListChanged.mock.calls.length > 0);
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      await client.close();
+
+      expect(calls.filter(({ method }) => method === 'events/list').length).toBeLessThanOrEqual(3);
+    });
+
+    it('is not listened for when the server announces no changes', async () => {
+      const { client, watches } = watchingClient(false);
+      await client.list();
+      await client.close();
+
+      expect(watches).toEqual([]);
     });
   });
 
@@ -460,6 +583,98 @@ describe('EventsClient', () => {
       await subscription.cancel();
     });
 
+    describe('and the heartbeat interval', () => {
+      beforeEach(() => jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask'] }));
+      afterEach(() => {
+        jest.useRealTimers();
+        jest.restoreAllMocks();
+      });
+
+      /** Subscribe over a stream confirmed with `heartbeatMs`, and move the clock on. */
+      async function granted(heartbeatMs: number | undefined, options: Partial<EventsClientOptions> = {}) {
+        const { transport } = transportOf({});
+        const streams = withStreams(transport);
+        const client = new EventsClient(transport, { pollFloorMs: 1_000, ...options });
+        const subscribing = client.subscribe('order.created');
+        const pass = (ms: number) => jest.advanceTimersByTimeAsync(ms);
+        await pass(0);
+        streams[0].send('notifications/events/active', { cursor: 'c0', truncated: false, heartbeatMs });
+        return { subscription: await subscribing, streams, pass };
+      }
+
+      it('ends a stream after three silent intervals, and holds one whose heartbeats come', async () => {
+        const { subscription, streams, pass } = await granted(20_000);
+
+        for (let beat = 0; beat < 10; beat++) {
+          await pass(59_000);
+          streams[0].send('notifications/events/heartbeat', { cursor: `c${beat}` });
+        }
+        expect(streams[0].signal.aborted).toBe(false);
+        await pass(59_999);
+        expect(streams[0].signal.aborted).toBe(false);
+        await pass(1);
+
+        expect(streams[0].signal.aborted).toBe(true);
+        await pass(2_000);
+        expect(streams[1].params['cursor']).toBe('c9');
+        await subscription.cancel();
+      });
+
+      it.each([
+        ['60 seconds without a grant', undefined, {}, 60_000],
+        ['the poll floor for a shorter grant', 1, {}, 1_000],
+        ['its own option', 20_000, { heartbeatTimeoutMs: 5_000 }, 5_000],
+        ['the longest a timer keeps', 2_000_000_000, {}, 2_147_483_647],
+      ])('waits %s', async (_label, heartbeatMs, options, silenceMs) => {
+        const { subscription, streams, pass } = await granted(heartbeatMs, options);
+
+        await pass(silenceMs - 1);
+        expect(streams[0].signal.aborted).toBe(false);
+        await pass(1);
+        expect(streams[0].signal.aborted).toBe(true);
+        await subscription.cancel();
+      });
+
+      it('asks for the interval of its options', async () => {
+        const { subscription, streams } = await granted(10_000, { heartbeatMs: 10_000 });
+
+        expect(streams[0].params['heartbeatMs']).toBe(10_000);
+        await subscription.cancel();
+      });
+
+      it('comes back after a random wait, so that clients of a restarted server do not come at once', async () => {
+        const waits: number[] = [];
+        for (const random of [0, 0.5, 0.999]) {
+          const { subscription, streams, pass } = await granted(20_000);
+          jest.spyOn(Math, 'random').mockReturnValue(random);
+          const brokenAt = Date.now();
+          streams[0].end();
+          while (streams.length < 2) await pass(10);
+          waits.push(Date.now() - brokenAt);
+          await subscription.cancel();
+        }
+
+        expect(waits).toEqual([1_000, 1_500, 2_000]);
+      });
+    });
+
+    it('takes nothing from a stream it gave up', async () => {
+      const { transport } = transportOf({});
+      const streams = withStreams(transport);
+      const client = new EventsClient(transport, { pollFloorMs: 5, heartbeatTimeoutMs: 30 });
+      const subscribing = client.subscribe('order.created');
+      await until(() => streams.length === 1);
+      streams[0].send('notifications/events/active', { cursor: 'c0' });
+      const subscription = await subscribing;
+      await until(() => streams.length === 2);
+      streams[1].send('notifications/events/active', { cursor: 'c5' });
+
+      streams[0].send('notifications/events/heartbeat', { cursor: 'c1' });
+
+      expect(subscription.cursor).toBe('c5');
+      await subscription.cancel();
+    });
+
     it('keeps reconnecting while the server answers ResourceExhausted', async () => {
       const { transport } = transportOf({});
       const streams = withStreams(transport);
@@ -529,6 +744,26 @@ describe('EventsClient', () => {
         rawBody,
       };
     }
+
+    it('refreshes a grant shorter than the poll floor before it ends', async () => {
+      const refreshes: Array<{ at: number; until: number }> = [];
+      const { transport } = transportOf({
+        'events/subscribe': () => {
+          const at = Date.now();
+          refreshes.push({ at, until: at + 400 });
+          return { id: 'sub_1', refreshBefore: new Date(at + 400).toISOString(), cursor: null };
+        },
+        'events/unsubscribe': () => ({}),
+      });
+      const webhook = { url: URL, receiver: createEventWebhookReceiver() };
+      const subscription = await new EventsClient(transport, { webhook }).subscribe('order.created');
+
+      await until(() => refreshes.length === 3);
+      await subscription.cancel();
+
+      expect(refreshes[1].at).toBeLessThan(refreshes[0].until);
+      expect(refreshes[2].at).toBeLessThan(refreshes[1].until);
+    });
 
     it('subscribes with a generated secret, receives deliveries and gaps, and unsubscribes on cancel', async () => {
       const onTruncated = jest.fn();

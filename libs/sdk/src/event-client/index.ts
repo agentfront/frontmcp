@@ -5,8 +5,10 @@ export {
   NO_EXPIRY_REFRESH_MS,
   MAX_RETRY_DELAY_MS,
 } from './events-client';
+export { eventsSettingsIn, httpEventsTransport } from './http-events-transport';
 export type {
   EventCursorStore,
+  EventsServerSettings,
   EventsClientOptions,
   EventsClientTransport,
   EventSubscribeOptions,
@@ -27,6 +29,7 @@ export type {
 } from './event-webhook-receiver';
 export {
   EventRequestError,
+  EventsNotSupportedError,
   EventSubscriptionTerminatedError,
   DuplicateEventSubscriptionError,
   NoCompatibleDeliveryModeError,

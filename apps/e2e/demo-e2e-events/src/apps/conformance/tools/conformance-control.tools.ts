@@ -2,17 +2,23 @@ import { z } from '@frontmcp/lazy-zod';
 import { Tool, ToolContext } from '@frontmcp/sdk';
 
 import { conformanceState } from '../conformance-upstream';
-import { conformanceEmitted } from '../events/conformance-emitted.event';
+import { conformanceEmitted, conformanceRouted } from '../events/conformance-emitted.event';
 import { conformanceGuarded } from '../events/conformance-guarded.event';
 
 const emitInput = {
   topic: z.string().default('default'),
   count: z.number().int().positive().default(1),
-  event: z.enum(['conformance.emitted', 'conformance.guarded']).default('conformance.emitted'),
+  event: z.enum(['conformance.emitted', 'conformance.guarded', 'conformance.routed']).default('conformance.emitted'),
   audienceSub: z.string().optional().describe('Only the subscriptions of this subject'),
   eventId: z.string().optional().describe('The id the upstream gave the occurrence; one occurrence only'),
 };
 type EmitInput = z.infer<z.ZodObject<typeof emitInput>>;
+
+const TARGETS = {
+  'conformance.emitted': conformanceEmitted,
+  'conformance.guarded': conformanceGuarded,
+  'conformance.routed': conformanceRouted,
+};
 
 let nextSeq = 1;
 
@@ -25,7 +31,7 @@ let nextSeq = 1;
 export class ConformanceEmitTool extends ToolContext {
   /** Publish the occurrences one by one and answer their ids. */
   async execute({ topic, count, event, audienceSub, eventId }: EmitInput) {
-    const target = event === 'conformance.guarded' ? conformanceGuarded : conformanceEmitted;
+    const target = TARGETS[event];
     const eventIds: string[] = [];
     for (let index = 0; index < count; index++) {
       const audience = audienceSub ? { sub: audienceSub } : undefined;
