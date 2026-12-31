@@ -213,16 +213,14 @@ describe('httpEventsTransport', () => {
     await expect(events.subscribe('incident')).rejects.toThrow('larger than 2000 bytes');
   });
 
-  it('listens for changes of the list with subscriptions/listen', async () => {
-    let isFirst = true;
+  it('listens with subscriptions/listen, and reads the list again once it does', async () => {
+    let lists = 0;
     const onListChanged = jest.fn();
     const { events, requests } = clientOf(
       ({ id, method }, signal) => {
         if (method === 'server/discover') return json({ id, result: announcing(true) });
-        if (method === 'events/list') return json({ id, result: listed() });
-        const messages = isFirst ? [{ method: 'notifications/events/list_changed' }] : [];
-        isFirst = false;
-        return openSse([{ method: 'notifications/subscriptions/acknowledged', params: {} }, ...messages], signal);
+        if (method === 'events/list') return json({ id, result: listed(++lists > 1 ? 'Region' : undefined) });
+        return openSse([{ method: 'notifications/subscriptions/acknowledged', params: {} }], signal);
       },
       { onListChanged },
     );
@@ -233,6 +231,6 @@ describe('httpEventsTransport', () => {
 
     const listen = requests.find(({ method }) => method === 'subscriptions/listen');
     expect(listen?.params['notifications']).toEqual({ eventsListChanged: true });
-    expect(onListChanged).toHaveBeenCalledWith([expect.objectContaining({ name: 'incident' })]);
+    expect(onListChanged).toHaveBeenCalledWith(listed('Region').events);
   });
 });

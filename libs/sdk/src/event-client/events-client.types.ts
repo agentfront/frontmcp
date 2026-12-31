@@ -40,8 +40,9 @@ export interface EventsClientTransport {
    */
   serverSettings?(): Promise<EventsServerSettings | undefined>;
   /**
-   * Call `onChange` whenever the server says that its event types changed. Resolves when the server ends the
-   * notifications or `signal` aborts them. Absent when the transport cannot receive them.
+   * Call `onChange` once the server listens to the request, and whenever it says that its event types changed. Resolves
+   * when the server ends the notifications or `signal` aborts them; rejects when the server refuses them, with an
+   * `EventRequestError` of `-32601` when it never will send them. Absent when the transport cannot receive them.
    */
   watchList?(onChange: () => void, signal: AbortSignal): Promise<void>;
 }
@@ -79,8 +80,8 @@ export interface EventsClientOptions {
    */
   heartbeatTimeoutMs?: number;
   /**
-   * Told of the event types after the server said that they changed. The client listens for it from its first request
-   * until `close()`, when the server announces `listChanged` and the transport can.
+   * Told of the event types when they are others than before. The client listens for changes from its first `list()` or
+   * `subscribe()` until `close()`, when the server announces `listChanged` and the transport can.
    */
   onListChanged?: (events: EventDefinition[]) => void;
 }

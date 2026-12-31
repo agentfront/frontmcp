@@ -7,6 +7,9 @@ import type { EventsClientTransport, EventsServerSettings } from './events-clien
 /** How long one `subscriptions/listen` is held before it is opened again: a dead connection shows no other sign. */
 const LISTEN_MS = 3_600_000;
 
+/** The first notification of a `subscriptions/listen`: a change from here on is told. */
+const LISTENING = 'notifications/subscriptions/acknowledged';
+
 /** What the transport needs of the client; it reads the shape of an error, so this file does not load that client. */
 type HttpClient = Pick<McpStatelessClient, 'discover' | 'registerInputSchema' | 'request' | 'stream'>;
 
@@ -61,7 +64,7 @@ export function httpEventsTransport(client: HttpClient): EventsClientTransport {
       }
     },
 
-    /** Listen for `notifications/events/list_changed` with `subscriptions/listen`. */
+    /** Listen for `notifications/events/list_changed` with `subscriptions/listen`; what changed before is read once it is open. */
     async watchList(onChange, signal) {
       const held = AbortSignal.any([signal, AbortSignal.timeout(LISTEN_MS)]);
       const params = { notifications: { eventsListChanged: true } };
@@ -70,7 +73,7 @@ export function httpEventsTransport(client: HttpClient): EventsClientTransport {
           'subscriptions/listen',
           params,
           ({ method }) => {
-            if (method === EVENTS_NOTIFICATIONS.listChanged) onChange();
+            if (method === EVENTS_NOTIFICATIONS.listChanged || method === LISTENING) onChange();
           },
           held,
         );

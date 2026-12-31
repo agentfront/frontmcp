@@ -67,26 +67,37 @@ class BreakableProxy {
   }
 }
 
-/** A remote server that announces changes of its event types, which a FrontMCP server does not. */
-class ChangingRemote {
-  readonly types = ['order.created'];
-  /** The filter of each `subscriptions/listen` that is or was open. */
-  readonly listened: unknown[] = [];
-  private listener?: http.ServerResponse;
+/** A remote server of another make: it announces changes of its event types, and gives an event no cursor. */
+class ForeignRemote {
+  readonly types: Array<{ name: string; inputSchema: Record<string, unknown> }> = [
+    { name: 'order.created', inputSchema: {} },
+  ];
+  /** Every request but `server/discover`, as it came. */
+  readonly requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+  refusesListen = false;
+  private readonly open = new Map<string, http.ServerResponse>();
   private readonly server = http.createServer(async (request, response) => {
     let text = '';
     for await (const chunk of request) text += chunk;
     const { id, method, params } = JSON.parse(text);
-    if (method === 'subscriptions/listen') {
-      this.listened.push(params.notifications);
-      this.listener = response.writeHead(200, { 'content-type': 'text/event-stream' });
-      return this.send('notifications/subscriptions/acknowledged', { notifications: params.notifications });
+    if (method !== 'server/discover') this.requests.push({ method, params });
+    const answer = (status: number, body: object) =>
+      response
+        .writeHead(status, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ jsonrpc: '2.0', id, ...body }));
+    if (method === 'subscriptions/listen' && this.refusesListen) {
+      return answer(404, { error: { code: -32601, message: 'Method not found' } });
     }
-    const events = this.types.map((name) => ({ name, delivery: ['poll'], inputSchema: {}, payloadSchema: {} }));
+    if (method === 'subscriptions/listen' || method === 'events/stream') {
+      this.open.set(method, response.writeHead(200, { 'content-type': 'text/event-stream' }));
+      if (method === 'events/stream')
+        return this.send(method, 'notifications/events/active', { cursor: params.cursor });
+      return this.send(method, 'notifications/subscriptions/acknowledged', { notifications: params.notifications });
+    }
+    const events = this.types.map((type) => ({ ...type, delivery: ['push'], payloadSchema: {} }));
     const capabilities = { extensions: { 'io.modelcontextprotocol/events': { listChanged: true } } };
     const result = method === 'events/list' ? { events } : { supportedVersions: ['2026-07-28'], capabilities };
-    response.writeHead(200, { 'content-type': 'application/json' });
-    response.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
+    return answer(200, { result });
   });
 
   async start(): Promise<string> {
@@ -94,13 +105,18 @@ class ChangingRemote {
     return `http://127.0.0.1:${(this.server.address() as net.AddressInfo).port}/`;
   }
 
-  send(method: string, params: Record<string, unknown> = {}): void {
-    this.listener?.write(`data: ${JSON.stringify({ jsonrpc: '2.0', method, params })}\n\n`);
+  of(method: string): Array<Record<string, unknown>> {
+    return this.requests.filter((request) => request.method === method).map(({ params }) => params);
   }
 
-  /** Break the connection the client listens on. */
-  cut(): void {
-    this.listener?.destroy();
+  /** Send a notification on the open answer of `request`. */
+  send(request: string, method: string, params: Record<string, unknown> = {}): void {
+    this.open.get(request)?.write(`data: ${JSON.stringify({ jsonrpc: '2.0', method, params })}\n\n`);
+  }
+
+  /** Break the connection that answers `request`. */
+  cut(request: string): void {
+    this.open.get(request)?.destroy();
   }
 
   async stop(): Promise<void> {
@@ -245,31 +261,99 @@ describe('The events client over HTTP', () => {
     expect(proxy.streams).toBe(1);
   });
 
-  it('is told of new event types, also of those that came while the connection was broken', async () => {
-    const remote = new ChangingRemote();
-    const told: string[][] = [];
-    try {
-      const onListChanged: EventsClientOptions['onListChanged'] = (types) => told.push(types.map(({ name }) => name));
-      const client = await clientOf('ada', { onListChanged }, await remote.start());
-      await client.list();
-      await waitUntil(() => remote.listened.length === 1);
+  describe('with a server of another make', () => {
+    let remote: ForeignRemote;
+    let address: string;
 
-      remote.types.push('order.shipped');
-      remote.send('notifications/events/list_changed');
+    beforeEach(async () => {
+      remote = new ForeignRemote();
+      address = await remote.start();
+    });
+
+    afterEach(async () => {
+      await Promise.all(opened.splice(0).map((client) => client.close()));
+      await remote.stop();
+    });
+
+    const LISTEN = 'subscriptions/listen';
+
+    /** A client, and the names of the event types it was told of. */
+    async function toldClient() {
+      const told: string[][] = [];
+      const onListChanged: EventsClientOptions['onListChanged'] = (types) => told.push(types.map(({ name }) => name));
+      return { client: await clientOf('ada', { onListChanged }, address), told };
+    }
+
+    it('is told of new event types, also of those that came while the connection was broken', async () => {
+      const { client, told } = await toldClient();
+      await client.list();
+      await waitUntil(() => remote.of('events/list').length === 2);
+
+      remote.types.push({ name: 'order.shipped', inputSchema: {} });
+      remote.send(LISTEN, 'notifications/events/list_changed');
       await waitUntil(() => told.length === 1);
-      remote.types.push('order.returned');
-      remote.cut();
+      remote.types.push({ name: 'order.returned', inputSchema: {} });
+      remote.cut(LISTEN);
       await waitUntil(() => told.length === 2);
 
       expect(told).toEqual([
         ['order.created', 'order.shipped'],
         ['order.created', 'order.shipped', 'order.returned'],
       ]);
-      expect(remote.listened[0]).toEqual({ eventsListChanged: true });
+      expect(remote.of(LISTEN)[0]['notifications']).toEqual({ eventsListChanged: true });
+    });
+
+    it('asks once to be told of changes where the server refuses it', async () => {
+      remote.refusesListen = true;
+      const { client, told } = await toldClient();
+
+      await client.list();
+      await delay(600);
+
+      expect([remote.of(LISTEN).length, remote.of('events/list').length, told]).toEqual([1, 1, []]);
+    });
+
+    it('listens to nothing after close()', async () => {
+      const { client } = await toldClient();
+
+      const listing = client.list();
       await client.close();
-    } finally {
-      await remote.stop();
-    }
+      await listing;
+      await delay(300);
+
+      expect(remote.of(LISTEN)).toEqual([]);
+      await expect(client.subscribe('order.created')).rejects.toMatchObject({ code: 'EVENTS_CLIENT_CLOSED' });
+    });
+
+    it('goes on from its cursor after an event that came without one', async () => {
+      const client = await clientOf('ada', {}, address);
+      const subscription = await client.subscribe('order.created', {}, { cursor: '10' });
+      const seqs = collect(subscription);
+
+      const occurrence = {
+        eventId: 'e1',
+        name: 'order.created',
+        timestamp: new Date().toISOString(),
+        data: { seq: 11 },
+      };
+      remote.send('events/stream', 'notifications/events/event', occurrence);
+      await waitUntil(() => seqs.length === 1);
+      remote.cut('events/stream');
+      await waitUntil(() => remote.of('events/stream').length === 2);
+
+      expect(remote.of('events/stream').map(({ cursor }) => cursor)).toEqual(['10', '10']);
+    });
+
+    it('does not subscribe to an event whose x-mcp-header marks are invalid', async () => {
+      const region = { type: 'array', items: { type: 'string', 'x-mcp-header': 'Region' } };
+      remote.types.push({ name: 'order.marked', inputSchema: { type: 'object', properties: { region } } });
+      const client = await clientOf('ada', {}, address);
+
+      const refusal = await client.subscribe('order.marked', { region: ['eu'] }).catch((error: unknown) => error);
+
+      expect(refusal).toMatchObject({ code: 'EVENT_DEFINITION_INVALID' });
+      expect(remote.of('events/stream')).toEqual([]);
+    });
   });
 
   it('sends no events request to a server without the extension', async () => {

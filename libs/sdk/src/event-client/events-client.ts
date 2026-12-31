@@ -19,6 +19,7 @@ import { canonicalJson, escapeControlCharacters, generateStandardWebhookSecret }
 
 import { listAllPages } from '../common/utils/list-all-pages.utils';
 import { EVENT_SUBSCRIBE_CONFLICT } from '../errors/event.errors';
+import { PublicMcpError } from '../errors/mcp.error';
 import { validateHeaderParams } from '../transport/mcp-20260728/client/header-params';
 import {
   DuplicateEventSubscriptionError,
@@ -42,6 +43,8 @@ import type {
 export const DEFAULT_POLL_FLOOR_MS = 1000;
 /** How long a push stream may be silent until the server has granted a heartbeat interval. */
 export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 60000;
+/** The JSON-RPC code of a server that does not know a method. */
+const METHOD_NOT_FOUND = -32601;
 /** A stream is dead once this many of its heartbeats are missing. */
 const MISSED_HEARTBEATS = 3;
 /** How often a subscription granted no expiry is refreshed anyway, to read its cursor and delivery status. */
@@ -338,8 +341,11 @@ class ClientEventSubscription implements EventSubscription {
 
   /** Go on from a cursor the server sent, after the occurrences before it are queued, and report a skip. */
   private advance(cursor: string | null | undefined, truncated?: boolean): void {
-    this.receivedCursor = cursor ?? null;
-    this.queue.reach(this.receivedCursor);
+    // Without a cursor the server says nothing of the position; `null` says "from now"
+    if (cursor !== undefined) {
+      this.receivedCursor = cursor;
+      this.queue.reach(cursor);
+    }
     if (truncated) this.settings.options.onTruncated?.(this.receivedCursor);
   }
 
@@ -573,7 +579,12 @@ export class EventsClient {
   private definitions?: Map<string, EventDefinition>;
   private readonly subscriptions = new Set<ClientEventSubscription>();
   private settings?: Promise<EventsServerSettings | undefined>;
-  private listWatch?: AbortController;
+  /** Why an event the server lists cannot be used, by its name. */
+  private rejected = new Map<string, string>();
+  /** The event types as the application knows them. */
+  private toldTypes?: string;
+  private isWatching = false;
+  private readonly closing = new AbortController();
 
   /** A client sending its requests through `transport`. */
   constructor(
@@ -589,25 +600,31 @@ export class EventsClient {
    * @throws EventsNotSupportedError when the server does not announce MCP Events
    */
   async list(): Promise<EventDefinition[]> {
-    await this.requireSupport();
+    const settings = await this.serverSettings();
     const listed = await listAllPages(EVENTS_METHODS.list, async (cursor) => {
       const result = ListEventsResultSchema.parse(
         await this.transport.request(EVENTS_METHODS.list, cursor ? { cursor } : {}),
       );
       return { items: result.events, nextCursor: result.nextCursor };
     });
+    const rejected = new Map<string, string>();
     const events = listed.filter(({ name, inputSchema }) => {
-      const { valid, reason } = validateHeaderParams(inputSchema);
-      if (!valid) console.warn(escapeControlCharacters(`[EventsClient] Rejecting event "${name}": ${reason}`));
-      return valid;
+      const { valid, reason = 'invalid x-mcp-header' } = validateHeaderParams(inputSchema);
+      if (valid) return true;
+      console.warn(escapeControlCharacters(`[EventsClient] Rejecting event "${name}": ${reason}`));
+      rejected.set(name, reason);
+      return false;
     });
+    this.rejected = rejected;
     this.definitions = new Map(events.map((definition) => [definition.name, definition]));
+    this.toldTypes ??= canonicalJson(events);
+    if (settings?.listChanged) void this.watchList();
     return events;
   }
 
-  /** Before the first events request: whether the server announces them, asked until it has said so once. */
-  private async requireSupport(): Promise<void> {
-    if (!this.transport.serverSettings) return;
+  /** What the server announces for events, asked until it has said so once; undefined when the transport cannot tell. */
+  private async serverSettings(): Promise<EventsServerSettings | undefined> {
+    if (!this.transport.serverSettings) return undefined;
     this.settings ??= this.transport.serverSettings();
     let settings: EventsServerSettings | undefined;
     try {
@@ -616,25 +633,28 @@ export class EventsClient {
       if (!settings) this.settings = undefined;
     }
     if (!settings) throw new EventsNotSupportedError();
-    if (settings.listChanged && this.options.onListChanged && !this.listWatch) void this.watchList();
+    return settings;
   }
 
-  /** Listen for changes of the event types until `close()`; after a break the types are read again. */
+  /** Listen for changes of the event types until `close()`, or until the server says that it does not tell them. */
   private async watchList(): Promise<void> {
+    const { signal } = this.closing;
     const { transport, options } = this;
-    if (!transport.watchList) return;
-    const watch = new AbortController();
-    this.listWatch = watch;
+    if (!transport.watchList || !options.onListChanged || this.isWatching || signal.aborted) return;
+    this.isWatching = true;
     const { pollFloorMs = DEFAULT_POLL_FLOOR_MS } = options;
-    let failures = 0;
     let reading = Promise.resolve();
     let readIsDue = false;
     const readList = async () => {
       readIsDue = false;
-      if (watch.signal.aborted) return;
+      if (signal.aborted) return;
       const events = await this.list();
-      if (!watch.signal.aborted) options.onListChanged?.(events);
-      await sleep(pollFloorMs, watch.signal);
+      const types = canonicalJson(events);
+      if (types !== this.toldTypes && !signal.aborted) {
+        this.toldTypes = types;
+        options.onListChanged?.(events);
+      }
+      await sleep(pollFloorMs, signal);
     };
     /** Changes that come while a read waits for its turn are in what it reads. */
     const readAgain = () => {
@@ -643,14 +663,16 @@ export class EventsClient {
       readIsDue = true;
       reading = reading.then(readList).catch(() => undefined);
     };
-    const onChange = () => {
-      failures = 0;
-      readAgain();
-    };
-    while (!watch.signal.aborted) {
-      await transport.watchList(onChange, watch.signal).catch(() => undefined);
-      await sleep(retryDelayOf(pollFloorMs, failures++), watch.signal);
-      if (!watch.signal.aborted) readAgain();
+    let failures = 0;
+    while (!signal.aborted) {
+      const startedAt = Date.now();
+      try {
+        await transport.watchList(readAgain, signal);
+      } catch (error) {
+        if (error instanceof EventRequestError && error.rpcCode === METHOD_NOT_FOUND) return;
+      }
+      if (Date.now() - startedAt > MAX_RETRY_DELAY_MS) failures = 0;
+      await sleep(retryDelayOf(pollFloorMs, failures++), signal);
     }
   }
 
@@ -662,6 +684,9 @@ export class EventsClient {
   ): Promise<EventSubscription> {
     const mode = await this.modeFor(name, options.delivery);
     const storedCursor = await this.cursorStore.get(canonicalJson({ name, arguments: args }));
+    if (this.closing.signal.aborted) {
+      throw new PublicMcpError('This events client is closed. Make a new one', 'EVENTS_CLIENT_CLOSED', 400);
+    }
     const subscription = new ClientEventSubscription({
       transport: this.transport,
       cursorStore: this.cursorStore,
@@ -702,9 +727,9 @@ export class EventsClient {
     return [...this.subscriptions].find((held) => held.mode === 'webhook' && matches(held));
   }
 
-  /** Cancel every subscription the client holds and stop listening, as before its connection closes. */
+  /** End the client: cancel every subscription it holds, stop listening, and take no new one. */
   async close(): Promise<void> {
-    this.listWatch?.abort();
+    this.closing.abort();
     await Promise.all([...this.subscriptions].map((subscription) => subscription.cancel()));
   }
 
@@ -716,6 +741,10 @@ export class EventsClient {
     usable.push('poll');
     // A name the last list did not have may be new
     if (!this.definitions?.has(name)) await this.list();
+    const reason = this.rejected.get(name);
+    if (reason) {
+      throw new PublicMcpError(`Event "${name}" cannot be used: ${reason}`, 'EVENT_DEFINITION_INVALID', 400);
+    }
     const offered = this.definitions?.get(name)?.delivery ?? usable;
     const mode = forced ?? usable.find((candidate) => offered.includes(candidate));
     if (!mode || !usable.includes(mode) || !offered.includes(mode)) {

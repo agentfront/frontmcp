@@ -138,6 +138,23 @@ describe('EventsClient', () => {
       warn.mockRestore();
     });
 
+    it.each([undefined, 'poll'] as const)('refuses to subscribe to such an event (delivery %s)', async (delivery) => {
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const inputSchema = { properties: { region: { type: 'string', 'x-mcp-header': 'no token' } } };
+      const { transport, calls } = transportOf({}, [{ ...definitionOf('bad'), inputSchema }]);
+
+      const refusal = await new EventsClient(transport)
+        .subscribe('bad', { region: 'eu' }, { delivery })
+        .catch((error: unknown) => error);
+      jest.restoreAllMocks();
+
+      expect(refusal).toMatchObject({
+        code: 'EVENT_DEFINITION_INVALID',
+        message: expect.stringMatching(/x-mcp-header/),
+      });
+      expect(calls.map(({ method }) => method)).toEqual(['events/list']);
+    });
+
     it('is read again for an event the last list did not have', async () => {
       const definitions = [definitionOf('order.created', ['poll'])];
       const { transport, calls } = transportOf({ 'events/poll': () => ({ events: [], cursor: null }) }, definitions);
@@ -192,10 +209,13 @@ describe('EventsClient', () => {
         });
       const onListChanged = jest.fn();
       const client = new EventsClient(transport, { ...FAST, onListChanged });
-      return { client, definitions, calls, watches, onListChanged };
+      return { client, transport, definitions, calls, watches, onListChanged };
     }
 
-    it('tells the application of the new list after a change, and after the notifications broke off', async () => {
+    const namesTold = (onListChanged: jest.Mock) =>
+      onListChanged.mock.calls.map(([events]) => events.map(({ name }: { name: string }) => name));
+
+    it('tells the application of the new list after a change, and of one while it did not listen', async () => {
       const { client, definitions, watches, onListChanged } = watchingClient(true);
       await client.list();
       await until(() => watches.length === 1);
@@ -206,28 +226,60 @@ describe('EventsClient', () => {
       });
       watches[0].change();
       await until(() => onListChanged.mock.calls.length === 1);
+      definitions.push(definitionOf('order.returned'));
       watches[0].end();
-      await until(() => watches.length === 2 && onListChanged.mock.calls.length === 2);
+      await until(() => watches.length === 2);
+      watches[1].change();
+      await until(() => onListChanged.mock.calls.length === 2);
       await client.close();
 
-      expect(onListChanged.mock.calls[0][0].map(({ name }: { name: string }) => name)).toEqual([
-        'order.created',
-        'order.shipped',
+      expect(namesTold(onListChanged)).toEqual([
+        ['order.created', 'order.shipped'],
+        ['order.created', 'order.shipped', 'order.returned'],
       ]);
       expect(watches[1].signal.aborted).toBe(true);
     });
 
-    it('reads the list once for changes that come together', async () => {
+    it('reads the list once for changes that come together, and tells nothing when it is the same', async () => {
       const { client, calls, watches, onListChanged } = watchingClient(true);
       await client.list();
       await until(() => watches.length === 1);
 
       for (let count = 0; count < 100; count++) watches[0].change();
-      await until(() => onListChanged.mock.calls.length > 0);
       await new Promise((resolve) => setTimeout(resolve, 40));
       await client.close();
 
-      expect(calls.filter(({ method }) => method === 'events/list').length).toBeLessThanOrEqual(3);
+      const lists = calls.filter(({ method }) => method === 'events/list').length;
+      expect([lists > 1, lists <= 3]).toEqual([true, true]);
+      expect(onListChanged).not.toHaveBeenCalled();
+    });
+
+    it('is listened for no more once the server says it does not know the method', async () => {
+      const { client, transport, onListChanged } = watchingClient(true);
+      const watchList = jest.fn().mockRejectedValue(new EventRequestError('subscriptions/listen', -32601, 'unknown'));
+      transport.watchList = watchList;
+
+      await client.list();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await client.close();
+
+      expect(watchList).toHaveBeenCalledTimes(1);
+      expect(onListChanged).not.toHaveBeenCalled();
+    });
+
+    it('follows no list after close(), also when the server had not answered yet', async () => {
+      const { client, transport, watches } = watchingClient(true);
+      let answer: (settings: EventsServerSettings) => void = () => undefined;
+      transport.serverSettings = () => new Promise((resolve) => (answer = resolve));
+
+      const listing = client.list();
+      await client.close();
+      answer({ listChanged: true });
+      await listing;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(watches).toEqual([]);
+      await expect(client.subscribe('order.created')).rejects.toMatchObject({ code: 'EVENTS_CLIENT_CLOSED' });
     });
 
     it('is not listened for when the server announces no changes', async () => {
@@ -675,6 +727,28 @@ describe('EventsClient', () => {
       await subscription.cancel();
     });
 
+    it('keeps its position at an event and a heartbeat without a cursor, and takes null as "from now"', async () => {
+      const { transport } = transportOf({});
+      const streams = withStreams(transport);
+      const client = new EventsClient(transport, FAST);
+      const subscribing = client.subscribe('order.created', {}, { cursor: 'c10' });
+      await until(() => streams.length === 1);
+      streams[0].send('notifications/events/active', { cursor: 'c10' });
+      const subscription = await subscribing;
+
+      streams[0].send('notifications/events/event', { ...occurrenceOf('e1') });
+      streams[0].send('notifications/events/heartbeat', {});
+      streams[0].end();
+      await until(() => streams.length === 2);
+      expect([streams[1].params['cursor'], subscription.cursor]).toEqual(['c10', 'c10']);
+      streams[1].send('notifications/events/active', { cursor: null });
+      streams[1].end();
+      await until(() => streams.length === 3);
+
+      expect(streams[2].params['cursor']).toBeNull();
+      await subscription.cancel();
+    });
+
     it('keeps reconnecting while the server answers ResourceExhausted', async () => {
       const { transport } = transportOf({});
       const streams = withStreams(transport);
@@ -763,6 +837,25 @@ describe('EventsClient', () => {
 
       expect(refreshes[1].at).toBeLessThan(refreshes[0].until);
       expect(refreshes[2].at).toBeLessThan(refreshes[1].until);
+    });
+
+    it('keeps its position at a delivery without a cursor', async () => {
+      let subscriptionSecret = '';
+      const { client, receiver, calls } = webhookClient((params) => {
+        subscriptionSecret = (params['delivery'] as { secret: string }).secret;
+        return {
+          id: 'sub_1',
+          refreshBefore: new Date(Date.now() + 200).toISOString(),
+          cursor: calls.length < 3 ? 'w5' : undefined,
+        };
+      });
+
+      const subscription = await client.subscribe('order.created');
+      await receiver.handle(delivery(occurrenceOf('e1'), subscriptionSecret, 'msg_1'));
+      await until(() => calls.length === 4);
+      await subscription.cancel();
+
+      expect(calls.slice(2, 4).map(({ params }) => params['cursor'])).toEqual(['w5', 'w5']);
     });
 
     it('subscribes with a generated secret, receives deliveries and gaps, and unsubscribes on cancel', async () => {
