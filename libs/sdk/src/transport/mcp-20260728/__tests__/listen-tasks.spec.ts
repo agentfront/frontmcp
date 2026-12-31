@@ -11,7 +11,10 @@ import {
 } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
 import { disposeServers } from '../../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../../common';
+import type { Scope } from '../../../scope/scope.instance';
+import type { TaskStore } from '../../../task/store/task.store';
 import { McpStatelessClient, TASKS_CLIENT_CAPABILITY } from '../client/mcp-stateless.client';
+import { MAX_LISTEN_STREAMS } from '../listen-streams';
 
 @Tool({ name: 'export_rows', inputSchema: {}, execution: { taskSupport: 'required' } })
 class ExportRowsTool extends ToolContext {
@@ -116,6 +119,32 @@ describe('subscriptions/listen with taskIds', () => {
     });
     expect(state).toMatchObject({ taskId: task.reference.taskId, status: 'completed' });
   }, 30_000);
+
+  it('reads no task for a caller who holds as many streams as it may', async () => {
+    const task = await startExport('omar');
+    const store = (server.instance.getScopes()[0] as Scope).taskStore as TaskStore;
+    const client = clientOf('omar');
+    const watched = { taskIds: [task.reference.taskId] };
+    const listen = (notifications: Record<string, unknown>) => client.listen(notifications, () => undefined);
+    const open = await Promise.all(
+      Array.from({ length: MAX_LISTEN_STREAMS - 1 }, () => listen({ toolsListChanged: true })),
+    );
+    const get = jest.spyOn(store, 'get');
+    try {
+      // A stream that fails to open is not counted, so one more fits
+      get.mockRejectedValueOnce(new Error('store away'));
+      await expect(listen(watched)).rejects.not.toThrow('429');
+      open.push(await listen({ toolsListChanged: true }));
+
+      get.mockClear();
+      await expect(listen(watched)).rejects.toThrow('429');
+      expect(get).not.toHaveBeenCalled();
+    } finally {
+      get.mockRestore();
+      for (const stream of open) stream.close();
+    }
+    await task.cancel();
+  }, 60_000);
 
   it('says of a server without background tasks that it has none', async () => {
     const without = await createTestFetchServer({ ...config, auth: { mode: 'public' }, tasks: { enabled: false } });

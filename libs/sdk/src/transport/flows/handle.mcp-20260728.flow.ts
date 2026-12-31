@@ -525,8 +525,6 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     if (stdioSignal?.aborted) abort();
     else stdioSignal?.addEventListener('abort', abort, { once: true });
 
-    const channels = await this.listenedChannels(meta);
-    const tasks = await this.listenedTasks(parsedParams.data.notifications.taskIds, listenerAuthInfo);
     const listener = resolvePartitionKey('caller', buildPartitionContext(this.tryGetContext()));
     const refuse = () => {
       const failure = new QuotaExceededError('subscriptions/listen stream');
@@ -537,6 +535,13 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       refuse();
       return;
     }
+    const [channels, tasks] = await Promise.all([
+      this.listenedChannels(meta),
+      this.listenedTasks(parsedParams.data.notifications.taskIds, listenerAuthInfo),
+    ]).catch((error: unknown) => {
+      stopCounting();
+      throw error;
+    });
 
     const { acknowledged, stream, opened } = createSubscriptionStream({
       scope: this.scope as unknown as Scope,

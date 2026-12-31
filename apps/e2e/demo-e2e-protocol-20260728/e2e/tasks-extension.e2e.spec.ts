@@ -124,6 +124,43 @@ test.describe('protocol 2026-07-28 — tasks extension', () => {
     }
   });
 
+  test('reads a task once for all streams of its caller', async ({ server, auth }) => {
+    const headers = { authorization: `Bearer ${await auth.createToken({ sub: 'user-many', scopes: ['anonymous'] })}` };
+    const call = async (name: string, args: Record<string, unknown>, clientCapabilities = {}) => {
+      const params = { name, arguments: args };
+      const res = await mcpStatelessFetch(server.info.baseUrl, {
+        method: 'tools/call',
+        id: 2,
+        params,
+        clientCapabilities,
+        headers,
+      });
+      return res.json().result;
+    };
+    await call('store-reads', {});
+    const { taskId } = await call('slow-job', { delayMs: 3_000 }, TASKS_EXT);
+    const streams = await Promise.all(
+      Array.from({ length: 20 }, (_, id) =>
+        openMcpStatelessStream(server.info.baseUrl, {
+          method: 'subscriptions/listen',
+          id: `many-${id}`,
+          params: { notifications: { taskIds: [taskId] } },
+          clientCapabilities: TASKS_EXT,
+          headers,
+        }),
+      ),
+    );
+    try {
+      await Promise.all(streams.map((s) => s.waitFor((message) => message.params?.status === 'working')));
+      await call('store-reads', {});
+      await Promise.all(streams.map((s) => s.waitFor((message) => message.params?.status === 'completed')));
+      // Twice a second for up to 3 seconds, not twice a second for each of the 20 streams
+      expect((await call('store-reads', {})).structuredContent.reads).toBeLessThan(20);
+    } finally {
+      for (const stream of streams) stream.close();
+    }
+  });
+
   test('returns resultType "task" when the client declares the extension', async ({ server, auth }) => {
     const token = await auth.createToken({ sub: 'user-create', scopes: ['anonymous'] });
     const res = await mcpStatelessFetch(server.info.baseUrl, {
