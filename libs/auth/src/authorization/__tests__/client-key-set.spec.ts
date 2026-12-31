@@ -27,7 +27,7 @@ beforeEach(() => {
   published = { keys: [first] };
 });
 
-/** A key set whose address answers `published`, or fails while that is an error. */
+/** A key set whose address answers `published`, or what that function makes, or fails while it is an error. */
 const keySet = (uri = URI) =>
   new ClientKeySet(uri, {
     now: () => clock,
@@ -36,6 +36,7 @@ const keySet = (uri = URI) =>
       reads += 1;
       redirects.push(init?.redirect);
       if (published instanceof Error) throw published;
+      if (typeof published === 'function') return published();
       return Response.json(published) as never;
     },
   });
@@ -88,16 +89,34 @@ describe('the keys a client publishes at its jwksUri', () => {
     expect(await kids(set)).toEqual(['first']);
   });
 
-  it('are not taken from a set with a private or symmetric key, or without a key; the last good set stays', async () => {
+  it.each<[string, () => unknown]>([
+    ['a set without a key', () => ({ keys: [] })],
+    ['a set with a private key', () => ({ keys: [first, secret] })],
+    ['a set with a symmetric key', () => ({ keys: [{ kty: 'oct', k: 'c2VjcmV0' }] })],
+    ['no key set', () => ({ message: 'moved' })],
+    ['no JSON', () => () => new Response('{', { headers: { 'content-type': 'application/json' } })],
+    ['404', () => () => new Response('', { status: 404 })],
+    ['410', () => () => new Response('', { status: 410 })],
+    ['a redirect', () => () => new Response('', { status: 302, headers: { location: URI } })],
+  ])('end at once when the address answers with %s', async (_label, answer) => {
     const set = keySet();
     await set.keys(false);
-    for (const keys of [[first, secret], [{ kty: 'oct', k: 'c2VjcmV0' }], []]) {
-      clock += 30_000;
-      published = { keys };
-      expect(await kids(set, true)).toEqual(['first']);
-    }
-    published = { keys: [secret] };
-    await expect(keySet().keys(false)).rejects.toThrow('not used');
+    clock = 30_000;
+    published = answer();
+    await expect(set.keys(true)).rejects.toThrow();
+    clock = 31_000;
+    await expect(set.keys(false)).rejects.toThrow('30 seconds');
+    clock = 60_000;
+    published = { keys: [second] };
+    expect(await kids(set)).toEqual(['second']);
+  });
+
+  it('stay for a while when the address answers 503', async () => {
+    const set = keySet();
+    await set.keys(false);
+    clock = 11 * MINUTE;
+    published = () => new Response('', { status: 503 });
+    expect(await kids(set)).toEqual(['first']);
   });
 
   it('are not read from a host at a private address', async () => {

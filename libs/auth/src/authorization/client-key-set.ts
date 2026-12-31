@@ -1,7 +1,7 @@
 // The public keys a `dcr.clients` entry publishes at its `jwksUri`.
 import { SharedRun } from '@frontmcp/utils';
 
-import { fetchWagKeySet, type WagFetchDeps } from '../assertion-grants/wag/wag.fetcher';
+import { fetchWagKeySet, WagFetchError, type WagFetchDeps } from '../assertion-grants/wag/wag.fetcher';
 import type { JSONWebKeySet } from '../common/jwt.types';
 import { isLoopbackRedirectUri } from '../utils/redirect-uri.utils';
 
@@ -26,8 +26,8 @@ export function publicKeySetProblem({ keys }: JSONWebKeySet): string | undefined
 
 /**
  * The keys at one client's `jwksUri`: fetched from the public addresses its host resolves to (or a loopback host over
- * http), without a redirect, and kept for ten minutes. While the address does not answer, the last set counts for an
- * hour at most.
+ * http), without a redirect, and kept for ten minutes. While the address does not answer, or answers 5xx, the last set
+ * counts for an hour at most. Any other answer without a usable set ends it: the client may have withdrawn its keys.
  */
 export class ClientKeySet {
   private known?: { jwks: JSONWebKeySet; loadedAt: number };
@@ -61,11 +61,16 @@ export class ClientKeySet {
     this.askedAt = this.now();
     // A client on this machine is configured by its own http loopback address; no other one reaches it
     const allowLoopback = this.jwksUri.startsWith('http:') && isLoopbackRedirectUri(this.jwksUri);
-    const jwks = await fetchWagKeySet(this.jwksUri, { allowLoopback, production: !allowLoopback }, this.deps);
-    const problem = publicKeySetProblem(jwks);
-    if (problem) throw new Error(`the key set at ${this.jwksUri} is not used: ${problem}`);
-    this.known = { jwks, loadedAt: this.now() };
-    return jwks;
+    try {
+      const jwks = await fetchWagKeySet(this.jwksUri, { allowLoopback, production: !allowLoopback }, this.deps);
+      const problem = publicKeySetProblem(jwks);
+      if (problem) throw new WagFetchError(this.jwksUri, `the key set is not used: ${problem}`, { status: 200 });
+      this.known = { jwks, loadedAt: this.now() };
+      return jwks;
+    } catch (error) {
+      if (error instanceof WagFetchError && error.status !== undefined && error.status < 500) this.known = undefined;
+      throw error;
+    }
   }
 
   private knownWithin(ageMs: number): JSONWebKeySet | undefined {
