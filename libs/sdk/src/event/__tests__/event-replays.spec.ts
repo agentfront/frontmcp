@@ -52,6 +52,7 @@ function checkedFor(record: EventSubscriptionRecord): EventSubscriptionRef {
 async function harness(
   storage?: NamespacedStorage,
   storedWithoutTenant?: (record: EventSubscriptionRecord) => boolean,
+  retryWindowMs?: number,
 ) {
   const leaseStorage = storage ?? createMemoryStorage({ prefix: 'spec:events:' });
   if (!storage) await leaseStorage.connect();
@@ -103,6 +104,7 @@ async function harness(
     checkOwner,
     terminate,
     storedWithoutTenant,
+    retryWindowMs,
     logger: logger as never,
   };
   const replays = new EventReplays(options);
@@ -1267,6 +1269,19 @@ describe('EventReplays', () => {
       expect(sent.map(([eventId]) => eventId)).toEqual(['evt_1', 'evt_2', 'evt_1', 'evt_2']);
       expect(sent.slice(2)).toEqual(sent.slice(0, 2));
       expect(sent[0][1]).not.toBe(sent[1][1]);
+    });
+
+    it('keeps the webhook-id of an item as long as its delivery may be tried again', async () => {
+      const { replays, event, check, records, storage } = await harness(undefined, undefined, 7_200_000);
+      records.set('sub_a', subscription({ id: 'sub_a', replay: at('1') }));
+      const stored = jest.spyOn(storage, 'setIfAbsent');
+      const items = [{ eventId: 'evt_1', data: { ticketId: 't-1' } }, { data: { ticketId: 't-2' } }];
+      check.mockResolvedValue({ events: items, cursor: '2' });
+
+      await replays.readInTick([event]);
+
+      const kept = stored.mock.calls.filter(([key]) => key.startsWith('message:'));
+      expect(kept.map(([, , options]) => options)).toEqual([{ ttlSeconds: 7_200 }]);
     });
 
     it.each(['is given up', 'fails'])('keeps the gap of events that were too old when queuing then %s', async (how) => {

@@ -4675,8 +4675,8 @@ rg -n "@Event\(|\bevent\(\{|backoffMs|retryWindowMs|pendingDeliveries" -g '!node
 **Change:** nothing, unless a failed delivery has to be tried again within a second: then set `backoffMs: 1000`, for the
 waits of 1.x. The deliveries of a suspended subscription now wait for its refresh, so a receiver that must not act on an
 old event compares its `timestamp`, and an alert on `pendingDeliveries` of `/readyz` expects more of them. A `check()`
-that sets `eventId` gives each event one of its own: the `webhook-id` that a SEP-3415 receiver deduplicates on is now
-made from it.
+that sets `eventId` gives each event one of its own: within an hour, or `retryWindowMs` when that is longer, two items
+with one `eventId` are sent with one `webhook-id`, on which a SEP-3415 receiver deduplicates.
 
 **Verify:** without `backoffMs`, a callback that answers `503` for two minutes gets the events of these minutes within
 seven.

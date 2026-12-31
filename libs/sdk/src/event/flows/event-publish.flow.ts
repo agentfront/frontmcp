@@ -62,6 +62,8 @@ const audienceValueSchema = z.union([z.string(), z.array(z.string())]);
 
 const inputSchema = z.object({
   occurrence: EventOccurrenceSchema,
+  /** The server made the event's id: no other publish has it. */
+  hasNewEventId: z.boolean().optional(),
   subscriptionId: z.string().optional(),
   audience: z
     .object({
@@ -340,14 +342,21 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
    */
   @Stage('enqueue')
   async enqueue() {
-    const { outbox } = this.events;
+    const { outbox, storage } = this.events;
     const { event, deliveries } = this.state.required;
-    if (!outbox) return;
+    if (!outbox || !storage) return;
+    const { retryWindowMs } = this.events.config.webhook.delivery;
     const priority = this.input.priority ?? event.metadata.priority;
     const failures: unknown[] = [];
     await runEach(deliveries, async ({ subscription, occurrence, body }) => {
       const usesEventId = EVENT_DIALECTS[subscription.dialect].webhookId === 'eventId';
+      // `transform()` may have given it another one
+      const isNew = this.input.hasNewEventId === true && occurrence.eventId === this.input.occurrence.eventId;
+      const eventId = isNew ? undefined : occurrence.eventId;
       try {
+        const webhookId = usesEventId
+          ? occurrence.eventId
+          : await eventWebhookIdOf({ storage, subscription, eventId, retryWindowMs });
         await outbox.enqueue({
           kind: 'event',
           subscriptionId: subscription.id,
@@ -355,7 +364,7 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
           principalKey: subscription.principalKey,
           eventName: occurrence.name,
           body: body as string,
-          webhookId: usesEventId ? occurrence.eventId : eventWebhookIdOf(subscription.id, occurrence.eventId),
+          webhookId,
           priority,
         });
       } catch (error) {

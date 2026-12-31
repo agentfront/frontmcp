@@ -79,6 +79,7 @@ export class ScopeEventPublisher implements EventPublisher {
     };
     const publishing = this.scope.runFlowForOutput('events:publish', {
       occurrence,
+      hasNewEventId: options.eventId === undefined,
       subscriptionId: options.subscriptionId,
       audience: options.audience,
       priority: priorityOf(eventName, options.priority),

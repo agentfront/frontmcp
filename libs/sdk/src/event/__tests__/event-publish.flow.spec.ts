@@ -25,6 +25,7 @@ import { EventPublishHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
 import { type EventOutbox } from '../delivery/event-outbox';
 import { isAuthorizeRefusal, subscriberAuthInfo } from '../event-reauthorization';
+import type EventRegistry from '../event.registry';
 import { EVENT_DELIVERY_MAX_BYTES, isInAudience } from '../flows/event-publish.flow';
 import { type EventSubscriptionRecord } from '../subscription/event-subscription.store';
 import { type EventSubscriptions } from '../subscription/event-subscriptions';
@@ -53,6 +54,13 @@ const orderCreated = event({
 
 @Event({ name: 'order.shipped', payloadSchema: { orderId: z.string() } })
 class OrderShipped extends EventContext<Record<string, never>, { orderId: string }> {}
+
+/** Its `transform()` gives an occurrence the id its upstream knows it by. */
+const orderImported = event({
+  name: 'order.imported',
+  payloadSchema: { orderId: z.string() },
+  transform: (occurrence) => ({ ...occurrence, eventId: `import:${occurrence.data.orderId}` }),
+});
 
 const auditLogged = event({
   name: 'audit.logged',
@@ -108,7 +116,16 @@ class PublishAuditPlugin {
 @App({
   id: 'shop',
   name: 'Shop',
-  events: [orderCreated, OrderShipped, auditLogged, bulkExported, vaultOpened, noteShared, approvalNeeded],
+  events: [
+    orderCreated,
+    OrderShipped,
+    orderImported,
+    auditLogged,
+    bulkExported,
+    vaultOpened,
+    noteShared,
+    approvalNeeded,
+  ],
 })
 class ShopApp {}
 
@@ -460,6 +477,54 @@ describe('events:publish', () => {
       expect(new Set(idsOf(first.id)).size).toBe(1);
       expect(idsOf(first.id)).toHaveLength(2);
       expect(idsOf(first.id)[0]).not.toBe(idsOf(second.id)[0]);
+    });
+
+    it('is another one for a subscription made anew under the same id, so its receiver takes the event again', async () => {
+      const first = await subscribed({ eventName: 'order.shipped', dialect: 'sep-3415' });
+      await publisher().publish(OrderShipped, { orderId: 'o-11' }, { eventId: 'evt_anew' });
+      await deliveries(1);
+      await subscriptions().store.delete(first.id);
+      await subscribed({
+        id: first.id,
+        eventName: 'order.shipped',
+        dialect: 'sep-3415',
+        createdAt: first.createdAt + 1,
+      });
+
+      await publisher().publish(OrderShipped, { orderId: 'o-11' }, { eventId: 'evt_anew' });
+
+      const [before, after] = (await deliveries(2)).map((delivery) => delivery.headers['webhook-id']);
+      expect(after).not.toBe(before);
+    });
+
+    it('is found again for an id that transform() gives, and stored for no event whose id the server made', async () => {
+      const stored = jest.spyOn(scope.events?.storage as NonNullable<EventRegistry['storage']>, 'setIfAbsent');
+      await subscribed({ eventName: 'order.imported', dialect: 'sep-3415' });
+      await subscribed({ eventName: 'order.shipped', dialect: 'sep-3415' });
+
+      await publisher().publish('order.imported', { orderId: 'o-12' });
+      await publisher().publish('order.imported', { orderId: 'o-12' });
+      expect(stored).toHaveBeenCalledTimes(2);
+      await publisher().publish(OrderShipped, { orderId: 'o-12' });
+
+      const all = await deliveries(3);
+      const imported = all.filter((delivery) => delivery.json['name'] === 'order.imported');
+      expect(new Set(imported.map((delivery) => delivery.headers['webhook-id'])).size).toBe(1);
+      expect(stored).toHaveBeenCalledTimes(2);
+      stored.mockRestore();
+    });
+
+    it('fails the publish while the store does not keep it, and the repeat is delivered', async () => {
+      await subscribed({ eventName: 'order.shipped', dialect: 'sep-3415' });
+      const storage = scope.events?.storage as NonNullable<EventRegistry['storage']>;
+      jest.spyOn(storage, 'setIfAbsent').mockRejectedValueOnce(new Error('the store is down'));
+      const publish = () => publisher().publish(OrderShipped, { orderId: 'o-13' }, { eventId: 'evt_unstored' });
+
+      await expect(publish()).rejects.toThrow('the store is down');
+      expect(received).toHaveLength(0);
+      await publish();
+
+      expect(await deliveries(1)).toHaveLength(1);
     });
   });
 

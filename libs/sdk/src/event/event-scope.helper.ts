@@ -280,6 +280,7 @@ async function enableWebhookDelivery(
     intervalMs: eventsConfig.poll.nextPollMs,
     maxEvents: eventsConfig.poll.maxEvents,
     maxBodyBytes: EVENT_DELIVERY_MAX_BYTES,
+    retryWindowMs: webhook.delivery.retryWindowMs,
     reauthorizeEveryMs: eventsConfig.subscriptions.reauthorizeEveryMs,
     reauthorize: (event, record) => reauthorizeOwner({ scope, record, event }),
     storedWithoutTenant: (record) => subscriptions.isStoredWithoutTenant(record),
