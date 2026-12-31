@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { makeCa, makeLeaf } from '../../../demo-e2e-redis/e2e/wag-tls-issuers';
+import { makeCa, makeLeaf } from './certificates';
 
 export interface LocalSites {
   /** The environment of a server for which these sites are the public ones; it reaches nothing but this machine. */
