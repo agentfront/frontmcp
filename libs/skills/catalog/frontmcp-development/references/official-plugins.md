@@ -904,8 +904,10 @@ tools marked `approval` ran unapproved.
 
 In a browser build, `storage: { type: 'redis' }` or `{ type: 'sqlite' }` fails startup with
 `BrowserStoreUnavailableError`, in the one error that names the server's own stores too, naming
-`storage: { type: 'memory' }` (a `storageInstance` wins over `storage`). `{ type: 'auto' }` picks memory in a page. Up
-to 1.10 it threw from `init()`.
+`storage: { type: 'memory' }` (a `storageInstance` wins over `storage`). `{ type: 'auto' }` picks memory in a page. On
+Vercel's edge runtime, which gets the browser build, it picks Upstash when `UPSTASH_REDIS_REST_URL` and
+`UPSTASH_REDIS_REST_TOKEN` are set, else memory: it passes over `REDIS_URL` with a warning. Up to 1.10 a refused type
+threw from `init()`.
 
 A build (`frontmcp build`) reads the server without opening the approval store or the webhook challenge store: a
 `storage` on Redis connects to nothing and one on SQLite writes no file until the server starts. Up to 1.10 the build
