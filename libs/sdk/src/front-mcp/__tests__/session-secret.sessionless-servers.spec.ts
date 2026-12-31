@@ -197,6 +197,34 @@ describe('a production server without sessions and without MCP_SESSION_SECRET', 
     expect(await askReport(keyServer, { authorization: `Bearer ${STATIC_TOKEN}` })).toBe(200);
   });
 
+  it('a Node server that falls back to MCP 2026-07-28 refuses an older client as its /readyz says', async () => {
+    const send = await nodeServer({
+      transport: { defaultProtocolVersion: '2026-07-28' },
+      health: { includeDetails: true },
+    });
+
+    const statuses = [(await initialize(send)).status, (await callWhoAmI(send)).status];
+    const current = await olderClientCall(
+      send,
+      'server/discover',
+      {
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+          'io.modelcontextprotocol/clientCapabilities': {},
+        },
+      },
+      { 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'server/discover' },
+    );
+    const readiness = await (await send(new Request(`${MCP_URL}readyz`))).json();
+
+    expect(statuses).toEqual([500, 500]);
+    expect(current.status).toBe(200);
+    expect(readiness).toMatchObject({
+      status: 'ready',
+      probes: { 'session-secret': { status: 'degraded', error: expect.stringContaining('from initialize on') } },
+    });
+  });
+
   it('a fetch handler never takes a session id it is sent for a verified session', async () => {
     const called = await callWhoAmI(await fetchServer(), { 'mcp-session-id': 'an-id-it-never-issued' });
 

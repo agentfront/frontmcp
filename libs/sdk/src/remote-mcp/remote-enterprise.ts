@@ -97,6 +97,10 @@ export class RemoteEnterpriseTokenSource {
   private serversAskedAt = Number.NEGATIVE_INFINITY;
   private readonly signIns = new Map<string, RemoteSignIn>();
   private readonly failures = new Map<string, FailedSignIn>();
+  /** The client session of each person's last call. */
+  private readonly clientSessions = new Map<string, string>();
+  /** Client sessions that ended; work of theirs may still run. */
+  private readonly endedClientSessions = new Set<string>();
   /** This server's client at each of the two servers. */
   private readonly clients: Record<'idp' | 'remote', TokenRequestClient>;
   private warnedOfProfiles = false;
@@ -133,7 +137,7 @@ export class RemoteEnterpriseTokenSource {
   tokensOf(person: SignedInPerson): RemoteTokenSource {
     let latest: RemoteToken | undefined;
     return {
-      send: async (input, init, extra, _authInfo, sent) => {
+      send: async (input, init, extra, authInfo = person.authInfo, sent) => {
         const sendWith = (token: RemoteToken) => {
           latest = token;
           return fetch(input, withHeaders(init, { ...extra, authorization: `Bearer ${token.accessToken}` }, sent));
@@ -141,7 +145,7 @@ export class RemoteEnterpriseTokenSource {
         // A request that ends the session or a task, also after a sign-out, asks for no other token
         const isLast = init?.method === 'DELETE' || new Headers(init?.headers).get('mcp-method') === 'tasks/cancel';
         if (isLast && latest) return sendWith(latest);
-        return this.send(person, sendWith);
+        return this.send(person, authInfo.sessionId, sendWith);
       },
     };
   }
@@ -168,27 +172,69 @@ export class RemoteEnterpriseTokenSource {
     return (await this.deps.signInProofs?.stands(idp, person.token)) === true;
   }
 
+  /**
+   * Notes the client session a person makes a call in: its end drops their token. A call in a session that had ended
+   * resumes it.
+   */
+  keepClientSession({ key, authInfo }: SignedInPerson): void {
+    if (!authInfo.sessionId) return;
+    this.endedClientSessions.delete(authInfo.sessionId);
+    this.clientSessions.delete(key);
+    makeRoom(this.clientSessions);
+    this.clientSessions.set(key, authInfo.sessionId);
+  }
+
+  /**
+   * Notes the client session of a request when the one of the person's last call has ended since.
+   * @throws RemoteAuthError when that of the request has ended too: nothing would drop the token
+   */
+  private assertClientSession({ key }: SignedInPerson, clientSessionId: string | undefined): void {
+    if (clientSessionId === undefined || this.clientSessions.has(key)) return;
+    if (this.hasEnded(clientSessionId)) throw signInEnded(this.appId);
+    makeRoom(this.clientSessions);
+    this.clientSessions.set(key, clientSessionId);
+  }
+
+  /** Whether a client session has ended, and no call was made in it since. */
+  hasEnded(clientSessionId: string | undefined): boolean {
+    return clientSessionId !== undefined && this.endedClientSessions.has(clientSessionId);
+  }
+
+  /** Drops the tokens of the people who used this client session last. */
+  endClientSession(clientSessionId: string): void {
+    makeRoom(this.endedClientSessions);
+    this.endedClientSessions.add(clientSessionId);
+    for (const [key, sessionId] of this.clientSessions) if (sessionId === clientSessionId) this.forget(key);
+  }
+
   /** Drops a person's token, when their sign-in or their session ends. */
   forget(key: string): void {
+    this.clientSessions.delete(key);
     this.signIns.delete(key);
     this.failures.delete(key);
   }
 
   /** Drops every token. */
   clear(): void {
+    this.clientSessions.clear();
+    this.endedClientSessions.clear();
     this.signIns.clear();
     this.failures.clear();
   }
 
   /** Sends a request with the person's token; one the remote refuses with 401 is sent once more with a new token. */
-  private async send(person: SignedInPerson, sendWith: (token: RemoteToken) => Promise<Response>): Promise<Response> {
-    const first = await this.tokenOf(person);
+  private async send(
+    person: SignedInPerson,
+    clientSessionId: string | undefined,
+    sendWith: (token: RemoteToken) => Promise<Response>,
+  ): Promise<Response> {
+    const first = await this.tokenFor(person, clientSessionId);
     const response = await sendWith(first);
     if (response.status !== 401) return this.accepted(person, first, response);
 
     this.drop(person, first);
     await response.body?.cancel().catch(() => undefined);
-    const second = await this.tokenOf(person);
+    const second = await this.tokenFor(person, clientSessionId);
     const repeated = await sendWith(second);
     if (repeated.status !== 401) return this.accepted(person, second, repeated);
     this.drop(person, second);
@@ -203,6 +249,14 @@ export class RemoteEnterpriseTokenSource {
 
   private drop({ key }: SignedInPerson, token: RemoteToken): void {
     if (this.signIns.get(key)?.token === token) this.signIns.delete(key);
+  }
+
+  /** The person's token for a request of this client session, which may end while the person is signed in. */
+  private async tokenFor(person: SignedInPerson, clientSessionId: string | undefined): Promise<RemoteToken> {
+    this.assertClientSession(person, clientSessionId);
+    const token = await this.tokenOf(person);
+    this.assertClientSession(person, clientSessionId);
+    return token;
   }
 
   /** The person's token while it is fresh, else a new one, which their calls that ask for it meanwhile share. */
@@ -263,8 +317,11 @@ export class RemoteEnterpriseTokenSource {
     // The ID-JAG says the scopes that were granted
     const answer = await redeemIdJag({ ...authorizationServer, assertion, resource });
     secrets.push(answer.access_token);
-    if (!(await this.isSignedIn(person))) {
-      throw new SignInProblem('the sign-in here ended meanwhile, so its token is dropped', signInEnded(this.appId));
+    const isSignedIn = await this.isSignedIn(person);
+    const isOver = person.endsAt <= Date.now();
+    if (!isSignedIn || isOver) {
+      const refusal = isOver ? signInExpired(this.appId) : signInEnded(this.appId);
+      throw new SignInProblem('the sign-in here ended meanwhile, so its token is dropped', refusal);
     }
     return this.tokenFrom(answer, person);
   }
@@ -431,9 +488,9 @@ function endpointOf(
   };
 }
 
-/** Removes the entry added longest ago once `map` is full. */
-function makeRoom(map: Map<string, unknown>): void {
-  if (map.size < MAX_KEPT) return;
-  const oldest = map.keys().next().value;
-  if (oldest !== undefined) map.delete(oldest);
+/** Removes the entry added longest ago once `kept` is full. */
+function makeRoom(kept: Map<string, unknown> | Set<string>): void {
+  if (kept.size < MAX_KEPT) return;
+  const oldest = kept.keys().next().value;
+  if (oldest !== undefined) kept.delete(oldest);
 }

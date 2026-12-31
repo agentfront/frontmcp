@@ -224,9 +224,11 @@ export class AppRemoteInstance extends AppEntry<RemoteAppMetadata> {
   }
 
   /**
-   * Force refresh capabilities from the remote server.
+   * Force refresh capabilities from the remote server; those of a remote that lists per person at each person's next
+   * request.
    */
   async refreshCapabilities(): Promise<void> {
+    this.mcpClient.forgetCapabilitiesOfPeople(this.id);
     this.capabilityCache.invalidate(this.id);
     this.capabilitiesLoaded = false;
     await this.ensureCapabilitiesLoaded();

@@ -93,6 +93,7 @@ export type ConfigOrServerClass = FrontMcpConfigInput | (abstract new (...args: 
 /** What a host adds to the server it serves with {@link FrontMcpInstance.createFetchHandler}. */
 export interface FetchHandlerHostOptions {
   sessionRouter?: WebFetchSessionRouter;
+  keepsSessions?: boolean;
   clock?: ServerClock;
   backgroundRuns?: BackgroundRunHost;
   changeHub?: ChangeHubHost;
@@ -356,7 +357,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     }
   }
 
-  /** A production server that serves MCP over HTTP and starts without `MCP_SESSION_SECRET` says so, and on `/readyz`. */
+  /** A production server that keeps sessions and starts without `MCP_SESSION_SECRET` says so, and on `/readyz`. */
   private reportMissingSessionSecret(): void {
     this.log?.warn(MISSING_SESSION_SECRET_WARNING);
     for (const scope of this.getScopes()) scope.registerHealthProbe(missingSessionSecretProbe);
@@ -768,6 +769,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
    *
    * @param handlerOptions.sessionRouter - Offers the primary scope's MCP requests to a stateful
    *   session host first, such as `@frontmcp/edge`'s Durable Object router.
+   * @param handlerOptions.keepsSessions - `false` when the router has no session host as the server starts: it then
+   *   does not ask for `MCP_SESSION_SECRET`
    * @param handlerOptions.clock - Does the server's work that no request starts, when the host calls its `tick()`.
    * @param handlerOptions.backgroundRuns - Runs the server's background tasks, as `@frontmcp/edge`'s
    *   Durable Objects do: nothing goes on in an edge isolate after its answer.
@@ -784,7 +787,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
   ): Promise<WebFetchHandler>;
   public static async createFetchHandler(
     optionsOrClass: FrontMcpConfigInput | FrontMcpConfigType | ServerClass,
-    { clock, backgroundRuns, changeHub, notice, ...handlerOptions }: FetchHandlerHostOptions = {},
+    { keepsSessions, clock, backgroundRuns, changeHub, notice, ...handlerOptions }: FetchHandlerHostOptions = {},
   ): Promise<WebFetchHandler> {
     const options = resolveConfigInput<FrontMcpConfigInput | FrontMcpConfigType>(
       optionsOrClass,
@@ -799,7 +802,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
         const parsedConfig = parseSetConfigKeys({ ...options, serve: false });
         // Only a session's host sends session ids; the handler itself keeps no sessions
         const sessionSecretMissing =
-          handlerOptions?.sessionRouter !== undefined && checkSessionSecret(parsedConfig, '2026-07-28');
+          (keepsSessions ?? handlerOptions.sessionRouter !== undefined) &&
+          checkSessionSecret(parsedConfig, '2026-07-28');
         (await import('./explicit-auth.check.js')).assertExplicitAuth(parsedConfig);
         (await import('./production-throttle.js')).applyProductionThrottle(parsedConfig);
         if (clock) setServerClock(parsedConfig, clock);

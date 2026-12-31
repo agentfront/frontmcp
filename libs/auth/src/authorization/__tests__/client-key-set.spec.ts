@@ -68,6 +68,20 @@ describe('the keys a client publishes at its jwksUri', () => {
     expect(reads).toBe(2);
   });
 
+  it('end with an answer that is too large, and not with one that breaks off', async () => {
+    const set = keySet();
+    await set.keys(false);
+    clock = 11 * MINUTE;
+    const headers = { 'content-type': 'application/json' };
+    const breaksOff = new ReadableStream({ pull: (body) => body.error(new Error('the connection was closed')) });
+    published = () => new Response(breaksOff, { headers });
+    expect(await kids(set)).toEqual(['first']);
+
+    clock = 12 * MINUTE;
+    published = () => new Response(JSON.stringify({ keys: [first], more: 'x'.repeat(65 * 1024) }), { headers });
+    await expect(set.keys(false)).rejects.toThrow('exceeds the limit');
+  });
+
   it('count for an hour at most while the address does not answer', async () => {
     const set = keySet();
     await set.keys(false);

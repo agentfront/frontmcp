@@ -31,10 +31,12 @@ import {
   redirectParams,
   runProviderCallback,
 } from '../../__test-utils__/helpers/oauth-flow.helpers';
+import type { AppRemoteInstance } from '../../app/instances/app.remote.instance';
 import { findPersonResource, findPersonTool, personEntriesOf } from '../../app/person-entries.utils';
 import type { LocalPrimaryAuth } from '../../auth/instances/instance.local-primary-auth';
 import {
   App,
+  Plugin,
   Prompt,
   PromptContext,
   Resource,
@@ -45,6 +47,7 @@ import {
 } from '../../common';
 import type { RemoteEnterpriseAuthConfig } from '../../common/metadata/app.metadata';
 import { HealthService } from '../../health/health.service';
+import { PromptHook, ResourceHook, ToolHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
 import { runHttpRequestFlowWeb } from '../../transport/web-fetch-handler';
 import { buildPersistentWebStandardMcp } from '../../transport/web-standard-mcp';
@@ -73,6 +76,66 @@ class DeskPrompt extends PromptContext {
 @App({ id: 'desk', name: 'desk', tools: [DeskTool], resources: [DeskResource], prompts: [DeskPrompt] })
 class DeskApp {}
 
+const hooksRun: string[] = [];
+const elsewhere = { appliesTo: 'uncovered-apps' } as const;
+
+/** A plugin of one app whose hooks also run for the entries of the others. */
+@Plugin({ name: 'guard' })
+class GuardPlugin {
+  @ToolHook.Will('checkSurface', elsewhere)
+  async toolWillCheckSurface() {
+    hooksRun.push('Will checkSurface');
+  }
+
+  @ToolHook.Will('findTool', elsewhere)
+  async toolWillFindTool() {
+    hooksRun.push('Will findTool');
+  }
+
+  @ToolHook.Did('findTool', elsewhere)
+  async toolDidFindTool() {
+    hooksRun.push('Did findTool');
+  }
+
+  @ToolHook.Will('execute', elsewhere)
+  async toolWillExecute() {
+    hooksRun.push('Will execute');
+  }
+
+  @PromptHook.Will('findPrompt', elsewhere)
+  async promptWillFindPrompt() {
+    hooksRun.push('Will findPrompt');
+  }
+
+  @PromptHook.Did('findPrompt', elsewhere)
+  async promptDidFindPrompt() {
+    hooksRun.push('Did findPrompt');
+  }
+
+  @PromptHook.Will('execute', elsewhere)
+  async promptWillExecute() {
+    hooksRun.push('Will execute');
+  }
+
+  @ResourceHook.Will('findResource', elsewhere)
+  async resourceWillFindResource() {
+    hooksRun.push('Will findResource');
+  }
+
+  @ResourceHook.Did('findResource', elsewhere)
+  async resourceDidFindResource() {
+    hooksRun.push('Did findResource');
+  }
+
+  @ResourceHook.Will('execute', elsewhere)
+  async resourceWillExecute() {
+    hooksRun.push('Will execute');
+  }
+}
+
+@App({ id: 'desk', name: 'desk', tools: [DeskTool], plugins: [GuardPlugin] })
+class GuardedApp {}
+
 const HOST = 'desk.example.com';
 const REDIRECT_URI = 'http://127.0.0.1:5555/cb';
 const ada: Person = { sub: 'ada' };
@@ -83,6 +146,7 @@ const servers: TestFetchServer[] = [];
 
 beforeEach(() => {
   world = new EnterpriseWorld();
+  hooksRun.length = 0;
   jest.spyOn(globalThis, 'fetch').mockImplementation(world.fetch);
 });
 
@@ -91,6 +155,9 @@ afterEach(async () => {
   jest.restoreAllMocks();
   expect(world.mixUps).toEqual([]);
 });
+
+const appOf = ({ instance }: TestFetchServer) =>
+  (instance.getScopes()[0] as Scope).apps.getApps().find(({ id }) => id === 'mail') as AppRemoteInstance;
 
 type RemoteAuth = Partial<RemoteEnterpriseAuthConfig>;
 const mail = (remoteAuth: RemoteAuth = {}) =>
@@ -347,6 +414,67 @@ describe('a remote app that signs in the person who calls', () => {
     expect(health.getProbeCount()).toBe(before);
   });
 
+  describe('whose lists could not be read a moment ago', () => {
+    /** Lets the app fail for the next `times` requests for its lists. */
+    const failNext = (server: TestFetchServer, times: number) => {
+      const entriesFor = jest.spyOn(appOf(server), 'entriesFor');
+      for (let time = 0; time < times; time++) entriesFor.mockRejectedValueOnce(new Error('it did not answer'));
+    };
+
+    it('compares the headers of a call with its arguments when the call finds the tool', async () => {
+      world.toolSchema = { type: 'object', properties: { region: { type: 'string', 'x-mcp-header': 'Region' } } };
+      const server = await serverWith();
+      const { token } = await signIn(server, ada);
+      const called = (headers: Record<string, string>) => {
+        failNext(server, 1);
+        const params = { name: 'mail.whoami', arguments: { region: 'eu' } };
+        return rpc20260728(server.handler, 'tools/call', params, {
+          headers: { host: HOST, authorization: `Bearer ${token}`, ...headers },
+        });
+      };
+      const mismatch = { status: 400, message: { error: { code: -32020 } } };
+
+      await expect(called({ 'mcp-param-region': 'us' })).resolves.toMatchObject(mismatch);
+      await expect(called({})).resolves.toMatchObject(mismatch);
+      expect(world.sent).not.toContain('remote tools/call ada');
+      await expect(called({ 'mcp-param-region': 'eu' })).resolves.toMatchObject({
+        status: 200,
+        message: { result: { content: [{ text: 'ada reads whoami' }] } },
+      });
+    });
+
+    it.each([
+      ['prompts/get', { name: 'mail.greet-ada' }, ['findPrompt']],
+      ['resources/read', { uri: 'mail://ada/inbox' }, ['findResource']],
+    ])('answers %s with what the last lookup finds, after every hook for it', async (method, params, [stage]) => {
+      const server = await serverWith([GuardedApp, mail()]);
+      const a = clientOf(server, await signIn(server, ada));
+      failNext(server, 1);
+
+      await expect(a.text(method, params)).resolves.toMatch(/^ada reads /);
+      expect(hooksRun).toEqual([`Will ${stage}`, `Did ${stage}`, 'Will execute']);
+    });
+
+    it('runs a tool only after every hook for it, and leaves one that is found too late to the next call', async () => {
+      const server = await serverWith([GuardedApp, mail()]);
+      const outcomes: boolean[] = [];
+      for (let times = 0; times < 6; times++) {
+        const a = clientOf(server, await signIn(server, ada));
+        hooksRun.length = 0;
+        world.sent.length = 0;
+        failNext(server, times);
+
+        await a.text('tools/call', { name: 'mail.whoami', arguments: {} });
+        jest.mocked(appOf(server).entriesFor).mockRestore();
+        const hasRun = world.sent.includes('remote tools/call ada');
+        if (hasRun) expect(hooksRun).toEqual(['Will checkSurface', 'Will findTool', 'Did findTool', 'Will execute']);
+        else expect(hooksRun).not.toContain('Will execute');
+        outcomes.push(hasRun);
+      }
+      expect(outcomes).toEqual([true, true, true, false, false, false]);
+    });
+  });
+
   it('forgets the token there when the client session that used it last ends', async () => {
     const server = await serverWith();
     const { token } = await signIn(server, ada);
@@ -361,6 +489,19 @@ describe('a remote app that signs in the person who calls', () => {
     await second.end();
     await (await openSession(server, 'c'.repeat(64), token)).call();
     expect(world.issuedTo(ada)).toBe(2);
+  });
+
+  it('lists anew for each person after refreshCapabilities()', async () => {
+    const server = await serverWith();
+    const [a, g] = [await signIn(server, ada), await signIn(server, grace)].map((person) => clientOf(server, person));
+    const listed = () => world.sent.filter((request) => request.startsWith('remote tools/list')).sort();
+    await Promise.all([a.tools(), g.tools()]);
+    await Promise.all([a.tools(), g.tools()]);
+    expect(listed()).toEqual(['remote tools/list ada', 'remote tools/list grace']);
+
+    await appOf(server).refreshCapabilities();
+    await Promise.all([a.tools(), g.tools()]);
+    expect(listed()).toHaveLength(4);
   });
 
   it('is what keeps the ID token of a sign-in: a server without such an app keeps none', async () => {
@@ -404,6 +545,8 @@ describe('the start of a server with such an app', () => {
     ['remoteAuth.idp.issuer', { idp: { issuer: 'http://idp.example', clientId: 'g', clientSecret: 's' } }, 'https URL'],
     ['remoteAuth.issuer', { issuer: 'http://as.example' }, 'https URL'],
     ['remoteAuth', { clientSecret: undefined }, 'https URL of its metadata document'],
+    ['remoteAuth', { clientSecret: undefined, clientId: 'https:x' }, 'https URL of its metadata document'],
+    ['remoteAuth', { clientSecret: undefined, clientId: 'https://desk.example' }, 'https URL of its metadata document'],
     ['remoteAuth.subjectToken', { subjectToken: 'token' }, 'must be a function'],
   ])('names %s when it cannot be used', async (field, remoteAuth, reason) => {
     const started = serverWith([DeskApp, mail(remoteAuth as RemoteAuth)]);

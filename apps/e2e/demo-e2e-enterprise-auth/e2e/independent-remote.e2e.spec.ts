@@ -382,6 +382,22 @@ describe('people of several tenants at one remote', () => {
     expect(peer.messages('tools/call')).toHaveLength(callsBefore);
   });
 
+  it('a tool of the remote runs only after the hooks that cover it, also when the remote was too busy to list it', async () => {
+    server = await startForPeople({}, { GUARD_TOOLS: 'yes' });
+    for (let busyLists = 0; busyLists < 6; busyLists++) {
+      const dana = await signIn('dana@acme');
+      peer.busyToolLists = busyLists;
+      await expect(call(server, dana)).rejects.toThrow();
+    }
+    expect(peer.messages('tools/list').length).toBeGreaterThan(6);
+    expect(peer.messages('tools/call')).toEqual([]);
+
+    // Without the guard, such a call is answered as soon as the remote lists its tools
+    server = await startForPeople();
+    peer.busyToolLists = 1;
+    expect(await call(server, await signIn('dana@acme'))).toMatchObject({ sub: 'u-1', tenant: 'acme' });
+  });
+
   it('the remote signs people in again after its token endpoint moved, without a restart', async () => {
     server = await startForPeople();
     const dana = await signIn('dana@acme');

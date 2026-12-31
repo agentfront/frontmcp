@@ -42,6 +42,7 @@ describe('mayNameTokenEndpoint', () => {
 
     expect(mayNameTokenEndpoint(clientId, TOKEN_ENDPOINT_AUDIENCE_CLIENTS, true)).toBe(false);
     expect(mayNameTokenEndpoint(clientId, [...TOKEN_ENDPOINT_AUDIENCE_CLIENTS, clientId], true)).toBe(true);
+    expect(mayNameTokenEndpoint('https://client.example/oauth/', ['https://client.example/oauth/'], true)).toBe(true);
   });
 });
 

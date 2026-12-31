@@ -87,7 +87,15 @@ export interface DispatchOptions {
   traceContext?: Record<string, string>;
   /** Refuse the method in place of running it; everything else of the answer is made as it is. */
   answerAsUnknown?: UnknownEntryAnswer;
+  /** Set when no tool of the called name was known as the request arrived (see {@link LateHeaderCheck}). */
+  lateHeaderCheck?: LateHeaderCheck;
 }
+
+/**
+ * Compares a request's `Mcp-Param-*` headers with its arguments, by the input schema of a tool that only the call finds:
+ * the app that has it could not be asked before.
+ */
+export type LateHeaderCheck = (inputSchema: Record<string, unknown> | null) => JsonRpcErrorPayload | undefined;
 
 /** How a name the caller cannot use is answered in place of a header error: with `refusal`, else by its method. */
 export interface UnknownEntryAnswer {
@@ -316,6 +324,7 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
     notificationSink,
     traceContext,
     answerAsUnknown,
+    lateHeaderCheck,
   } = options;
 
   const method = body['method'] as string;
@@ -420,8 +429,8 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
     // restart) always fails here, which the client sees only as a repeated question.
     const hint =
       carried.reason === 'bad-signature' && getRequestStateKeySource() === 'per-process'
-        ? 'requestState is signed with a per-process key; set VAULT_SECRET (or JWT_SECRET) to the same value on ' +
-          'every instance so a round can land on any of them'
+        ? 'requestState is signed with a per-process key; set VAULT_SECRET (or a JWT_SECRET of 32 bytes) to the ' +
+          'same value on every instance so a round can land on any of them'
         : undefined;
     scope.logger.warn('mcp-20260728: rejected requestState', { method, reason: carried.reason, ...(hint && { hint }) });
   }
@@ -486,6 +495,7 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
     viaStdio: viaStdio === true,
     requestId: body['id'] as string | number,
     authInfo,
+    ...(lateHeaderCheck && { lateHeaderCheck }),
     // Tasks outlive the request, so they are stored under the caller's stable
     // principal rather than a per-request identifier that would never be found
     // again by `tasks/get`. It is no session: nothing of the call may take it for one.

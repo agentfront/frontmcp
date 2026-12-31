@@ -310,6 +310,38 @@ describe('StorageOrchestratedTokenStore', () => {
       expect(await store.hasTokens('auth-1', 'github')).toBe(false);
     });
 
+    it.each(['before', 'after'])(
+      'stores nothing in a store that cannot compare when the sign-in ends right %s',
+      async (when) => {
+        jest.spyOn(adapter, 'setIfEquals').mockRejectedValue(new StorageNotSupportedError('setIfEquals', 'this one'));
+        const store = new StorageOrchestratedTokenStore(adapter);
+        await store.storeTokens('auth-1', 'github', { accessToken: 'old' });
+        const set = adapter.set.bind(adapter);
+        jest.spyOn(adapter, 'set').mockImplementationOnce(async (key, ...rest) => {
+          if (when === 'before') await adapter.delete(key);
+          await set(key, ...rest);
+          if (when === 'after') await adapter.delete(key);
+        });
+
+        expect(await store.replaceTokens('auth-1', 'github', { accessToken: 'new' })).toBe(false);
+        expect(await store.hasTokens('auth-1', 'github')).toBe(false);
+      },
+    );
+
+    it('stores them in a store without any conditional write', async () => {
+      const refuse = () => Promise.reject(new StorageNotSupportedError('conditional set', 'this one'));
+      jest.spyOn(adapter, 'setIfEquals').mockImplementation(refuse);
+      const store = new StorageOrchestratedTokenStore(adapter);
+      await store.storeTokens('auth-1', 'github', { accessToken: 'old' });
+      const set = adapter.set.bind(adapter);
+      jest
+        .spyOn(adapter, 'set')
+        .mockImplementation((key, value, options) => (options?.ifExists ? refuse() : set(key, value, options)));
+
+      expect(await store.replaceTokens('auth-1', 'github', { accessToken: 'new' })).toBe(true);
+      expect(await store.getAccessToken('auth-1', 'github')).toBe('new');
+    });
+
     it('stores them in a store that cannot compare', async () => {
       jest.spyOn(adapter, 'setIfEquals').mockRejectedValue(new StorageNotSupportedError('setIfEquals', 'this one'));
       const store = new StorageOrchestratedTokenStore(adapter);

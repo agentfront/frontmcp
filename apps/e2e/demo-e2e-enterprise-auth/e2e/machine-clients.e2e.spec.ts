@@ -104,13 +104,16 @@ describe('replacing what a client signs in with', () => {
     expect(keys.reads).toBe(2);
   });
 
-  it('takes no key any more that a client withdrew, once its address is read again', async () => {
+  it.each<[string, (known: JWK) => JWK[]]>([
+    ['an empty set', () => []],
+    ['an answer larger than the server reads', (known) => [{ ...known, padding: 'x'.repeat(65 * 1024) }]],
+  ])('takes no key any more that a client withdrew, once its address answers with %s', async (_answer, published) => {
     const { keys, server, statusWithKey } = await publishingClient();
     const [known, unknown] = [await newClientKey(), await newClientKey()];
     keys.now = [known.publicJwk];
     expect(await statusWithKey(known)).toBe(200);
 
-    keys.now = [];
+    keys.now = published(known.publicJwk);
     // One step only: the assertions are made with the clock of this process and live a minute
     await server.aMinuteLater();
     expect(await statusWithKey(known)).toBe(200);

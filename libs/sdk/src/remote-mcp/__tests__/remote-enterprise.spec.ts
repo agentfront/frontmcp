@@ -10,6 +10,7 @@ import {
   EnterpriseWorld,
   nameOf,
   REMOTE,
+  REMOTE_AS,
   type Person,
 } from '../../__test-utils__/helpers/enterprise-remote.helpers';
 import type { RemoteEnterpriseAuthConfig } from '../../common/metadata/app.metadata';
@@ -59,6 +60,16 @@ describe.each(['legacy', '2026-07-28'] as const)('an enterprise remote on protoc
   };
   const toolsOf = async (caller: Caller) =>
     (await service.capabilitiesFor('mail', caller, 60_000)).tools.map(({ name }) => name);
+  /** Holds the answers of the remote's token endpoint until `release`. */
+  const holdTokens = () => {
+    let release = () => undefined as void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input instanceof Request ? input.url : input) === `${REMOTE_AS}/token`) await held;
+      return world.fetch(input, init);
+    });
+    return { release };
+  };
   const loggedText = () =>
     JSON.stringify(
       Object.values(logger)
@@ -140,6 +151,104 @@ describe.each(['legacy', '2026-07-28'] as const)('an enterprise remote on protoc
     service.endClientSession(a.sessionId);
     await Promise.all([call(a), call(g)]);
     expect([world.issuedTo(ada), world.issuedTo(grace)]).toEqual([2, 1]);
+  });
+
+  it('forgets the token when the client ends its session, also after the session at the remote was closed', async () => {
+    await connect({ maxSessions: 1 });
+    const [a, g] = [await world.signIn(ada), await world.signIn(grace)];
+    await call(a);
+    await call(g);
+    service.endClientSession(a.sessionId);
+    await call(a);
+    expect([world.issuedTo(ada), world.issuedTo(grace)]).toEqual([2, 1]);
+  });
+
+  it('ends a sign-in that runs when the client ends its session, and keeps nothing of it', async () => {
+    await connect();
+    const caller = await world.signIn(ada);
+    const { release } = holdTokens();
+    const first = call(caller).catch((error: unknown) => error);
+    await waitFor(() => world.sent.includes('idp'));
+
+    service.endClientSession(caller.sessionId);
+    release();
+    expect(await first).toMatchObject({ signIn: 'ended' });
+    expect(world.sent).toEqual(['idp', 'as']);
+    await call(caller);
+    expect(world.issuedTo(ada)).toBe(2);
+  });
+
+  describe('when one of several client sessions of a person ends', () => {
+    const outcomeOf = <T>(work: Promise<T>) => work.catch((error: RemoteAuthError) => error.signIn);
+
+    it.each(['AB', 'ABA', 'BAA', 'ABAA'])(
+      'goes on for the other that waits for the same sign-in: %s',
+      async (order) => {
+        await connect();
+        const person = await world.signIn(ada);
+        const { release } = holdTokens();
+        const calls = [...order].map((sessionId) => outcomeOf(call({ ...person, sessionId })));
+        await waitFor(() => world.sent.includes('idp'));
+        service.endClientSession('A');
+        release();
+
+        expect((await Promise.all(calls))[order.indexOf('B')]).toBe('ada reads whoami');
+        service.endClientSession('B');
+        const issued = world.issuedTo(ada);
+        await call({ ...person, sessionId: 'B' });
+        expect(world.issuedTo(ada)).toBe(issued + 1);
+      },
+    );
+
+    it('goes on for the other that waits for the same list', async () => {
+      await connect();
+      const person = await world.signIn(ada);
+      await call({ ...person, sessionId: 'A' });
+      let release = () => undefined as void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let lists = 0;
+      jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const request = new Request(input instanceof Request ? input.clone() : String(input), init);
+        const isFirstList = (await request.text()).includes('"tools/list"') && ++lists === 1;
+        if (!isFirstList) return world.fetch(input, init);
+        await held;
+        world.endTokens();
+        return world.fetch(input, init);
+      });
+      const listed = ['A', 'B', 'A'].map((sessionId) => outcomeOf(toolsOf({ ...person, sessionId })));
+      await waitFor(() => lists === 1);
+      service.endClientSession('A');
+      release();
+
+      expect(await Promise.all(listed)).toEqual(['ended', ['whoami', 'only-ada'], 'ended']);
+    });
+
+    it('asks nothing more for a person who signed out', async () => {
+      await connect();
+      const person = await world.signIn(ada);
+      const { release } = holdTokens();
+      const calls = ['A', 'B'].map((sessionId) => outcomeOf(call({ ...person, sessionId })));
+      await waitFor(() => world.sent.includes('idp'));
+      await world.signOut(person);
+      release();
+
+      expect(await Promise.all(calls)).toEqual(['ended', 'ended']);
+      expect(world.sent.filter((request) => request.startsWith('remote'))).toEqual([]);
+    });
+  });
+
+  it('uses no token that arrives after the sign-in here has ended', async () => {
+    await connect();
+    const caller = await world.signIn(ada, 'one', { endsIn: 30 });
+    const now = Date.now.bind(Date);
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const answer = await world.fetch(input, init);
+      if (world.sent.includes('as')) jest.spyOn(Date, 'now').mockImplementation(() => now() + 31_000);
+      return answer;
+    });
+
+    await expect(call(caller)).rejects.toMatchObject({ signIn: 'expired' });
+    expect(world.sent).toEqual(['idp', 'as']);
   });
 
   it('asks once for a new token when it ends while two calls run, and repeats each call once', async () => {

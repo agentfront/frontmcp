@@ -126,6 +126,19 @@ describe('MCP_SESSION_SECRET at startup', () => {
       });
     });
 
+    it('has no session-secret check while its session host is not there', async () => {
+      const handler = await FrontMcpInstance.createFetchHandler(serverConfig({ health: { includeDetails: true } }), {
+        ...sessionHost,
+        keepsSessions: false,
+      });
+
+      const body = (await (await handler(new Request('https://desk.example.com/readyz'))).json()) as {
+        probes?: Record<string, unknown>;
+      };
+
+      expect(body.probes?.['session-secret']).toBeUndefined();
+    });
+
     it('starts through createHandler() when the config sets the fallback', async () => {
       await expect(
         FrontMcpInstance.createHandler(serverConfig({ transport: { defaultProtocolVersion: '2026-07-28' } })),

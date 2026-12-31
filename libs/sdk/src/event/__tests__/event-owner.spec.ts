@@ -249,6 +249,17 @@ describe('the owner of a stored subscription', () => {
     expect(owner).toEqual({ sub: 'ada' });
   });
 
+  it.each([
+    ['a machine the server decided on', detectPrincipal({ sub: 'robot-7', client_id: 'robot-7' })],
+    ['a person', detectPrincipal({ sub: 'robot-7', client_id: 'robot-7' }, { issuedHere: true })],
+  ])('stays %s, when the subject of a token of this server is its client', (_label, principal) => {
+    const caller = callerOf({ iss: 'https://mcp.example.com', sub: 'robot-7', client_id: 'robot-7' }, { principal });
+    const { subscriber, principalKey } = storedOwnerOf(caller);
+    const record = { subscriber, principalKey, owner: ownerIdentityOf(caller, subscriber, localServer) };
+
+    expect(ownerAuthInfoOf(localServer, record)?.extra?.['principal']).toEqual(principal);
+  });
+
   it('keeps the principal the server decided, when the claims name another', () => {
     const claims = { iss: IDP, sub: 'robot-7' };
     const decided = { ...detectPrincipal(claims), kind: 'machine' as const };

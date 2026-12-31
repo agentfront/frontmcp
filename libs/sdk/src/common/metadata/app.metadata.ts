@@ -2,6 +2,7 @@ import type { JWK, SignClientAssertion, TokenEndpointAuthMethod } from '@frontmc
 import {
   authOptionsSchema,
   clientCredentialsProblem,
+  isCimdClientId,
   isSecureIdJagUrl,
   TOKEN_ENDPOINT_AUTH_METHODS,
 } from '@frontmcp/auth/schemas';
@@ -433,7 +434,7 @@ export interface RemoteClientCredentials {
   clientKey?: JWK;
   /**
    * Signs that JWT with a key FrontMCP never sees, such as one in a KMS, and returns it. It gets the claims to sign and
-   * the algorithms the server takes. A JWT with another `iss`, `sub`, `aud`, `exp`, `jti` or `alg` is not sent.
+   * the algorithms the server takes. A JWT with another `iss`, `sub`, `aud`, `iat`, `exp`, `jti` or `alg` is not sent.
    */
   signClientAssertion?: SignClientAssertion;
   /**
@@ -874,9 +875,9 @@ const remoteAuthConfigSchema = z.discriminatedUnion('mode', [
       maxSessions: z.number().int().positive().optional(),
     })
     .refine(fitTogether, whyNotTogether)
-    .refine((auth) => hasCredential(auth) || auth.clientId.startsWith('https:'), {
+    .refine((auth) => hasCredential(auth) || isCimdClientId(auth.clientId), {
       message:
-        'remoteAuth enterprise needs clientSecret, clientKey or signClientAssertion, or a clientId that is the https URL of its metadata document',
+        'remoteAuth enterprise needs clientSecret, clientKey or signClientAssertion, or a clientId that is the https URL of its metadata document, with a path',
     }),
 ]);
 

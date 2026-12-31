@@ -38,7 +38,8 @@ export class EdgeWorkers {
     const bundleDir = await mkdtemp(join(tmpdir(), `frontmcp-${fixture}-`));
     await runCmd(WRANGLER_BIN, ['deploy', '--dry-run', '--outdir', bundleDir], {
       cwd: join(E2E_DIR, fixture),
-      env: { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_LOG: 'error', CI: '1' },
+      // Wrangler writes the NODE_ENV of the build into the bundle, and Jest's is `test`
+      env: { ...process.env, NODE_ENV: 'production', WRANGLER_SEND_METRICS: 'false', WRANGLER_LOG: 'error', CI: '1' },
     });
     const runtimeLog: string[] = [];
     const miniflare = new Miniflare(

@@ -49,7 +49,7 @@ describe('a long call at an enterprise remote', () => {
     expect(world.mixUps).toEqual([]);
   });
 
-  async function connect(client: RemoteClientOptions = {}) {
+  async function connect(client: RemoteClientOptions = {}, auth: Parameters<typeof enterpriseAuth>[0] = {}) {
     service = new McpClientService(createMockLogger(), { enableAutoReconnect: false, enableHealthCheck: false });
     await service.connect({
       appId: 'mail',
@@ -57,7 +57,7 @@ describe('a long call at an enterprise remote', () => {
       transportType: 'http',
       url: REMOTE,
       transportOptions: { fallbackToSSE: false, protocolVersion: '2026-07-28', timeout: 300, retryDelayMs: 1 },
-      auth: enterpriseAuth(),
+      auth: enterpriseAuth(auth),
       signInProofs: providerSignInProofs({ auth: world.auth }),
       client,
     });
@@ -81,6 +81,61 @@ describe('a long call at an enterprise remote', () => {
         'io.modelcontextprotocol/enterprise-managed-authorization': {},
       },
     });
+  });
+
+  it('leaves its token to the client session that made it, not to the one before', async () => {
+    await connect({}, { maxSessions: 1 });
+    const before = await world.signIn(ada);
+    const caller = { ...before, sessionId: 'the-next-client-session' };
+    await call(before);
+    const endsAt = Date.now() + 1_500;
+    world.answerCall = (method, _params, person) =>
+      method === 'tools/call' ? started : Date.now() < endsAt ? TASK : doneFor(person);
+    await call(caller);
+    world.answerCall = undefined;
+    // Closes the session at the remote, so that only the token is left
+    await call(await world.signIn(grace));
+
+    service.endClientSession(caller.sessionId);
+    await call(before);
+    expect(world.issuedTo(ada)).toBe(2);
+  });
+
+  it('leaves no token when its client session ends after the one of a later call', async () => {
+    let isDone = false;
+    world.answerCall = (method, _params, person) => {
+      if (method === 'tools/call') return requestsAbout('tools/call').length === 1 ? started : undefined;
+      return isDone ? doneFor(person) : TASK;
+    };
+    await connect({ maxWaitMs: 60_000 });
+    const [caller, later] = ['long', 'later'].map((sessionId) => ({ sessionId }));
+    const person = await world.signIn(ada);
+    const longCall = call({ ...person, ...caller });
+    while (requestsAbout('tasks/get').length < 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    await call({ ...person, ...later });
+    service.endClientSession(later.sessionId);
+    const pollsBefore = requestsAbout('tasks/get').length;
+    while (requestsAbout('tasks/get').length < pollsBefore + 2) await new Promise((resolve) => setTimeout(resolve, 20));
+    isDone = true;
+    expect(await longCall).toMatchObject({ content: [{ text: 'ada' }] });
+
+    service.endClientSession(caller.sessionId);
+    const issuedBefore = world.issuedTo(ada);
+    await call({ ...person, ...later });
+    expect(world.issuedTo(ada)).toBe(issuedBefore + 1);
+  });
+
+  it('ends when its client session ends, and asks the remote to stop the task', async () => {
+    world.answerCall = (method) => (method === 'tools/call' ? started : method === 'tasks/get' ? TASK : {});
+    await connect({ maxWaitMs: 60_000 });
+    const caller = await world.signIn(ada);
+    const longCall = call(caller).catch((error: unknown) => error);
+    while (requestsAbout('tasks/get').length < 1) await new Promise((resolve) => setTimeout(resolve, 20));
+
+    service.endClientSession(caller.sessionId);
+    expect(await longCall).toMatchObject({ signIn: 'ended' });
+    expect(requestsAbout('tasks/cancel')).toEqual(['remote tasks/cancel ada']);
+    expect(world.issuedTo(ada)).toBe(1);
   });
 
   it('ends when the person signs out during it, and asks the remote to stop the task', async () => {

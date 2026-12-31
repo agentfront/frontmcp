@@ -40,6 +40,10 @@ describe('withAnswerLimit', () => {
   it.each([
     ['LF', ['data: 1\n\n', 'data: 2\n\n', 'data: 3\n\n']],
     ['CRLF', ['data:1\r\n\r', '\ndata:2\r', '\n\r\n']],
+    ['CR', ['data:1\r\r', 'data:2\r', '\rdata:3\r\r']],
+    ['CR, all in one chunk', ['data:1\r\rdata:2\r\rdata:3\r\r']],
+    ['CRLF, all in one chunk', ['data:1\r\n\r\ndata:2\r\n\r\n']],
+    ['one after the other', ['data:1\r\r', 'data:2\n\n', 'data:3\r\n\r\n', 'data:4\n\r']],
     ['LF, all in one chunk', ['data: 1\n\ndata: 2\n\ndata: 3\n\n']],
   ])('reads an event stream while each event is within the limit (%s)', async (_ends, chunks) => {
     expect((await read('text/event-stream; charset=utf-8', [...chunks])).text).toBe(chunks.join(''));
@@ -48,6 +52,8 @@ describe('withAnswerLimit', () => {
   it.each([
     ['one line', ['data: 1\n\n', 'data: 12', '34567']],
     ['several lines', ['data: 1\n', 'data: 2\n', 'data: 3\n']],
+    ['several lines that end with CR', ['data:1\r', 'data:2\r', 'data:3\r']],
+    ['several lines that end with CRLF', ['data:1\r', '\nx\r\n']],
     ['lines of one character between them', ['data:1\n', 'x\n', 'data:2\n']],
   ])('stops at a longer event and closes the stream (%s)', async (_kind, chunks) => {
     expect((await read('text/event-stream', [...chunks, 'never'])).text).toBe('too large');

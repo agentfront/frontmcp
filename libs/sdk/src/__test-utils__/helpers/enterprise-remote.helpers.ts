@@ -7,6 +7,7 @@ import { exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JSONWebKeySet
 
 import { deriveAuthorizationId, InMemoryOrchestratedTokenStore, type OrchestratedTokenStore } from '@frontmcp/auth';
 import type { AuthInfo } from '@frontmcp/protocol';
+import { parseBearerToken } from '@frontmcp/utils';
 
 import type { RemoteEnterpriseAuthConfig } from '../../common/metadata/app.metadata';
 
@@ -258,7 +259,7 @@ export class EnterpriseWorld {
   }
 
   private async remote(request: Request): Promise<Response> {
-    const token = this.tokens.get(String(request.headers.get('authorization')).replace('Bearer ', ''));
+    const token = this.tokens.get(parseBearerToken(request.headers.get('authorization') ?? undefined) ?? '');
     const message = request.method === 'POST' ? ((await request.json()) as RemoteMessage) : undefined;
     if (!request.headers.has('authorization') && message?.method === 'ping') {
       this.unsigned.push(Object.fromEntries(request.headers));

@@ -98,7 +98,7 @@ new_sqlite_classes = ["FrontMcpSession"]
 
 Sessions belong to the server's own endpoint, or to the first app's when the server's own has no app (`splitByApp`, or every app `standalone`). The other endpoints are served without them.
 
-If the binding isn't in `wrangler.toml`, the Worker serves requests without sessions. With `sessions`, a deployed Worker needs the secret `MCP_SESSION_SECRET` for clients on a protocol version before 2026-07-28, in every auth mode: `npx wrangler secret put MCP_SESSION_SECRET`. Without it, their `initialize` answers `500` `SESSION_SECRET_REQUIRED`.
+If the binding isn't in `wrangler.toml`, the Worker serves requests without sessions, and a warning at startup names the binding. With `sessions`, a deployed Worker needs the secret `MCP_SESSION_SECRET` for clients on a protocol version before 2026-07-28, in every auth mode: `npx wrangler secret put MCP_SESSION_SECRET`. Without it, their `initialize` answers `500` `SESSION_SECRET_REQUIRED`.
 
 The client's open stream hears of what happens in its own session. With `notifications: {}` it also hears that a resource changed in another session or isolate, and what the background tasks it started do, and `events/stream` carries the events that any isolate publishes. Export `mcp.HubDurableObject` as `FrontMcpHub` and bind it as `FRONTMCP_HUB`, with a migration, as above; without the binding the server does not start.
 
@@ -106,7 +106,7 @@ A session goes on after Cloudflare evicted or redeployed its Durable Object. The
 
 A session without a request or an open stream for `transport.sessions.idleTimeoutMs` (30 minutes by default) is deleted, at the latest after one and a half times that. `transport.sessions.maxSessions` holds for Node servers. On a Worker the idle timeout empties what is left, and `throttle.global` or a rate limiting rule at Cloudflare slows down a caller who opens many sessions.
 
-A production Worker logs three warnings when it starts, on its first request: no `MCP_SESSION_SECRET` (an `initialize` from a client before 2026-07-28 gets `500` then, and `/readyz` reports it where `health.readyz` turns it on), state that is kept in memory, such as rate-limit counts, with the option that moves it to a store, and an `http.userContent`, which a Worker does not serve. `storage: { memory: 'acknowledged' }` silences the second one. The Worker starts in each case, also with `storage: { memory: 'error' }`.
+A production Worker logs three warnings when it starts, on its first request: no `MCP_SESSION_SECRET` while it keeps `sessions` (clients before 2026-07-28 get `500` then, from `initialize` on, and `/readyz` reports it where `health.readyz` turns it on), state that is kept in memory, such as rate-limit counts, with the option that moves it to a store, and an `http.userContent`, which a Worker does not serve. `storage: { memory: 'acknowledged' }` silences the second one. The Worker starts in each case, also with `storage: { memory: 'error' }`.
 
 ## Stores on KV, D1 and Durable Objects
 

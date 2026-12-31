@@ -7748,7 +7748,7 @@ const token = await this.orchestration.getToken('github');
 
 **Package:** `@frontmcp/plugin-approval` | **Category:** change | **Severity:** low
 
-**New fields:** a request to `webhook.url` and a poll of `recheck.url` carry `arguments`, the call's arguments as the client sent them, and `argumentsDigest`, the SHA-256 of their JSON with sorted keys. Arguments over 16 KiB are left out, and `argumentsOmitted` is `true`. `webhook.includeArguments: false` and `recheck.includeArguments: false` send the digest alone.
+**New fields:** a request to `webhook.url` and a poll of `recheck.url` carry `arguments`, the call's arguments as the client sent them, and `argumentsDigest`, the SHA-256 of their JSON with sorted keys. Arguments over 16 KiB are left out, and `argumentsOmitted` is `true`. `webhook.includeArguments: false` and `recheck.includeArguments: false` send the digest without the arguments, and `argumentsOmitted: true` too. Arguments nested too deeply have no digest: the request has `argumentsOmitted: true` alone, and none is sent for a tool with `alwaysPrompt: true`.
 
 **Tools with `alwaysPrompt: true`:** an approval by webhook lets one call through, with the arguments the request named. A call with other arguments sends a request of its own, and polls `recheck.url` with a `requestId` of its own. An approval your server grants itself (`this.approval`) names no arguments and lets any one call through, as before. One kept by an earlier version does too, but only with `namespace: 'approval'`: without it, the server asks again (BC2-377). `this.approval.isApproved()` does not report an approval that is for one call's arguments. A denial refuses every call of the tool in the session while it lasts, as before.
 
@@ -8503,6 +8503,32 @@ A production server lists at startup what it keeps in memory. The list now has t
   storage: { memory: 'error' },
   events: { store: { redis: { host: 'redis.internal' } } },
 })
+```
+
+**Automatic fix:** no
+
+## BC2-486: A JWT_SECRET under 32 bytes is not used as a key for requestState or connect links
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+The server signs the `requestState` of MCP 2026-07-28 (`elicit()`, `sample()`) and the connect links of `authProvidersVault` with `VAULT_SECRET`, else with `JWT_SECRET`. A `JWT_SECRET` under 32 bytes is not used as a key for them any more, as it is not for tokens in production: without a `VAULT_SECRET`, each process then signs with a random key of its own, and one warning at startup names the variable.
+
+This changes something for a `transparent` server that runs on several instances, or that restarts often, with a `JWT_SECRET` that short. A question answered on another instance is asked again, and a connect link opens only on the instance that made it. In production, the other modes on Node already refuse to start with such a `JWT_SECRET`.
+
+Set `VAULT_SECRET`, or a `JWT_SECRET` of 32 bytes or more, to the same value on every instance.
+
+**Before:**
+
+```bash
+# transparent sign-in, two instances
+JWT_SECRET=a-short-one
+```
+
+**After:**
+
+```bash
+# the same value on every instance, 32 bytes or more: openssl rand -hex 32
+VAULT_SECRET=<value>
 ```
 
 **Automatic fix:** no

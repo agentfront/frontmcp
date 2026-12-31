@@ -60,14 +60,14 @@ export type OwnedSubscription = Pick<EventSubscriptionRecord, 'subscriber' | 'ow
 export function ownerIdentityOf(
   authInfo: Partial<AuthInfo>,
   subscriber: Pick<EventSubscriber, 'claims'>,
-  scope: { signInIssuer?: string } = {},
+  scope: { auth?: unknown; signInIssuer?: string } = {},
 ): EventOwnerIdentity {
   const { sub, claims } = resolvePrincipal(authInfo as Partial<Record<string, unknown>>);
   const principalIssuer = principalIssuerOf(authInfo);
   const signInIssuer = principalIssuer === undefined ? keptIssuerOf(authInfo) : undefined;
   const userId = hostSubjectOf(authInfo);
   const tenant = tenantOf(authInfo);
-  const principal = decidedPrincipalOf(authInfo, claims);
+  const principal = decidedPrincipalOf(authInfo, claims, { issuedHere: issuesTokens(scope) });
   const apps = appGrantOf(undefined, authInfo);
   return {
     sub,
@@ -79,6 +79,12 @@ export function ownerIdentityOf(
     ...(!haveSameClaims(subscriber.claims, claims) && { claims }),
     ...(apps && apps.size !== getAuthorizedAppIds({ user: claims })?.size && { apps: [...apps] }),
   };
+}
+
+/** Whether the callers of a server have tokens it issued itself. */
+function issuesTokens({ auth }: { auth?: unknown }): boolean {
+  const { options } = (auth ?? {}) as OwnerAuth;
+  return options !== undefined && isOrchestratedMode(options);
 }
 
 /** Whether two sets of claims have the same names and values, as a store keeps them. */
@@ -113,8 +119,7 @@ export function ownerAuthInfoOf(
   if (!owner) return undefined;
   const { sub, principalIssuer, signInIssuer = scope.signInIssuer, userId, tenant, apps } = owner;
   const user = { ...(owner.claims ?? subscriber.claims), sub, ...(subscriber.iss && { iss: subscriber.iss }) };
-  const { options } = (scope.auth ?? {}) as OwnerAuth;
-  const issuedHere = options !== undefined && isOrchestratedMode(options);
+  const issuedHere = issuesTokens(scope);
   const principal = owner.principal ?? (issuedHere ? detectPrincipal(user, { issuedHere }) : undefined);
   const extra = {
     user,

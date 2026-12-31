@@ -457,8 +457,8 @@ with a signed-in user (`transparent` and `remote` included):
 - The link is signed for the caller (subject, issuer and tenant) and the provider, works once, and lasts ten minutes.
   `{ ok: false, message }` shows the page again with the message and leaves the link usable. What `verify` returns is
   kept with `set()`, so the change is reported and the cache plugin drops the caller's entries.
-- Links are signed with a key derived for them alone from `VAULT_SECRET`, else `JWT_SECRET`; with neither, a random
-  key of the process (startup warns). Unlike stored credentials, a link may use `JWT_SECRET`: it lives ten minutes.
+- Links are signed with a key derived for them alone from `VAULT_SECRET`, else a `JWT_SECRET` of 32 bytes or more; with neither, a
+  random key of the process (startup warns). Unlike stored credentials, a link may use `JWT_SECRET`: it lives ten minutes.
   The link names the URL the request reached, or `FRONTMCP_PUBLIC_URL`: set it in production.
 - `connect` on a `global` or `session` provider stops the server from starting.
 

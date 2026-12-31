@@ -155,12 +155,13 @@ export async function bundleWithVite(entryFile: string): Promise<ViteBuild> {
 
 /**
  * A page's browser bundle of several entries that share chunks, from the built packages, written as ES modules Node can
- * run; `nodeRequire` gives each chunk the require() a CommonJS dependency (ioredis) loads Node's built-ins with.
+ * run; `nodeRequire` gives each chunk the require() a CommonJS dependency (ioredis) loads Node's built-ins with, and
+ * `conditions` are those of the packages' exports, for a runtime that names more than `browser`.
  */
 export async function bundleEntriesWithSharedChunks(
   entries: Record<string, string>,
   outdir: string,
-  { nodeRequire = false } = {},
+  { nodeRequire = false, conditions = ['browser'] } = {},
 ): Promise<void> {
   await build({
     entryPoints: entries,
@@ -173,7 +174,7 @@ export async function bundleEntriesWithSharedChunks(
     keepNames: true,
     format: 'esm',
     platform: 'browser',
-    conditions: ['browser'],
+    conditions,
     tsconfigRaw: {},
     banner: nodeRequire
       ? { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" }

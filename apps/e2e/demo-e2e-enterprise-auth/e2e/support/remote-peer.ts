@@ -71,6 +71,8 @@ export class RemotePeer {
   challenge = 'Bearer';
   /** The answer to every tool call with a valid token, instead of the tool's. */
   toolAnswer: Answer | undefined;
+  /** How many of the next requests for its tools it is too busy to answer (HTTP 503). */
+  busyToolLists = 0;
   /** The OAuth error the token endpoint answers with. */
   tokenError: string | undefined;
   /** The tools a caller has besides `whoami`. */
@@ -131,6 +133,7 @@ export class RemotePeer {
     this.sent = [];
     this.challenge = 'Bearer';
     this.toolAnswer = this.tokenError = undefined;
+    this.busyToolLists = 0;
   }
 
   /** The addresses that were asked for a document, in order. */
@@ -273,6 +276,10 @@ export class RemotePeer {
     const token = request.headers.authorization?.replace(/^Bearer /, '') ?? '';
     const caller = this.tokens.get(token);
     if (!caller) return { status: 401, headers: { 'www-authenticate': this.challenge } };
+    if (this.busyToolLists > 0 && request.body.includes('"tools/list"')) {
+      this.busyToolLists -= 1;
+      return { status: 503 };
+    }
     if (this.toolAnswer && request.body.includes('"tools/call"')) return this.toolAnswer;
     const { method, headers, body } = request;
     const forwarded = new Request(this.url, { method, headers: headers as Record<string, string>, body: body || null });

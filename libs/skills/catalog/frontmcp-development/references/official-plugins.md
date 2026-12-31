@@ -253,7 +253,7 @@ lets the signal out only from `codecall.execute` when no call with effects (a to
 one whose request goes out reached its tool, and no `codecall.resume` gave the run corrected arguments, so the retry
 runs the script again and repeats only reads; otherwise it ends `tool_error`, whose message says to call the tool on its
 own with `codecall.invoke`, and the signal does not go out. Instances that share a store set the same `VAULT_SECRET`
-(or `JWT_SECRET`), which signs `requestState`. Once a
+(or a `JWT_SECRET` of 32 bytes or more), which signs `requestState`. Once a
 signal stops the run no later call reaches its tool, also one that was already waiting in its call flow (a hook, input
 validation): it fails as a call made after the stop, and takes nothing from a budget.
 
@@ -955,7 +955,8 @@ signs each poll the way webhook requests are signed.
 an `alwaysPrompt` tool), until it is decided or `challengeTtl` seconds pass, and is refused as `pending`:
 `{ type: 'approval.requested', codeChallenge, codeVerifier, toolId, toolName, category?, riskLevel?, approvalMessage?, requestedScope, allowedScopes?, maxTtlMs?, userId?, arguments?, argumentsDigest?, argumentsOmitted?, callbackPath, callbackUrl?, expiresAt, timestamp, jwt? }`.
 It never carries the session id. `arguments` are the call's, as the client sent them; `webhook.includeArguments: false`
-sends their digest alone. An approval of an `alwaysPrompt` tool lets through one call with these arguments only.
+sends their digest and `argumentsOmitted: true` instead, as for arguments over 16 KiB. Arguments nested too deeply have
+no digest: the request has `argumentsOmitted: true` alone, and none is sent for an `alwaysPrompt` tool. An approval of an `alwaysPrompt` tool lets through one call with these arguments only.
 `webhook.maxPendingRequests` (`{ perUser: 50, withoutUser: 500 }`) limits how many requests wait for a decision. `callbackUrl` is `FRONTMCP_PUBLIC_URL` + `callbackPath`, when that variable is set.
 `jwt` is the caller's access token, sent only with `webhook.includeJwt: true` (default `false`): set it only when the
 approval system must act as the caller. A request that fails (error status, redirect, timeout) is sent again by the next

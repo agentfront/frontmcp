@@ -249,13 +249,15 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
     const { name } = this.state.required.input;
     this.logger.verbose(`findPrompt: looking for prompt with name "${name}"`);
 
-    const found = resolvedPrompts.find(this.rawInput, name, () => lookupPrompt(this.scope.prompts, name));
+    let found = resolvedPrompts.find(this.rawInput, name, () => lookupPrompt(this.scope.prompts, name));
 
     if (!found) {
       // Throws when the prompt is of a remote app this person could not be signed in at
-      await findPersonPrompt(this.scope, name, this.state.authInfo);
-      this.logger.warn(`findPrompt: prompt "${name}" not found`);
-      throw new PromptNotFoundError(name);
+      found = await findPersonPrompt(this.scope, name, this.state.authInfo);
+      if (!found) {
+        this.logger.warn(`findPrompt: prompt "${name}" not found`);
+        throw new PromptNotFoundError(name);
+      }
     }
     const prompt = grantedPrompt(this.scope, found, name, this.state.authInfo);
 

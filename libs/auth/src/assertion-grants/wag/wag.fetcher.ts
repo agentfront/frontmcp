@@ -2,7 +2,7 @@ import type { LookupAddress } from 'node:dns';
 
 import type { JSONWebKeySet } from 'jose';
 
-import { isRedirectResponse, readTextWithLimit, type PinnedFetch } from '@frontmcp/utils';
+import { isRedirectResponse, readTextWithLimit, ResponseTooLargeError, type PinnedFetch } from '@frontmcp/utils';
 
 import { fetchHasOwnDispatcher, fetchPinnedTo, resolveAndCheckHostname } from '../../cimd/cimd.validator';
 import { isWagLoopbackHost, wagKeyUrlProblem, wagLoopbackAllowed, type WagEntryContext } from './wag.config';
@@ -116,6 +116,8 @@ export async function fetchWagJson(url: string, scope: WagFetchScope = {}, deps:
     return JSON.parse(text) as unknown;
   } catch (error) {
     if (error instanceof WagFetchError) throw error;
+    // An answer that is too large is one, unlike a body that broke off
+    if (error instanceof ResponseTooLargeError) status = 200;
     const detail = controller.signal.aborted ? `no response within ${timeoutMs} ms` : errorMessage(error);
     throw new WagFetchError(url, detail, { cause: error, status });
   } finally {

@@ -13,6 +13,7 @@ registerOptionalModule('@frontmcp/observability', observability);
 interface EndpointsFixtureBindings {
   LAYOUT: 'mixed' | 'split' | 'all-standalone';
   AUTH_MODE: 'local' | 'public';
+  SESSIONS?: 'off';
   DASHBOARD_TOKEN: string;
 }
 
@@ -72,7 +73,8 @@ const mcp = createEdgeMcp({
   throttle: { enabled: true, ipFilter: { denyList: ['203.0.113.0/24'] } },
   metrics: { enabled: true, auth: 'token' },
   tasks: { enabled: false },
-  sessions: {},
+  health: { readyz: { enabled: true }, includeDetails: true },
+  ...(bindings.SESSIONS !== 'off' && { sessions: {} }),
 } as EdgeMcpConfig);
 
 export default mcp;
