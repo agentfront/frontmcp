@@ -254,6 +254,51 @@ describe('EventsClient', () => {
       expect(onListChanged).not.toHaveBeenCalled();
     });
 
+    it('reads the list again after a read that failed, with longer pauses, and tells the application once', async () => {
+      const { client, transport, definitions, watches, onListChanged } = watchingClient(true);
+      await client.list();
+      await until(() => watches.length === 1);
+      const request = transport.request.bind(transport);
+      const readAt: number[] = [];
+      transport.request = async (method, params) => {
+        if (method === 'events/list' && readAt.push(Date.now()) <= 3) throw new Error('connection reset');
+        return request(method, params);
+      };
+
+      definitions.push(definitionOf('order.shipped'));
+      watches[0].change();
+      await until(() => onListChanged.mock.calls.length === 1);
+      await client.close();
+
+      const [first, second, third] = readAt.slice(1).map((time, index) => time - readAt[index]);
+      expect(namesTold(onListChanged)).toEqual([['order.created', 'order.shipped']]);
+      expect(readAt).toHaveLength(4);
+      expect(first).toBeGreaterThanOrEqual(FAST.pollFloorMs - 1);
+      expect(second).toBeGreaterThanOrEqual(2 * FAST.pollFloorMs - 1);
+      expect(third).toBeGreaterThanOrEqual(4 * FAST.pollFloorMs - 1);
+    });
+
+    it.each([
+      ['the client is closed', () => new Error('connection reset')],
+      ['the server refuses it', () => new EventRequestError('events/list', -32601, 'unknown')],
+    ])('asks for a list no more once %s', async (_reason, failure) => {
+      const { client, transport, watches, onListChanged } = watchingClient(true);
+      await client.list();
+      await until(() => watches.length === 1);
+      const failingRequest = jest.fn().mockImplementation(async () => Promise.reject(failure()));
+      transport.request = failingRequest;
+      watches[0].change();
+      await until(() => failingRequest.mock.calls.length === 1);
+
+      if (failure().message === 'connection reset') await client.close();
+      const asked = failingRequest.mock.calls.length;
+      await new Promise((resolve) => setTimeout(resolve, 20 * FAST.pollFloorMs));
+      await client.close();
+
+      expect(failingRequest).toHaveBeenCalledTimes(asked);
+      expect(onListChanged).not.toHaveBeenCalled();
+    });
+
     it('is listened for no more once the server says it does not know the method', async () => {
       const { client, transport, onListChanged } = watchingClient(true);
       const watchList = jest.fn().mockRejectedValue(new EventRequestError('subscriptions/listen', -32601, 'unknown'));
@@ -388,6 +433,33 @@ describe('EventsClient', () => {
         'c2',
         'c3',
       ]);
+      await subscription.cancel();
+      await waiting;
+    });
+
+    it('keeps the cursor of each event that has one, so that one it is done with does not come again', async () => {
+      const results = [
+        {
+          events: [occurrenceOf('e1', 'c1'), { ...occurrenceOf('e2'), cursor: null }, occurrenceOf('e3', 'c3')],
+          cursor: 'c4',
+          nextPollMs: 60000,
+        },
+      ];
+      const { transport } = transportOf({ 'events/poll': () => results.shift() });
+      const cursorStore = { get: () => 'c0', set: jest.fn() };
+      const subscription = await new EventsClient(transport, { ...FAST, cursorStore }).subscribe('order.created');
+      const reader = subscription[Symbol.asyncIterator]();
+      const cursors: Array<string | null> = [];
+
+      for (let count = 0; count < 3; count++) {
+        await reader.next();
+        cursors.push(subscription.cursor);
+      }
+      const waiting = reader.next();
+      cursors.push(subscription.cursor);
+
+      // e2 has no position of its own, and `null` would skip e3
+      expect(cursors).toEqual(['c0', 'c1', 'c1', 'c4']);
       await subscription.cancel();
       await waiting;
     });

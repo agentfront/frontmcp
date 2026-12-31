@@ -160,14 +160,14 @@ class OccurrenceQueue implements AsyncIterable<EventOccurrence> {
     private readonly onHandled: (cursor: string | null) => void,
   ) {}
 
-  /** Queue an occurrence, unless it was seen or the queue ended. */
-  push(occurrence: EventOccurrence): void {
+  /** Queue an occurrence, with the position after it if that is known, unless it was seen or the queue ended. */
+  push(occurrence: EventOccurrence, cursor?: string): void {
     if (this.ended || this.seen.has(occurrence.eventId)) return;
     this.seen.add(occurrence.eventId);
     if (this.seen.size > DEDUPE_WINDOW) this.seen.delete(this.seen.values().next().value as string);
     const waiter = this.waiter;
     this.waiter = undefined;
-    const queued: QueuedOccurrence = { occurrence };
+    const queued: QueuedOccurrence = { occurrence, cursor };
     if (!waiter) {
       this.items.push(queued);
       return;
@@ -383,7 +383,8 @@ class ClientEventSubscription implements EventSubscription {
     const { maxEvents } = this.settings.options;
     const params = { ...this.subscriptionParams(), ...(maxEvents !== undefined && { maxEvents }) };
     const result = PollEventsResultSchema.parse(await this.settings.transport.request(EVENTS_METHODS.poll, params));
-    for (const occurrence of result.events) this.queue.push(occurrence);
+    // `null` on one event says nothing of those after it in the answer
+    for (const occurrence of result.events) this.queue.push(occurrence, occurrence.cursor ?? undefined);
     this.advance(result.cursor, result.truncated);
     this.failedAttempts = 0;
     if (result.hasMore) return 0;
@@ -645,10 +646,23 @@ export class EventsClient {
     const { pollFloorMs = DEFAULT_POLL_FLOOR_MS } = options;
     let reading = Promise.resolve();
     let readIsDue = false;
+    /** The list as it is now, asked for until the server gives it; undefined after `close()`, and from a server without events. */
+    const listNow = async () => {
+      for (let failures = 0; !signal.aborted; failures++) {
+        try {
+          return await this.list();
+        } catch (error) {
+          const isUnknown = error instanceof EventRequestError && error.rpcCode === METHOD_NOT_FOUND;
+          if (isUnknown || error instanceof EventsNotSupportedError) return undefined;
+          await sleep(retryDelayOf(pollFloorMs, failures), signal);
+        }
+      }
+      return undefined;
+    };
     const readList = async () => {
       readIsDue = false;
-      if (signal.aborted) return;
-      const events = await this.list();
+      const events = await listNow();
+      if (!events) return;
       const types = canonicalJson(events);
       if (types !== this.toldTypes && !signal.aborted) {
         this.toldTypes = types;
