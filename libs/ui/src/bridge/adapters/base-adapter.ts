@@ -302,7 +302,7 @@ export abstract class BaseAdapter implements PlatformAdapter {
       this._structuredContent = win.__mcpStructuredContent;
     }
     if (win.__mcpHostContext) {
-      this._hostContext = { ...this._hostContext, ...win.__mcpHostContext };
+      this._hostContext = { ...this._hostContext, ...withBothNames(win.__mcpHostContext) };
     }
   }
 
