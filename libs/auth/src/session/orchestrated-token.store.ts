@@ -228,7 +228,7 @@ export class InMemoryOrchestratedTokenStore implements TokenStore {
         record = await this.decryptRecord(key, stored);
       } catch {
         // Decryption failed, record is corrupted
-        this.tokens.delete(key);
+        this.deleteUnlessReplaced(key, stored);
         return null;
       }
     } else {
@@ -237,11 +237,16 @@ export class InMemoryOrchestratedTokenStore implements TokenStore {
     }
 
     if (dropAtOf(record) < Date.now() || isFromAnotherIssuer(record, this.providerIssuer?.(providerId))) {
-      this.tokens.delete(key);
+      this.deleteUnlessReplaced(key, stored);
       return null;
     }
 
     return record;
+  }
+
+  /** Tokens stored while the record was read stay. */
+  private deleteUnlessReplaced(key: string, read: ProviderTokenRecord | string): void {
+    if (this.tokens.get(key) === read) this.tokens.delete(key);
   }
 
   /**

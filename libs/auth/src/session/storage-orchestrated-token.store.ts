@@ -15,7 +15,7 @@
  * (dev only) — matching the in-memory store's behavior exactly.
  */
 
-import type { NamespacedStorage, StorageAdapter } from '@frontmcp/utils';
+import { StorageNotSupportedError, type NamespacedStorage, type StorageAdapter } from '@frontmcp/utils';
 
 import type { TokenStore } from '../authorization/orchestrated.authorization';
 import { EncryptionKeyNotConfiguredError } from '../errors/auth-internal.errors';
@@ -242,14 +242,14 @@ export class StorageOrchestratedTokenStore implements TokenStore {
         record = decryptRecord(this.keyFor(compositeKey), stored);
       } catch {
         // Corrupted / undecryptable — drop it.
-        await this.storage.delete(this.storageKey(compositeKey));
+        await this.deleteUnlessReplaced(compositeKey, stored);
         return null;
       }
     } else {
       try {
         record = JSON.parse(stored) as ProviderTokenRecord;
       } catch {
-        await this.storage.delete(this.storageKey(compositeKey));
+        await this.deleteUnlessReplaced(compositeKey, stored);
         return null;
       }
     }
@@ -257,11 +257,25 @@ export class StorageOrchestratedTokenStore implements TokenStore {
     // Defensive expiry check (TTL backends usually handle this themselves).
     const dropAt = recordDropAt(record);
     if ((dropAt && dropAt < Date.now()) || isFromAnotherIssuer(record, this.providerIssuer?.(providerId))) {
-      await this.storage.delete(this.storageKey(compositeKey));
+      await this.deleteUnlessReplaced(compositeKey, stored);
       return null;
     }
 
     return record;
+  }
+
+  /** Tokens stored while the record was read, here or on another instance, stay. */
+  private async deleteUnlessReplaced(compositeKey: string, read: string): Promise<void> {
+    const key = this.storageKey(compositeKey);
+    try {
+      if (this.storage.deleteIfEquals) {
+        await this.storage.deleteIfEquals(key, read);
+        return;
+      }
+    } catch (error) {
+      if (!(error instanceof StorageNotSupportedError)) throw error;
+    }
+    await this.storage.delete(key);
   }
 
   private keyFor(compositeKey: string): Uint8Array {

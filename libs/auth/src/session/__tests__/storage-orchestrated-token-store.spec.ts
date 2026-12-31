@@ -8,7 +8,7 @@
  * the raw-adapter vs NamespacedStorage key namespacing.
  */
 
-import { createNamespacedStorage, MemoryStorageAdapter, randomBytes } from '@frontmcp/utils';
+import { createNamespacedStorage, MemoryStorageAdapter, randomBytes, StorageNotSupportedError } from '@frontmcp/utils';
 
 import { EncryptionKeyNotConfiguredError } from '../../errors/auth-internal.errors';
 import { REFRESH_TOKEN_TTL_MS } from '../authorization.store';
@@ -344,6 +344,31 @@ describe('StorageOrchestratedTokenStore', () => {
       await storeFor(OLD_ISSUER).storeTokens('auth-1', 'github', { accessToken: 'a', refreshToken: 'r' });
 
       expect(await storeFor(NEW_ISSUER).getRefreshToken('auth-1', 'github')).toBeNull();
+
+      expect(await adapter.keys('*')).toEqual([]);
+    });
+
+    it('keeps the tokens another instance stores while a read refuses the old ones', async () => {
+      await storeFor(OLD_ISSUER).storeTokens('auth-1', 'github', { accessToken: 'old' });
+      const reading = storeFor(NEW_ISSUER);
+      const get = adapter.get.bind(adapter);
+      const spy = jest.spyOn(adapter, 'get').mockImplementationOnce(async (key) => {
+        const old = await get(key);
+        await storeFor(NEW_ISSUER).storeTokens('auth-1', 'github', { accessToken: 'new' });
+        return old;
+      });
+
+      expect(await reading.getAccessToken('auth-1', 'github')).toBeNull();
+
+      spy.mockRestore();
+      expect(await reading.getAccessToken('auth-1', 'github')).toBe('new');
+    });
+
+    it('deletes them from a store that cannot compare before it deletes', async () => {
+      await storeFor(OLD_ISSUER).storeTokens('auth-1', 'github', { accessToken: 'a' });
+      jest.spyOn(adapter, 'deleteIfEquals').mockRejectedValue(new StorageNotSupportedError('deleteIfEquals', 'kv'));
+
+      expect(await storeFor(NEW_ISSUER).getAccessToken('auth-1', 'github')).toBeNull();
 
       expect(await adapter.keys('*')).toEqual([]);
     });
