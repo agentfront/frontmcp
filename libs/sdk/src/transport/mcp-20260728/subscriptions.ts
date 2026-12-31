@@ -23,8 +23,11 @@ import type { ChangeListener } from '../../notification/change-hub';
 import type { SessionCaller } from '../../notification/notification.service';
 import { type Scope } from '../../scope';
 import { announcesListChangeNow } from '../../surface/list-change-batch';
+import type { TaskRecord } from '../../task/task.types';
 import { DEFAULT_STREAM_HEARTBEAT_MS } from '../stream-keep-alive';
 import { MAX_LISTEN_STREAMS } from './listen-streams';
+import { watchTask } from './task-watch';
+import { taskToWire20260728 } from './tasks-extension';
 
 /** Whether a listener may be told of an update: its credentials unexpired both before and after the async check. */
 export async function listenerMayReceive(isExpired: () => boolean, mayRead: () => Promise<boolean>): Promise<boolean> {
@@ -43,6 +46,8 @@ export interface SubscriptionStreamOptions {
    * flow returns when the request's client capabilities include `experimental['claude/channel']`.
    */
   channels?: readonly string[];
+  /** The caller's tasks among the requested ones, which the stream tells of. */
+  tasks?: { owner: string; records: readonly TaskRecord[] };
   /** Who opened the stream: a channel message whose audience does not name this caller is not sent on it. */
   caller?: SessionCaller;
   /** Fires when the client disconnects so the registry listeners are released. */
@@ -125,9 +130,11 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
   /** False when the caller has as many streams open, in all places together, as it may. */
   opened: Promise<boolean>;
 } {
-  const { scope, subscriptionId, requested, channels, caller, signal, mayReceiveUpdate, mayGoOn, endsAt } = options;
+  const { scope, subscriptionId, requested, channels, tasks, caller, signal, mayReceiveUpdate, mayGoOn, endsAt } =
+    options;
   const keepAliveMs = options.keepAliveMs ?? DEFAULT_STREAM_HEARTBEAT_MS;
   const acknowledged = resolveAcknowledgedFilter(scope, requested);
+  if (tasks?.records.length) acknowledged.taskIds = tasks.records.map(({ taskId }) => taskId);
 
   const queue: QueuedNotification[] = [];
   let notify: (() => void) | undefined;
@@ -211,6 +218,13 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
         caller,
       ),
     );
+  }
+
+  if (tasks && scope.taskStore) {
+    for (const record of tasks.records) {
+      const onState = (state: TaskRecord) => push('notifications/tasks', taskToWire20260728(state));
+      unsubscribes.push(watchTask(scope.taskStore, tasks.owner, record, onState));
+    }
   }
 
   const cleanup = (): void => {

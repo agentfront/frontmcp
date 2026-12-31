@@ -61,13 +61,20 @@ import {
   MCP_HEADERS,
   readHeader,
   RequestNotificationSink,
+  resolveTaskPrincipal,
   toJsonRpcError,
   validate20260728Request,
   watchRequestCancellation,
   type JsonRpcErrorPayload,
   type UnknownEntryAnswer,
 } from '../mcp-20260728';
-import { clientSupportsTasks, TASKS_EXTENSION_ID, tasksExtensionRequired } from '../mcp-20260728/tasks-extension';
+import { MAX_TASK_SUBSCRIPTIONS, ownTasks } from '../mcp-20260728/task-watch';
+import {
+  clientSupportsTasks,
+  resolveTaskOwner,
+  TASKS_EXTENSION_ID,
+  tasksExtensionRequired,
+} from '../mcp-20260728/tasks-extension';
 import { mcpRequestSurface } from '../mcp-handlers/mcp-surface';
 import { mcpRefusal } from '../mcp-refusal';
 import { streamHeartbeatMs, withKeepAlive } from '../stream-keep-alive';
@@ -102,7 +109,12 @@ const subscriptionParamsSchema = z.object({
           message: `subscriptions/listen takes at most ${MAX_RESOURCE_SUBSCRIPTIONS} resourceSubscriptions`,
         })
         .optional(),
-      taskIds: z.array(z.string()).optional(),
+      taskIds: z
+        .array(z.string())
+        .max(MAX_TASK_SUBSCRIPTIONS, {
+          message: `subscriptions/listen takes at most ${MAX_TASK_SUBSCRIPTIONS} taskIds`,
+        })
+        .optional(),
     })
     .default({}),
 });
@@ -514,6 +526,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     else stdioSignal?.addEventListener('abort', abort, { once: true });
 
     const channels = await this.listenedChannels(meta);
+    const tasks = await this.listenedTasks(parsedParams.data.notifications.taskIds, listenerAuthInfo);
     const listener = resolvePartitionKey('caller', buildPartitionContext(this.tryGetContext()));
     const refuse = () => {
       const failure = new QuotaExceededError('subscriptions/listen stream');
@@ -530,6 +543,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       subscriptionId: subscriptionId.data,
       requested,
       channels,
+      tasks,
       caller: listeningCaller,
       holder: listener,
       signal: controller.signal,
@@ -568,6 +582,16 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
         Connection: 'keep-alive',
       },
     });
+  }
+
+  /** The tasks among `taskIds` that this caller may ask about with `tasks/get`. */
+  private async listenedTasks(taskIds: string[] | undefined, authInfo: Record<string, unknown>) {
+    const store = (this.scope as unknown as Scope).taskStore;
+    if (!store || !taskIds?.length) return undefined;
+    const principal = this.stdioOrigin?.principal ?? resolveTaskPrincipal(authInfo, this.state.required.isAnonymous);
+    const ownership = resolveTaskOwner(principal, this.scope.metadata.info.name);
+    if (!ownership.ok) return undefined;
+    return { owner: ownership.owner, records: await ownTasks(store, ownership.owner, taskIds) };
   }
 
   /**

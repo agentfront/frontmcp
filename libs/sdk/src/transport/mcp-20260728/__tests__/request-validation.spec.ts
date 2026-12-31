@@ -159,6 +159,20 @@ describe('validate20260728Request', () => {
     });
   });
 
+  it.each(['tasks/get', 'tasks/update', 'tasks/cancel'])(
+    'validates Mcp-Name against params.taskId for %s',
+    (method) => {
+      const body = request(method, { taskId: 'task-1' });
+      const validated = (name: Record<string, string>) =>
+        validate20260728Request({ headers: headers({ 'mcp-method': method, ...name }), body });
+
+      expect(validated({ 'mcp-name': 'task-1' }).ok).toBe(true);
+      const mismatch = { ok: false, status: 400, error: { code: MCP_20260728_ERROR_CODES.headerMismatch } };
+      expect(validated({ 'mcp-name': 'task-2' })).toMatchObject(mismatch);
+      expect(validated({})).toMatchObject(mismatch);
+    },
+  );
+
   it('validates Mcp-Name against params.uri for resources/read', () => {
     const body = request('resources/read', { uri: 'proto://config' });
     expect(

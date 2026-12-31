@@ -9,9 +9,11 @@
 import { expect, test } from '@frontmcp/testing';
 
 import {
+  HEADER_MISMATCH,
   mcpStatelessFetch,
   METHOD_NOT_FOUND,
   MISSING_REQUIRED_CLIENT_CAPABILITY,
+  openMcpStatelessStream,
   type InputRequest,
   type TaskWire,
 } from './helpers/mcp-stateless-client';
@@ -61,6 +63,65 @@ test.describe('protocol 2026-07-28 — tasks extension', () => {
     });
 
     expect(res.json().result.capabilities.extensions['io.modelcontextprotocol/tasks']).toBeDefined();
+  });
+
+  test('refuses a request about a task whose Mcp-Name is missing or names another one', async ({ server, auth }) => {
+    const authorization = `Bearer ${await auth.createToken({ sub: 'user-name', scopes: ['anonymous'] })}`;
+    for (const method of ['tasks/get', 'tasks/update', 'tasks/cancel']) {
+      for (const name of [null, 'another-task']) {
+        const res = await mcpStatelessFetch(server.info.baseUrl, {
+          method,
+          id: 1,
+          params: { taskId: 'task-1', inputResponses: {} },
+          clientCapabilities: TASKS_EXT,
+          headers: { authorization, 'mcp-name': name },
+        });
+        expect([method, name, res.status, res.json().error.code]).toEqual([method, name, 400, HEADER_MISMATCH]);
+      }
+    }
+  });
+
+  test("tells of the caller's own task on subscriptions/listen, until its result", async ({ server, auth }) => {
+    const headersOf = async (sub: string) => ({
+      authorization: `Bearer ${await auth.createToken({ sub, scopes: ['anonymous'] })}`,
+    });
+    const headers = await headersOf('user-listen');
+    const created = await mcpStatelessFetch(server.info.baseUrl, {
+      method: 'tools/call',
+      id: 2,
+      params: { name: 'slow-job', arguments: { label: 'listen' } },
+      clientCapabilities: TASKS_EXT,
+      headers,
+    });
+    const { taskId } = created.json().result;
+    const listen = (listenerHeaders: Record<string, string>) =>
+      openMcpStatelessStream(server.info.baseUrl, {
+        method: 'subscriptions/listen',
+        id: 'tasks',
+        params: { notifications: { taskIds: [taskId] } },
+        clientCapabilities: TASKS_EXT,
+        headers: listenerHeaders,
+      });
+
+    const mine = await listen(headers);
+    const theirs = await listen(await headersOf('user-other'));
+    try {
+      const acknowledged = 'notifications/subscriptions/acknowledged';
+      const ofOther = await theirs.waitFor((message) => message.method === acknowledged);
+      expect(ofOther.params.notifications).toEqual({});
+      const ofMine = await mine.waitFor((message) => message.method === acknowledged);
+      expect(ofMine.params.notifications).toEqual({ taskIds: [taskId] });
+
+      const done = await mine.waitFor((message) => message.params?.status === 'completed');
+      expect(done).toMatchObject({
+        method: 'notifications/tasks',
+        params: { taskId, result: { content: expect.any(Array) } },
+      });
+      expect(theirs.received()).toHaveLength(1);
+    } finally {
+      mine.close();
+      theirs.close();
+    }
   });
 
   test('returns resultType "task" when the client declares the extension', async ({ server, auth }) => {
