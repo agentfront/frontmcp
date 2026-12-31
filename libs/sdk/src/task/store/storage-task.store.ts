@@ -62,8 +62,8 @@ function slotKey(sessionId: string, slot: number): string {
 
 /**
  * Whether a record may change: a terminal task never does, `ifStatus` names the statuses it may change from,
- * `ifAsked` the input requests of which it must ask one, `ifHandOver` its hand-over and `ifStarted` whether that run
- * has started.
+ * `ifAsked` the input requests of which it must ask one, `ifHandOver` its hand-over, `ifStarted` whether that run has
+ * started, `ifEndsBy` until when it said it runs and `ifPid` its worker.
  */
 function isUpdatable(record: TaskRecord, condition: TaskUpdateCondition): boolean {
   if (isTerminal(record.status)) return false;
@@ -71,6 +71,8 @@ function isUpdatable(record: TaskRecord, condition: TaskUpdateCondition): boolea
   if (condition.ifHandOver !== undefined && record.handOver !== condition.ifHandOver) return false;
   const hasStarted = record.executor?.endsBy !== undefined;
   if (condition.ifStarted !== undefined && condition.ifStarted !== hasStarted) return false;
+  if (condition.ifEndsBy !== undefined && record.executor?.endsBy !== condition.ifEndsBy) return false;
+  if (condition.ifPid !== undefined && record.executor?.pid !== condition.ifPid) return false;
   return condition.ifStatus === undefined || condition.ifStatus.includes(record.status);
 }
 
@@ -146,7 +148,7 @@ export class StorageTaskStore implements TaskStore {
     if (record.sessionId !== sessionId) return null;
     if (record.expiresAt && Date.now() > record.expiresAt) {
       // Best effort: the expired task is answered as gone even when its index entry cannot be removed
-      await this.delete(taskId, sessionId).catch((error: unknown) =>
+      await this.deleteUnchanged(record, JSON.stringify(record)).catch((error: unknown) =>
         this.logger?.warn('[StorageTaskStore] failed to clean up an expired task', {
           taskId,
           error: error instanceof Error ? error.message : String(error),
@@ -184,8 +186,8 @@ export class StorageTaskStore implements TaskStore {
       const existing = JSON.parse(stored) as TaskRecord;
       if (existing.sessionId !== sessionId) return null;
       if (existing.expiresAt && Date.now() > existing.expiresAt) {
-        await this.delete(taskId, sessionId);
-        return null;
+        if (await this.deleteUnchanged(existing, stored)) return null;
+        continue;
       }
       if (!isUpdatable(existing, condition)) return null;
       const merged: TaskRecord = {
@@ -199,8 +201,8 @@ export class StorageTaskStore implements TaskStore {
       };
       const ttlSeconds = expiresAtToTTL(merged.expiresAt);
       if (ttlSeconds <= 0) {
-        await this.delete(taskId, sessionId);
-        return null;
+        if (await this.deleteUnchanged(existing, stored)) return null;
+        continue;
       }
       if (!(await this.writeOver(key, stored, merged, ttlSeconds))) continue;
       // Asked for an expiry: the index takes it, never shortening, also when a retry finds the record already saved
@@ -226,12 +228,28 @@ export class StorageTaskStore implements TaskStore {
   async delete(taskId: string, sessionId: string): Promise<void> {
     const existing = await this.records.get(recordKey(sessionId, taskId));
     await this.records.delete(recordKey(sessionId, taskId));
-    if (!existing) return;
+    if (existing) await this.forgetDeleted(existing);
+  }
+
+  /** Deletes `record` as it was read (`stored`); false when another write replaced or removed it since. */
+  private async deleteUnchanged(record: TaskRecord, stored: string): Promise<boolean> {
+    const key = recordKey(record.sessionId, record.taskId);
+    try {
+      if (!(await this.rawRecords.deleteIfEquals(key, stored))) return false;
+    } catch (error) {
+      if (!(error instanceof StorageNotSupportedError)) throw error;
+      await this.rawRecords.delete(key);
+    }
+    await this.forgetDeleted(record);
+    return true;
+  }
+
+  private async forgetDeleted(record: TaskRecord): Promise<void> {
     // The record is gone, so a retry would find nothing: the slot is released even when the index write fails
     try {
-      await (await this.loadSessionIndex()).remove(existing);
+      await (await this.loadSessionIndex()).remove(record);
     } finally {
-      await this.releaseSlot(existing);
+      await this.releaseSlot(record);
     }
   }
 
@@ -280,10 +298,12 @@ export class StorageTaskStore implements TaskStore {
       const workerPid =
         holder.executor?.host === 'cli' && isLocalWorker(holder.executor) ? holder.executor.pid : undefined;
       if (workerPid === undefined || isAlive(workerPid)) continue;
-      const failed = await this.update(holderTaskId, owner, {
-        status: 'failed',
-        statusMessage: 'Task runner exited before completing the task',
-      });
+      const failed = await this.update(
+        holderTaskId,
+        owner,
+        { status: 'failed', statusMessage: 'Task runner exited before completing the task' },
+        { ifStatus: ['working'], ifPid: workerPid },
+      );
       if (failed) await this.publishTerminal(failed);
       reclaimed = true;
     }

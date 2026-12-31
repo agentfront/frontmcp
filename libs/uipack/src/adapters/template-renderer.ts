@@ -34,6 +34,8 @@ import { detectUIType } from './type-detector';
 export interface RenderToolTemplateOptions {
   /** Tool name */
   toolName: string;
+  /** The server's name, which keeps the widget's saved state apart from that of other servers' tools */
+  serverName?: string;
   /** Tool input */
   input: unknown;
   /** Tool output */
@@ -129,10 +131,10 @@ export interface RenderToolTemplateResult {
 
 /** The page of a tool whose widget is rendered for each call: it shows the page the call's result brings. */
 export function renderCallPageShell(
-  options: Pick<RenderToolTemplateOptions, 'toolName' | 'resolver' | 'csp' | 'sizing'>,
+  options: Pick<RenderToolTemplateOptions, 'toolName' | 'serverName' | 'resolver' | 'csp' | 'sizing'>,
 ): string {
-  const { toolName, resolver, csp, sizing } = options;
-  return createDefaultBaseTemplate({ toolName, csp: buildCspConfig(resolver, csp), sizing });
+  const { toolName, serverName, resolver, csp, sizing } = options;
+  return createDefaultBaseTemplate({ toolName, serverName, csp: buildCspConfig(resolver, csp), sizing });
 }
 
 function buildCspConfig(resolver?: ImportResolver, extra?: RenderToolTemplateOptions['csp']) {
@@ -337,6 +339,7 @@ export function renderToolTemplate(options: RenderToolTemplateOptions): RenderTo
 
   const shellConfig = {
     toolName,
+    serverName: options.serverName,
     input,
     output,
     includeBridge: true,
@@ -414,7 +417,7 @@ export function renderToolTemplate(options: RenderToolTemplateOptions): RenderTo
       size = shellResult.size;
     } else {
       // Auto-detect the result type and wrap accordingly; trusted markup is always an HTML body
-      const wrapped = isTrustedHtml(rawResult) ? undefined : wrapDetectedContent(rawResult);
+      const wrapped = isTrustedHtml(rawResult) ? undefined : wrapDetectedContent(rawResult, shellConfig);
       if (wrapped) {
         html = wrapped;
       } else {

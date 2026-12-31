@@ -19,7 +19,7 @@
  * @module transport/mcp-20260728/client
  */
 import { MCP_20260728_META, PROTOCOL_2026_07_28, type Implementation } from '@frontmcp/protocol';
-import { ReceivedBytes } from '@frontmcp/utils';
+import { ReceivedBytes, shownAddress, withoutPathOf, withShownAddress } from '@frontmcp/utils';
 
 import { listAllPages } from '../../../common/utils/list-all-pages.utils';
 import { fetchWithinOrigin, isRedirect } from '../../../utils/same-origin-fetch.utils';
@@ -102,6 +102,9 @@ const DEFAULT_CLIENT_INFO: Implementation = { name: 'frontmcp-20260728-client', 
 
 /** The shortest wait between two `tasks/get` polls, whatever `pollIntervalMs` a task handle states. */
 const MIN_POLL_INTERVAL_MS = 100;
+
+/** The longest delay that a timer keeps. */
+const MAX_TIMER_MS = 2_147_483_647;
 
 /** The default `maxResponseBytes`: 16 MiB. */
 export const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
@@ -288,7 +291,7 @@ export class McpStatelessClient {
    *
    * Honours the server's `pollIntervalMs` hint rather than picking our own
    * cadence — the server knows how long its work takes — down to 100 ms, and
-   * stops at `maxTaskWaitMs` when it is set.
+   * stops at `maxTaskWaitMs` when it is set, after one last look at the task.
    */
   private async awaitTask(task: Record<string, unknown>): Promise<Record<string, unknown>> {
     const taskId = String(task['taskId']);
@@ -306,7 +309,7 @@ export class McpStatelessClient {
     const deadline = ttl === Number.POSITIVE_INFINITY ? Number.POSITIVE_INFINITY : Date.now() + ttl;
 
     let current = task;
-    while (Date.now() < deadline) {
+    for (;;) {
       const status = String(current['status']);
 
       if (status === 'completed') return (current['result'] as Record<string, unknown>) ?? {};
@@ -321,14 +324,14 @@ export class McpStatelessClient {
           (current['inputRequests'] as Record<string, { method: string; params?: Record<string, unknown> }>) ?? {};
         const answers = await this.gatherInputs(requests);
         await this.send('tasks/update', { taskId, inputResponses: answers });
-      } else {
-        await new Promise((resolve) => setTimeout(resolve, interval));
       }
 
+      const left = deadline - Date.now();
+      if (left <= 0) throw new McpStatelessError(-32603, `Task ${taskId} did not settle within ${ttl}ms`);
+      const pause = Math.min(interval, left, MAX_TIMER_MS);
+      await new Promise((resolve) => setTimeout(resolve, pause));
       current = await this.send('tasks/get', { taskId });
     }
-
-    throw new McpStatelessError(-32603, `Task ${taskId} did not settle within ${ttl}ms`);
   }
 
   /** Cancel a running task. */
@@ -494,17 +497,20 @@ export class McpStatelessClient {
     }
     const http = { status: response.status, retryAfterMs: retryAfterMsOf(response.headers.get('retry-after')) };
     if (isRedirect(response)) {
+      const { origin } = new URL(this.options.url);
       const location = response.headers.get('location');
+      const target = location && URL.canParse(location, this.options.url) && new URL(location, this.options.url);
+      const shownTarget = target && (target.origin === origin ? 'another path' : shownAddress(target.href));
       return new McpStatelessError(
         -32603,
-        `HTTP ${response.status}: the server redirects${location ? ` to ${location}` : ''}, which is not followed (only a 307 or 308 within ${new URL(this.options.url).origin} is); set the remote's url to the address it redirects to`,
+        `HTTP ${response.status}: the server redirects${shownTarget ? ` to ${shownTarget}` : ''}, which is not followed (only a 307 or 308 within ${origin} is); set the remote's url to the address it redirects to`,
         undefined,
         http,
       );
     }
-    return rpcError
-      ? new McpStatelessError(rpcError.code, rpcError.message, rpcError.data, http)
-      : new McpStatelessError(-32603, `HTTP ${response.status}${text ? `: ${text}` : ''}`, undefined, http);
+    if (rpcError) return new McpStatelessError(rpcError.code, rpcError.message, rpcError.data, http);
+    const body = withoutPathOf(withShownAddress(text, this.options.url), this.options.url);
+    return new McpStatelessError(-32603, `HTTP ${response.status}${body ? `: ${body}` : ''}`, undefined, http);
   }
 
   private async readResponse(response: Response): Promise<JsonRpcResponse> {

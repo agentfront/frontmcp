@@ -425,7 +425,6 @@ describe('CodeCall runs options', () => {
       pause: { waitSeconds: 1800, lifetimeSeconds: 1800 },
       maxRecordsPerOwner: 100,
       storage: { type: 'auto', memory: { maxEntries: DEFAULT_RUNS_MEMORY_MAX_ENTRIES } },
-      namespace: 'codecall-runs',
     });
   });
 
@@ -455,7 +454,6 @@ describe('CodeCall keep options', () => {
       maxBytes: 1024 * 1024,
       maxValues: 100,
       storage: { type: 'auto', memory: { maxEntries: DEFAULT_RUNS_MEMORY_MAX_ENTRIES } },
-      namespace: 'codecall-kept',
     });
   });
 

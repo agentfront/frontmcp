@@ -132,7 +132,7 @@ describe('DashboardHttpPlugin', () => {
 
       const resolved = resolveConfig(providers);
       expect(resolved.cdn.react).toBe('https://custom.cdn/react');
-      expect(resolved.cdn.reactDom).toBe('https://esm.sh/react-dom@19');
+      expect(resolved.cdn.reactDom).toBe('https://esm.sh/react-dom@19.3.1?external=react');
     });
 
     it('REFUSES a second, different auth configuration in one process', () => {

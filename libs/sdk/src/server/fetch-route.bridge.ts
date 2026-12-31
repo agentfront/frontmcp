@@ -1,5 +1,5 @@
 // A web-standard route (#1583) as a `ServerRequestHandler`, behind the same guards on every host and adapter.
-import { trimTrailing } from '@frontmcp/utils';
+import { ReceivedBytes, trimTrailing } from '@frontmcp/utils';
 
 import {
   getPinnedPublicUrl,
@@ -77,6 +77,10 @@ function hasUnreadBody(request: ServerRequest): boolean {
   return request.headers['transfer-encoding'] !== undefined || request.headers['content-length'] !== undefined;
 }
 
+/** Pieces of a streamed body smaller than this wait up to {@link JOIN_MS} for the next ones, to be handed on as one. */
+const JOINED_BYTES = 4096;
+const JOIN_MS = 20;
+
 /** The host's request body as a web stream, read only as the route reads it and errored past `limit` bytes. */
 function streamBodyOf(source: ServerRequest, limit: number): StreamedBody {
   let received = 0;
@@ -95,6 +99,17 @@ function streamBodyOf(source: ServerRequest, limit: number): StreamedBody {
           return;
         }
         listening = true;
+        const joined = new ReceivedBytes(JOINED_BYTES);
+        let joinedLength = 0;
+        let nextHandOn: ReturnType<typeof setTimeout> | undefined;
+        const handOnJoined = () => {
+          clearTimeout(nextHandOn);
+          nextHandOn = undefined;
+          if (joinedLength === 0) return;
+          joinedLength = 0;
+          controller.enqueue(joined.take());
+          if ((controller.desiredSize ?? 0) <= 0) source.pause();
+        };
         const onData = (chunk: Uint8Array | string) => {
           const bytes = typeof chunk === 'string' ? new TextEncoder().encode(chunk) : chunk;
           received += bytes.byteLength;
@@ -103,11 +118,14 @@ function streamBodyOf(source: ServerRequest, limit: number): StreamedBody {
             controller.error(new PayloadTooLargeError(limit, received));
             return;
           }
-          controller.enqueue(bytes);
-          if ((controller.desiredSize ?? 0) <= 0) source.pause();
+          joined.add(bytes);
+          joinedLength += bytes.byteLength;
+          if (joinedLength >= JOINED_BYTES) handOnJoined();
+          else nextHandOn ??= setTimeout(handOnJoined, JOIN_MS);
         };
         const onEnd = () => {
           finished = true;
+          handOnJoined();
           detach();
           controller.close();
         };
@@ -117,6 +135,7 @@ function streamBodyOf(source: ServerRequest, limit: number): StreamedBody {
         };
         const onClose = () => onError(new Error('The client closed the request before sending all of its body'));
         detach = () => {
+          clearTimeout(nextHandOn);
           source.off('data', onData);
           source.off('end', onEnd);
           source.off('error', onError);

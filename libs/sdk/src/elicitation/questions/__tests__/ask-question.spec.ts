@@ -338,6 +338,22 @@ describe('askPersistentQuestion', () => {
 
     await expect(call).rejects.toThrow(InvalidInputError);
   });
+
+  it('refuses an answer with a text that needs more steps than the limit for a pattern of the call', async () => {
+    const coded = z.object({ approve: z.boolean(), code: z.string().regex(/[a-z]+@/) });
+    const open = z.object({ approve: z.boolean(), code: z.string() });
+    const options = { key: 'code', ttlMs: DAY_MS, waitMs: 50 };
+    const deps = { store, subject: SUBJECT };
+    await expect(askPersistentQuestion(deps, 'Deploy?', open, options)).rejects.toThrow(QuestionPendingError);
+    const content = { approve: true, code: 'a'.repeat(12_000) };
+    await store.answer(SUBJECT, await pendingId(), { status: 'accept', content });
+
+    await expect(askPersistentQuestion(deps, 'Deploy?', coded, options)).rejects.toMatchObject({
+      validationErrors: [
+        { path: ['code'], message: expect.stringContaining('is not matched with the pattern [a-z]+@') },
+      ],
+    });
+  });
 });
 
 describe('questionSubjectOf', () => {

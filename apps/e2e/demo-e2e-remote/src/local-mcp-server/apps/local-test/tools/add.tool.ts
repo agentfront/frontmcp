@@ -19,6 +19,7 @@ type AddOutput = z.infer<typeof outputSchema>;
   description: 'Adds two numbers together - useful for input validation testing',
   inputSchema,
   outputSchema,
+  _meta: { ui: { resourceUri: 'ui://pages/add' } },
 })
 export default class AddTool extends ToolContext {
   async execute(input: AddInput): Promise<AddOutput> {

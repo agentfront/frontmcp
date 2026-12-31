@@ -2,7 +2,7 @@
  * authorized-apps.utils — reading the `authorized_apps` claim from a verified
  * authInfo (progressive/incremental authorization source).
  */
-import { getAuthorizedAppIds } from '../authorized-apps.utils';
+import { getAuthorizedAppIds, incrementalTicketAudience } from '../authorized-apps.utils';
 
 function jwtWith(payload: Record<string, unknown>): string {
   const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -53,5 +53,22 @@ describe('getAuthorizedAppIds', () => {
 
   it('returns undefined when the claim is not an array', () => {
     expect(getAuthorizedAppIds({ extra: { user: { authorized_apps: 'notes' } } })).toBeUndefined();
+  });
+});
+
+describe('incrementalTicketAudience', () => {
+  const audienceOf = (issuer: string, fullPath: string, name: string) =>
+    incrementalTicketAudience({ fullPath, auth: { issuer }, metadata: { info: { name } } });
+
+  it('is one of its own for each server name, path and issuer', () => {
+    const audiences = [
+      audienceOf('https://tools.example.com', '/mcp', 'desk'),
+      audienceOf('https://tools.example.com', '/mcp', 'support'),
+      audienceOf('https://tools.example.com', '/billing', 'desk'),
+      audienceOf('https://desk.example.com', '/mcp', 'desk'),
+    ];
+
+    expect(new Set(audiences).size).toBe(audiences.length);
+    expect(audienceOf('https://tools.example.com', '/mcp', 'desk')).toBe(audiences[0]);
   });
 });

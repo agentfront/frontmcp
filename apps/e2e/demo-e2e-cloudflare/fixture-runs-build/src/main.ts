@@ -1,7 +1,8 @@
-// A decorated server whose background runs `frontmcp build --target cloudflare` gives a Durable Object class.
+// A decorated server whose background runs `frontmcp build --target cloudflare` gives a Durable Object class, and a clock.
 import 'reflect-metadata';
 
-import { App, FrontMcp, Job, JobContext, Tool, ToolContext, z } from '@frontmcp/sdk';
+import { App, Duty, FrontMcp, Job, JobContext, Tool, ToolContext, z } from '@frontmcp/sdk';
+import { createStorage, startSharedWork } from '@frontmcp/utils';
 
 const outputSchema = { user: z.string() };
 
@@ -25,7 +26,38 @@ class ReportJob extends JobContext {
   }
 }
 
-@App({ id: 'cf-runs-build-app', name: 'cf-runs-build-app', tools: [StampTool], jobs: [ReportJob] })
+const openStorage = () => createStorage({ type: 'cloudflare-d1', fallback: 'error' });
+
+/** Begins work that requests share, and ends before it. */
+@Duty({ name: 'warm-catalog', every: 3_600_000, scope: 'cluster' })
+class WarmCatalogDuty {
+  async run() {
+    void startSharedWork(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      await (await openStorage()).incr('catalogs-warmed');
+    });
+  }
+}
+
+@Tool({
+  name: 'catalogs_warmed',
+  description: 'How often the work that the duty began has ended',
+  inputSchema: {},
+  outputSchema: { count: z.number() },
+})
+class CatalogsWarmedTool extends ToolContext {
+  async execute() {
+    return { count: Number(await (await openStorage()).get('catalogs-warmed')) };
+  }
+}
+
+@App({
+  id: 'cf-runs-build-app',
+  name: 'cf-runs-build-app',
+  providers: [WarmCatalogDuty],
+  tools: [StampTool, CatalogsWarmedTool],
+  jobs: [ReportJob],
+})
 class CfRunsBuildApp {}
 
 @FrontMcp({

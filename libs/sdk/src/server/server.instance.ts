@@ -112,6 +112,8 @@ export class FrontMcpServerInstance extends FrontMcpServer {
       ...(this.config.urlencodedLimit !== undefined ? { urlencodedLimit: this.config.urlencodedLimit } : {}),
       ...(this.config.headersTimeout !== undefined ? { headersTimeout: this.config.headersTimeout } : {}),
       ...(this.config.requestTimeout !== undefined ? { requestTimeout: this.config.requestTimeout } : {}),
+      ...(this.config.maxConnections !== undefined ? { maxConnections: this.config.maxConnections } : {}),
+      ...(this.config.maxPendingBodies !== undefined ? { maxPendingBodies: this.config.maxPendingBodies } : {}),
     };
   }
 
@@ -228,6 +230,7 @@ export class FrontMcpServerInstance extends FrontMcpServer {
         nodeEnv: getNodeEnv(),
         publicUrl: getEnv('FRONTMCP_PUBLIC_URL'),
         publicMetricsPath: this.publicMetricsPath(),
+        boundsOpenRequests: this.config.maxConnections !== undefined || this.config.maxPendingBodies !== undefined,
       },
       isProduction(),
     );

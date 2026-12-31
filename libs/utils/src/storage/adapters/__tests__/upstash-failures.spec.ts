@@ -86,6 +86,23 @@ describe('a failed Upstash command', () => {
     );
   });
 
+  it.each([
+    ['Failed to parse URL from https://store:port/pipeline', 'Failed to parse URL'],
+    ['Headers.append: "Bearer token\nline" is an invalid header value.', 'the token is an invalid header value.'],
+  ])('says what is wrong with a setting that fetch refuses: %j', async (text, reason) => {
+    const client = await createUpstashClient<Client>(connection);
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+    answer = () => {
+      throw new TypeError(text);
+    };
+
+    const reading = client.get('greeting').catch((error: Error) => error.message);
+    await jest.runAllTimersAsync();
+    jest.useRealTimers();
+
+    await expect(reading).resolves.toMatch(new RegExp(`${reason}$`));
+  });
+
   it('gives a failure without such a text as it is', async () => {
     const lost = new TypeError('fetch failed');
     const client = await createUpstashClient<Client>(connection);

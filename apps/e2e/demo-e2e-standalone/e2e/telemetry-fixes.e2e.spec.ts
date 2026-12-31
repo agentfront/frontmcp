@@ -10,12 +10,15 @@
  * - `OTEL_EXPORTER_OTLP_ENDPOINT` alone sets up the OTLP export unless `observability.tracing.exportFromEnv` is
  *   false (BC2-048);
  * - in development, with no TracerProvider registered, each span is printed through `@opentelemetry/sdk-trace`, sampled
- *   as `OTEL_TRACES_SAMPLER` says.
+ *   as `OTEL_TRACES_SAMPLER` says;
+ * - the log lines that wait for the next export are sent when the server stops.
  */
 import { spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 
-import { expect, test } from '@frontmcp/testing';
+import { expect, test, TestServer } from '@frontmcp/testing';
 
 const PROTOCOL = '2026-07-28';
 
@@ -314,5 +317,32 @@ test.describe('OTEL_EXPORTER_OTLP_ENDPOINT with exportFromEnv: false', () => {
 
   test('exports nothing, as 1.x did', async ({ server }) => {
     expect(server.getLogs().join('\n')).not.toContain('@opentelemetry/exporter-trace-otlp-http');
+  });
+});
+
+describe('An OTLP log sink, when the server stops', () => {
+  it('receives the lines that waited for the next export', async () => {
+    const exports: string[] = [];
+    const collector = createServer((request, response) => {
+      let body = '';
+      request.on('data', (part) => (body += part));
+      request.on('end', () => {
+        exports.push(body);
+        response.end('{}');
+      });
+    });
+    await new Promise<void>((resolve) => collector.listen(0, '127.0.0.1', resolve));
+    try {
+      const server = await TestServer.start({
+        command: 'npx tsx apps/e2e/demo-e2e-standalone/src/main-otlp-env.ts',
+        project: 'demo-e2e-standalone',
+        env: { ...OTLP_ENV, LOG_COLLECTOR: `http://127.0.0.1:${(collector.address() as AddressInfo).port}` },
+      });
+      expect(exports).toEqual([]);
+      await server.stop();
+      expect(exports.join()).toContain('"logRecords":[{');
+    } finally {
+      await new Promise((resolve) => collector.close(resolve));
+    }
   });
 });

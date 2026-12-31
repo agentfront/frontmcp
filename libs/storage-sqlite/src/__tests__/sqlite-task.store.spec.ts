@@ -557,6 +557,59 @@ describe('SqliteTaskStore', () => {
       cleanup(p);
     });
 
+    it.each([
+      ['get', (s: SqliteTaskStore) => s.get('second', 's-1')],
+      ['update', (s: SqliteTaskStore) => s.update('second', 's-1', { statusMessage: 'late' })],
+      ['list', async (s: SqliteTaskStore) => (await s.list('s-1')).tasks[1]],
+    ])(
+      '%s keeps a task that another process ended after it was read, past the expiry it had then',
+      async (name, run) => {
+        const p = tmpDbPath();
+        const start = Date.now();
+        const now = jest.spyOn(Date, 'now').mockReturnValue(start);
+        const other = new SqliteTaskStore({ path: p, ttlCleanupIntervalMs: 0 });
+        const s = new SqliteTaskStore({ path: p, ttlCleanupIntervalMs: 0, livenessProbe: (pid) => pid === 2 && ended });
+        let ended = false;
+        const endSecond = () => {
+          if (ended) return;
+          ended = true;
+          now.mockReturnValue(start);
+          const outcome = { kind: 'ok' as const, data: 'done' };
+          void other.update('second', 's-1', { status: 'completed', outcome, expiresAt: start + 600_000 });
+          now.mockReturnValue(start + 1_001);
+        };
+        try {
+          await s.create(makeRecord({ taskId: 'first', executor: { host: 'cli', pid: 1 } }));
+          const createdAt = new Date(start + 1).toISOString();
+          const expiresAt = start + 1_000;
+          await s.create(makeRecord({ taskId: 'second', createdAt, expiresAt, executor: { host: 'cli', pid: 1 } }));
+          if (name === 'list') await s.subscribeTerminal('first', 's-1', endSecond);
+          else {
+            now.mockReturnValue(start + 1_001);
+            const reads = (s as unknown as { stmts: { get: { get: (...key: string[]) => unknown } } }).stmts;
+            const read = reads.get;
+            reads.get = {
+              get: (...key) => {
+                const row = read.get(...key);
+                endSecond();
+                return row;
+              },
+            };
+          }
+
+          const found = await run(s);
+
+          if (name !== 'update') expect(found).toMatchObject({ status: 'completed', outcome: { data: 'done' } });
+          expect(await other.get('second', 's-1')).toMatchObject({ status: 'completed', outcome: { data: 'done' } });
+        } finally {
+          now.mockRestore();
+          await other.destroy();
+          await s.destroy();
+          cleanup(p);
+        }
+      },
+    );
+
     it('does not orphan-detect listed tasks with non-cli executor', async () => {
       const probe = jest.fn().mockReturnValue(false);
       const p = tmpDbPath();
@@ -944,6 +997,55 @@ describe('SqliteTaskStore.update(), conditional on the stored status (#1750)', (
       return record;
     });
   }
+
+  it.each(['get', 'list'] as const)(
+    'leaves what another process wrote since %s read a task whose worker died',
+    async (read) => {
+      const dead = new SqliteTaskStore({ path: dbPath, ttlCleanupIntervalMs: 0, livenessProbe: () => false });
+      await other.update('t-1', 's-1', { executor: { host: 'cli', pid: 4242 } });
+      // The worker stored its question, and ended, after the row was read
+      const target = dead as unknown as { isOrphaned: (record: TaskRecord) => boolean };
+      const isOrphaned = target.isOrphaned.bind(dead);
+      jest.spyOn(target, 'isOrphaned').mockImplementation((record) => {
+        void other.update('t-1', 's-1', pause);
+        return isOrphaned(record);
+      });
+      const published = jest.spyOn(dead, 'publishTerminal');
+
+      const found = read === 'get' ? await dead.get('t-1', 's-1') : (await dead.list('s-1')).tasks[0];
+
+      expect(found?.status).toBe('input_required');
+      expect(published).not.toHaveBeenCalled();
+      await expect(other.get('t-1', 's-1')).resolves.toMatchObject({ status: 'input_required' });
+      await dead.destroy();
+    },
+  );
+
+  it.each(['get', 'list', 'createWithinLimit'] as const)(
+    'leaves a task running whose server says so again after %s read it',
+    async (read) => {
+      const reader = new SqliteTaskStore({ path: dbPath, ttlCleanupIntervalMs: 0 });
+      const renewed = { host: 'in-process' as const, endsBy: Date.now() + 30_000 };
+      await other.update('t-1', 's-1', { executor: { host: 'in-process', endsBy: Date.now() - 120_000 } });
+      const target = reader as unknown as { isOrphaned: (record: TaskRecord) => boolean };
+      const isOrphaned = target.isOrphaned.bind(reader);
+      const judged = jest.spyOn(target, 'isOrphaned').mockImplementation((record) => {
+        const answer = isOrphaned(record);
+        void other.update('t-1', 's-1', { executor: renewed });
+        return answer;
+      });
+      const published = jest.spyOn(reader, 'publishTerminal');
+
+      if (read === 'get') await reader.get('t-1', 's-1');
+      else if (read === 'list') await reader.list('s-1');
+      else expect(await reader.createWithinLimit(makeRecord({ taskId: 't-2', sessionId: 's-1' }), 1)).toBe(false);
+
+      expect(judged).toHaveReturnedWith(true);
+      expect(published).not.toHaveBeenCalled();
+      await expect(other.get('t-1', 's-1')).resolves.toMatchObject({ status: 'working', executor: renewed });
+      await reader.destroy();
+    },
+  );
 
   it('keeps a task cancelled when another process cancels it between the check and the write', async () => {
     cancelFromAnotherProcessBeforeTheWrite();

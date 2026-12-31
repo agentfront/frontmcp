@@ -316,7 +316,8 @@ export class TestServer {
       }, 5000);
 
       // An exited shell's 'exit' event has already fired
-      await (childExited() ? waitForGroupExit(pid, SERVER_TERM_TIMEOUT_MS + WRAPPER_EXIT_MS) : exitPromise);
+      if (!childExited()) await exitPromise;
+      await waitForGroupExit(pid, SERVER_TERM_TIMEOUT_MS + WRAPPER_EXIT_MS);
       clearTimeout(killTimeout);
       this.process = null;
       await this.waitForServerGone(serverPid);

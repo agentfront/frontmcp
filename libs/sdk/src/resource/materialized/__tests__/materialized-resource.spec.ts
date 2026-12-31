@@ -355,6 +355,9 @@ describe('MaterializedResources', () => {
           },
           notifyContentChanged: (uri: string) => notifyContentChanged(uri),
           watchedUris: () => [...watched],
+          // A text that ends in `/` stands for the prefix of a listen stream
+          isWatched: (uri: string) =>
+            [...watched].some((one) => one === uri || (one.endsWith('/') && uri.startsWith(one))),
           onWatchChange: (listener: (uri: string, watched: boolean) => void) => {
             watchListeners.add(listener);
             return () => watchListeners.delete(listener);
@@ -375,6 +378,11 @@ describe('MaterializedResources', () => {
     summary.markDirty();
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(runs).toBe(0);
+
+    fake.watch('n://sum');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(runs).toBe(0);
+    fake.unwatch('n://sum');
 
     fake.watch('n://');
     await until(() => fake.notifyContentChanged.mock.calls.length === 1);

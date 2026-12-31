@@ -25,7 +25,7 @@ import {
   type HostValidation,
 } from './host-adapter.shared';
 import { charsetParameter } from './media-type';
-import { corsMiddleware } from './node-http/cors';
+import { corsMiddleware, corsOriginInTime } from './node-http/cors';
 import {
   bodyParserLimit,
   finalHandler,
@@ -50,6 +50,7 @@ import {
   type NextFunction,
   type RequestHandler,
 } from './node-http/router';
+import { pendingBodiesOf } from './pending-bodies';
 import { keepBodyBytes, utf8JsonParserWith, type BodyReader } from './utf8-json.body';
 
 /** type-is's `hasBody`: a request with a Transfer-Encoding or a numeric Content-Length. */
@@ -351,7 +352,10 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
 
     const corsOptions = options?.cors;
     const corsEnabled = corsOptions?.origin !== undefined && corsOptions.origin !== false;
-    if (corsEnabled) this.app.use('/', corsMiddleware(corsOptions, new Set(options?.publicCorsPaths)));
+    if (corsEnabled) {
+      const cors = { ...corsOptions, origin: corsOriginInTime(corsOptions.origin) };
+      this.app.use('/', corsMiddleware(cors, new Set(options?.publicCorsPaths)));
+    }
 
     const plan = planHostValidation(options);
     if (plan) {
@@ -366,10 +370,13 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
     }
 
     const jsonLimit = options?.bodyLimit ?? DEFAULT_EXPRESS_BODY_LIMIT;
+    const pendingBodies = pendingBodiesOf(options);
+    if (pendingBodies) this.app.use('/', pendingBodies.begin as unknown as RequestHandler);
     this.app.use('/', charsetGate);
     this.app.use('/', formParser(options?.urlencodedLimit ?? jsonLimit) as unknown as RequestHandler);
     this.app.use('/', utf8JsonParserWith(readBodyOf(jsonLimit, isJson)) as unknown as RequestHandler);
     this.app.use('/', markBodyUnparsed);
+    if (pendingBodies) this.app.use('/', pendingBodies.end as unknown as RequestHandler);
     // A body the parsers refuse is answered by `answerRequestError`, which `prepare()` adds after the routes.
 
     this.app.use('/', (_req, res, next) => {

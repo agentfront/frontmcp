@@ -100,6 +100,14 @@ async function executeTask(params: RunTaskParams): Promise<void> {
       }
     });
 
+    // A cancel before the line above reached nobody here. A record that can't be read yet keeps no task from its run
+    const beforeStart = await store.get(taskId, sessionId).catch(() => null);
+    if (beforeStart && isTerminal(beforeStart.status)) {
+      logger?.debug('[task-runner] task ended before its start', { taskId, status: beforeStart.status });
+      registry.forgetConnection(taskId);
+      return;
+    }
+
     // Re-dispatch the underlying tools/call through the same flow, minus the
     // `task` param so we execute the tool normally this time.
     const innerRequest = {

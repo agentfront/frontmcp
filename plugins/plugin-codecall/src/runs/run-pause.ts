@@ -353,7 +353,8 @@ export function unfinishedCallsOf(journal: RunJournal, maySee: (tool: string) =>
  * What the agent is told of a resumed run that is over, when the call it had corrected arguments for did not run with
  * them: that call, those that ran, so that a new script does not make them again, and those that had not ended (see
  * {@link unfinishedCallsOf}). Undefined when that call ran, when the script got its refusal and went on to its end, or
- * when the run had no corrected arguments.
+ * when the run had no corrected arguments. A call that used its approval and had not entered its tool yet is told as one
+ * that can still run.
  */
 export function correctedCallNotRunOf(
   journal: RunJournal,
@@ -368,9 +369,11 @@ export function correctedCallNotRunOf(
   const ran = calls.filter((entry) => entry.outcome !== 'unfinished' && reachedTool(entry));
   const underWay = calls.filter((entry) => journal.isUnderWay(entry));
   const made = calls.find(({ position }) => position === corrected.position);
-  if (made && (status === 'ok' || ran.includes(made) || underWay.includes(made))) return undefined;
+  const isApproved = made !== undefined && journal.isApprovedOnItsWay(made);
+  if (made && (status === 'ok' || ran.includes(made) || (underWay.includes(made) && !isApproved))) return undefined;
+  const whatHappened = isApproved ? 'used its approval and can still run' : 'did not run';
   const notes = [
-    `The run is over, and nothing resumes it: call ${corrected.position} ("${corrected.tool}") did not run with the ` +
+    `The run is over, and nothing resumes it: call ${corrected.position} ("${corrected.tool}") ${whatHappened} with the ` +
       `corrected arguments. Already ran: ${callsInShort(ran)}; send only the calls that did not run, in a new script`,
   ];
   const unfinished = unfinishedCallsOf(journal, maySee);

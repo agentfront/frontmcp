@@ -92,6 +92,12 @@ export class RunsWorker {
     this.miniflare = await this.open(secret);
   }
 
+  /** Call the Worker as its Cron Trigger does; answers how the platform counts the call. */
+  async tick(isolate: Isolate = 'isolate-1'): Promise<string> {
+    const worker = await this.miniflare.getWorker(isolate);
+    return (await worker.scheduled({ cron: '* * * * *' })).outcome;
+  }
+
   async rpc(method: string, params: Record<string, unknown>, options: CallOptions = {}): Promise<RpcAnswer> {
     const { isolate = 'isolate-1', token = 'desk-key', path = '/mcp' } = options;
     const worker = await this.miniflare.getWorker(isolate);

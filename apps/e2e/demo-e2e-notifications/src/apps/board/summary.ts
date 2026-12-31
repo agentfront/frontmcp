@@ -1,5 +1,12 @@
 import { z } from '@frontmcp/lazy-zod';
-import { MaterializedResourceContext, Resource, resourceStore, Tool, ToolContext } from '@frontmcp/sdk';
+import {
+  MaterializedResourceContext,
+  Resource,
+  ResourceContext,
+  resourceStore,
+  Tool,
+  ToolContext,
+} from '@frontmcp/sdk';
 
 const pins: string[] = [];
 let runs = 0;
@@ -21,6 +28,14 @@ export const summary = resourceStore().key('summary', {
   from: summary,
 })
 export class BoardSummaryResource extends MaterializedResourceContext {}
+
+/** Its URI is the first part of the summary's. */
+@Resource({ name: 'board-sum', uri: 'board://sum', mimeType: 'text/plain' })
+export class BoardSumResource extends ResourceContext {
+  async execute() {
+    return String(pins.length);
+  }
+}
 
 @Tool({ name: 'pin_note', description: 'Pin a note, which changes the summary', inputSchema: { note: z.string() } })
 export class PinNoteTool extends ToolContext {

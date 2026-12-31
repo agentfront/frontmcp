@@ -6,6 +6,7 @@ import {
   getEnvFlag,
   getRuntimeContext,
   isEdgeRuntime,
+  runCancellable,
   setWorkerBindings,
   startSharedWork,
 } from '@frontmcp/utils';
@@ -64,6 +65,7 @@ import { setBackgroundRunHost } from './background-run-host.flag';
 import { setChangeHubHost } from './change-hub.flag';
 import { detachedJobRunId, markEntryServer } from './detached-job.flag';
 import { markDirectOnly } from './direct-only.flag';
+import { endProcess, FINISHED_PROCESS_END_MS } from './end-process';
 import { createMcpGlobalProviders } from './front-mcp.providers';
 import { markManifestMode } from './manifest-mode.flag';
 import { setSessionMessageSender } from './session-message-sender.flag';
@@ -200,10 +202,17 @@ function warnUserContentIgnored(
   );
 }
 
-/** A detached job runner runs the server's entry again: it runs its one run instead of serving, then exits. */
-async function exitAfterDetachedRun(config: FrontMcpConfigInput | FrontMcpConfigType, runId: string): Promise<void> {
+/**
+ * A detached job runner runs the server's entry again: it runs its one run instead of serving, then exits. It never
+ * resolves, as what the entry does after the start of its server is not for a runner.
+ */
+async function exitAfterDetachedRun(config: FrontMcpConfigInput | FrontMcpConfigType, runId: string): Promise<never> {
   const { runDetachedJob } = await import('../job/runner/detached-job.worker.js');
-  process.exit(await runDetachedJob(config, runId));
+  const code = await runDetachedJob(config, runId);
+  endProcess(code, FINISHED_PROCESS_END_MS);
+  // Node ends an entry that still awaits at its top level with code 13
+  process.once('exit', () => (process.exitCode = code));
+  return new Promise<never>(() => undefined);
 }
 
 export class FrontMcpInstance implements FrontMcpInterface {
@@ -423,14 +432,15 @@ export class FrontMcpInstance implements FrontMcpInterface {
     }
     // The shared server providers shut down once, after every scope has stopped
     await this.bestEffort('server providers shutdown', () => this.shutdownServerProviders(), failures);
+    await this.bestEffort('log transports close', () => this.logger?.close(), failures);
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1) throw new AggregateError(failures, `Graceful shutdown: ${failures.length} steps failed`);
   }
 
   /**
-   * Dispose every scope, then shut the server's shared providers down: what an in-process server (`connect()`) does
-   * once its last client is gone. Each runs once, whichever path asks first. The providers shut down even when a
-   * scope fails to dispose; the first such failure is thrown afterwards.
+   * Dispose every scope, then shut the server's shared providers and log sinks down: what an in-process server
+   * (`connect()`) does once its last client is gone. Each runs once, whichever path asks first. The providers shut down
+   * even when a scope fails to dispose; the first such failure is thrown afterwards.
    *
    * @internal
    */
@@ -438,7 +448,11 @@ export class FrontMcpInstance implements FrontMcpInterface {
     const disposed = await Promise.allSettled(
       (this.scopes?.getScopes() ?? []).map((scope) => (scope as Scope).dispose()),
     );
-    await this.shutdownServerProviders();
+    try {
+      await this.shutdownServerProviders();
+    } finally {
+      await this.logger?.close();
+    }
     const failed = disposed.find((result): result is PromiseRejectedResult => result.status === 'rejected');
     if (failed) throw failed.reason;
   }
@@ -597,10 +611,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     );
 
     const detachedRunId = detachedJobRunId();
-    if (detachedRunId) {
-      await exitAfterDetachedRun(parsedConfig, detachedRunId);
-      return undefined;
-    }
+    if (detachedRunId) return exitAfterDetachedRun(parsedConfig, detachedRunId);
 
     // When FRONTMCP_DAEMON_SOCKET is set (e.g., SEA binary started as daemon),
     // run in Unix socket mode instead of normal HTTP server
@@ -857,7 +868,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
       setWorkerBindings(env);
       let inner: WebFetchHandler;
       try {
-        inner = await server.get();
+        inner = await runCancellable(ctx, () => server.get());
       } catch (err) {
         // #546 — a build failure happens before any flow exists to map it. Thrown out of the handler,
         // the platform would answer its own opaque 500. Every failure is answered with a code and a
@@ -1067,8 +1078,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     const { socketPath, sqlite, ...configInput } = options;
     const detachedRunId = detachedJobRunId();
     if (detachedRunId) {
-      await exitAfterDetachedRun({ ...configInput, ...(sqlite ? { sqlite } : {}) }, detachedRunId);
-      return { close: async () => undefined };
+      return exitAfterDetachedRun({ ...configInput, ...(sqlite ? { sqlite } : {}) }, detachedRunId);
     }
 
     // Parse config with HTTP enabled, overriding socketPath

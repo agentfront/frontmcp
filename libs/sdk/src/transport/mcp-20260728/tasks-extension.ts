@@ -27,6 +27,7 @@ import {
 } from '../../errors';
 import { MCP_ERROR_CODES } from '../../errors/mcp.error';
 import { type Scope } from '../../scope';
+import { principalTaskOwner } from '../../task/task-owner';
 import { type TaskRecord } from '../../task/task.types';
 
 /** Extension identifier, as declared in capabilities. */
@@ -112,7 +113,10 @@ export function buildCreateTaskResult(record: TaskRecord): Record<string, unknow
  * share one key and could read each other's task results, so tasks are refused
  * rather than silently pooled.
  */
-export function resolveTaskOwner(principal: string): { ok: true; owner: string } | { ok: false; reason: string } {
+export function resolveTaskOwner(
+  principal: string,
+  serverName: string,
+): { ok: true; owner: string } | { ok: false; reason: string } {
   if (!principal || principal === 'anonymous') {
     return {
       ok: false,
@@ -120,7 +124,7 @@ export function resolveTaskOwner(principal: string): { ok: true; owner: string }
         'Tasks require an authenticated caller under protocol 2026-07-28: there are no protocol sessions, so an anonymous task could not be scoped to its creator',
     };
   }
-  return { ok: true, owner: `principal:${principal}` };
+  return { ok: true, owner: principalTaskOwner(serverName, principal) };
 }
 
 export type TasksDispatchOutcome =

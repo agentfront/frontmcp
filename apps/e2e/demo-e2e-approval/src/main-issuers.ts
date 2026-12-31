@@ -17,7 +17,7 @@ const storage = sqlitePath ? { type: 'sqlite' as const, sqlite: { path: sqlitePa
 @App({
   id: 'ops',
   name: 'Ops',
-  plugins: [ApprovalPlugin.init({ storage })],
+  plugins: [ApprovalPlugin.init({ storage, namespace: 'approval' })],
   tools: [...opsTools, AlwaysAllowDeployTool],
 })
 class OpsIssuersApp {}

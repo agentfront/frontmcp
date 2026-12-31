@@ -1,4 +1,5 @@
 import {
+  LoadError,
   normalizeSsrfOptions,
   OpenAPIToolGenerator,
   type DiagnosticCode,
@@ -8,7 +9,7 @@ import {
 import { STANDARD_METHODS, toStandardMethod, type StandardMethod } from 'openapi-spec';
 
 import { Adapter, DynamicAdapter, type FrontMcpAdapterResponse, type FrontMcpLogger } from '@frontmcp/sdk';
-import { escapeControlCharacters } from '@frontmcp/utils';
+import { escapeControlCharacters, withShownAddress } from '@frontmcp/utils';
 
 import { OpenApiSpecPoller } from './openapi-spec-poller';
 import {
@@ -146,6 +147,15 @@ function createConsoleLogger(prefix: string): FrontMcpLogger {
     error: (msg: string, ...args: unknown[]) => console.error(formatMessage('ERROR', msg), ...args),
     child: (childPrefix: string) => createConsoleLogger(`${prefix}:${childPrefix}`),
   };
+}
+
+/** The error of a spec that did not load, whose text and printed fields leave out the parts of `url` that can hold a key. */
+function withoutSpecAddress(error: unknown, url: string): unknown {
+  if (!(error instanceof LoadError)) return error;
+  const reason = withShownAddress(error.message, url);
+  if (reason !== error.message) return new LoadError(reason);
+  Reflect.defineProperty(error, 'context', { enumerable: false });
+  return error;
 }
 
 @Adapter({
@@ -380,11 +390,14 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
 
     let generator: OpenAPIToolGenerator;
     if ('url' in this.options) {
-      const filePath = specFilePath(this.options.url);
+      const { url } = this.options;
+      const filePath = specFilePath(url);
       generator =
         filePath !== undefined
           ? await OpenAPIToolGenerator.fromFile(filePath, loadOptions)
-          : await OpenAPIToolGenerator.fromURL(this.options.url, loadOptions);
+          : await OpenAPIToolGenerator.fromURL(url, loadOptions).catch((error: unknown) => {
+              throw withoutSpecAddress(error, url);
+            });
     } else if ('spec' in this.options) {
       generator = await OpenAPIToolGenerator.fromJSON(this.options.spec, loadOptions);
     } else {

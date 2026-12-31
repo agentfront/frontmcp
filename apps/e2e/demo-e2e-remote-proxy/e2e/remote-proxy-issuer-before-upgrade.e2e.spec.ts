@@ -53,6 +53,7 @@ async function forgetIssuerOf(sqlitePath: string, sessionId: string): Promise<vo
   try {
     const sessions = new StorageFederatedAuthSessionStore(storage, {
       encryptionKey: new TextEncoder().encode(JWT_SECRET),
+      serverName: 'Demo Remote OAuth Proxy',
     });
     const session = await sessions.get(sessionId);
     if (!session) throw new Error('The sign-in is not kept');

@@ -441,16 +441,14 @@ describe('the detached runner entry', () => {
     const exit = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     const socketPath = path.join(dir, 'daemon.sock');
     process.env['FRONTMCP_RUN_JOB_ID'] = 'no-such-run';
-    let handle: { close: () => Promise<void> } | undefined;
     try {
-      handle = await FrontMcpInstance.runUnixSocket({ ...config(), socketPath });
+      void FrontMcpInstance.runUnixSocket({ ...config(), socketPath });
 
       await waitFor(() => exit.mock.calls.length > 0, 'the runner to exit', 3_000);
       expect(exit).toHaveBeenCalledWith(0);
       expect(fs.existsSync(socketPath)).toBe(false);
     } finally {
       delete process.env['FRONTMCP_RUN_JOB_ID'];
-      await handle?.close();
       exit.mockRestore();
     }
   });

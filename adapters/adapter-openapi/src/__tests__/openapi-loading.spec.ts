@@ -7,6 +7,7 @@ import { basicOpenApiSpec, createMockLogger } from './fixtures';
 
 // Mock the OpenAPIToolGenerator
 jest.mock('mcp-from-openapi', () => ({
+  LoadError: jest.requireActual('mcp-from-openapi').LoadError,
   OpenAPIToolGenerator: {
     fromURL: jest.fn(),
     fromJSON: jest.fn(),

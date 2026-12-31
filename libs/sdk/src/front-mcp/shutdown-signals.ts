@@ -2,6 +2,8 @@ import type { Readable } from 'node:stream';
 
 import { watchParent, type ParentGoneReason, type ProcessWatcher } from '@frontmcp/utils';
 
+import { endProcess, FINISHED_PROCESS_END_MS, type EndableProcess } from './end-process';
+
 const SHUTDOWN_SIGNALS = ['SIGTERM', 'SIGINT'] as const;
 
 const ORPHANED_MESSAGES: Record<ParentGoneReason, string> = {
@@ -20,10 +22,9 @@ export const STDIO_DRAIN_MS = 2_000;
 /** What started the shutdown: a signal, or the process being orphaned (`lifecycle.exitWhenOrphaned`). */
 export type ShutdownTrigger = 'signal' | ParentGoneReason;
 
-interface SignalTarget {
+interface SignalTarget extends EndableProcess {
   on(signal: string, listener: () => void): unknown;
   removeListener(signal: string, listener: () => void): unknown;
-  exit(code: number): unknown;
 }
 
 export interface ShutdownSignalOptions {
@@ -37,7 +38,7 @@ export interface ShutdownSignalOptions {
 }
 
 /**
- * On SIGTERM or SIGINT, run `shutdown` once and exit: code 0 when it completes, 1 when it fails
+ * On SIGTERM or SIGINT, run `shutdown` once and end the process: code 0 when it completes, 1 when it fails
  * or outlasts the deadline (#712). The deadline timer is ref'd, so the process stays up while
  * the shutdown runs even after the server stops listening. With `whenOrphaned`, the parent
  * exiting (or stdin ending) does the same. `shutdown` is told which of them started it.
@@ -61,12 +62,12 @@ export function exitOnShutdownSignals(
     shutdown(trigger).then(
       () => {
         clearTimeout(deadline);
-        target.exit(0);
+        endProcess(0, FINISHED_PROCESS_END_MS, target);
       },
       (error: unknown) => {
         clearTimeout(deadline);
         options.logger?.error('Graceful shutdown failed', error);
-        target.exit(1);
+        endProcess(1, FINISHED_PROCESS_END_MS, target);
       },
     );
   };

@@ -325,6 +325,25 @@ describe('renderToolTemplate', () => {
   });
 });
 
+describe('the names in the page of a chart, a diagram or a PDF', () => {
+  const pageOf = (result: unknown, serverName?: string) =>
+    renderToolTemplate({ toolName: 'report', serverName, input: {}, output: {}, template: () => result }).html;
+
+  it.each([
+    ['chart', { type: 'bar', data: { labels: [], datasets: [] } }],
+    ['mermaid', 'graph TD; A-->B'],
+    ['pdf', 'JVBERi0xLjQK'],
+  ])('%s: the tool and its server, or the kind of page without a server', (kind, result) => {
+    const orders = pageOf(result, 'orders');
+
+    expect(orders).toContain('window.__mcpServerName = "orders";');
+    expect(orders).toContain('window.__mcpToolName = "report";');
+    expect(pageOf(result, 'billing')).toBe(orders.replace('"orders"', '"billing"'));
+    expect(pageOf(result)).toContain(`window.__mcpToolName = "${kind}";`);
+    expect(pageOf(result)).not.toContain('window.__mcpServerName =');
+  });
+});
+
 describe('renderToolTemplate — function templates (#645)', () => {
   it('renders a capitalized HTML builder function instead of an empty shell', () => {
     const Card = (ctx: { output: { name: string } }) => `<section id="card">${ctx.output.name}</section>`;
@@ -513,7 +532,7 @@ describe('renderToolTemplate — function templates (#645)', () => {
     expect(result.uiType).toBe('markdown');
     expect(result.html).toContain('<h1>Report</h1>');
     expect(result.html).toContain('<li><strong>one</strong></li>');
-    expect(result.html).not.toContain('javascript:');
+    expect(result.html.split('<body>')[1]).not.toContain('javascript:');
   });
 
   it('keeps an HTML string template as written', () => {

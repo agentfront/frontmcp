@@ -73,6 +73,7 @@ import {
   type ServerRequest,
 } from '../../common';
 import { oauthBasePath } from '../../flows/flow.http-path';
+import { signInIdHash } from '../../logger/session-id-hash';
 import {
   authUiExtraPath,
   buildAuthUiPage,
@@ -846,10 +847,12 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     }
 
     // With `requireSignIn` (the default) a ticket asks for a sign-in, unless this browser signed its user in here. It
-    // always asks for one once the grant it expands has ended
+    // always asks for one once the grant it expands has ended, and in remote mode, where the provider signs the user in
     const grantEnded = incrementalTicket?.grantTimes !== undefined && grantHasEnded(incrementalTicket.grantTimes);
+    const signsInAtProvider = metadata.auth !== undefined && isRemoteMode(metadata.auth);
     const signsIn =
       grantEnded ||
+      signsInAtProvider ||
       (incrementalAuthRequiresSignIn(this.scope.auth?.options) &&
         !(
           incrementalTicket &&
@@ -859,6 +862,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
             true,
             incrementalAuthTicketOwner(incrementalTicket),
             localAuth.signingSecret,
+            this.scope.metadata?.info?.name,
           )
         ));
     this.ticketSignsIn = signsIn;
@@ -1029,7 +1033,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
 
     await localAuth.authorizationStore.storePendingAuthorization(pendingRecord);
     this.logger.info(
-      `Pending authorization created: ${pendingRecord.id}${
+      `Pending authorization created: ${signInIdHash(pendingRecord.id)}${
         effectiveIncremental ? ` (incremental for app: ${targetAppId})` : ''
       }${requiresFederatedLogin ? ' (federated)' : ''}${requiresConsent ? ' (consent enabled)' : ''}`,
     );
@@ -1057,11 +1061,9 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     // Remote mode (`mode: 'remote'`): a single MANDATORY upstream provider.
     // Skip BOTH the in-tree login page and the provider-selection page — start
     // the federated session for that one provider and redirect straight to the
-    // upstream IdP. Incremental auth still renders its own page (handled below).
+    // upstream IdP. An "authorize this app" ticket gets the same sign-in.
     const { metadata } = this.scope;
-    // A ticket gets the same sign-in as an ordinary request, unless this browser signed its user in here.
-    const signsIn = !isIncrementalAuth || this.ticketSignsIn;
-    if (metadata.auth && isRemoteMode(metadata.auth) && signsIn) {
+    if (metadata.auth && isRemoteMode(metadata.auth)) {
       await this.startRemoteFederation(pendingAuthId, validatedRequest);
       return;
     }
@@ -1069,8 +1071,8 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     // The CIMD or registered client_name, else the client_id (#1505).
     const clientName = this.clientNameOf(validatedRequest.client_id);
 
-    // For incremental auth, render a single-app authorization page
-    if (isIncrementalAuth && targetAppId && !signsIn) {
+    // For a ticket that asks for no sign-in, render a single-app authorization page
+    if (isIncrementalAuth && targetAppId && !this.ticketSignsIn) {
       const apps = this.scope.apps.getApps();
       const app = apps.find((a) => a.metadata.id === targetAppId);
       const appName = app?.metadata?.name || targetAppId;

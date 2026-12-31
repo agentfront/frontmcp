@@ -585,9 +585,10 @@ export interface FrontMcpBaseMetadata {
     detached?: { boot?: 'server' | 'app'; maxRuns?: number; maxRunsPerCaller?: number };
     /**
      * Background runs of jobs and workflows that are not detached. `maxRunsPerCaller` bounds those of one caller that
-     * have not ended, counted in the job store: a call past it is refused with `JOB_BACKGROUND_LIMIT`. Callers without
-     * an identity share one count; each webhook, event and schedule has its own. Without it there is no limit, except
-     * on a Cloudflare Worker with `runs`, where each run takes a Durable Object: 16.
+     * have not ended, counted in the job store: a call past it is refused with `JOB_BACKGROUND_LIMIT`. The instances of a
+     * server count together, and a server of another `info.name` on the same store counts its own. Callers without an
+     * identity share one count; each webhook, event and schedule has its own. Without it there is no limit, except on a
+     * Cloudflare Worker with `runs`, where each run takes a Durable Object: 16.
      */
     background?: { maxRunsPerCaller?: number };
     /**

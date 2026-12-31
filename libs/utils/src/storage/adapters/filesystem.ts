@@ -20,7 +20,7 @@
  */
 
 import { bytesToHex, randomBytes, sha256Hex } from '../../crypto';
-import { fileExists, mkdir, readdir, readFile, readJSON, rename, unlink, writeFile } from '../../fs';
+import { fileExists, link, mkdir, readdir, readFile, readJSON, rename, unlink, writeFile } from '../../fs';
 import { StorageConnectionError, StorageOperationError } from '../errors';
 import type { SetOptions } from '../types';
 import { createGlobMatcher } from '../utils/pattern';
@@ -65,6 +65,8 @@ interface FileEntry {
   key?: string;
 }
 
+/** How long a file without an entry may be one that another process is writing. */
+const UNFINISHED_WRITE_MS = 250;
 /** The longest file name most disks take. */
 const MAX_FILE_NAME_LENGTH = 255;
 /** What a file's name has added while it is written: a '.', 16 hexadecimal digits and '.tmp'. */
@@ -175,7 +177,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
 
       // Check expiration
       if (entry.expiresAt && Date.now() >= entry.expiresAt) {
-        await this.deleteFile(filePath);
+        await this.removeExpired(filePath);
         return null;
       }
 
@@ -215,6 +217,13 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
       entry.expiresAt = Date.now() + options.ttlSeconds * 1000;
     }
 
+    if (options?.ifNotExists) {
+      // Another process may have written the key since: the first one to create the file keeps it
+      if (existingEntry !== null) await this.removeExpired(filePath);
+      await this.createExclusively(key, entry);
+      return;
+    }
+
     // Atomic write: write to temp file then rename
     await this.writeEntry(key, entry);
   }
@@ -236,7 +245,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
       if (!entry) return false;
 
       if (this.isExpired(entry)) {
-        await this.deleteFile(filePath);
+        await this.removeExpired(filePath);
         return false;
       }
 
@@ -280,7 +289,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
     if (!entry) return null;
 
     if (this.isExpired(entry)) {
-      await this.deleteFile(filePath);
+      await this.removeExpired(filePath);
       return null;
     }
 
@@ -320,7 +329,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
           result.push(key);
         } else if (entry && this.isExpired(entry)) {
           // Clean up expired entry
-          await this.deleteFile(filePath);
+          await this.removeExpired(filePath);
         }
       }
     } catch (e) {
@@ -385,7 +394,8 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
 
   /**
    * Run `update` once the updates of `key` queued before it in this process have finished, so two updates of
-   * one key never read the same entry. Processes that share a directory are not coordinated.
+   * one key never read the same entry. Of processes that share a directory, one creates a key with `ifNotExists`;
+   * their other updates are not coordinated.
    */
   private updateInTurn<T>(key: string, update: () => Promise<T>): Promise<T> {
     const result = (this.keyUpdates.get(key) ?? Promise.resolve()).then(update);
@@ -552,7 +562,66 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
   /** Write the entry of a key, with the key in it where the file's name does not give it. */
   private async writeEntry(key: string, entry: FileEntry): Promise<void> {
     const filePath = this.keyToPath(key);
-    await this.atomicWrite(filePath, this.isNamedByHash(filePath) ? { ...entry, key } : entry);
+    await this.atomicWrite(filePath, this.entryToWrite(key, entry));
+  }
+
+  private entryToWrite(key: string, entry: FileEntry): FileEntry {
+    return this.isNamedByHash(this.keyToPath(key)) ? { ...entry, key } : entry;
+  }
+
+  private pendingPathOf(filePath: string): string {
+    return `${filePath}.${bytesToHex(randomBytes(8))}.tmp`;
+  }
+
+  /** Create the file of a key with its whole content in one step, or leave the one that is there. */
+  private async createExclusively(key: string, entry: FileEntry): Promise<void> {
+    const filePath = this.keyToPath(key);
+    const pendingPath = this.pendingPathOf(filePath);
+    const content = JSON.stringify(this.entryToWrite(key, entry), null, 2);
+    try {
+      await writeFile(pendingPath, content, { mode: this.fileMode });
+      await this.linkUnlessTaken(pendingPath, filePath, content);
+      if (!(await this.holdsNoEntry(filePath))) return;
+      // Without hard links another process may still be writing the file; else it keeps nobody's value
+      await new Promise((resolve) => setTimeout(resolve, UNFINISHED_WRITE_MS));
+      if (await this.holdsNoEntry(filePath)) await this.writeEntry(key, entry);
+    } finally {
+      await unlink(pendingPath).catch(() => undefined);
+    }
+  }
+
+  private async holdsNoEntry(filePath: string): Promise<boolean> {
+    return (await this.readEntry(filePath)) === null && (await fileExists(filePath));
+  }
+
+  private async linkUnlessTaken(pendingPath: string, filePath: string, content: string): Promise<void> {
+    try {
+      await link(pendingPath, filePath).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'EEXIST') throw error;
+        // A volume without hard links
+        return writeFile(filePath, content, { mode: this.fileMode, flag: 'wx' });
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+  }
+
+  /** Remove an expired file; one that another process wrote in its place meanwhile is put back. */
+  private async removeExpired(filePath: string): Promise<void> {
+    const asidePath = this.pendingPathOf(filePath);
+    try {
+      await rename(filePath, asidePath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+    const entry = await this.readEntry(asidePath);
+    if (entry && !this.isExpired(entry)) {
+      await this.linkUnlessTaken(asidePath, filePath, JSON.stringify(entry, null, 2));
+    } else {
+      await this.deleteKeyFile(filePath);
+    }
+    await unlink(asidePath).catch(() => undefined);
   }
 
   /**
@@ -561,8 +630,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
    */
   private async atomicWrite(filePath: string, entry: Partial<FileEntry>): Promise<void> {
     // Generate a random temp file name
-    const tempSuffix = bytesToHex(randomBytes(8));
-    const tempPath = `${filePath}.${tempSuffix}.tmp`;
+    const tempPath = this.pendingPathOf(filePath);
 
     try {
       // Write to temp file with restricted permissions

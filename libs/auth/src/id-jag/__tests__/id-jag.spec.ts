@@ -601,7 +601,15 @@ describe('ID-JAG client', () => {
     });
 
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(init.redirect).toBe('error');
+    expect(init.redirect).toBe('manual');
+
+    const redirected = redeemIdJag({
+      tokenEndpoint: 'http://127.0.0.1:4000/token',
+      clientId: 'agent',
+      assertion: 'jag',
+      fetch: fakeFetch(307, {}),
+    });
+    await expect(redirected).rejects.toThrow('redirect (HTTP 307), which is not followed');
   });
 
   it('throws the OAuth error a token endpoint answers', async () => {

@@ -168,7 +168,8 @@ export function observabilityPlugins({
                 ?.get(Symbol.for('frontmcp:observability:request-log-collector'));
               (requestLog as { addEntry?: (logged: unknown) => void } | undefined)?.addEntry?.(entry);
             };
-            loggerRegistry.addTransport(transport);
+            // An earlier @frontmcp/observability has no close()
+            loggerRegistry.addTransport(transport, async () => transport.close?.());
             loggerRegistry._hasStructuredTransport = true;
             logger.verbose('observability: wired StructuredLogTransport into SDK logger');
           }

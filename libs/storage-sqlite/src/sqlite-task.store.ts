@@ -172,6 +172,7 @@ interface Prepared {
   get: SqliteStatement;
   update: SqliteStatement;
   del: SqliteStatement;
+  delUnchanged: SqliteStatement;
   listBySession: SqliteStatement;
   countBySession: SqliteStatement;
   cleanup: SqliteStatement;
@@ -262,6 +263,7 @@ export class SqliteTaskStore implements TaskStoreInterface {
           'WHERE task_id = ? AND session_id = ? AND record_json = ?',
       ),
       del: this.db.prepare('DELETE FROM mcp_tasks WHERE task_id = ? AND session_id = ?'),
+      delUnchanged: this.db.prepare('DELETE FROM mcp_tasks WHERE task_id = ? AND session_id = ? AND record_json = ?'),
       listBySession: this.db.prepare(
         'SELECT * FROM mcp_tasks WHERE session_id = ? AND expires_at > ? ORDER BY created_at ASC, task_id ASC LIMIT ? OFFSET ?',
       ),
@@ -299,17 +301,10 @@ export class SqliteTaskStore implements TaskStoreInterface {
   async get(taskId: string, sessionId: string): Promise<TaskRecord | null> {
     const row = this.prepared().get.get(taskId, sessionId) as TaskRow | undefined;
     if (!row) return null;
-    if (row.expires_at <= Date.now()) {
-      this.prepared().del.run(taskId, sessionId);
-      return null;
-    }
+    if (row.expires_at <= Date.now()) return this.deleteUnchanged(row) ? null : this.get(taskId, sessionId);
     const record = this.rowToRecord(row);
     // Orphan detection: a running task whose worker or server died is marked failed.
-    if (this.isOrphaned(record)) {
-      const failed = await this.failOrphan(record);
-      if (failed) return failed;
-    }
-    return record;
+    return this.isOrphaned(record) ? this.failOrphan(row, record) : record;
   }
 
   /**
@@ -328,8 +323,8 @@ export class SqliteTaskStore implements TaskStoreInterface {
       const row = this.prepared().get.get(taskId, sessionId) as TaskRow | undefined;
       if (!row) return null;
       if (row.expires_at <= Date.now()) {
-        this.prepared().del.run(taskId, sessionId);
-        return null;
+        if (this.deleteUnchanged(row)) return null;
+        continue;
       }
       const updated = this.writeOver(row, patch, condition);
       if (updated !== undefined) return updated;
@@ -357,10 +352,7 @@ export class SqliteTaskStore implements TaskStoreInterface {
       createdAt: existing.createdAt,
       lastUpdatedAt: new Date().toISOString(),
     };
-    if (merged.expiresAt <= Date.now()) {
-      this.prepared().del.run(taskId, sessionId);
-      return null;
-    }
+    if (merged.expiresAt <= Date.now()) return this.deleteUnchanged(row) ? null : undefined;
     const { changes } = this.prepared().update.run(
       merged.status,
       merged.expiresAt,
@@ -372,6 +364,11 @@ export class SqliteTaskStore implements TaskStoreInterface {
       row.record_json,
     );
     return changes === 1 ? merged : undefined;
+  }
+
+  /** Deletes the task as `row` holds it; false when another write replaced or removed it since. */
+  private deleteUnchanged(row: TaskRow): boolean {
+    return this.prepared().delUnchanged.run(row.task_id, row.session_id, row.record_json).changes === 1;
   }
 
   async delete(taskId: string, sessionId: string): Promise<void> {
@@ -389,8 +386,7 @@ export class SqliteTaskStore implements TaskStoreInterface {
     const tasks: TaskRecord[] = [];
     for (const row of rows) {
       const record = this.rowToRecord(row);
-      const failed = this.isOrphaned(record) ? await this.failOrphan(record) : null;
-      tasks.push(failed ?? record);
+      tasks.push(this.isOrphaned(record) ? await this.failOrphan(row, record) : record);
     }
     const total = (this.prepared().countBySession.get(sessionId, Date.now()) as { n: number }).n;
     const page: TaskListPage = { tasks };
@@ -476,7 +472,8 @@ export class SqliteTaskStore implements TaskStoreInterface {
     let failedAny = false;
     for (const row of rows) {
       const record = this.rowToRecord(row);
-      if (this.isOrphaned(record) && (await this.failOrphan(record))) failedAny = true;
+      if (this.isOrphaned(record) && TERMINAL_STATUSES.has((await this.failOrphan(row, record)).status))
+        failedAny = true;
     }
     return failedAny;
   }
@@ -500,19 +497,23 @@ export class SqliteTaskStore implements TaskStoreInterface {
     );
   }
 
-  /** Publishes the terminal event so `tasks/result` waiters blocked on `subscribeTerminal` wake up now. */
-  private async failOrphan(record: TaskRecord): Promise<TaskRecord | null> {
+  /**
+   * Ends the task as failed, unless its record changed since `row` was read, and returns the record as it is then.
+   * Publishes the terminal event so `tasks/result` waiters blocked on `subscribeTerminal` wake up now.
+   */
+  private async failOrphan(row: TaskRow, record: TaskRecord): Promise<TaskRecord> {
     const message =
       record.executor?.host === 'in-process'
         ? 'The server that ran the task stopped before it finished. The task is not run again.'
         : 'Task runner exited before completing the task';
-    const failed = await this.update(record.taskId, record.sessionId, {
-      status: 'failed',
-      statusMessage: message,
-      outcome: { kind: 'error', error: { code: -32603, message } },
-    });
-    if (failed) await this.publishTerminal(failed);
-    return failed;
+    const outcome = { kind: 'error' as const, error: { code: -32603, message } };
+    const failed = this.writeOver(row, { status: 'failed', statusMessage: message, outcome }, {});
+    if (failed) {
+      await this.publishTerminal(failed);
+      return failed;
+    }
+    const current = this.prepared().get.get(row.task_id, row.session_id) as TaskRow | undefined;
+    return current ? this.rowToRecord(current) : record;
   }
 
   private rowValues(record: TaskRecord): [string, string, TaskStatus, number, number, number, number | null, string] {

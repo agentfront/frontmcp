@@ -89,6 +89,8 @@ const HAS_PATTERN = 'x-frontmcp-has-pattern';
 const patternRegistry = {
   add(schema: z.ZodTypeAny, { [HAS_PATTERN]: hasPattern, ...meta }: Json): void {
     if (hasPattern) usePatternsAsRead(schema);
+    // The global registry keeps a schema with an `id` for good
+    delete meta['id'];
     if (Object.keys(meta).length > 0) z.globalRegistry.add(schema, meta);
   },
 };

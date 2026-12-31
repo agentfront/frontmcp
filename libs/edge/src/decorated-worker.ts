@@ -15,7 +15,7 @@ import {
   type WebFetchHandler,
   type WebFetchSessionRouter,
 } from '@frontmcp/sdk';
-import { setWorkerBindings, startSharedWork, type StorageAdapter } from '@frontmcp/utils';
+import { runCancellable, setWorkerBindings, startSharedWork, type StorageAdapter } from '@frontmcp/utils';
 
 import { AuthStoreDurableObject, DurableObjectStorageClient, StorageDurableObject } from './auth-store';
 import { createEdgeChangeHub, DEFAULT_HUB_BINDING, HubDurableObject } from './change-hub';
@@ -59,7 +59,7 @@ export interface DecoratedWorkerOptions {
 export interface DecoratedWorker {
   fetch(request: Request, env?: unknown, ctx?: unknown): Promise<Response>;
   /** The Cron Trigger's entry, with `clock` only: rejects when some of the work failed. No request reaches it. */
-  scheduled?(event?: unknown, env?: unknown): Promise<void>;
+  scheduled?(event?: unknown, env?: unknown, ctx?: unknown): Promise<void>;
   /** The Durable Object class of the sessions: export it from the entry and bind it in `wrangler.toml`. */
   SessionDurableObject: ReturnType<typeof createEdgeSessionDurableObject>;
   /** The Durable Object class of the auth store: export it from the entry and bind it in `wrangler.toml`. */
@@ -154,29 +154,33 @@ export function createDecoratedWorker(options: DecoratedWorkerOptions = {}): Dec
   const buildScopes = async () => (await buildServer(newSessionMessages())).getScopes() as Scope[];
   const notice = noticeWithoutNotifications(options);
   let handlerPromise: Promise<WebFetchHandler> | undefined;
-  const serveWith = (env: unknown): Promise<WebFetchHandler> => {
+  const serveWith = (env: unknown, ctx: FetchHandlerCtx | undefined): Promise<WebFetchHandler> => {
     rememberEnv(env);
-    handlerPromise ??= startSharedWork(() =>
-      FrontMcpInstance.createFetchHandler(resolveServerConfig(), {
-        sessionRouter,
-        clock,
-        backgroundRuns,
-        changeHub,
-        notice,
-      }),
+    handlerPromise ??= runCancellable(ctx, () =>
+      startSharedWork(() =>
+        FrontMcpInstance.createFetchHandler(resolveServerConfig(), {
+          sessionRouter,
+          clock,
+          backgroundRuns,
+          changeHub,
+          notice,
+        }),
+      ),
     );
     return handlerPromise;
   };
 
   return {
     async fetch(request, env, ctx) {
-      const handler = await serveWith(env);
-      return handler(request, ctx as FetchHandlerCtx | undefined, env);
+      const platformCtx = ctx as FetchHandlerCtx | undefined;
+      const handler = await serveWith(env, platformCtx);
+      return handler(request, platformCtx, env);
     },
     ...(clock && {
-      async scheduled(_event?: unknown, env?: unknown) {
-        await serveWith(env);
-        await clock.tick(env);
+      async scheduled(_event?: unknown, env?: unknown, ctx?: unknown) {
+        const platformCtx = ctx as FetchHandlerCtx | undefined;
+        await serveWith(env, platformCtx);
+        await runCancellable(platformCtx, () => clock.tick(env));
       },
     }),
     SessionDurableObject: createEdgeSessionDurableObject(buildPrimaryScope, bridgeObjectEnv),

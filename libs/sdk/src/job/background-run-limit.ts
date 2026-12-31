@@ -23,7 +23,7 @@ const MAX_SWAPS = 100;
 /** A counted run: its id, and when it was counted. */
 type CountedRun = [runId: string, since: number];
 
-/** Counts the background runs of each caller that have not ended, in the job store: all processes that share it count together. */
+/** Counts the background runs of each caller that have not ended, in the job store: all instances of a server count together. */
 export class BackgroundRunLimit {
   /** @param readRun - Reads a run as it is now: one whose runner is gone has ended */
   constructor(
@@ -65,13 +65,13 @@ export class BackgroundRunLimit {
   }
 }
 
-/** Who a background run counts for: its owner, the trigger that started it, or everyone without an identity together. */
+/** Who a background run counts for at its server: its owner, the trigger that started it, or everyone without an identity together. */
 export function backgroundCallerOf(
-  { ownerIss, ownerTenant, ownerSub }: JobRunRecord,
+  { serverName, ownerIss, ownerTenant, ownerSub }: JobRunRecord,
   authInfo: Record<string, unknown> | undefined,
 ): string {
   const trigger = workflowTriggerOf(authInfo);
-  if (trigger) return `trigger:${trigger.role}`;
-  if (!ownerSub || isAnonymousSubject(ownerSub)) return 'anonymous';
-  return `owner:${JSON.stringify([ownerIss, ownerTenant, ownerSub])}`;
+  if (trigger) return JSON.stringify([serverName, 'trigger', trigger.role]);
+  if (!ownerSub || isAnonymousSubject(ownerSub)) return JSON.stringify([serverName, 'anonymous']);
+  return JSON.stringify([serverName, 'owner', ownerIss, ownerTenant, ownerSub]);
 }

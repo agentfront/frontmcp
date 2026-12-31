@@ -93,6 +93,7 @@ export interface AuthProvidersConnectSite {
   /** The origin a link names when the request that makes it has no URL (stdio, `createDirect()`) */
   fallbackOrigin: string;
   signingSecret: string;
+  serverName: string;
   /** `authProvidersVault.confirmationCode`; unset, links ask for a code where no browser binds them */
   confirmationCode?: boolean;
   /** Whether the client of a request is asked to open a page by URL elicitation */
@@ -413,6 +414,7 @@ function connectSiteOf(
   const configuredOrigin = getPinnedPublicUrl() ?? URL.parse(issuer ?? '')?.origin;
   const vercelUrl = getEnv('FRONTMCP_PUBLIC_HOST')?.trim() ? undefined : getVercelProductionUrl();
   return {
+    serverName: scope.metadata.info.name,
     scopePath: oauthBasePath(scope),
     fallbackOrigin: configuredOrigin ?? vercelUrl ?? `http://localhost:${port}`,
     // A key of its own, so a connect link is never a token anything else signed with the same secret accepts

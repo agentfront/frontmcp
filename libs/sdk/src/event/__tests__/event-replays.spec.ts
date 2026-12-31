@@ -485,6 +485,23 @@ describe('EventReplays', () => {
       await replays.stop();
     });
 
+    it('asks only for the last delivery of a batch while that one waits', async () => {
+      const { replays, event, check, records } = await harness();
+      const pending = [{ cursor: '2', deliveryIds: ['dlv_a', 'dlv_b', 'dlv_c'] }];
+      records.set('sub_0001', subscription({ replay: { cursor: '2', watermark: '1', pending } }));
+      check.mockResolvedValue({ events: [], cursor: '2' });
+      const { outbox } = (
+        replays as unknown as { options: { outbox: { isPending: (id: string) => Promise<boolean> } } }
+      ).options;
+      const isPending = jest.spyOn(outbox, 'isPending').mockResolvedValue(true);
+
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(new Set(isPending.mock.calls.map(([id]) => id))).toEqual(new Set(['dlv_c']));
+      await replays.stop();
+    });
+
     it('reads on while one delivery is tried again and all after it are done', async () => {
       const { replays, event, check, records, acknowledge } = await harness();
       records.set('sub_0001', subscription({ replay: { cursor: '0', watermark: '0', pending: [] } }));

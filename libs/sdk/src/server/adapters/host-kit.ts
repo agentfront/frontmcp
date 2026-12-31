@@ -32,7 +32,9 @@ export {
   SERVER_DRAIN_MS,
   withRequestTimeouts,
 } from './host-adapter.shared';
+export { corsOriginInTime } from './node-http/cors';
 export { joinSmallPieces } from './node-http/joined-pieces';
+export { pendingBodiesOf } from './pending-bodies';
 export { keepBodyBytes, utf8JsonParserWith } from './utf8-json.body';
 
 /** The built-in node:http host: every request served without Express. */

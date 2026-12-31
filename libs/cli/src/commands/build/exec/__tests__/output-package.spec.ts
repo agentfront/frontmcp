@@ -7,7 +7,9 @@ import {
   assertClientInstalled,
   claimOutputPackage,
   markCompiledFilesCommonJs,
+  markCopiedPackage,
   outputDependencies,
+  outputPackageFile,
   writeOutputPackage,
 } from '../output-package';
 
@@ -36,7 +38,7 @@ describe('the package.json of a build output', () => {
   describe('claimOutputPackage', () => {
     it('claims an output folder without one, and one an earlier build wrote', async () => {
       expect(await claimOutputPackage(outDir)).toBe(true);
-      await writeOutputPackage(outDir, {});
+      await writeOutputPackage(path.join(outDir, outputPackageFile('app', true)), {});
       expect(await claimOutputPackage(outDir)).toBe(true);
       expect(await outputPackage()).toBeNull();
     });
@@ -56,6 +58,23 @@ describe('the package.json of a build output', () => {
     it('stops when that one makes the output an ES module', async () => {
       await writePackage(outDir, { name: 'mine', type: 'module' });
       await expect(claimOutputPackage(outDir)).rejects.toThrow(/sets "type": "module".*--out-dir/);
+    });
+  });
+
+  describe('markCopiedPackage', () => {
+    it.each([undefined, 'module'])('makes the next build claim a copy with type %s, and keeps its fields', async (type) => {
+      const own = { name: 'app', description: 'Orders', ...(type && { type }) };
+      await writePackage(outDir, own);
+      await markCopiedPackage(outDir);
+
+      expect(await outputPackage()).toMatchObject(own);
+      expect(await claimOutputPackage(outDir)).toBe(true);
+      expect(await outputPackage()).toBeNull();
+    });
+
+    it('writes nothing where tsc copied none', async () => {
+      await markCopiedPackage(outDir);
+      expect(await outputPackage()).toBeNull();
     });
   });
 
@@ -83,12 +102,12 @@ describe('the package.json of a build output', () => {
       const emittedEntryDir = path.join(outDir, 'apps', 'orders', 'src');
       await mkdir(emittedEntryDir, { recursive: true });
       await writePackage(project, { name: 'app', type: 'module' });
-      await writePackage(outDir, { name: 'app', type: 'module' });
+      await writePackage(outDir, { name: 'app', description: 'Orders', type: 'module' });
       await writePackage(path.join(outDir, 'apps', 'orders'), { version: '1.2.3', type: 'module' });
 
       await markCompiledFilesCommonJs(outDir, emittedEntryDir);
 
-      expect(await outputPackage()).toMatchObject({ name: 'app', type: 'commonjs' });
+      expect(await outputPackage()).toMatchObject({ name: 'app', description: 'Orders', type: 'commonjs' });
       expect(await readJSON(path.join(outDir, 'apps', 'orders', 'package.json'))).toEqual({
         version: '1.2.3',
         type: 'commonjs',
@@ -153,6 +172,17 @@ describe('the package.json of a build output', () => {
 
     expect(dependencies).toMatchObject({ pg: '8.11.0' });
     expect(optionalDependencies).toEqual({ fsevents: '2.3.3', 'native-hash': '1.0.1' });
+  });
+
+  it('lists a package that is named like a member of every object', async () => {
+    await writePackage(project, { devDependencies: { constructor: '^1.0.0' } });
+    await installPackage('constructor', '1.0.0');
+    await installPackage('hasOwnProperty', '1.0.0');
+
+    const { dependencies, optionalDependencies } = await outputDependencies(project, ['constructor', 'hasOwnProperty']);
+
+    expect(Object.entries(dependencies ?? {})).toContainEqual(['constructor', '1.0.0']);
+    expect(Object.entries(optionalDependencies ?? {})).toEqual([['hasOwnProperty', '1.0.0']]);
   });
 
   it('asks for the MCP client a CLI needs, before anything is built', async () => {

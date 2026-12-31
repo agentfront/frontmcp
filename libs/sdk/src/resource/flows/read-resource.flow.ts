@@ -38,6 +38,7 @@ import {
 } from '../../errors';
 import { entryFailure } from '../../errors/mcp-answer';
 import { invalidOutputFromParseFailure } from '../../errors/mcp.error';
+import { shortenZodMessage } from '../../errors/validation-issues';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
 import { hooksBoundTo } from '../../hooks/hooks.utils';
@@ -45,7 +46,7 @@ import { FlowContextProviders } from '../../provider/flow-context-providers';
 import type { Scope } from '../../scope';
 import { assertEntryEnabled, switchesOf } from '../../surface';
 import { isUIResourceUri } from '../../tool/ui/ui-shared';
-import { isWidgetServed } from '../../tool/ui/widget-access';
+import { isRemotePage, isWidgetServed } from '../../tool/ui/widget-access';
 import { appOwnerIdOf } from '../../utils/lineage.utils';
 import { resolveResourceForUri } from '../resource-precedence';
 import { enforceResourcePublicAccess } from '../resource-public-access';
@@ -323,7 +324,7 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
   /** Whether `uri` names a tool's widget, kept for 'finalize'; any other `ui://` URI is looked up as a resource. */
   private async resolveToolWidget(uri: string): Promise<boolean> {
     const toolUI = this.scope.toolUI;
-    if (!toolUI?.holdsWidgetUri(uri)) return false;
+    if (!toolUI?.holdsWidgetUri(uri) || isRemotePage(this.scope, uri)) return false;
     // The widget of a tool that is off for this caller, or hidden from it, is answered like one that does not exist
     const ctx = { ...(this.input.ctx as object | undefined), authInfo: this.state.authInfo };
     if (!(await isWidgetServed(this.scope as Scope, toolUI, uri, ctx, this.tryGetContext()))) {
@@ -524,6 +525,7 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
       this.logger.verbose('createResourceContext:done');
     } catch (error) {
       if (error instanceof FlowControl || isClientFacingError(error)) throw error;
+      shortenZodMessage(error);
       this.logger.error('createResourceContext: failed to create context', error);
       throw new ResourceReadError(input.uri, error instanceof Error ? error : undefined);
     }

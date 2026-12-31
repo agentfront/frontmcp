@@ -209,7 +209,7 @@ describe('credentials of authProvidersVault providers', () => {
   it('keep no session credential of an anonymous caller without a verified session', async () => {
     const writes = jest.spyOn(MemoryStorageAdapter.prototype, 'set');
     const sessionWrites = () =>
-      writes.mock.calls.filter(([key]) => String(key).startsWith('authproviders:session:')).length;
+      writes.mock.calls.filter(([key]) => /^authproviders:[0-9a-f]{16}:session:/.test(String(key))).length;
     const anonymous = caller('anon:visitor', '__stateless__');
 
     try {

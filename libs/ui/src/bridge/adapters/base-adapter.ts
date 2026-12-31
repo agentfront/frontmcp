@@ -339,8 +339,9 @@ export abstract class BaseAdapter implements PlatformAdapter {
    */
   protected _getStateKey(): string {
     if (typeof window !== 'undefined') {
-      const toolName = (window as any).__mcpToolName || 'unknown';
-      return `frontmcp:widget:${toolName}`;
+      const { __mcpServerName: serverName, __mcpToolName: toolName } = window as any;
+      const server = serverName ? `@${encodeURIComponent(serverName)}` : '';
+      return `frontmcp:widget${server}:${toolName || 'unknown'}`;
     }
     return 'frontmcp:widget:unknown';
   }

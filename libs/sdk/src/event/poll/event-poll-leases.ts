@@ -1,4 +1,10 @@
-import { getRuntimeContext, runOutsideRequest, startOutsideRequest, type RequestEntry } from '@frontmcp/utils';
+import {
+  getRuntimeContext,
+  runOutsideRequest,
+  SharedRun,
+  startOutsideRequest,
+  type RequestEntry,
+} from '@frontmcp/utils';
 
 import {
   type EventContext,
@@ -19,6 +25,14 @@ interface PollLease {
   expiresAt: number;
   /** Tells the event the subscription ended. */
   end: (reason: EventUnsubscribeReason) => Promise<void>;
+}
+
+/** A lease whose `onSubscribe` is running. */
+interface StartingLease {
+  quotaKey: string | undefined;
+  start: SharedRun<void>;
+  /** The lease before it that lapsed, until it is ended. */
+  lapsed?: PollLease;
 }
 
 export interface PollLeaseRequest {
@@ -62,7 +76,7 @@ export function pollLeaseMs(nextPollMs: number): number {
 export class EventPollLeases {
   private readonly leases = new Map<string, PollLease>();
   /** The leases whose `onSubscribe` is running, so concurrent first polls wait for it instead of calling it again. */
-  private readonly starting = new Map<string, Pick<PollLease, 'quotaKey'> & { started: Promise<void> }>();
+  private readonly starting = new Map<string, StartingLease>();
   private readonly logger: FrontMcpLogger;
   private sweepTimer?: ReturnType<typeof setInterval>;
   private lastSweepAt = 0;
@@ -119,20 +133,33 @@ export class EventPollLeases {
     if (pending || (lease && lease.expiresAt > now)) {
       if (lease) lease.expiresAt = now + leaseMs;
       this.sweepIfDue(now);
-      return pending?.started;
+      return pending?.start.join(() => this.startLease(request, now, pending));
     }
     // Taken from the sweep, which no poll waits for
     this.leases.delete(subscription.id);
     this.sweepIfDue(now);
-    const started = this.subscribe(request, now, lease).finally(() => this.starting.delete(subscription.id));
-    this.starting.set(subscription.id, { quotaKey: request.quotaKey ?? request.principalKey, started });
-    return started;
+    const starting: StartingLease = {
+      quotaKey: request.quotaKey ?? request.principalKey,
+      start: new SharedRun({ inRequest: true }),
+      lapsed: lease,
+    };
+    this.starting.set(subscription.id, starting);
+    return starting.start.join(() => this.startLease(request, now, starting));
+  }
+
+  private async startLease(request: PollLeaseRequest, now: number, starting: StartingLease): Promise<void> {
+    try {
+      await this.subscribe(request, now, starting);
+    } finally {
+      this.starting.delete(request.subscription.id);
+    }
   }
 
   /** End the lease that lapsed, if any, and call the event's `onSubscribe`; then keep the new lease. */
-  private async subscribe(request: PollLeaseRequest, now: number, lapsed?: PollLease): Promise<void> {
+  private async subscribe(request: PollLeaseRequest, now: number, starting: StartingLease): Promise<void> {
     const { subscription, context, leaseMs, inRequest } = request;
-    if (lapsed) await this.end(lapsed, 'expired');
+    if (starting.lapsed) await this.end(starting.lapsed, 'expired');
+    starting.lapsed = undefined;
     await context.onSubscribe?.(request.arguments, subscription);
     this.leases.set(subscription.id, {
       subscription,

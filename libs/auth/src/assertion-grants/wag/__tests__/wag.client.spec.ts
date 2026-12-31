@@ -79,7 +79,7 @@ describe('requestWag', () => {
       scope: 'status:read',
     });
     expect(sent[0]?.headers.get('authorization')).toBeNull();
-    expect(sent[0]?.init.redirect).toBe('error');
+    expect(sent[0]?.init.redirect).toBe('manual');
   });
 
   it('authenticates with client_secret_basic when given a client secret, else names the client id', async () => {
@@ -143,7 +143,7 @@ describe('redeemWag', () => {
     });
     expect(sent[0]?.headers.get('authorization')).toBeNull();
     expect(sent[0]?.headers.get('dpop')).toBeNull();
-    expect(sent[0]?.init.redirect).toBe('error');
+    expect(sent[0]?.init.redirect).toBe('manual');
   });
 
   it('sends a DPoP proof for the token endpoint when given a key', async () => {

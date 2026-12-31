@@ -121,9 +121,10 @@ describe('CodeCallPlugin', () => {
       const warningsOf = async (options: CodeCallPluginOptionsInput) => {
         const warnings: string[] = [];
         const logger = { warn: (message: string) => void warnings.push(message) };
+        const scope = { metadata: { info: { name: 'desk' } } };
         for (const provider of CodeCallPlugin.dynamicProviders(options)) {
           if (!['codecall:approvals', 'codecall:budgets'].includes(String(provider.name))) continue;
-          await (provider as FactoryProvider).useFactory(logger as never);
+          await (provider as FactoryProvider).useFactory(logger as never, scope as never);
         }
         return warnings;
       };

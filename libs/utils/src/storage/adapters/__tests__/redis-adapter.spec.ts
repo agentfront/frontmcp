@@ -484,6 +484,38 @@ describe('RedisStorageAdapter', () => {
         expect(mockPipeline.exec).toHaveBeenCalled();
       });
 
+      it('fails when Redis refuses one of the writes, with the reason and without the command', async () => {
+        const refusal = Object.assign(new Error('OOM command not allowed'), { command: { args: ['test:key2', 'v2'] } });
+        const results = [
+          [null, 'OK'],
+          [refusal, undefined],
+        ];
+        mockRedisInstance.pipeline.mockReturnValue({
+          set: jest.fn().mockReturnThis(),
+          exec: jest.fn().mockResolvedValue(results),
+        });
+
+        const entries = [
+          { key: 'key1', value: 'v1' },
+          { key: 'key2', value: 'v2' },
+        ];
+        await expect(adapter.mset(entries)).rejects.toThrow('OOM command not allowed');
+        expect(JSON.stringify(refusal)).not.toContain('v2');
+      });
+
+      it.each([
+        ['pairs without an error', [[undefined, 'OK']]],
+        ['the replies alone', ['OK', null]],
+        ['nothing', undefined],
+      ])('succeeds when the pipeline of a client of your own answers %s', async (_answer, results) => {
+        mockRedisInstance.pipeline.mockReturnValue({
+          set: jest.fn().mockReturnThis(),
+          exec: jest.fn().mockResolvedValue(results),
+        });
+
+        await expect(adapter.mset([{ key: 'key1', value: 'v1' }])).resolves.toBeUndefined();
+      });
+
       it('should handle mset with TTL options', async () => {
         const mockPipeline = {
           set: jest.fn().mockReturnThis(),

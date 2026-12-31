@@ -104,6 +104,20 @@ const initialize: JsonRpcFrame = {
 };
 
 describe('createHttpUpstream', () => {
+  it('relays no answer that is larger than 64 MiB', async () => {
+    const headers = { 'content-type': 'application/json', 'content-length': String(64 * 1024 * 1024 + 1) };
+    const answer = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{}', { headers }));
+    const onFrame = jest.fn();
+    try {
+      const upstream = createHttpUpstream({ url: 'http://127.0.0.1:9/', log: silentLog(), onFrame });
+
+      await expect(upstream.send({ jsonrpc: '2.0', id: 1, method: 'ping' })).rejects.toThrow();
+      expect(onFrame).not.toHaveBeenCalled();
+    } finally {
+      answer.mockRestore();
+    }
+  });
+
   it('uses the session id the server issued on initialize for every later request', async () => {
     const server = await startServer();
     const frames: JsonRpcFrame[] = [];
@@ -206,7 +220,15 @@ describe('createHttpUpstream', () => {
       await upstream.send(initialize);
       await upstream.endSession();
 
-      expect(redirects).toEqual(['error', 'error', 'error']);
+      expect(redirects).toEqual(['manual', 'manual', 'manual']);
+
+      const redirected = createHttpUpstream({
+        url: server.url,
+        log: silentLog(),
+        onFrame: () => undefined,
+        fetch: async () => new Response(null, { status: 307, headers: { location: '/' } }),
+      });
+      await expect(redirected.send(initialize)).rejects.toThrow('redirect (HTTP 307), which is not followed');
     } finally {
       await server.close();
     }

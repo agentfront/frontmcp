@@ -16,6 +16,9 @@ import { type FrontMcpConfigInput } from '../../common';
 import { App } from '../../common/decorators/app.decorator';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 
+// The first case starts a server whose code is not compiled yet
+jest.setTimeout(30_000);
+
 interface ScopeWithTasks {
   tasks?: unknown;
   dispose(): Promise<void>;

@@ -119,4 +119,21 @@ describe('Remember reindex E2E', () => {
     expect(erased.json<{ erased: number }>().erased).toBe(2);
     expect(await indexed(upgraded, `session:${SESSION}`)).toBe(0);
   }, 120000);
+
+  it('counts the values under the prefix of 1.x, each once, when a new value replaces one', async () => {
+    const seeding = await start('seed');
+    const seeded = await seeding.tools.call('seed-values', { sessionId: SESSION, userId: USER, earlier: true });
+    expect(seeded).toBeSuccessful();
+
+    const upgraded = await start('upgraded');
+    const remember = (key: string) => upgraded.tools.call('remember-as', { sessionId: SESSION, key, value: 'x' });
+
+    expect(await waitForIndexed(upgraded, `session:${SESSION}`, 2)).toBe(2);
+    expect(await remember('third')).toBeError('REMEMBER_QUOTA_EXCEEDED');
+    expect(await remember('note')).toBeSuccessful();
+    expect(await remember('third')).toBeError('REMEMBER_QUOTA_EXCEEDED');
+    const erased = await upgraded.tools.call('erase-owner', { sessionId: SESSION });
+    expect(erased.json<{ erased: number }>().erased).toBe(3);
+    expect(await remember('third')).toBeSuccessful();
+  }, 120000);
 });

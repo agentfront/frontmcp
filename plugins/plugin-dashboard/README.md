@@ -38,7 +38,8 @@ export default class Server {}
 server you can run, with the token from the environment, and a test.
 
 Then open `/dashboard` on the server's port (`PORT`, else 3000), with the token as `Authorization: Bearer <token>` or
-`?token=<token>`. The page then sets a cookie that its own requests send.
+`?token=<token>`. The page then takes the token out of the address bar and sets a cookie
+that its own requests send. The cookie ends 12 hours after the page was loaded: open the page with the token again then.
 
 - **`GET /dashboard`** answers with an HTML page that loads React, React Flow and dagre from `esm.sh`, so the browser
   needs internet access.

@@ -490,8 +490,8 @@ export const codeCallRunsOptionsSchema = z
     maxRecordsPerOwner: z.number().int().min(1).default(DEFAULT_MAX_RECORDS_PER_OWNER),
     /** Where records are kept, through `createStorage()` ({ type: 'auto' }, 10000 entries at most in memory). */
     storage: storageOptionSchema,
-    /** The key prefix of run records in the storage ('codecall-runs'). */
-    namespace: z.string().min(1).default('codecall-runs'),
+    /** The key prefix of run records in the storage (`codecall-runs:<hash>`, which names the server by its `info.name`). */
+    namespace: z.string().min(1).optional(),
   })
   .prefault({});
 
@@ -514,8 +514,8 @@ export const codeCallKeepOptionsSchema = z
     maxValues: z.number().int().min(1).default(DEFAULT_MAX_KEPT_VALUES),
     /** Where kept values are kept, through `createStorage()` ({ type: 'auto' }, 10000 entries at most in memory). */
     storage: storageOptionSchema,
-    /** The key prefix of kept values in the storage ('codecall-kept'). */
-    namespace: z.string().min(1).default('codecall-kept'),
+    /** The key prefix of kept values in the storage (`codecall-kept:<hash>`, which names the server by its `info.name`). */
+    namespace: z.string().min(1).optional(),
   })
   .prefault({});
 
@@ -549,8 +549,8 @@ export const codeCallBudgetsOptionsSchema = z.object({
     }),
   /** Where counts are kept, through `createStorage()` from `@frontmcp/utils` ({ type: 'auto' }); share it across instances. */
   storage: sharedStorageSchema,
-  /** The key prefix of counts in the storage ('codecall-budgets'). */
-  namespace: z.string().min(1).default('codecall-budgets'),
+  /** The key prefix in the storage (`codecall-budgets`, where each count also names the server by its `info.name`). */
+  namespace: z.string().min(1).optional(),
 });
 
 /** Which runs' tool calls `codecall.execute` lists in its result. */

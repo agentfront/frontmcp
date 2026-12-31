@@ -110,7 +110,14 @@ export interface CodeCallDirectCallsConfig {
 export type CodeCallPolicyDecision = { allowed: true } | { allowed: false; reason: string };
 
 /** A decision that also carries the entry it was made for, so callers use that exact entry. */
-export type CodeCallToolAccess<T> = { allowed: true; entry: T } | { allowed: false; reason: string };
+export type CodeCallToolAccess<T> = AllowedCodeCallTool<T> | { allowed: false; reason: string };
+
+/** A tool that CodeCall may call, with its annotations as they were then: the entry can get others in place. */
+export interface AllowedCodeCallTool<T> {
+  allowed: true;
+  entry: T;
+  annotations: string;
+}
 
 const ALLOWED: CodeCallPolicyDecision = { allowed: true };
 
@@ -445,27 +452,29 @@ function judgeCodeCallTool<T extends CodeCallPolicyEntry>(
     if (!directDecision.allowed) return directDecision;
   }
 
-  return { allowed: true, entry };
+  return { allowed: true, entry, annotations: annotationsOf(entry) };
+}
+
+function annotationsOf({ metadata }: CodeCallPolicyEntry): string {
+  return canonicalJson(metadata?.annotations ?? {});
 }
 
 /**
- * Whether a decision made for `judged` holds for `found`, the tool the call flow found for the call: the same entry, or
- * a new entry of that tool which the policy allows too and whose annotations, which the review reads, are the same. The
+ * Whether the decision `judged` holds for `found`, the tool the call flow found for the call: the same entry, or a new
+ * entry of that tool which the policy allows too, with the annotations, which the review reads, as they were. The
  * entry changes between the two when a lazy app loads, or when a tool is registered or removed while a person is asked
  * to approve the call.
  */
 export function isJudgedTool(
   scope: unknown,
   config: PolicyConfigReader,
-  judged: CodeCallPolicyEntry,
+  judged: AllowedCodeCallTool<CodeCallPolicyEntry>,
   found: CodeCallPolicyEntry,
   options: CodeCallAccessOptions,
 ): boolean {
-  if (found === judged) return true;
-  if (found.fullName !== judged.fullName) return false;
-  const annotationsOf = ({ metadata }: CodeCallPolicyEntry) => canonicalJson(metadata?.annotations ?? {});
+  if (annotationsOf(found) !== judged.annotations) return false;
+  if (found === judged.entry) return true;
   return (
-    judgeCodeCallTool(scope, config, found, found.name, options).allowed &&
-    annotationsOf(found) === annotationsOf(judged)
+    found.fullName === judged.entry.fullName && judgeCodeCallTool(scope, config, found, found.name, options).allowed
   );
 }

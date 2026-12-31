@@ -65,7 +65,29 @@ class BookCourierTool extends ToolContext {
   }
 }
 
-@App({ id: 'shop', name: 'Shop', tools: [OrderShirtTool, PickUsernameTool, BookDeliveryTool, BookCourierTool] })
+@Tool({ name: 'enter_code', inputSchema: {} })
+class EnterCodeTool extends ToolContext {
+  async execute() {
+    const answer = await this.elicit('Which code?', z.object({ code: z.string().regex(/[a-z]+@/) }));
+    return { status: answer.status, length: answer.content?.code.length };
+  }
+}
+
+@Tool({ name: 'enter_codes', inputSchema: {} })
+class EnterCodesTool extends ToolContext {
+  async execute() {
+    const code = { type: 'string', pattern: '[a-z]+@' };
+    const properties = { code, second: { $ref: '#/properties/code' } };
+    const answer = await this.elicit('Which codes?', { type: 'object', properties, required: ['code'] });
+    return { status: answer.status, codes: Object.keys(answer.content ?? {}) };
+  }
+}
+
+@App({
+  id: 'shop',
+  name: 'Shop',
+  tools: [OrderShirtTool, PickUsernameTool, BookDeliveryTool, BookCourierTool, EnterCodeTool, EnterCodesTool],
+})
 class ShopApp {}
 
 const ELICITATION_CAPABILITIES = { elicitation: { form: {} } };
@@ -169,6 +191,28 @@ describe('elicitation under MCP 2026-07-28', () => {
     expect(result?._meta).toMatchObject({ code: 'ELICITATION_QUESTION_CHANGED' });
     expect(warn.mock.calls.filter(([text]) => String(text).includes(`a question of "${name}"`))).toHaveLength(1);
     warn.mockRestore();
+  });
+
+  describe('an answer with a text that needs more steps than the limit for its pattern', () => {
+    const letters = 'a'.repeat(12_000);
+
+    it.each(['enter_code', 'enter_codes'])('is refused for %s', async (toolName) => {
+      const { answered, refusalCode } = await acceptFirstElicitation(toolName, { code: letters });
+
+      expect(answered?.structuredContent).toBeUndefined();
+      expect([-32602, 'INVALID_INPUT']).toContain(refusalCode);
+      expect(JSON.stringify(answered)).toContain('a text of 12000 characters is not matched with the pattern [a-z]+@');
+    });
+
+    it('is not one that matches within the limit', async () => {
+      const { answered } = await acceptFirstElicitation('enter_code', { code: `${letters}@` });
+      expect(answered?.structuredContent).toEqual({ status: 'accept', length: 12_001 });
+    });
+
+    it('is counted as the schema of the question is read, with a $ref to a part of it', async () => {
+      const { answered } = await acceptFirstElicitation('enter_codes', { code: 'tea@', second: 'cup@' });
+      expect(answered?.structuredContent).toEqual({ status: 'accept', codes: ['code', 'second'] });
+    });
   });
 
   it('does not list sendElicitationResult to a client that declares the elicitation capability', async () => {

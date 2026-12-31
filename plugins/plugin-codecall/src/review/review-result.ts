@@ -8,6 +8,7 @@ import type {
   CodeCallReviewFailedResult,
 } from '../tools/execute.schema';
 import type { EffectsOfRun } from './effects-of-run';
+import { shownNameOf } from './review-rules';
 import {
   APPROVAL_AFTER_EFFECTS_RULE,
   approvalAfterEffectsFindings,
@@ -46,11 +47,12 @@ export function reviewResultOf(
 ): CodeCallReviewResult {
   const findings = outcome.findings ?? [];
   const reason = outcome.reason ?? '';
+  const atCall = outcome.toolName === undefined ? '' : ` at the call to ${shownNameOf(outcome.toolName)}`;
   switch (outcome.status) {
     case 'review_failed':
       return {
         status: 'review_failed',
-        error: { message: `Review failed: ${reason}. ${whatRanBefore(outcome, resumed)}` },
+        error: { message: `Review failed${atCall}: ${reason}. ${whatRanBefore(outcome, resumed)}` },
       };
     case 'needs_changes':
       return { status: 'needs_changes', findings };

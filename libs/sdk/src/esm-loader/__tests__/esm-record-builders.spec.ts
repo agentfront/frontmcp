@@ -136,6 +136,17 @@ describe('esm-record-builders', () => {
       expect(await parse(schema, { item: 'tea' })).toEqual({ success: true, data: { item: 'tea', count: 1 } });
     });
 
+    it('takes the arguments that the definition of a $ref takes, where another one has the same name', async () => {
+      const schema = {
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        type: 'object',
+        $defs: { note: { type: 'string', pattern: '[a-z]+@' } },
+        definitions: { note: { type: 'string' } },
+        properties: { note: { $ref: '#/definitions/note' } },
+      };
+      expect(await parse(schema, { note: 'tea' })).toEqual({ success: true, data: { note: 'tea' } });
+    });
+
     it('refuses arguments with too many levels, and fills in the defaults of all others', async () => {
       const node = { type: 'object', properties: { size: { default: 1 }, next: { $ref: '#/$defs/node' } } };
       const schema = {

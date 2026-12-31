@@ -539,6 +539,7 @@ export class CimdService {
       });
     } finally {
       clearTimeout(timer);
+      controller.abort();
     }
   }
 

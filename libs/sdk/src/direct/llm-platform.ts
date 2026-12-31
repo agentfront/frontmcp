@@ -7,6 +7,7 @@
 import type { CallToolResult, Tool as McpTool, TextContent } from '@frontmcp/protocol';
 import { mapProviderToolNames, type ProviderToolNames } from '@frontmcp/utils';
 
+import { isAppOnlyTool } from '../tool/ui/app-only-tools';
 import type { ClientInfo, LLMPlatform } from './client.types';
 
 /**
@@ -212,23 +213,28 @@ function fitsOpenAIStrictMode(schema: unknown): boolean {
 }
 
 /**
- * Format MCP tools for the specified LLM platform.
+ * Format MCP tools for the specified LLM platform. A tool for an MCP Apps page only (`_meta.ui.visibility: ['app']`)
+ * is left out of every format for a model, and kept in `raw`.
  *
  * OpenAI, Claude, LangChain and Vercel AI get tool names their providers accept (`^[a-zA-Z0-9_-]{1,64}$`):
  * `status-tools.get_status` is listed as `status-tools_get_status`, and a name that is still too long or taken ends in
  * a short hash. Map a name the model calls back with `names.toMcp()` (the Direct client does it in `callTool()`).
  *
- * @param tools - MCP tools from listTools()
+ * @param mcpTools - MCP tools from listTools()
  * @param platform - Target LLM platform
- * @param names - The name map to use; by default one built from `tools`
+ * @param names - The name map to use; by default one built from `mcpTools`
  * @returns Tools formatted for the platform
  */
 export function formatToolsForPlatform(
-  tools: McpTool[],
+  mcpTools: McpTool[],
   platform: LLMPlatform,
-  names: ProviderToolNames = providerToolNamesFor(tools, platform),
+  names: ProviderToolNames = providerToolNamesFor(mcpTools, platform),
 ): FormattedTools {
-  if (platform !== 'raw') tools = tools.map((tool) => ({ ...tool, name: names.toProvider(tool.name) }));
+  let tools = mcpTools;
+  if (platform !== 'raw')
+    tools = mcpTools
+      .filter((tool) => !isAppOnlyTool(tool))
+      .map((tool) => ({ ...tool, name: names.toProvider(tool.name) }));
   switch (platform) {
     case 'openai':
       return tools.map((tool): OpenAITool => ({

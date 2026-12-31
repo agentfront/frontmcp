@@ -1361,7 +1361,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
               {
                 name: request.params.name,
                 isJudged: (found) =>
-                  isJudgedTool(this.scope, this.get(CodeCallConfig), decision.entry, found, { surface: callerSurface }),
+                  isJudgedTool(this.scope, this.get(CodeCallConfig), decision, found, { surface: callerSurface }),
                 logger: this.logger,
               },
             ),

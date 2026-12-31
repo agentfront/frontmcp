@@ -121,6 +121,203 @@ describe('bridge state machine (issue #399)', () => {
     }
   });
 
+  describe("the client's answer to a question of the child", () => {
+    const question: JsonRpcFrame = { jsonrpc: '2.0', id: 0, method: 'elicitation/create', params: {} };
+    const answer: JsonRpcFrame = { jsonrpc: '2.0', id: 0, result: { action: 'accept', content: { sure: true } } };
+
+    it('goes to the child that asked, once, and is not kept as a request in flight', async () => {
+      const { fsm, rec } = makeFsm();
+      fsm.onBootStart();
+      fsm.onChildReady();
+      await fsm.relayUpstream(question);
+      await fsm.enqueue(answer);
+      await fsm.enqueue(answer);
+      fsm.onChildExit('crashed');
+
+      expect(rec.forwarded).toEqual([answer]);
+      expect(rec.responses).toEqual([question]);
+    });
+
+    it.each([
+      ['a change of the code', (fsm: BridgeStateMachine) => fsm.onWatcherEvent('src/main.ts')],
+      ['an exit', (fsm: BridgeStateMachine) => fsm.onChildExit('crashed')],
+    ])('does not reach the child that replaces it after %s', async (_, replace) => {
+      const { fsm, rec } = makeFsm();
+      fsm.onBootStart();
+      fsm.onChildReady();
+      await fsm.relayUpstream(question);
+      replace(fsm);
+      await fsm.enqueue(answer);
+      const next: JsonRpcFrame = { jsonrpc: '2.0', id: 5, method: 'tools/list' };
+      await fsm.enqueue(next);
+      fsm.onChildReady();
+      await fsm.enqueue(answer);
+      await new Promise((r) => setImmediate(r));
+
+      expect(rec.forwarded).toEqual([next]);
+      expect(rec.responses).toEqual([question]);
+    });
+
+    it('leaves the buffer when the booting child that asked is gone, and drains to it otherwise', async () => {
+      for (const exits of [true, false]) {
+        const { fsm, rec } = makeFsm();
+        fsm.onBootStart();
+        await fsm.relayUpstream(question);
+        await fsm.enqueue(answer);
+        if (exits) fsm.onChildExit('crashed');
+        fsm.onChildReady();
+        await new Promise((r) => setImmediate(r));
+        expect(rec.forwarded).toEqual(exits ? [] : [answer]);
+      }
+    });
+  });
+
+  describe("the client's answer that waits for its child", () => {
+    const question: JsonRpcFrame = { jsonrpc: '2.0', id: 7, method: 'elicitation/create', params: {} };
+    const answer: JsonRpcFrame = { jsonrpc: '2.0', id: 7, result: { action: 'accept', content: {} } };
+    const request: JsonRpcFrame = { jsonrpc: '2.0', id: 8, method: 'tools/list' };
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it.each([
+      ['the deadline of a reload passes', -32097, () => jest.advanceTimersByTime(1500)],
+      ['the supervisor gives up', -32097, (fsm: BridgeStateMachine) => fsm.onReloadDeadline()],
+      ['the bridge stops', -32099, (fsm: BridgeStateMachine) => void fsm.stop()],
+    ])('gets no error when %s, unlike a request', async (_, code, end) => {
+      jest.useFakeTimers();
+      const { fsm, rec } = makeFsm({ reloadDeadlineMs: 1000 });
+      fsm.onBootStart();
+      fsm.onChildReady();
+      await fsm.relayUpstream(question);
+      fsm.onUpstreamLost('drained');
+      await fsm.enqueue(answer);
+      await fsm.enqueue(request);
+      expect(fsm.bufferDepth()).toBe(2);
+
+      end(fsm);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(fsm.bufferDepth()).toBe(0);
+      expect(rec.responses.map((frame) => [frame.id, frame.error?.code])).toEqual([
+        [7, undefined],
+        [8, code],
+      ]);
+    });
+  });
+
+  describe("the client's answer in a drain that a restart interrupts", () => {
+    const answer: JsonRpcFrame = { jsonrpc: '2.0', id: 7, result: { action: 'accept', content: {} } };
+    const crash = (fsm: BridgeStateMachine) => fsm.onChildExit('crashed');
+    const change = (fsm: BridgeStateMachine) => fsm.onWatcherEvent('src/main.ts');
+    const drained = (fsm: BridgeStateMachine) => fsm.onUpstreamLost('drained');
+
+    it.each([
+      ['is dropped after an exit', crash, false, [1, 2, 3]],
+      ['is dropped after a change of the code', change, false, [1, 2, 3]],
+      ['is dropped when the next child is ready before the drain noticed', crash, true, [1, 2, 3]],
+      ['stays in its place when only the connection was lost', drained, false, [1, 2, 7, 3]],
+      ['stays in its place when the connection is back before the drain noticed', drained, true, [1, 2, 7, 3]],
+    ])('%s', async (_, interrupt, readyFirst, expected) => {
+      const forwarded: unknown[] = [];
+      let release: () => void = () => undefined;
+      const fsm = createBridgeStateMachine({
+        log: makeLog(),
+        bufferSize: 8,
+        reloadDeadlineMs: 30_000,
+        respond: () => undefined,
+        forward: async (frame) => {
+          forwarded.push(frame.id);
+          if (frame.id === 1) await new Promise<void>((resolve) => (release = resolve));
+        },
+      });
+      fsm.onBootStart();
+      await fsm.relayUpstream({ jsonrpc: '2.0', id: 7, method: 'elicitation/create', params: {} });
+      for (const id of [1, 2]) await fsm.enqueue({ jsonrpc: '2.0', id, method: 'tools/call' });
+      await fsm.enqueue(answer);
+      await fsm.enqueue({ jsonrpc: '2.0', id: 3, method: 'tools/call' });
+      fsm.onChildReady();
+      await new Promise((r) => setImmediate(r));
+
+      interrupt(fsm);
+      if (readyFirst) fsm.onChildReady();
+      release();
+      await new Promise((r) => setImmediate(r));
+      if (!readyFirst) fsm.onChildReady();
+      await new Promise((r) => setImmediate(r));
+
+      expect(forwarded).toEqual(expected);
+    });
+
+    it('is dropped when its child exits while the frames before it are sent again', async () => {
+      const forwarded: unknown[] = [];
+      const releases = new Map<unknown, () => void>();
+      const fsm = createBridgeStateMachine({
+        log: makeLog(),
+        bufferSize: 8,
+        reloadDeadlineMs: 30_000,
+        respond: () => undefined,
+        forward: async (frame) => {
+          forwarded.push(frame.id);
+          if (forwarded.length <= 2) await new Promise<void>((resolve) => releases.set(frame.id, resolve));
+        },
+      });
+      const settled = () => new Promise((r) => setImmediate(r));
+      fsm.onBootStart();
+      await fsm.relayUpstream({ jsonrpc: '2.0', id: 7, method: 'elicitation/create', params: {} });
+      for (const id of [1, 2]) await fsm.enqueue({ jsonrpc: '2.0', id, method: 'tools/call' });
+      await fsm.enqueue(answer);
+      fsm.onChildReady();
+      await settled();
+      drained(fsm);
+      fsm.onChildReady();
+      releases.get(1)?.();
+      await settled();
+      expect(forwarded).toEqual([1, 2]);
+
+      crash(fsm);
+      releases.get(2)?.();
+      await settled();
+      fsm.onChildReady();
+      await settled();
+
+      expect(forwarded).not.toContain(7);
+    });
+
+    it('is not taken for the answer to a question of the next child with the same id', async () => {
+      const forwarded: JsonRpcFrame[] = [];
+      let release: () => void = () => undefined;
+      const fsm = createBridgeStateMachine({
+        log: makeLog(),
+        bufferSize: 8,
+        reloadDeadlineMs: 30_000,
+        respond: () => undefined,
+        forward: async (frame) => {
+          forwarded.push(frame);
+          if (frame.id === 1) await new Promise<void>((resolve) => (release = resolve));
+        },
+      });
+      const question: JsonRpcFrame = { jsonrpc: '2.0', id: 7, method: 'elicitation/create', params: {} };
+      fsm.onBootStart();
+      await fsm.relayUpstream(question);
+      await fsm.enqueue({ jsonrpc: '2.0', id: 1, method: 'tools/call' });
+      await fsm.enqueue(answer);
+      fsm.onChildReady();
+      await new Promise((r) => setImmediate(r));
+
+      fsm.onChildExit('crashed');
+      fsm.onChildReady();
+      await fsm.relayUpstream(question);
+      release();
+      await new Promise((r) => setImmediate(r));
+      const own: JsonRpcFrame = { jsonrpc: '2.0', id: 7, result: { action: 'decline' } };
+      await fsm.enqueue(own);
+
+      expect(forwarded.slice(1)).toEqual([own]);
+    });
+  });
+
   it('relayUpstream clears inflight tracking and forwards to client', async () => {
     const { fsm, rec } = makeFsm();
     fsm.onBootStart();

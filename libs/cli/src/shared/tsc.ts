@@ -6,6 +6,7 @@ import * as path from 'path';
 
 import { rm, runCmd, writeJSON } from '@frontmcp/utils';
 
+import { outputArgs } from './output-args';
 import { packageManagerCommand, runTool, type PackageManagerBinary } from './tool-command';
 
 export type DetectedPackageManager = 'npm' | 'yarn' | 'pnpm' | 'bun';
@@ -98,18 +99,21 @@ export function packageManagerTscCommand(
  *  2. The detected package manager's own runner, which sets up the resolver
  *     itself when the CLI was invoked from outside it. Resolved without a
  *     shell (`tool-command.ts`), so it starts on Windows too.
+ *
+ * A call with `--outDir` writes its files whatever the project's tsconfig.json says about output (`output-args.ts`).
  */
 export async function runTsc(args: string[], opts: { cwd?: string } = {}): Promise<void> {
   const cwd = opts.cwd ?? process.cwd();
+  const compilerArgs = [...args, ...outputArgs(args, cwd)];
 
   const projectTsc = resolveProjectTsc(cwd);
   if (projectTsc) {
-    await runCmd(process.execPath, [projectTsc, ...args], { cwd });
+    await runCmd(process.execPath, [projectTsc, ...compilerArgs], { cwd });
     return;
   }
 
   const manager = detectPackageManager(cwd);
-  const { command, args: commandArgs } = packageManagerTscCommand(manager, args);
+  const { command, args: commandArgs } = packageManagerTscCommand(manager, compilerArgs);
   try {
     // #731 — on Windows yarn/pnpm/npx are `.cmd` shims a shell-less spawn cannot start.
     await runTool(packageManagerCommand(command, commandArgs), { cwd });

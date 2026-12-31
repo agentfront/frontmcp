@@ -1,14 +1,13 @@
 import type { AuthoritiesContextBuilder } from '@frontmcp/auth';
 import { sha256Hex, type RootStorage } from '@frontmcp/utils';
 
-import { layoutScopeOf } from '../../auth/user-store-issuer';
 import type { ClockOfBuild, ClockTick } from '../../clock/server-clock';
 import { WorkflowTriggerPrincipal, type OnReady, type ScopeEntry } from '../../common';
 import { type WorkflowEntry } from '../../common/entries/workflow.entry';
 import { type FrontMcpLogger } from '../../common/interfaces/logger.interface';
 import { ownRequest } from '../../context/request-owner';
-import { runDutyIfDue } from '../../duty/clocked-duty';
-import { loadCronSchedule, type CronSchedule } from '../../duty/cron-schedule';
+import { ranKeyOf, runDutyIfDue } from '../../duty/clocked-duty';
+import { loadCronSchedule, readLedger, type CronSchedule } from '../../duty/cron-schedule';
 import { describeThrown } from '../../duty/describe-thrown';
 import { DutyRunner } from '../../duty/duty.runner';
 import {
@@ -50,6 +49,8 @@ export interface WorkflowSchedulesOptions {
   logger: FrontMcpLogger;
   /** The server's name: the leases of its schedules are per server name. */
   serverName: string;
+  /** The app whose own endpoint the schedules belong to: another app may have a workflow of the same name. */
+  appId?: string;
   /** The server's top-level `redis`: with one, a schedule has one lease for every machine. */
   redis: unknown;
   /** Starts the runs in place of a lease this process holds: at the clock's ticks, with their leases in its store. */
@@ -95,6 +96,8 @@ export class WorkflowSchedules implements OnReady {
   private unsubscribe?: () => void;
   private followed: Promise<void> = Promise.resolve();
   private leaseStoreRetry?: ReturnType<typeof setTimeout>;
+  /** The workflows whose last time under the server's key could not be read yet, each said once. */
+  private readonly unreadLedgers = new WeakSet<WorkflowEntry>();
   private started = false;
   private stopped = false;
 
@@ -164,6 +167,7 @@ export class WorkflowSchedules implements OnReady {
           this.runners.set(workflow, await this.startOnClock(workflow, clocked));
         } else if (storage) {
           const runner = await this.runnerOf(workflow, storage);
+          if (!runner) continue;
           this.runners.set(workflow, runner);
           await runner.start();
         }
@@ -194,13 +198,17 @@ export class WorkflowSchedules implements OnReady {
           logger.error(`The schedule of workflow "${workflow.name}" did not start: ${describeThrown(error)}`);
         }
       }
-      if (!this.stopped) {
-        clearTimeout(this.leaseStoreRetry);
-        this.leaseStoreRetry = setTimeout(() => void this.follow(), LEASE_STORE_RETRY_MS);
-        this.leaseStoreRetry.unref?.();
-      }
+      this.retryLater();
       return undefined;
     }
+  }
+
+  /** Look again a while later for schedules that did not start, unless they stopped. */
+  private retryLater(): void {
+    if (this.stopped) return;
+    clearTimeout(this.leaseStoreRetry);
+    this.leaseStoreRetry = setTimeout(() => void this.follow(), LEASE_STORE_RETRY_MS);
+    this.leaseStoreRetry.unref?.();
   }
 
   /** A cluster lease with Redis, a workspace one without. */
@@ -208,12 +216,28 @@ export class WorkflowSchedules implements OnReady {
     return leaseStorageConfig(this.options.redis, 'schedule', 'cluster').type === 'redis' ? 'cluster' : 'workspace';
   }
 
-  /** A cron runner for the workflow's schedule, on a lease in `storage`. */
-  private async runnerOf(workflow: WorkflowEntry, storage: RootStorage): Promise<DutyRunner> {
+  /**
+   * A cron runner for the workflow's schedule, on a lease in `storage`. Without the time an app's schedule goes on
+   * from it would miss a run, so while that can't be read there is none, and it is tried again a while later.
+   */
+  private async runnerOf(workflow: WorkflowEntry, storage: RootStorage): Promise<DutyRunner | undefined> {
     const { serverName, logger } = this.options;
     const { input } = resolveWorkflowSchedule(workflow);
     const cron = await loadWorkflowSchedule(workflow);
-    const key = leaseKey(workflow.name, this.leaseScope(), serverName);
+    const serverKey = leaseKey(workflow.name, this.leaseScope(), serverName);
+    const key = this.keyOfApp(serverKey);
+    let owedByServer: number | undefined;
+    try {
+      if (key !== serverKey) owedByServer = await this.continueFrom(serverKey, key, storage);
+    } catch (error) {
+      if (!this.unreadLedgers.has(workflow)) {
+        logger.error(`The schedule of workflow "${workflow.name}" did not start: ${describeThrown(error)}`);
+      }
+      this.unreadLedgers.add(workflow);
+      this.retryLater();
+      return undefined;
+    }
+    this.unreadLedgers.delete(workflow);
     return new DutyRunner({
       name: workflow.name,
       label: `The schedule of workflow "${workflow.name}"`,
@@ -223,21 +247,50 @@ export class WorkflowSchedules implements OnReady {
       leaseMs: SCHEDULE_LEASE_MS,
       storage,
       logger,
-      run: (_context, scheduledAt) => this.startRun(workflow, input, scheduledRunId(key, scheduledAt)),
+      run: (_context, scheduledAt) => {
+        // The run of a time owed under the server's key may exist already, under the id that key gave it
+        const runKey = scheduledAt === owedByServer ? serverKey : key;
+        return this.startRun(workflow, input, scheduledRunId(runKey, scheduledAt));
+      },
     });
   }
 
+  /** The lease key of a schedule, with the app's id for an app with an endpoint of its own. */
+  private keyOfApp(serverKey: string): string {
+    const { appId } = this.options;
+    return appId === undefined ? serverKey : `${serverKey}:app:${encodeURIComponent(appId)}`;
+  }
+
   /**
-   * Have the clock start the workflow's runs. The isolates of a Worker are one place, so a lease has the plain name, and
-   * the app's id for an app with an endpoint of its own: another app may have a workflow of that name.
+   * An app's schedule goes on from when it was last taken under the server's key, where it was before. Answers the
+   * scheduled time whose run was still owed there then. What the first process read there is kept, so every later one,
+   * and one that tries again, goes on from the same.
+   */
+  private async continueFrom(serverKey: string, key: string, storage: RootStorage): Promise<number | undefined> {
+    const takenOverKey = `${ranKeyOf(key)}:from-server`;
+    // The app's ledger is written last, so what was taken over is there when it is
+    const isRecorded = (await storage.get(ranKeyOf(key))) !== null;
+    let takenOver = await storage.get(takenOverKey);
+    if (takenOver === null) {
+      if (isRecorded) return undefined;
+      const lastTaken = await storage.get(ranKeyOf(serverKey));
+      if (lastTaken === null) return undefined;
+      await storage.set(takenOverKey, lastTaken, { ifNotExists: true });
+      takenOver = (await storage.get(takenOverKey)) ?? lastTaken;
+    }
+    await storage.set(ranKeyOf(key), takenOver, { ifNotExists: true });
+    return readLedger(takenOver)?.owed;
+  }
+
+  /**
+   * Have the clock start the workflow's runs. The isolates of a Worker are one place, so a lease has the plain name.
    */
   private async startOnClock(workflow: WorkflowEntry, { clock, scope }: ScheduleClock) {
     const { serverName, logger } = this.options;
     const { input } = resolveWorkflowSchedule(workflow);
     const cron = await loadWorkflowSchedule(workflow);
     const label = `The schedule of workflow "${workflow.name}"`;
-    const appId = layoutScopeOf(scope);
-    const key = `schedule:${nameKey(workflow.name, serverName)}${appId === undefined ? '' : `:app:${encodeURIComponent(appId)}`}`;
+    const key = this.keyOfApp(`schedule:${nameKey(workflow.name, serverName)}`);
     const common = { label, key, cron, owedUntilRun: true, leaseMs: SCHEDULE_LEASE_MS, logger };
     const run = async ({ platformEnv, storage }: ClockTick) => {
       let refusal: unknown;

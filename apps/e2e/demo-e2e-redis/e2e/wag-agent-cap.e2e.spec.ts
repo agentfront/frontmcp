@@ -6,6 +6,7 @@ import Redis from 'ioredis';
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey } from 'jose';
 
 import { JWT_BEARER_GRANT_TYPE } from '@frontmcp/auth';
+import { serverKeyPart } from '@frontmcp/sdk';
 import { expect, TestServer } from '@frontmcp/testing';
 import { sha256Base64url } from '@frontmcp/utils';
 
@@ -18,8 +19,8 @@ import {
 const SERVER = 'npx tsx apps/e2e/demo-e2e-redis/src/main.wag.ts';
 const ISSUER = 'https://mcp.wag-e2e.example.test';
 const WIP = 'https://wip.wag-e2e.example.test';
-// The server's tokenStorage.redis.keyPrefix
-const KEY_PREFIX = 'wag-e2e:';
+// The server's tokenStorage.redis.keyPrefix, and the part that names the server
+const KEY_PREFIX = `wag-e2e:wag:${serverKeyPart('Demo E2E Redis WAG')}:`;
 const COUNT_KEY = `${KEY_PREFIX}wag-agent-count:platform`;
 
 const describeWithRedis = shouldSkipDistributedTests() ? describe.skip : describe;

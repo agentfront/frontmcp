@@ -58,6 +58,7 @@ export class OtlpSink implements LogSink {
   private readonly maxQueueSize: number;
   private readonly serviceName: string;
   private flushTimer?: ReturnType<typeof setInterval>;
+  private readonly exporting = new Set<Promise<void>>();
 
   constructor(options: OtlpSinkOptions) {
     let base = options.endpoint;
@@ -99,7 +100,13 @@ export class OtlpSink implements LogSink {
 
   async flush(): Promise<void> {
     if (this.batch.length === 0) return;
+    const exported = this.exportBatch();
+    this.exporting.add(exported);
+    await exported;
+    this.exporting.delete(exported);
+  }
 
+  private async exportBatch(): Promise<void> {
     const records = this.batch.splice(0);
     const payload = this.buildOtlpPayload(records);
 
@@ -162,7 +169,8 @@ export class OtlpSink implements LogSink {
       clearInterval(this.flushTimer);
       this.flushTimer = undefined;
     }
-    await this.flush();
+    // An export that has begun ends too, before the process may
+    await Promise.all([...this.exporting, this.flush()]);
   }
 
   /**

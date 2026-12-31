@@ -104,7 +104,7 @@ describe('ApprovalPlugin — alwaysPrompt (#678)', () => {
     @App({
       id: 'accounts',
       name: 'Accounts',
-      plugins: [ApprovalPlugin.init({ storageInstance: storage })],
+      plugins: [ApprovalPlugin.init({ storageInstance: storage, namespace: 'approval' })],
       tools: [DeleteAccountTool, PurgeRepoTool, GrantTool],
     })
     class AccountsApp {}

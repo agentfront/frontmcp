@@ -25,6 +25,7 @@ import type { McpbDeployment } from '../../../config/frontmcp-config.types';
 import { assertNoNativeAddonsInSea, loadExecConfig, normalizeConfig } from '../exec/config';
 import { serverBundleBanner } from '../../../config/deployment-env';
 import { bundleWithEsbuild, formatSize } from '../exec/esbuild-bundler';
+import { isOutputPackageOurs, markCompiledFilesCommonJs, markCopiedPackage } from '../exec/output-package';
 import {
   buildPlatformOverrides,
   mergeBinariesFrom,
@@ -100,11 +101,18 @@ export async function buildMcpb(
     tscArgs.push('--target', REQUIRED_DECORATOR_FIELDS.target);
   }
   tscArgs.push('--module', 'commonjs', '--outDir', outDir, '--skipLibCheck');
-  await (hasTsconfig ? runTsc(tscArgs, { cwd }) : runTscOnFiles([entry], tscArgs, { cwd }));
+  // The package.json of another target's build in a shared outDir stays
+  const writesPackage = await isOutputPackageOurs(outDir);
+  try {
+    await (hasTsconfig ? runTsc(tscArgs, { cwd }) : runTscOnFiles([entry], tscArgs, { cwd }));
+  } finally {
+    if (writesPackage) await markCopiedPackage(outDir);
+  }
   console.log(`${c('green', '[build:mcpb]')} TypeScript compiled`);
 
   // 4. esbuild bundle → dist/{name}.bundle.js
-  const { compiledEntry } = resolveEmittedEntry(outDir, entry);
+  const { compiledEntry, emittedEntryDir } = resolveEmittedEntry(outDir, entry);
+  if (writesPackage) await markCompiledFilesCommonJs(outDir, emittedEntryDir);
   const bundleResult = await bundleWithEsbuild(compiledEntry, outDir, execConfig);
   console.log(
     `${c('green', '[build:mcpb]')} bundle: ${path.relative(cwd, bundleResult.bundlePath)} (${formatSize(bundleResult.bundleSize)})`,

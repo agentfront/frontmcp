@@ -10,7 +10,17 @@
  * - LLM-specific connect helpers (OpenAI, Claude, LangChain, Vercel AI)
  */
 
-import { connect, connectClaude, connectLangChain, connectOpenAI, connectVercelAI, DirectClient } from '@frontmcp/sdk';
+import {
+  App,
+  connect,
+  connectClaude,
+  connectLangChain,
+  connectOpenAI,
+  connectVercelAI,
+  DirectClient,
+  Tool,
+  ToolContext,
+} from '@frontmcp/sdk';
 
 import { notesStore } from '../src/apps/notes/data/notes.store';
 import { serverConfig } from '../src/config';
@@ -27,6 +37,16 @@ function parseRawResult<T>(result: unknown): T {
   // Already parsed (e.g., from OpenAI platform)
   return result as T;
 }
+
+@Tool({ name: 'confirm_note', inputSchema: {}, _meta: { ui: { visibility: ['app'] } } })
+class ConfirmNoteTool extends ToolContext {
+  async execute() {
+    return { confirmed: true };
+  }
+}
+
+@App({ id: 'page', name: 'Page', tools: [ConfirmNoteTool] })
+class PageApp {}
 
 describe('Connect Utilities E2E', () => {
   beforeEach(() => {
@@ -675,6 +695,25 @@ describe('Connect Utilities E2E', () => {
           // Vercel AI gets structured data
           expect(result).toBeDefined();
           expect(typeof result).toBe('object');
+        } finally {
+          await client.close();
+        }
+      });
+    });
+
+    describe.each([
+      ['connectOpenAI', connectOpenAI],
+      ['connectClaude', connectClaude],
+      ['connectLangChain', connectLangChain],
+      ['connectVercelAI', connectVercelAI],
+    ])('a tool for the MCP Apps page only with %s', (_name, connectModel) => {
+      it('is neither in the tools for the model nor called by its name', async () => {
+        const client = await connectModel({ ...serverConfig, apps: [...serverConfig.apps, PageApp] });
+
+        try {
+          const tools = JSON.stringify(await client.listTools());
+          expect(tools).not.toContain('confirm_note');
+          await expect(client.callTool('confirm_note', {})).rejects.toThrow(/not found/i);
         } finally {
           await client.close();
         }

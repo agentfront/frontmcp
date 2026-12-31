@@ -125,7 +125,7 @@ describe('McpClientService — remoteAuth and retries', () => {
           transportOptions: { fallbackToSSE: false },
         }),
       ),
-    ).rejects.toThrow('Redirect to http://other.test/mcp not followed');
+    ).rejects.toThrow('Redirect to http://other.test not followed');
     const hosts = fetchMock.mock.calls.map(
       ([input]) => new URL(input instanceof Request ? input.url : String(input)).host,
     );

@@ -23,6 +23,8 @@
 
 import type { ChildProcess } from 'node:child_process';
 
+import { readTextWithLimit } from '../http/limited-body';
+import { fetchWithoutRedirect } from '../net/redirect';
 import {
   advertisesChannels,
   declaringChannels,
@@ -57,6 +59,8 @@ export interface UpstreamClientOptions {
 }
 
 const END_SESSION_TIMEOUT_MS = 2_000;
+
+const MAX_ANSWER_BYTES = 64 * 1024 * 1024;
 let bridgeRequestCounter = 0;
 
 /** Id for a request the bridge sends for itself (`reinitialize`, `discover`), never colliding with client ids. */
@@ -148,19 +152,15 @@ export function createHttpUpstream(options: HttpUpstreamOptions): HttpUpstreamCl
         accept: 'application/json, text/event-stream',
       };
 
-      const res = await (options.fetch ?? fetch)(url, {
-        method: 'POST',
-        redirect: 'error',
-        headers,
-        body: JSON.stringify(frame),
-        signal,
-      });
+      const request = { method: 'POST', headers, body: JSON.stringify(frame), signal };
+      const res = await fetchWithoutRedirect(url, request, options.fetch);
 
       if (!res.ok) {
         // Reject so the FSM can clear inflight bookkeeping and synthesise
         // a JSON-RPC error response back to the client. Silently swallowing
         // a non-OK status here leaves callers hanging.
         log.warn('http-upstream-non-ok', { status: res.status, method: frame.method });
+        await res.body?.cancel().catch(() => undefined);
         throw new Error(`upstream returned ${res.status} for ${frame.method ?? 'request'}`);
       }
 
@@ -179,7 +179,7 @@ export function createHttpUpstream(options: HttpUpstreamOptions): HttpUpstreamCl
         if (res.body) await relaySseFrames(res.body, deliver, log);
       } else if (contentType.includes('application/json')) {
         // Single JSON response.
-        const body = (await res.json()) as JsonRpcFrame;
+        const body = JSON.parse(await readTextWithLimit(res, MAX_ANSWER_BYTES)) as JsonRpcFrame;
         await deliver(body);
       }
       // Anything else (202 Accepted for a notification) carries no frame.
@@ -274,12 +274,12 @@ export function createHttpUpstream(options: HttpUpstreamOptions): HttpUpstreamCl
       sessionId = undefined;
       void notifications.follow(undefined);
       try {
-        const res = await (options.fetch ?? fetch)(url, {
+        const request = {
           method: 'DELETE',
-          redirect: 'error',
           headers: { ...options.headers, [SESSION_HEADER]: ending },
           signal: AbortSignal.timeout(END_SESSION_TIMEOUT_MS),
-        });
+        };
+        const res = await fetchWithoutRedirect(url, request, options.fetch);
         await res.body?.cancel();
       } catch (err) {
         log.warn('http-upstream-end-session-failed', { error: (err as Error).message });

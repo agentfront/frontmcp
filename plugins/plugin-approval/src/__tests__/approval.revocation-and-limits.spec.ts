@@ -110,7 +110,7 @@ describe('this.approval revocation and the tool approval policy', () => {
     @App({
       id: 'ops',
       name: 'Ops',
-      plugins: [ApprovalPlugin.init({ storageInstance: storage, cleanupIntervalSeconds: 0 })],
+      plugins: [ApprovalPlugin.init({ storageInstance: storage, namespace: 'approval', cleanupIntervalSeconds: 0 })],
       tools: [DeployTool, LimitedDeployTool, ApprovalsTool],
     })
     class OpsApp {}
