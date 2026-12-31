@@ -9,7 +9,7 @@
  */
 
 import { escapeHtml } from '../utils';
-import { withoutInsertedScriptUrls, type TemplateMarkup } from './template-markup';
+import { withoutInsertedScriptUrls, type Span, type TemplateMarkup } from './template-markup';
 
 // Registered symbol so values made by any bundled copy of uipack are recognised; JSON cannot forge it.
 const TRUSTED_HTML: unique symbol = Symbol.for('@frontmcp/uipack/trusted-html');
@@ -41,10 +41,17 @@ export function isTrustedHtml(value: unknown): value is TrustedHtml {
   );
 }
 
+/** The values within the result of a template, which the template that takes it in checks where they end up. */
+const insertedSpans = new WeakMap<TrustedHtml, Span[]>();
+
 function insert(template: TemplateMarkup, value: unknown): void {
   if (Array.isArray(value)) {
     value.forEach((item) => insert(template, item));
   } else if (isTrustedHtml(value)) {
+    const start = template.markup.length;
+    for (const span of insertedSpans.get(value) ?? []) {
+      template.inserted.push({ start: start + span.start, end: start + span.end });
+    }
     template.markup += value[TRUSTED_HTML];
   } else if (value !== false) {
     const start = template.markup.length;
@@ -73,5 +80,8 @@ export function html(strings: TemplateStringsArray, ...values: unknown[]): Trust
     template.markup += literal;
     if (index < values.length) insert(template, values[index]);
   });
-  return trustedHtml(withoutInsertedScriptUrls(template));
+  const { markup, inserted } = withoutInsertedScriptUrls(template);
+  const result = trustedHtml(markup);
+  insertedSpans.set(result, inserted);
+  return result;
 }

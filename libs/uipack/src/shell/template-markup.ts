@@ -1,7 +1,7 @@
-import { decodeAttributeValue, isScriptUrl, RAW_TEXT_END, URL_ATTRIBUTES } from './sanitize-html';
+import { decodeAttributeValue, isScriptUrl, URL_ATTRIBUTES } from './sanitize-html';
 
 /** From the index `start` up to `end`. */
-interface Span {
+export interface Span {
   start: number;
   end: number;
 }
@@ -12,34 +12,18 @@ export interface TemplateMarkup {
   inserted: Span[];
 }
 
-interface Reading {
-  /** Whether the markup begins inside a tag, as the attributes that one template writes for another do. */
-  isInTag: boolean;
-  /** Whether the content of elements such as `<title>` is text. Within `<svg>` and `<math>` it is markup. */
-  hasRawText: boolean;
-  /** Whether `<![CDATA[` begins a section, as within `<svg>` and `<math>`, or a comment that ends at `>`. */
-  hasCdata: boolean;
-}
-
-const EITHER = [true, false];
-
-/** The ways a parser can read a template, whose place in the page is not known. */
-const READINGS: Reading[] = EITHER.flatMap((isInTag) =>
-  EITHER.flatMap((hasRawText) => EITHER.map((hasCdata) => ({ isInTag, hasRawText, hasCdata }))),
-);
-
-const TAG_START = /<\/?[A-Za-z][^\t\n\f\r />]*/y;
+const TAG_START = /<[A-Za-z]/g;
+const NAME_END = /[\t\n\f\r />]/g;
 const BETWEEN_ATTRIBUTES = /[\t\n\f\r /]*/y;
 const ATTRIBUTE_NAME = /[^>][^\t\n\f\r />=]*/y;
 const WHITESPACE = /[\t\n\f\r ]*/y;
-const UNQUOTED_VALUE = /[^\t\n\f\r >]*/y;
-const COMMENT_END = /--!?>/g;
+const UNQUOTED_VALUE_END = /[\t\n\f\r >]/g;
 
 /**
  * The markup with `#` for each URL that an inserted value made a script: the value of an attribute such as `href` with
  * an inserted span in it, unless what stands before that span is a script URL already.
  */
-export function withoutInsertedScriptUrls(template: TemplateMarkup): string {
+export function withoutInsertedScriptUrls(template: TemplateMarkup): TemplateMarkup {
   let checked = template;
   let scripts = insertedScriptsOf(checked);
   // What is left can read differently once a value is gone
@@ -47,14 +31,12 @@ export function withoutInsertedScriptUrls(template: TemplateMarkup): string {
     checked = withoutValues(checked, scripts);
     scripts = insertedScriptsOf(checked);
   }
-  return checked.markup;
+  return checked;
 }
 
 function insertedScriptsOf(template: TemplateMarkup): Span[] {
   if (template.inserted.length === 0) return [];
-  const hasSections = template.markup.includes('<![CDATA[');
-  return READINGS.filter(({ hasCdata }) => hasSections || !hasCdata)
-    .flatMap((reading) => urlValuesOf(template.markup, reading))
+  return urlValuesOf(template.markup)
     .filter((value) => isInsertedScript(template, value))
     .sort((one, other) => one.start - other.start);
 }
@@ -108,50 +90,53 @@ function firstEndingAfter(spans: Span[], index: number): number {
   return low;
 }
 
-/** The values of the URL attributes in `markup`, by the tokenizer rules of HTML. */
-function urlValuesOf(markup: string, { isInTag, hasRawText, hasCdata }: Reading): Span[] {
+/**
+ * The values of the URL attributes of every tag that `markup` can hold. A parser begins a tag at a `<` and a letter
+ * alone, and reads all attributes alike, so no comment, script or drawing around them has to be understood.
+ */
+function urlValuesOf(markup: string): Span[] {
   const values: Span[] = [];
-  let index = isInTag ? readAttributes(markup, 0, values) : 0;
-  while ((index = markup.indexOf('<', index)) !== -1) {
-    const tag = matchAt(TAG_START, markup, index);
-    if (tag) {
-      index = readAttributes(markup, index + tag.length, values);
-      const rawTextEnd = hasRawText ? rawTextEndOf(tag.slice(1).toLowerCase()) : undefined;
-      if (rawTextEnd) index = indexOfMatch(rawTextEnd, markup, index);
-    } else if (markup.startsWith('<!--', index)) {
-      index = indexOfMatch(COMMENT_END, markup, index + 2);
-    } else if (hasCdata && markup.startsWith('<![CDATA[', index)) {
-      index = endOf(markup, ']]>', index);
-    } else {
-      index = /[!?/]/.test(markup[index + 1] ?? '') ? endOf(markup, '>', index) : index + 1;
+  const read = new Set<number>();
+  const endOfName = endFinder(NAME_END, markup);
+  const endOfUnquotedValue = endFinder(UNQUOTED_VALUE_END, markup);
+
+  const readAttributes = (start: number) => {
+    let index = start;
+    while (index < markup.length && !read.has(index)) {
+      read.add(index);
+      index += matchAt(BETWEEN_ATTRIBUTES, markup, index).length;
+      const name = matchAt(ATTRIBUTE_NAME, markup, index);
+      if (name === '') return;
+      index += name.length;
+      const equals = index + matchAt(WHITESPACE, markup, index).length;
+      if (markup[equals] !== '=') continue;
+      index = equals + 1 + matchAt(WHITESPACE, markup, equals + 1).length;
+      const quote = markup[index] === '"' || markup[index] === "'" ? markup[index] : undefined;
+      const valueStart = quote ? index + 1 : index;
+      const valueEnd = quote ? indexOfOrEnd(markup, quote, valueStart) : endOfUnquotedValue(valueStart);
+      if (URL_ATTRIBUTES.has(name.toLowerCase())) values.push({ start: valueStart, end: valueEnd });
+      index = quote ? valueEnd + 1 : valueEnd;
     }
-  }
+  };
+
+  // A template can be the attributes of a tag that another one writes
+  readAttributes(0);
+  for (const { index } of markup.matchAll(TAG_START)) readAttributes(endOfName(index));
   return values;
 }
 
-/** Reads the attributes from `start` on; answers the index after the `>` that ends their tag. */
-function readAttributes(markup: string, start: number, values: Span[]): number {
-  let index = start;
-  while (index < markup.length) {
-    index += matchAt(BETWEEN_ATTRIBUTES, markup, index).length;
-    if (markup[index] === '>') return index + 1;
-    const name = matchAt(ATTRIBUTE_NAME, markup, index);
-    index += name.length;
-    const equals = index + matchAt(WHITESPACE, markup, index).length;
-    if (markup[equals] !== '=') continue;
-    index = equals + 1;
-    index += matchAt(WHITESPACE, markup, index).length;
-    const quote = markup[index] === '"' || markup[index] === "'" ? markup[index] : undefined;
-    const valueStart = quote ? index + 1 : index;
-    index = quote ? endOf(markup, quote, valueStart) : index + matchAt(UNQUOTED_VALUE, markup, index).length;
-    if (URL_ATTRIBUTES.has(name.toLowerCase())) values.push({ start: valueStart, end: index });
-    if (quote) index++;
-  }
-  return markup.length;
-}
-
-function rawTextEndOf(tagName: string): RegExp | undefined {
-  return Object.hasOwn(RAW_TEXT_END, tagName) ? RAW_TEXT_END[tagName] : undefined;
+/** Finds the next match of `pattern` from an index on, or the end; the indexes up to the one found need no search. */
+function endFinder(pattern: RegExp, markup: string): (index: number) => number {
+  let searchedFrom = 0;
+  let found = -1;
+  return (index) => {
+    if (index < searchedFrom || index > found) {
+      pattern.lastIndex = index;
+      searchedFrom = index;
+      found = pattern.exec(markup)?.index ?? markup.length;
+    }
+    return found;
+  };
 }
 
 function matchAt(pattern: RegExp, markup: string, index: number): string {
@@ -159,12 +144,7 @@ function matchAt(pattern: RegExp, markup: string, index: number): string {
   return pattern.exec(markup)?.[0] ?? '';
 }
 
-function indexOfMatch(pattern: RegExp, markup: string, start: number): number {
-  pattern.lastIndex = start;
-  return pattern.exec(markup)?.index ?? markup.length;
-}
-
-function endOf(markup: string, text: string, start: number): number {
+function indexOfOrEnd(markup: string, text: string, start: number): number {
   const end = markup.indexOf(text, start);
   return end === -1 ? markup.length : end;
 }

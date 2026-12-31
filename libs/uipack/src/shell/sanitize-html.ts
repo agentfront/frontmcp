@@ -41,7 +41,7 @@ const RAW_TEXT_CONTENT: Record<string, (content: string) => string> = {
 };
 
 /** One end-tag pattern per raw-text element: `</name` and whitespace, `/` or `>`, matched in ASCII case only. */
-export const RAW_TEXT_END = Object.fromEntries(
+const RAW_TEXT_END = Object.fromEntries(
   Object.keys(RAW_TEXT_CONTENT).map((name) => [name, new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, 'gi')]),
 );
 
