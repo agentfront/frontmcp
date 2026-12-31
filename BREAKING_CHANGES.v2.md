@@ -8507,6 +8507,32 @@ A production server lists at startup what it keeps in memory. The list now has t
 
 **Automatic fix:** no
 
+## BC2-486: A JWT_SECRET under 32 bytes is not used as a key for requestState or connect links
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+The server signs the `requestState` of MCP 2026-07-28 (`elicit()`, `sample()`) and the connect links of `authProvidersVault` with `VAULT_SECRET`, else with `JWT_SECRET`. A `JWT_SECRET` under 32 bytes is not used as a key for them any more, as it is not for tokens in production: without a `VAULT_SECRET`, each process then signs with a random key of its own, and one warning at startup names the variable.
+
+This changes something for a `transparent` server that runs on several instances, or that restarts often, with a `JWT_SECRET` that short. A question answered on another instance is asked again, and a connect link opens only on the instance that made it. In production, the other modes on Node already refuse to start with such a `JWT_SECRET`.
+
+Set `VAULT_SECRET`, or a `JWT_SECRET` of 32 bytes or more, to the same value on every instance.
+
+**Before:**
+
+```bash
+# transparent sign-in, two instances
+JWT_SECRET=a-short-one
+```
+
+**After:**
+
+```bash
+# the same value on every instance, 32 bytes or more: openssl rand -hex 32
+VAULT_SECRET=<value>
+```
+
+**Automatic fix:** no
+
 ## BC2-359: createEdgeMcp() serves every app at its own path, and /metrics
 
 **Package:** `@frontmcp/edge` | **Category:** change | **Severity:** low

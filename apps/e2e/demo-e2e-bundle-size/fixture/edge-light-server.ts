@@ -22,6 +22,6 @@ export function serve(mode: keyof typeof auth, plugin: keyof typeof plugins) {
     info: { name: 'edge-light', version: '1.0.0' },
     apps: [app({ id: 'desk', name: 'Desk', tools, plugins: plugins[plugin] })],
     auth: auth[mode],
-    logging: { level: LogLevel.Off },
+    logging: { level: LogLevel.Warn },
   } as FrontMcpConfigInput);
 }

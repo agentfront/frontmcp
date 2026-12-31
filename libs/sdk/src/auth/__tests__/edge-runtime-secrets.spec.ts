@@ -12,7 +12,11 @@ import { App, type FrontMcpConfigInput, type FrontMcpLogger } from '../../common
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import type ProviderRegistry from '../../provider/provider.registry';
 import type { Scope } from '../../scope/scope.instance';
-import { getRequestStateKeySource, resetRequestStateKey } from '../../transport/mcp-20260728/request-state';
+import {
+  getRequestStateKey,
+  getRequestStateKeySource,
+  resetRequestStateKey,
+} from '../../transport/mcp-20260728/request-state';
 import { registerAuthProvidersVault } from '../vault/auth-providers.providers';
 
 jest.mock('#env', () => jest.requireActual('../../../../utils/src/env/browser-env'));
@@ -42,21 +46,38 @@ describe('the secrets of a server on an edge runtime', () => {
 
   afterEach(() => setEnv(Object.fromEntries([...saved].filter(([, value]) => value !== undefined))));
 
-  it('starts local sign-in in production with JWT_SECRET, and not with an empty one', async () => {
+  it.each([
+    ['local', local],
+    [
+      'remote',
+      {
+        mode: 'remote',
+        provider: 'https://idp.example.com',
+        clientId: 'desk',
+        providerConfig: { discoveryEnabled: false },
+      },
+    ],
+  ] as const)('starts %s sign-in in production with JWT_SECRET, and not with an empty one', async (_mode, auth) => {
     setEnv({ NODE_ENV: 'production', JWT_SECRET: LONG_SECRET });
-    await expect(start(local)).resolves.toBeUndefined();
+    await expect(start(auth as FrontMcpConfigInput['auth'])).resolves.toBeUndefined();
 
     setEnv({ NODE_ENV: 'production', JWT_SECRET: '' });
-    await expect(start(local)).rejects.toThrow('JWT_SECRET is required in production');
+    await expect(start(auth as FrontMcpConfigInput['auth'])).rejects.toThrow('JWT_SECRET is required in production');
   });
 
   it.each([
     ['public', { mode: 'public' }],
     ['static', { mode: 'static', tokens: ['s'.repeat(40)] }],
-  ] as const)('does not refuse a %s server for a short JWT_SECRET, which it never read there', async (_mode, auth) => {
-    setEnv({ NODE_ENV: 'production', JWT_SECRET: 'short' });
-    await expect(start(auth as FrontMcpConfigInput['auth'])).resolves.toBeUndefined();
-  });
+  ] as const)(
+    'starts a %s server with a short JWT_SECRET, which is no key of its requestState',
+    async (_mode, auth) => {
+      setEnv({ NODE_ENV: 'production', JWT_SECRET: 'short' });
+      await expect(start(auth as FrontMcpConfigInput['auth'])).resolves.toBeUndefined();
+
+      expect(getRequestStateKeySource()).toBe('per-process');
+      expect(getRequestStateKey()).not.toEqual(new TextEncoder().encode('short'));
+    },
+  );
 
   it('signs the state of a call with a secret that every instance has', () => {
     setEnv({ JWT_SECRET: LONG_SECRET });

@@ -65,8 +65,17 @@ describe('a server on the edge-light build', () => {
       ['public', 'codecall', 'tools/list'],
       { REDIS_URL: 'redis://127.0.0.1:1' },
     ],
-    ['a short JWT_SECRET, where nobody signs in', ['public', 'remember', 'tools/list'], { JWT_SECRET: 'short' }],
   ])('serves with %s', (_case, args, env) => {
     expect(ask(args, env as Record<string, string>).status).toBe(200);
+  });
+
+  it('serves with a short JWT_SECRET, where nobody signs in, and says that it is no key', () => {
+    const aboutKey = (env: Record<string, string>) => {
+      const { status, warnings } = ask(['public', 'remember', 'tools/list'], env);
+      return [status, warnings.filter((warning) => warning.includes('JWT_SECRET is under 32 bytes')).length];
+    };
+
+    expect(aboutKey({ JWT_SECRET: 'short' })).toEqual([200, 1]);
+    expect(aboutKey({ JWT_SECRET: SECRET })).toEqual([200, 0]);
   });
 });

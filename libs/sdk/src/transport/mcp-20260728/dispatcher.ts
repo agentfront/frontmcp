@@ -420,8 +420,8 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
     // restart) always fails here, which the client sees only as a repeated question.
     const hint =
       carried.reason === 'bad-signature' && getRequestStateKeySource() === 'per-process'
-        ? 'requestState is signed with a per-process key; set VAULT_SECRET (or JWT_SECRET) to the same value on ' +
-          'every instance so a round can land on any of them'
+        ? 'requestState is signed with a per-process key; set VAULT_SECRET (or a JWT_SECRET of 32 bytes) to the ' +
+          'same value on every instance so a round can land on any of them'
         : undefined;
     scope.logger.warn('mcp-20260728: rejected requestState', { method, reason: carried.reason, ...(hint && { hint }) });
   }

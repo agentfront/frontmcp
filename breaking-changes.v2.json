@@ -3521,6 +3521,17 @@
     "migration": "A production server lists at startup what it keeps in memory. The list now has the webhook subscriptions to events and their deliveries, when the server offers an event by webhook and `events.store` is not set. They end with the process, and clients get no events until they subscribe again. With `storage: { memory: 'error' }` such a server does not start any more."
   },
   {
+    "id": "BC2-486",
+    "title": "A JWT_SECRET under 32 bytes is not used as a key for requestState or connect links",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "# transparent sign-in, two instances\nJWT_SECRET=a-short-one",
+    "new": "# the same value on every instance, 32 bytes or more: openssl rand -hex 32\nVAULT_SECRET=<value>",
+    "migration": "The server signs the `requestState` of MCP 2026-07-28 (`elicit()`, `sample()`) and the connect links of `authProvidersVault` with `VAULT_SECRET`, else with `JWT_SECRET`. A `JWT_SECRET` under 32 bytes is not used as a key for them any more, as it is not for tokens in production: without a `VAULT_SECRET`, each process then signs with a random key of its own, and one warning at startup names the variable. This changes something for a `transparent` server that runs on several instances, or that restarts often, with a `JWT_SECRET` that short. A question answered on another instance is asked again, and a connect link opens only on the instance that made it. In production, the other modes on Node already refuse to start with such a `JWT_SECRET`. Set `VAULT_SECRET`, or a `JWT_SECRET` of 32 bytes or more, to the same value on every instance."
+  },
+  {
     "id": "BC2-359",
     "title": "createEdgeMcp() serves every app at its own path, and /metrics",
     "package": "@frontmcp/edge",

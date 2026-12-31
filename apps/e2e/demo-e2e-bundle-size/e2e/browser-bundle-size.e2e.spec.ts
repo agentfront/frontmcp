@@ -300,8 +300,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // spare
   // Then +8,171 and +8,174: people signed in at remote apps through their identity provider, and machine clients whose
   // work ends with them, with 512 bytes to spare
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_655_178 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_663_059 },
+  // Then +661 and +661: secrets on edge runtimes, and the length of the key for requestState, with 512 bytes to spare
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_655_839 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_663_720 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

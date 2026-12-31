@@ -253,7 +253,7 @@ lets the signal out only from `codecall.execute` when no call with effects (a to
 one whose request goes out reached its tool, and no `codecall.resume` gave the run corrected arguments, so the retry
 runs the script again and repeats only reads; otherwise it ends `tool_error`, whose message says to call the tool on its
 own with `codecall.invoke`, and the signal does not go out. Instances that share a store set the same `VAULT_SECRET`
-(or `JWT_SECRET`), which signs `requestState`. Once a
+(or a `JWT_SECRET` of 32 bytes or more), which signs `requestState`. Once a
 signal stops the run no later call reaches its tool, also one that was already waiting in its call flow (a hook, input
 validation): it fails as a call made after the stop, and takes nothing from a budget.
 

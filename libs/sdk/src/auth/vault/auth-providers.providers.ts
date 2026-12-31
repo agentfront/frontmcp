@@ -52,6 +52,7 @@ import { oauthBasePath } from '../../flows/flow.http-path';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { credentialUserOf } from '../credential-principal.utils';
 import { sessionScopeIdentity } from '../session-scope-identity';
+import { isJwtSecretPassedOver, signingSecretFromEnv } from '../signing-secret';
 import {
   AUTH_PROVIDERS_CONNECT,
   AuthProvidersConnect,
@@ -378,8 +379,8 @@ async function vaultStoreOf(
 }
 
 /**
- * Where the scope serves connect pages, and the secret their links are signed with: `VAULT_SECRET`, else `JWT_SECRET`,
- * else a random key of this process, with a warning. Undefined when no provider declares `connect`. Unlike the
+ * Where the scope serves connect pages, and the secret their links are signed with: `VAULT_SECRET`, else a `JWT_SECRET`
+ * of 32 bytes or more, else a random key of this process, with a warning. Undefined when no provider declares `connect`. Unlike the
  * credentials' key, it may come from `JWT_SECRET`: a link lives minutes, keeps nothing at rest, and gets a key of its own.
  */
 function connectSiteOf(
@@ -389,8 +390,9 @@ function connectSiteOf(
 ): AuthProvidersConnectSite | undefined {
   if (!options.providers?.some((provider) => provider.connect)) return undefined;
   const scope = providers.getActiveScope();
-  const secret = secretFromEnv('VAULT_SECRET') ?? secretFromEnv('JWT_SECRET');
-  if (!secret) {
+  const secret = signingSecretFromEnv()?.secret;
+  // A server says so itself when it starts, for all it signs
+  if (!secret && !isJwtSecretPassedOver()) {
     logger.warn(
       'authProvidersVault connect links are signed with a random key of this process, since neither VAULT_SECRET nor ' +
         'JWT_SECRET is set: a link works only on the instance that made it, until it restarts.',

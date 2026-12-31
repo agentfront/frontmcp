@@ -214,10 +214,12 @@ and a 10-minute expiry — a tampered or replayed blob is discarded and the
 exchange restarts.
 
 **Multi-instance: set `VAULT_SECRET`.** The signing key is `VAULT_SECRET`, else
-`JWT_SECRET`, else a random per-process key. With the per-process key, a round
-that lands on another instance (or arrives after a restart) fails verification
-and the tool asks its first question again. Set `VAULT_SECRET` (or `JWT_SECRET`)
-to the same value on every instance. In production, `redis` or
+a `JWT_SECRET` of 32 bytes or more, else a random per-process key. With the
+per-process key, a round that lands on another instance (or arrives after a
+restart) fails verification and the tool asks its first question again. Set
+`VAULT_SECRET` (or such a `JWT_SECRET`) to the same value on every instance. A
+`JWT_SECRET` under 32 bytes is not used as a key for it, which a warning at
+startup says (BC2-486). In production, `redis` or
 `transport.persistence` without either secret logs a startup warning; each
 rejection logs `mcp-20260728: rejected requestState` with `reason: 'bad-signature'`
 and a `hint` naming `VAULT_SECRET`.

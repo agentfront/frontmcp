@@ -195,6 +195,7 @@ import SessionVerifyFlow from '../flows/session.verify.flow';
 import { wellKnownAsFlow, wellKnownJwksFlow, wellKnownPrmFlow } from '../flows/well-known-flows';
 import { createSecureStoreProviders } from '../secure-store';
 import { secureStoreContextExtension } from '../secure-store/secure-store.context-extension';
+import { isShortForHs256, MIN_HS256_SECRET_BYTES } from '../signing-secret';
 import { checkedAllowedHosts } from '../transparent-audience';
 import { layoutScopeOf, userStoreIssuerOf, type ServerAuthLayout } from '../user-store-issuer';
 import { noteUnboundConnectLinks } from '../vault/auth-providers.connect';
@@ -234,9 +235,6 @@ export type LocalPrimaryAuthOptions = PublicAuthOptions | StaticAuthOptions | Lo
 // V8-isolate runtimes (Cloudflare Workers) forbid generating random values in
 // global/module-eval scope. The constructor (which runs while a Scope is built,
 // inside a request handler on Workers) calls this, where random is allowed.
-/** RFC 7518 §3.2 — HS256 requires a key at least as long as the SHA-256 output. */
-const MIN_HS256_SECRET_BYTES = 32;
-
 /** How many clients the log names for signing for the token endpoint, once each. */
 const MAX_NOTED_CLIENTS = 1000;
 
@@ -939,7 +937,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       const encoded = new TextEncoder().encode(jwtSecret);
       // RFC 7518 §3.2: HS256 MUST use a key at least as long as the hash output.
       // A shorter one is guessable, and a guessed signing key means forged tokens.
-      if (encoded.length < MIN_HS256_SECRET_BYTES) {
+      if (isShortForHs256(jwtSecret)) {
         if (isProduction()) throw new JwtSecretWeakError(encoded.length);
         this.logger.warn(
           `JWT_SECRET is ${encoded.length} bytes; HS256 wants at least ${MIN_HS256_SECRET_BYTES} ` +
