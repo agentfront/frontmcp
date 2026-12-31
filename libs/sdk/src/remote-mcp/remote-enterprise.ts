@@ -172,7 +172,10 @@ export class RemoteEnterpriseTokenSource {
     return (await this.deps.signInProofs?.stands(idp, person.token)) === true;
   }
 
-  /** Notes the client session a person makes a call in: its end drops their token. */
+  /**
+   * Notes the client session a person makes a call in: its end drops their token. A call in a session that had ended
+   * resumes it.
+   */
   keepClientSession({ key, authInfo }: SignedInPerson): void {
     if (!authInfo.sessionId) return;
     this.endedClientSessions.delete(authInfo.sessionId);
