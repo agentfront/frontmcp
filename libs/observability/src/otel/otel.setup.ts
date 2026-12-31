@@ -100,13 +100,13 @@ const SDK_TRACE_PACKAGE = '@opentelemetry/sdk-trace';
 
 /** `key=value` pairs, percent-encoded, as `OTEL_EXPORTER_OTLP_HEADERS` lists them. */
 function headersFromEnv(variable: string): Record<string, string> {
-  const headers: Record<string, string> = {};
+  const headers: Array<Record<string, string>> = [];
   for (const pair of (process.env[variable] ?? '').split(',')) {
     const [name, ...value] = pair.split('=');
     // One header without a name would have every export refused
-    if (name.trim() && value.length > 0) headers[name.trim()] = decoded(value.join('=').trim());
+    if (name.trim() && value.length > 0) headers.push({ [name.trim()]: decoded(value.join('=').trim()) });
   }
-  return headers;
+  return mergeHeaders(...headers);
 }
 
 function decoded(value: string): string {

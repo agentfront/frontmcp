@@ -164,7 +164,8 @@ describe('the OTLP export of a request', () => {
 
   it('sends one value for each header the environment names in two spellings', async () => {
     process.env['OTEL_EXPORTER_OTLP_ENDPOINT'] = 'http://collector:4318';
-    process.env['OTEL_EXPORTER_OTLP_HEADERS'] = 'X-Api-Key=general,X-Tenant=desk,content-type=text/plain';
+    process.env['OTEL_EXPORTER_OTLP_HEADERS'] =
+      'X-Api-Key=general,X-Tenant=first,x-tenant=second,X-Tenant=desk,content-type=text/plain';
     process.env['OTEL_EXPORTER_OTLP_TRACES_HEADERS'] = 'x-api-key=traces';
     registerOtlpTracerProviderFromEnv(lifetime);
 
