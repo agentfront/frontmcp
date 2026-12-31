@@ -579,12 +579,13 @@ export class McpClientService {
       const { capabilities } = session;
       if (capabilities && Date.now() - capabilities.fetchedAt.getTime() < maxAgeMs) return capabilities;
       const discovery = (session.discovery ??= new SharedRun({ inRequest: true }));
-      return await discovery.join(async () => {
+      const discover = async () => {
         const list = () => this.listEverything(appId, connection);
         const listed = await withRemoteRequestHeaders(connection.requestScopes, {}, list, authInfo);
         if (session.discovery === discovery) session.capabilities = listed;
         return listed;
-      });
+      };
+      return await this.sharedWork(appId, authInfo, () => discovery.join(discover));
     } catch (error) {
       this.dropLostCallerSession(appId, lease?.connection, error);
       throw this.authFailureOf(appId, error) ?? this.logged(new RemoteCapabilityDiscoveryError(appId, error as Error));
@@ -1153,15 +1154,34 @@ export class McpClientService {
       this.endPersonSession(appId, person.key, source);
       throw error;
     });
-    const lease = await this.callerSession(appId, person.key, () => ({
+    const open = (): CallerSession => ({
       connection: this.openCallerSession(request, callerHeaders, person.authInfo, source.tokensOf(person)),
       headers: callerHeaders,
       inFlight: 0,
       person,
       clientSessionId: authInfo?.sessionId,
-    }));
+    });
+    const lease = await this.sharedWork(appId, authInfo, () => this.callerSession(appId, person.key, open));
     if (lease.session && authInfo?.sessionId) lease.session.clientSessionId = authInfo.sessionId;
     return lease;
+  }
+
+  /**
+   * Work that the calls of one person wait for together, in the client session of the call that began it. When that one
+   * ends, a call of another client session has it done once more in its own.
+   */
+  private async sharedWork<T>(
+    appId: string,
+    authInfo: Partial<AuthInfo> | undefined,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      const isEnded = this.authFailureOf(appId, error)?.signIn === 'ended';
+      if (!isEnded || this.enterpriseSources.get(appId)?.hasEnded(authInfo?.sessionId) !== false) throw error;
+      return work();
+    }
   }
 
   /** Ends the upstream sessions of people whose sign-in here has ended. */

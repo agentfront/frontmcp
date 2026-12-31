@@ -187,9 +187,14 @@ export class RemoteEnterpriseTokenSource {
    */
   private assertClientSession({ key }: SignedInPerson, clientSessionId: string | undefined): void {
     if (clientSessionId === undefined || this.clientSessions.has(key)) return;
-    if (this.endedClientSessions.has(clientSessionId)) throw signInEnded(this.appId);
+    if (this.hasEnded(clientSessionId)) throw signInEnded(this.appId);
     makeRoom(this.clientSessions);
     this.clientSessions.set(key, clientSessionId);
+  }
+
+  /** Whether a client session has ended, and no call was made in it since. */
+  hasEnded(clientSessionId: string | undefined): boolean {
+    return clientSessionId !== undefined && this.endedClientSessions.has(clientSessionId);
   }
 
   /** Drops the tokens of the people who used this client session last. */
