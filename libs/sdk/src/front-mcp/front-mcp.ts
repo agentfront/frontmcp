@@ -190,7 +190,7 @@ async function parseCliConfig(
 }
 
 /** `http.userContent` is a listener of its own, which only a Node HTTP server opens. */
-function warnUserContentIgnored(
+export function warnUserContentIgnored(
   log: FrontMcpLogger | undefined,
   http: { userContent?: unknown } | undefined,
   entry: string,
@@ -571,10 +571,10 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
   /**
    * The `/metrics` service when `metrics.enabled: true`, `undefined` otherwise.
-   * Shared by the Express host (`wireMetricsService`) and `createFetchHandler()`,
-   * so both transports serve the endpoint from the same config.
+   * Shared by the Express host (`wireMetricsService`), `createFetchHandler()` and
+   * `createEdgeMcp()`, so they serve the endpoint from the same config.
    */
-  private async createMetricsService(): Promise<MetricsService | undefined> {
+  async createMetricsService(): Promise<MetricsService | undefined> {
     const metricsConfig = this.config.metrics;
     if (!metricsConfig || metricsConfig.enabled !== true) return undefined;
     const { createProcessStatsCollectorIfEnabled, MetricsService } = await import('../metrics/index.js');

@@ -35,6 +35,27 @@ Then scrape: `curl http://localhost:3000/metrics` (the default port is `PORT`, e
 
 On Cloudflare Workers `require()` cannot reach bundled modules, so `frontmcp build --target cloudflare` imports `@frontmcp/observability` in the generated worker entry and registers it with `registerOptionalModule()` whenever the `@FrontMcp` source names `metrics` or `observability` and the package is installed, env-gated blocks included (the build warns when the config enables them and the package is missing). Process gauges the runtime does not implement (CPU, event-loop lag, handles) are omitted instead of failing the scrape.
 
+### On a Worker with `createEdgeMcp()`
+
+`createEdgeMcp()` serves the endpoint too, since 2.0, with the same auth and the same startup checks. A Worker that `frontmcp build --target cloudflare` builds hands `@frontmcp/observability` over by itself. An entry of your own has to do it; without it the Worker refuses to start with `MetricsObservabilityMissingError`:
+
+```typescript
+import { createEdgeMcp } from '@frontmcp/edge';
+import * as observability from '@frontmcp/observability';
+import { registerOptionalModule } from '@frontmcp/sdk';
+
+registerOptionalModule('@frontmcp/observability', observability);
+
+export default createEdgeMcp({
+  info: { name: 'my-worker', version: '1.0.0' },
+  apps: [MyApp],
+  auth: { mode: 'public' },
+  metrics: { enabled: true, auth: 'token' }, // npx wrangler secret put FRONTMCP_METRICS_TOKEN
+});
+```
+
+**On every Worker, the numbers are those of one isolate.** Cloudflare runs a Worker in many isolates at once and ends them when it likes. Each isolate counts its own requests from zero, and a scrape is answered by whichever isolate gets it, so two scrapes can show different numbers, and neither is the total. The calls of a session (`sessions: {}`) are counted in the isolate of its Durable Object. For totals, send traces or logs over OTLP and count them in the backend (see `tracing-setup` and `structured-logging`).
+
 ## Configuration
 
 ```typescript
@@ -154,7 +175,7 @@ Keep label values bounded (status codes, enum members, tool names) — unbounded
 
 ## Path conflict guard
 
-`metrics.path` MUST NOT collide with MCP transport paths (`/mcp`, `/sse`, `/messages`). The service constructor throws `MetricsPathConflictError` at startup if it detects an overlap. `createFetchHandler()` also throws `MetricsPathConflictError` when `metrics.path` equals its MCP entry path (`http.entryPath`, `/` when unset), since the metrics route would otherwise answer the MCP `GET` that opens the event stream, or when it sits at or under the path of a `splitByApp` or `standalone` app (`<entryPath>/<appId>`), such as `/metrics` with an app whose id is `metrics`.
+`metrics.path` MUST NOT collide with MCP transport paths (`/mcp`, `/sse`, `/messages`). The service constructor throws `MetricsPathConflictError` at startup if it detects an overlap. `createFetchHandler()` and `createEdgeMcp()` also throw `MetricsPathConflictError` when `metrics.path` equals its MCP entry path (`http.entryPath`, `/` when unset), since the metrics route would otherwise answer the MCP `GET` that opens the event stream, or when it sits at or under the path of a `splitByApp` or `standalone` app (`<entryPath>/<appId>`), such as `/metrics` with an app whose id is `metrics`.
 
 ## Common Patterns
 
@@ -191,6 +212,8 @@ Keep label values bounded (status codes, enum members, tool names) — unbounded
 | Server throws `MetricsAuthRequiredError` at boot        | `metrics.enabled` is `true` and `metrics.auth` is not set                                                      | Set `auth` to `'token'`, `{ token: '...' }` or `'public'`                                            |
 | Server throws `MetricsTokenNotConfiguredError` at boot  | `auth: 'token'` set but the env var is empty                                                                   | Export the env var, or switch `auth` to `'public'` / `{ token: '...' }`                              |
 | Server throws `MetricsPathConflictError` at boot        | `metrics.path` starts with `/mcp`, `/sse`, or `/messages`                                                      | Pick a non-MCP path like `/metrics` or `/internal/metrics`                                           |
+| A Worker throws `MetricsObservabilityMissingError`      | `require()` cannot reach a package inside the bundle                                                           | Call `registerOptionalModule('@frontmcp/observability', observability)` in the entry (see above)     |
+| A Worker's counters jump or start again at 0            | Another isolate answered the scrape                                                                            | Expected: count in the OTLP backend for totals                                                       |
 | Custom `createCounter()` values missing from the scrape | Counter was created on a different `@frontmcp/observability` module instance (e.g. duplicated in node_modules) | Ensure single `@frontmcp/observability` install via `yarn dedupe` / `npm ls @frontmcp/observability` |
 | OTel push pipeline and `/metrics` show different values | Counters created outside `createCounter()` (e.g. raw `prom-client`) bypass the in-memory store                 | Use `createCounter()` from `@frontmcp/observability` for everything; both paths read the same store  |
 

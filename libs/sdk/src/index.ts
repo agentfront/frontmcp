@@ -30,6 +30,7 @@ export type {
   SharedServerTransport,
 } from './shared/shared-server.options';
 export { assertStaticStartupConfig } from './front-mcp/static-startup.check';
+export { reportEdgeStartup } from './front-mcp/edge-startup.report';
 export { assertExplicitAuth } from './front-mcp/explicit-auth.check';
 export { applyProductionThrottle, PRODUCTION_THROTTLE_DEFAULTS } from './front-mcp/production-throttle';
 export { registerOptionalModule } from './scope/optional-dependency.util';

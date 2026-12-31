@@ -53,7 +53,8 @@ What the handler does:
 
 - **It builds the server on the first request**, not when the module loads, since a Worker can't do I/O then, and reuses it afterwards. A failed build answers `500` (a configuration fault) or `503` with `Retry-After`, and is tried again after a delay that doubles from 1 second up to 60.
 - **It copies string bindings to `process.env`** on the first request (your `[vars]` and secrets), without replacing values already there. Other bindings, such as a KV namespace, reach tools as `this.workerEnv`.
-- **It serves** MCP at `http.entryPath` (`/` by default) and `/healthz`, and `/readyz` with `health: { readyz: { enabled: true } }`.
+- **It serves** the server's own MCP endpoint at `http.entryPath` (`/` by default), each `standalone` app (such as `DashboardApp`) and each app of a `splitByApp` server at `<entryPath>/<app id>`, their routes and sign-in pages, `http.routes`, `/healthz`, `/readyz` with `health: { readyz: { enabled: true } }`, and `/metrics` with `metrics: { enabled: true, auth }` once the entry has called `registerOptionalModule('@frontmcp/observability', observability)`. A scrape shows the numbers of the isolate that answers it. An app without an `auth` of its own has the server's.
+- **It sends traces and logs to an OTLP collector** with `observability` on, and `@frontmcp/observability` and `@opentelemetry/sdk-trace` handed over in the same way: each request sends its spans to `OTEL_EXPORTER_OTLP_ENDPOINT`, and its log entries to an `otlp` sink, when it ends. The [package's README](https://github.com/agentfront/frontmcp/tree/main/libs/observability#sending-spans-somewhere) shows the entry.
 - **Background tasks and jobs** need `runs`: each run then takes a Durable Object of its own, for at most 14 minutes. Set `runs: {}`, `tasks.storage` or `jobs.store` (D1 or a Durable Object), export `mcp.RunDurableObject` as `FrontMcpRun`, bind it as `FRONTMCP_RUNS`, and set `MCP_SESSION_SECRET`. With `sessions` and [`notifications`](#sessions-in-a-durable-object), the status, progress and log lines of a task reach the client on the stream its session has open. Without `runs`, tools run in their call, and a job with `background: true` is refused.
 - **On Deno and Bun**, which pass `fetch` a second argument of their own, the handler reads the client IP from it.
 
@@ -95,6 +96,8 @@ tag = "v1"
 new_sqlite_classes = ["FrontMcpSession"]
 ```
 
+Sessions belong to the server's own endpoint, or to the first app's when the server's own has no app (`splitByApp`, or every app `standalone`). The other endpoints are served without them.
+
 If the binding isn't in `wrangler.toml`, the Worker serves requests without sessions. With `sessions`, a deployed Worker needs the secret `MCP_SESSION_SECRET` for clients on a protocol version before 2026-07-28, in every auth mode: `npx wrangler secret put MCP_SESSION_SECRET`. Without it, their `initialize` answers `500` `SESSION_SECRET_REQUIRED`.
 
 The client's open stream hears of what happens in its own session. With `notifications: {}` it also hears that a resource changed in another session or isolate, and what the background tasks it started do, and `events/stream` carries the events that any isolate publishes. Export `mcp.HubDurableObject` as `FrontMcpHub` and bind it as `FRONTMCP_HUB`, with a migration, as above; without the binding the server does not start.
@@ -102,6 +105,8 @@ The client's open stream hears of what happens in its own session. With `notific
 A session goes on after Cloudflare evicted or redeployed its Durable Object. The object keeps what the session needs in its storage, but no token, and restores it on the owner's next request. The client opens its `GET` stream again; a notification sent in between is lost.
 
 A session without a request or an open stream for `transport.sessions.idleTimeoutMs` (30 minutes by default) is deleted, at the latest after one and a half times that. `transport.sessions.maxSessions` holds for Node servers. On a Worker the idle timeout empties what is left, and `throttle.global` or a rate limiting rule at Cloudflare slows down a caller who opens many sessions.
+
+A production Worker logs three warnings when it starts, on its first request: no `MCP_SESSION_SECRET` (an `initialize` from a client before 2026-07-28 gets `500` then, and `/readyz` reports it where `health.readyz` turns it on), state that is kept in memory, such as rate-limit counts, with the option that moves it to a store, and an `http.userContent`, which a Worker does not serve. `storage: { memory: 'acknowledged' }` silences the second one. The Worker starts in each case, also with `storage: { memory: 'error' }`.
 
 ## Stores on KV, D1 and Durable Objects
 
