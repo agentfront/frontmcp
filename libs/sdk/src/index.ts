@@ -514,10 +514,13 @@ export type {
 // The client side of the MCP Skills extension (SEP-2640): list, get and read skills, each file checked
 export { SkillsExtensionClient, SkillVerificationError, skillEntryProblems } from './subsystems';
 export type {
+  InvalidSkillEntry,
   SkillDirectoryResource,
   SkillFile,
+  SkillsClientOptions,
   SkillsClientTransport,
   SkillsPage,
+  SkillsServerCapabilities,
   SkillVerificationReason,
 } from './skill-client';
 // The client side of MCP Events: subscribe as a client, and receive webhook deliveries

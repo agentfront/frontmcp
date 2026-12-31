@@ -16,7 +16,12 @@ import type { ResourceEntry, ScopeEntry } from '../../../common';
 import { SkillResourceNotFoundError } from '../../errors/skill-resource-not-found.error';
 import { assertSkillCatalogLoaded } from '../../skill-catalog-source';
 import { isSkillServable } from '../../skill-filter.helper';
-import { assertSkillReadable, findExternalProviderSkill, findSkillByPath } from '../sep-2640.resource-helpers';
+import {
+  assertSkillReadable,
+  findExternalProviderSkill,
+  findSkillByPath,
+  findSkillOfFile,
+} from '../sep-2640.resource-helpers';
 import { Sep2640SkillFileResource } from './skill-file.resource';
 import { Sep2640SkillMdResource } from './skill-md.resource';
 
@@ -50,11 +55,13 @@ export async function assertTemplateServesSkill(
 ): Promise<void> {
   const templates: unknown[] = getSep2640Resources();
   if (!templates.includes(instance.record.provide)) return;
-  const { skillPath } = params;
-  let skill = findSkillByPath(scope, skillPath) ?? (await findExternalProviderSkill(scope, skillPath))?.entry;
+  const { skillPath, filePath } = params;
+  const registeredSkill = () =>
+    filePath === undefined ? findSkillByPath(scope, skillPath) : findSkillOfFile(scope, { skillPath, filePath })?.skill;
+  let skill = registeredSkill() ?? (await findExternalProviderSkill(scope, skillPath))?.entry;
   if (!skill) {
     await assertSkillCatalogLoaded(scope);
-    skill = findSkillByPath(scope, skillPath);
+    skill = registeredSkill();
   }
   if (!skill || !(await isSkillServable(scope, skill))) throw new SkillResourceNotFoundError(uri);
   await assertSkillReadable(scope, skill, authInfo, uri);

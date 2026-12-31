@@ -4,18 +4,49 @@
  * `@frontmcp/testing` serve it over their own connection.
  */
 
-import { base64Decode, sha256Hex } from '@frontmcp/utils';
+import { base64Decode, isEdgeRuntime, sha256Hex } from '@frontmcp/utils';
 
+import { SEP_2640_EXTENSION_ID } from '../skill/sep-2640/sep-2640.constants';
+import { SKILL_LIMITS } from '../skill/sep-2640/sep-2640.serving';
 import type { SkillFileEntry, SkillsExtensionEntry } from '../skill/sep-2640/sep-2640.skill-entry';
 
 /** How the skills client reaches a server. */
 export interface SkillsClientTransport {
-  /** Send one request; resolve with its result, or reject with the server's error. */
-  request(method: string, params: Record<string, unknown>): Promise<unknown>;
+  /**
+   * Send one request; resolve with its result, or reject with the server's error. A transport that receives over a
+   * network reads no more than `maxResponseBytes` of the answer, or its own limit when that is not given.
+   */
+  request(method: string, params: Record<string, unknown>, options?: { maxResponseBytes?: number }): Promise<unknown>;
+  /** The capabilities the server declared. With them, no method the server does not offer is called. */
+  capabilities?(): SkillsServerCapabilities | undefined | Promise<SkillsServerCapabilities | undefined>;
+}
+
+/** What the skills client reads of a server's capabilities. */
+export interface SkillsServerCapabilities {
+  extensions?: Record<string, unknown>;
+}
+
+export interface SkillsClientOptions {
+  /** Return the invalid entries of a listing in `invalid`, rather than refuse the listing. */
+  skipInvalid?: boolean;
+  /** The largest skill whose files are read. By default what every host of the extension must accept. */
+  limits?: { files?: number; bytes?: number };
+  /**
+   * The most bytes received for one file. By default a file may take 6 times its size, which JSON needs at most, and
+   * on an edge runtime no more than 24 MiB.
+   */
+  maxResponseBytes?: number;
+}
+
+/** An entry of a listing the client refused, at its position among all of them. */
+export interface InvalidSkillEntry {
+  index: number;
+  uri?: string;
+  reason: string;
 }
 
 /** Why a skill entry or file failed its check. */
-export type SkillVerificationReason = 'entry' | 'unlisted' | 'size' | 'digest' | 'frontmatter';
+export type SkillVerificationReason = 'entry' | 'limits' | 'unlisted' | 'contents' | 'size' | 'digest' | 'frontmatter';
 
 /** A skill entry or file that failed its check: the host must not load it. */
 export class SkillVerificationError extends Error {
@@ -49,6 +80,8 @@ export interface SkillFile {
 /** A page of `skills/list`, or every page walked into one. */
 export interface SkillsPage {
   skills: SkillsExtensionEntry[];
+  /** The entries left out, with `skipInvalid`. */
+  invalid?: InvalidSkillEntry[];
   nextCursor?: string;
   ttlMs?: number;
   cacheScope?: 'public' | 'private';
@@ -67,6 +100,11 @@ const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const DIGEST_PATTERN = /^sha256:[\da-f]{64}$/;
 /** The most pages a listing is walked for, so a server whose cursor never ends cannot hold the client. */
 const MAX_PAGES = 1000;
+/** The most bytes JSON takes for one byte of text, and what an answer holds besides the file. */
+const JSON_BYTES_PER_BYTE = 6;
+const ANSWER_OVERHEAD = 64 * 1024;
+/** An isolate has 128 MB for everything it does. */
+const EDGE_MAX_RESPONSE_BYTES = 24 * 1024 * 1024;
 
 /**
  * Every page of `method`, walked from the first: a cursor the server repeats, or a listing longer than
@@ -95,6 +133,19 @@ function canonicalUri(uri: string): string | undefined {
     return new URL(uri).href;
   } catch {
     return undefined;
+  }
+}
+
+/** A URI that names the same file as another one has the same key, however either percent-encodes it. */
+function fileKeyOf(uri: string): string | undefined {
+  const canonical = canonicalUri(uri);
+  try {
+    return canonical
+      ?.split('/')
+      .map((segment) => encodeURIComponent(decodeURIComponent(segment)))
+      .join('/');
+  } catch {
+    return canonical;
   }
 }
 
@@ -187,7 +238,7 @@ export function skillEntryProblems(value: unknown): string[] {
   }
   if (resources === 'dynamic') return problems;
   if (!Array.isArray(resources)) return [...problems, 'resources must be a list of files or "dynamic"'];
-  const seen = new Set<string>();
+  const seen = new Set<string | undefined>();
   for (const resource of resources) {
     if (!isFileEntry(resource)) {
       problems.push(`resource ${JSON.stringify(resource)} must have a uri, a sha256: digest and a size`);
@@ -198,13 +249,14 @@ export function skillEntryProblems(value: unknown): string[] {
       problems.push(`resource "${resource.uri}" must be a URI without a query or fragment`);
       continue;
     }
-    if (seen.has(canonical)) problems.push(`resource "${resource.uri}" is listed more than once`);
-    seen.add(canonical);
+    const key = fileKeyOf(canonical);
+    if (seen.has(key)) problems.push(`resource "${resource.uri}" is listed more than once`);
+    seen.add(key);
     if (!isInsideSkill(root, canonical)) {
       problems.push(`resource "${resource.uri}" is outside the skill directory ${root}`);
     }
   }
-  if (!seen.has(canonicalUri(uri) as string)) problems.push(`resources must include ${uri}`);
+  if (!seen.has(fileKeyOf(uri))) problems.push(`resources must include ${uri}`);
   return problems;
 }
 
@@ -249,36 +301,57 @@ function frontmatterDifferences(entry: unknown, parsed: unknown): string[] {
   return differences;
 }
 
+/** The bytes of a file's contents, which the server sends as text or as base64. */
+function bytesOf(content: { text?: unknown; blob?: unknown }): Uint8Array | undefined {
+  const { text, blob } = content;
+  if (typeof text === 'string') return blob === undefined ? new TextEncoder().encode(text) : undefined;
+  const isBase64 = typeof blob === 'string' && blob.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(blob);
+  return isBase64 ? base64Decode(blob) : undefined;
+}
+
 /** Lists, gets and reads a server's skills over `transport`, checking each entry and file. */
 export class SkillsExtensionClient {
-  constructor(private readonly transport: SkillsClientTransport) {}
+  constructor(
+    private readonly transport: SkillsClientTransport,
+    private readonly options: SkillsClientOptions = {},
+  ) {}
 
   /**
-   * The server's skills: one page when given a cursor, else every page. Throws a `SkillVerificationError` naming
-   * every invalid entry.
+   * The server's skills: one page when given a cursor, else every page; none for a server without the extension.
+   * Throws a `SkillVerificationError` naming every invalid entry and every copy of a skill listed twice, or returns
+   * them in `invalid` with `skipInvalid`.
    */
   async list(params: { cursor?: string } = {}): Promise<SkillsPage> {
+    if ((await this.offered('list')) === false) return { skills: [] };
     const fetchPage = async (cursor: string | undefined) =>
       (await this.transport.request('skills/list', cursor === undefined ? {} : { cursor })) as SkillsPage;
     const pages =
       params.cursor === undefined ? await allPages('skills/list', fetchPage) : [await fetchPage(params.cursor)];
-    const skills = pages.flatMap((page) => page.skills ?? []);
-    const invalid = skills.flatMap((skill: unknown, index) => {
+    const listed: unknown[] = pages.flatMap((page) => page.skills ?? []);
+    const uriOf = (skill: unknown) => (isRecord(skill) && typeof skill['uri'] === 'string' ? skill['uri'] : undefined);
+    const copies = new Map<string | undefined, number>();
+    for (const skill of listed) {
+      const key = fileKeyOf(uriOf(skill) ?? '');
+      copies.set(key, (copies.get(key) ?? 0) + 1);
+    }
+    const skills: SkillsExtensionEntry[] = [];
+    const invalid: InvalidSkillEntry[] = [];
+    for (const [index, skill] of listed.entries()) {
+      const uri = uriOf(skill);
       const problems = skillEntryProblems(skill);
-      const uri = isRecord(skill) && typeof skill['uri'] === 'string' ? skill['uri'] : '';
-      return problems.length > 0 ? [`#${index} ${uri}: ${problems.join('; ')}`] : [];
-    });
-    if (invalid.length > 0) {
-      throw new SkillVerificationError(
-        'entry',
-        '',
-        `skills/list returned invalid entries:\n${invalid.join('\n')}`,
-        invalid,
-      );
+      if (problems.length === 0 && copies.get(fileKeyOf(uri ?? '')) !== 1) problems.push('it is listed more than once');
+      if (problems.length === 0) skills.push(skill as SkillsExtensionEntry);
+      else invalid.push({ index, ...(uri !== undefined && { uri }), reason: problems.join('; ') });
+    }
+    if (invalid.length > 0 && !this.options.skipInvalid) {
+      const lines = invalid.map(({ index, uri = '', reason }) => `#${index} ${uri}: ${reason}`);
+      const message = `skills/list returned invalid entries:\n${lines.join('\n')}`;
+      throw new SkillVerificationError('entry', '', message, lines);
     }
     const [first] = pages;
     return {
       skills,
+      ...(this.options.skipInvalid && { invalid }),
       ...(params.cursor !== undefined && first.nextCursor !== undefined && { nextCursor: first.nextCursor }),
       ...(first.ttlMs !== undefined && { ttlMs: first.ttlMs }),
       ...(first.cacheScope !== undefined && { cacheScope: first.cacheScope }),
@@ -287,6 +360,7 @@ export class SkillsExtensionClient {
 
   /** One skill by its `SKILL.md` URI, listed or not. Throws if the server returns an invalid entry or another skill. */
   async get(uri: string): Promise<SkillsExtensionEntry> {
+    await this.assertOffered('list');
     const { skill } = (await this.transport.request('skills/get', { uri })) as { skill: SkillsExtensionEntry };
     const problems = skillEntryProblems(skill);
     if (problems.length > 0) {
@@ -297,7 +371,7 @@ export class SkillsExtensionClient {
         problems,
       );
     }
-    if (canonicalUri(skill.uri) !== canonicalUri(uri)) {
+    if (fileKeyOf(skill.uri) !== fileKeyOf(uri)) {
       throw new SkillVerificationError('entry', uri, `skills/get for ${uri} returned ${skill.uri}`);
     }
     return skill;
@@ -305,50 +379,70 @@ export class SkillsExtensionClient {
 
   /**
    * Read one file of `skill` and check it: `ref` is a path relative to the skill's directory or an absolute URI, the
-   * skill's own `SKILL.md` by default. The entry must be valid, the file must be inside the skill and listed in the
-   * entry, its size and digest must match, and the frontmatter of the skill's `SKILL.md` must equal the entry's. A
-   * `"dynamic"` skill skips the listing, size and digest checks, not the others.
+   * skill's own `SKILL.md` by default. The entry must be valid and within the limits, the file must be inside the skill
+   * and listed in the entry, its size and digest must match, and the frontmatter of the skill's `SKILL.md` must equal
+   * the entry's. A `"dynamic"` skill skips the listing, size and digest checks, not the others.
    */
   async read(skill: SkillsExtensionEntry, ref = 'SKILL.md'): Promise<SkillFile> {
     const problems = skillEntryProblems(skill);
     if (problems.length > 0) {
+      const uri = String(skill?.uri);
       throw new SkillVerificationError(
         'entry',
-        skill.uri,
-        `the entry of ${skill.uri} is invalid, so none of its files is read: ${problems.join('; ')}`,
+        uri,
+        `the entry of ${uri} is invalid, so none of its files is read: ${problems.join('; ')}`,
         problems,
       );
     }
-    const root = skillRootOf(skill.uri) as string;
+    // The file is compared with the entry that was checked, whatever the caller does to its own meanwhile
+    const entry = {
+      ...skill,
+      resources: skill.resources === 'dynamic' ? skill.resources : skill.resources.map((file) => ({ ...file })),
+    };
+    const { files = SKILL_LIMITS.files, bytes: maxBytes = SKILL_LIMITS.bytes } = this.options.limits ?? {};
+    const resources = entry.resources === 'dynamic' ? [] : entry.resources;
+    const totalBytes = resources.reduce((total, file) => total + file.size, 0);
+    if (resources.length > files || totalBytes > maxBytes) {
+      throw new SkillVerificationError(
+        'limits',
+        entry.uri,
+        `${entry.uri} has ${resources.length} files and ${totalBytes} bytes; at most ${files} files and ${maxBytes} bytes are read`,
+      );
+    }
+    const root = skillRootOf(entry.uri) as string;
     const resolved = new URL(ref, `${root}/`);
     resolved.hash = '';
     if (!isInsideSkill(root, resolved.href)) {
-      throw new SkillVerificationError('unlisted', resolved.href, `${resolved.href} is outside the skill ${skill.uri}`);
+      throw new SkillVerificationError('unlisted', resolved.href, `${resolved.href} is outside the skill ${entry.uri}`);
     }
-    const listed =
-      skill.resources === 'dynamic'
-        ? undefined
-        : skill.resources.find((file) => canonicalUri(file.uri) === resolved.href);
-    if (skill.resources !== 'dynamic' && !listed) {
+    const key = fileKeyOf(resolved.href);
+    const listed = resources.find((file) => fileKeyOf(file.uri) === key);
+    if (entry.resources !== 'dynamic' && !listed) {
       throw new SkillVerificationError(
         'unlisted',
         resolved.href,
-        `${resolved.href} is not a file of the skill ${skill.uri}`,
+        `${resolved.href} is not a file of the skill ${entry.uri}`,
       );
     }
+    await this.assertOffered('list');
     const uri = listed?.uri ?? resolved.href;
-    const result = (await this.transport.request('resources/read', { uri })) as {
+    const maxResponseBytes = this.maxResponseBytesFor(listed?.size ?? maxBytes);
+    const result = (await this.transport.request('resources/read', { uri }, { maxResponseBytes })) as {
       contents?: Array<{ uri: string; mimeType?: string; text?: string; blob?: string }>;
     };
-    const content = result.contents?.find((item) => canonicalUri(item.uri) === resolved.href);
+    const contents = (result.contents ?? []).filter((item) => fileKeyOf(item.uri) === key);
+    const [content] = contents;
     if (!content) throw new SkillVerificationError('unlisted', uri, `resources/read returned no contents for ${uri}`);
-    const bytes =
-      content.text !== undefined ? new TextEncoder().encode(content.text) : base64Decode(content.blob ?? '');
-    if (listed && bytes.byteLength !== listed.size) {
+    const bytes = contents.length === 1 ? bytesOf(content) : undefined;
+    if (!bytes) {
+      throw new SkillVerificationError('contents', uri, `resources/read returned no single text or base64 for ${uri}`);
+    }
+    const expectedSize = listed?.size ?? Math.min(bytes.byteLength, maxBytes);
+    if (bytes.byteLength !== expectedSize) {
       throw new SkillVerificationError(
         'size',
         uri,
-        `${uri} is ${bytes.byteLength} bytes; the skill entry lists ${listed.size}`,
+        `${uri} is ${bytes.byteLength} bytes; ${listed ? 'the skill entry lists' : 'at most this many are read:'} ${expectedSize}`,
       );
     }
     const digest = `sha256:${sha256Hex(bytes)}`;
@@ -366,13 +460,13 @@ export class SkillsExtensionClient {
       ...(content.text !== undefined && { text: content.text }),
       verified: listed !== undefined,
     };
-    if (resolved.href !== canonicalUri(skill.uri)) return file;
+    if (key !== fileKeyOf(entry.uri)) return file;
     const markdown = content.text ?? new TextDecoder().decode(bytes);
     // The parser comes with the first SKILL.md read, so a client that reads none never loads it
     const { frontmatterSizeProblem, parseSkillMdFrontmatter } = await import('../skill/skill-md-parser.js');
     const { frontmatter, body } = parseSkillMdFrontmatter(markdown);
-    const sizeProblem = frontmatterSizeProblem(skill.frontmatter) ?? frontmatterSizeProblem(frontmatter);
-    const differences = sizeProblem ? [shortened(sizeProblem)] : frontmatterDifferences(skill.frontmatter, frontmatter);
+    const sizeProblem = frontmatterSizeProblem(entry.frontmatter) ?? frontmatterSizeProblem(frontmatter);
+    const differences = sizeProblem ? [shortened(sizeProblem)] : frontmatterDifferences(entry.frontmatter, frontmatter);
     if (differences.length > 0) {
       throw new SkillVerificationError(
         'frontmatter',
@@ -386,6 +480,7 @@ export class SkillsExtensionClient {
 
   /** The direct children of a skill directory, every page walked. */
   async readDirectory(uri: string): Promise<SkillDirectoryResource[]> {
+    await this.assertOffered('directoryRead');
     const pages = await allPages(
       'resources/directory/read',
       async (cursor) =>
@@ -395,5 +490,24 @@ export class SkillsExtensionClient {
         })) as { resources?: SkillDirectoryResource[]; nextCursor?: string },
     );
     return pages.flatMap((page) => page.resources ?? []);
+  }
+
+  /** Whether the server declares the extension, and in it the reading of directories; undefined when not known. */
+  private async offered(feature: 'list' | 'directoryRead'): Promise<boolean | undefined> {
+    const capabilities = await this.transport.capabilities?.();
+    if (!capabilities) return undefined;
+    const extension = capabilities.extensions?.[SEP_2640_EXTENSION_ID];
+    return isRecord(extension) && (feature === 'list' || extension['directoryRead'] === true);
+  }
+
+  private async assertOffered(feature: 'list' | 'directoryRead'): Promise<void> {
+    if ((await this.offered(feature)) !== false) return;
+    const setting = feature === 'list' ? SEP_2640_EXTENSION_ID : `${SEP_2640_EXTENSION_ID} with directoryRead`;
+    throw new Error(`The server does not declare the extension ${setting}`);
+  }
+
+  private maxResponseBytesFor(size: number): number {
+    const { maxResponseBytes = isEdgeRuntime() ? EDGE_MAX_RESPONSE_BYTES : Infinity } = this.options;
+    return Math.min(size * JSON_BYTES_PER_BYTE + ANSWER_OVERHEAD, maxResponseBytes);
   }
 }

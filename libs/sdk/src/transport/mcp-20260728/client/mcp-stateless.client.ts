@@ -105,6 +105,8 @@ export function retryAfterMsOf(header: string | null): number | undefined {
 export interface McpStatelessCallOptions extends RemoteTaskWaitOptions {
   /** Who answers the server's questions during this call, in place of the client's `handlers`. */
   handlers?: McpStatelessInputHandlers;
+  /** The most bytes read for this call's answer, in place of the client's `maxResponseBytes`. */
+  maxResponseBytes?: number;
   /** Called with the task the server started for this call. Its `reference` is what `resumeTask()` takes. */
   onTask?: (task: RemoteTask) => void;
 }
@@ -311,7 +313,7 @@ export class McpStatelessClient {
   private async start(
     method: string,
     params: Record<string, unknown>,
-    options: Pick<McpStatelessCallOptions, 'signal' | 'handlers'>,
+    options: Pick<McpStatelessCallOptions, 'signal' | 'handlers' | 'maxResponseBytes'>,
   ): Promise<McpStatelessToolStart> {
     let carriedState: string | undefined;
     let inputResponses: Record<string, Record<string, unknown>> | undefined;
@@ -323,7 +325,7 @@ export class McpStatelessClient {
       if (carriedState !== undefined) attemptParams['requestState'] = carriedState;
 
       const result = await this.withListedSchema(method, params, () =>
-        this.send(method, attemptParams, options.signal),
+        this.send(method, attemptParams, options.signal, options.maxResponseBytes),
       );
 
       const resultType = result['resultType'];
@@ -580,6 +582,7 @@ export class McpStatelessClient {
     method: string,
     params: Record<string, unknown>,
     signal?: AbortSignal,
+    maxResponseBytes?: number,
   ): Promise<Record<string, unknown>> {
     // Each retry MUST use a NEW id — the spec treats the retry as an
     // independent request, not a continuation.
@@ -602,7 +605,7 @@ export class McpStatelessClient {
       );
 
       if (!response.ok) throw await this.httpError(response);
-      payload = await this.readResponse(response);
+      payload = await this.readResponse(response, maxResponseBytes);
     } finally {
       // Cleared on BOTH paths, or a rejected request would keep the timer (and
       // the event loop) alive until it fires.
@@ -683,24 +686,28 @@ export class McpStatelessClient {
     return new McpStatelessError(-32603, `HTTP ${response.status}${body ? `: ${body}` : ''}`, undefined, http);
   }
 
-  private async readResponse(response: Response): Promise<JsonRpcResponse> {
+  private async readResponse(response: Response, maxBytes = this.maxResponseBytes): Promise<JsonRpcResponse> {
     const contentType = response.headers.get('content-type') ?? '';
 
     if (!contentType.includes('text/event-stream')) {
-      const text = await this.readText(response);
+      const text = await this.readText(response, maxBytes);
       if (!text.trim()) return {};
       return JSON.parse(text) as JsonRpcResponse;
     }
 
     let final: JsonRpcResponse | undefined;
     if (response.body) {
-      await this.pumpSse(response.body, (message) => {
-        if (message['method']) {
-          this.options.onNotification?.(message as { method: string; params?: Record<string, unknown> });
-          return;
-        }
-        final = message as JsonRpcResponse;
-      });
+      await this.pumpSse(
+        response.body,
+        (message) => {
+          if (message['method']) {
+            this.options.onNotification?.(message as { method: string; params?: Record<string, unknown> });
+            return;
+          }
+          final = message as JsonRpcResponse;
+        },
+        maxBytes,
+      );
     }
     return final ?? {};
   }
@@ -709,23 +716,23 @@ export class McpStatelessClient {
     return this.options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
   }
 
-  private responseTooLarge(): McpStatelessError {
-    return new McpStatelessError(-32603, `The server's answer is larger than ${this.maxResponseBytes} bytes`);
+  private responseTooLarge(maxBytes: number): McpStatelessError {
+    return new McpStatelessError(-32603, `The server's answer is larger than ${maxBytes} bytes`);
   }
 
-  /** Read a whole body as text, cancelling it once it passes `maxResponseBytes`. */
-  private async readText(response: Response): Promise<string> {
+  /** Read a whole body as text, cancelling it once it passes `maxBytes`. */
+  private async readText(response: Response, maxBytes = this.maxResponseBytes): Promise<string> {
     if (!response.body) return '';
     const reader = response.body.getReader();
-    const received = new ReceivedBytes(this.maxResponseBytes);
+    const received = new ReceivedBytes(maxBytes);
     let bytes = 0;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > this.maxResponseBytes) {
+      if (bytes > maxBytes) {
         await reader.cancel().catch(() => undefined);
-        throw this.responseTooLarge();
+        throw this.responseTooLarge(maxBytes);
       }
       received.add(value);
     }
@@ -739,17 +746,18 @@ export class McpStatelessClient {
   private async pumpSse(
     body: ReadableStream<Uint8Array>,
     onMessage: (message: Record<string, unknown>) => void,
+    maxBytes = this.maxResponseBytes,
   ): Promise<void> {
     const reader = body.getReader();
     const decoder = new TextDecoder();
     const encoder = new TextEncoder();
     const pendingDecoder = new TextDecoder('utf-8', { ignoreBOM: true });
-    const pending = new ReceivedBytes(this.maxResponseBytes);
+    const pending = new ReceivedBytes(maxBytes);
     let pendingBytes = 0;
     let tail = '';
     const tooLarge = async () => {
       await reader.cancel().catch(() => undefined);
-      return this.responseTooLarge();
+      return this.responseTooLarge(maxBytes);
     };
 
     for (;;) {
@@ -759,7 +767,7 @@ export class McpStatelessClient {
       if (!/\r?\n\r?\n/.test(tail + text)) {
         const encoded = encoder.encode(text);
         pendingBytes += encoded.byteLength;
-        if (pendingBytes > this.maxResponseBytes) throw await tooLarge();
+        if (pendingBytes > maxBytes) throw await tooLarge();
         pending.add(encoded);
         tail = (tail + text).slice(-3);
         continue;
@@ -770,7 +778,7 @@ export class McpStatelessClient {
       while ((separator = buffer.search(/\r?\n\r?\n/)) !== -1) {
         const block = buffer.slice(0, separator);
         buffer = buffer.slice(separator).replace(/^\r?\n\r?\n/, '');
-        if (utf8Length(block) > this.maxResponseBytes) throw await tooLarge();
+        if (utf8Length(block) > maxBytes) throw await tooLarge();
 
         const data = block
           .split(/\r?\n/)
@@ -788,7 +796,7 @@ export class McpStatelessClient {
       }
       const encoded = encoder.encode(buffer);
       pendingBytes = encoded.byteLength;
-      if (pendingBytes > this.maxResponseBytes) throw await tooLarge();
+      if (pendingBytes > maxBytes) throw await tooLarge();
       pending.add(encoded);
       tail = buffer.slice(-3);
     }

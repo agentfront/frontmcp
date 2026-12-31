@@ -150,6 +150,7 @@ export class DirectClientImpl implements DirectClient {
     this.events = new EventsClient(transport, eventsOptions);
     this.skills = new SkillsExtensionClient({
       request: (method, params) => mcpClient.request({ method, params }, anyResultSchema),
+      capabilities: () => capabilities,
     });
   }
 

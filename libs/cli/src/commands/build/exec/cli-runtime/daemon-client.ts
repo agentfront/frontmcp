@@ -163,8 +163,9 @@ function createDaemonClient(socketPath, options) {
 
   // The MCP Skills extension (SEP-2640) over the socket, each skill file checked against its entry
   var skills;
+  var serverCapabilities;
   function skillsClient() {
-    skills = skills || new (require('@frontmcp/sdk').SkillsExtensionClient)({ request: call });
+    skills = skills || new (require('@frontmcp/sdk').SkillsExtensionClient)({ request: function(method, params) { return call(method, params); }, capabilities: function() { return serverCapabilities; } });
     return skills;
   }
 
@@ -181,7 +182,10 @@ function createDaemonClient(socketPath, options) {
     connect: function() {
       var capabilities = onElicitation ? { elicitation: { form: {} } } : {};
       return call('initialize', { protocolVersion: PROTOCOL_VERSION, capabilities: capabilities, clientInfo: CLIENT_INFO })
-        .then(function() { return notify('notifications/initialized'); });
+        .then(function(result) {
+          serverCapabilities = result && result.capabilities;
+          return notify('notifications/initialized');
+        });
     },
     callTool: function(name, args) {
       return call('tools/call', { name: name, arguments: args || {} });

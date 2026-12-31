@@ -285,6 +285,13 @@ const CodingStandards = await skillDir('./skills/coding-standards');
 
 A relative path resolves against the directory of the file that calls `skillDir()` (here, `skills/` next to it), then the working directory; an absolute path is used as is. Up to 1.9.4 a relative path was not found at all.
 
+What clients get of the folder (since 2.0):
+
+- Names that begin with a dot are not published, in no folder of the skill, and neither is a link that leads to one (BC2-493). The start warns with their number. Builds and installs leave them out too.
+- Each other file is sent as it is on disk, and the entry in `skills/list` has the digest of those bytes. Text that is not UTF-8 is sent as a `blob`.
+- Frontmatter follows YAML 1.2: a date stays text. `metadata` maps strings to strings, so quote a version: `version: '1.0'`. The log warns about an entry that clients refuse.
+- Clients need only accept 512 files and 16 MiB per skill.
+
 The `SKILL.md` file uses YAML frontmatter for metadata, followed by the instructions body:
 
 ```markdown
@@ -412,7 +419,7 @@ class StandardsApp {}
 class MyServer {}
 ```
 
-A skill's `id` (its `name`, when it sets none) names one skill of the whole server. Two skills may share a `name` at different paths (`skillPath: ['ops', 'runbook']` and `['help', 'runbook']`) when one of them sets an `id` of its own, in `@Skill` or in the frontmatter of its `SKILL.md`. Two skills with one id stop the server since 2.0, `registerSkillContent()` refuses the second with `INVALID_PARAMS`, and an auto-updated package version that brings one is not loaded. The same skill registered by two apps is one skill: one class or `skill()` result, one folder that each reads with `skillDir()`, or one package that each loads. Leave out a package's skill whose id is taken with that app's `filter: { exclude: { skills: ['runbook'] } }`.
+A skill's `id` (its `name`, when it sets none) names one skill of the whole server, and so does its `skill://` path: two skills at one path stop the start (BC2-494). Two skills may share a `name` at different paths (`skillPath: ['ops', 'runbook']` and `['help', 'runbook']`) when one of them sets an `id` of its own, in `@Skill` or in the frontmatter of its `SKILL.md`. Two skills with one id stop the server since 2.0, `registerSkillContent()` refuses the second with `INVALID_PARAMS`, and an auto-updated package version that brings one is not loaded. The same skill registered by two apps is one skill: one class or `skill()` result, one folder that each reads with `skillDir()`, or one package that each loads. Leave out a package's skill whose id is taken with that app's `filter: { exclude: { skills: ['runbook'] } }`.
 
 ## Installing a Project's `@Skill` on a User's Machine
 

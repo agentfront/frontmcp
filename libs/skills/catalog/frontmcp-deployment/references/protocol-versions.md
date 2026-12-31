@@ -405,6 +405,28 @@ Skills over MCP (`skill://` resources plus `skills/search` / `skills/load` /
 `skills/list`) share the same handler set, so they are available under
 2026-07-28 with no extra configuration.
 
+`SkillsExtensionClient` reads the skills of any server of the extension, and checks each file against its entry:
+
+```ts
+import { McpStatelessClient, SkillsExtensionClient } from '@frontmcp/sdk';
+
+const client = new McpStatelessClient({ url: 'https://example.com/mcp' });
+const { capabilities } = await client.discover();
+const skills = new SkillsExtensionClient(
+  {
+    request: (method, params, options) => client.request(method, params, options),
+    capabilities: () => capabilities as { extensions?: Record<string, unknown> },
+  },
+  { skipInvalid: true }, // else one invalid entry refuses the listing
+);
+const { skills: entries, invalid } = await skills.list();
+const { body } = await skills.read(entries[0]); // SKILL.md; or read(entry, 'references/limits.md')
+```
+
+A file that fails a check throws a `SkillVerificationError` with a `reason`; do not load it, and for a `SKILL.md` not the
+skill. A skill above 512 files or 16 MiB is refused unless `limits` allows it. On an edge runtime a file whose answer is
+larger than 24 MiB is refused; set `maxResponseBytes` for another limit.
+
 ## Common Mistakes
 
 ❌ Reusing the JSON-RPC id on an MRTR retry — it MUST be a new id

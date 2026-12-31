@@ -135,6 +135,25 @@ export function findSkillByPath(scope: ScopeEntry, skillPath: string): SkillEntr
 }
 
 /**
+ * The skill whose file a `skill://{+skillPath}/{+filePath}` URI names, and the file's path in it. The template gives the
+ * first segment as the skill, so a skill at a path of several is found by the longest path that is one.
+ */
+export function findSkillOfFile(
+  scope: ScopeEntry,
+  { skillPath, filePath }: { skillPath: string; filePath: string },
+): { skill: SkillEntry; filePath: string } | undefined {
+  const uriPath = `${skillPath}/${filePath}`;
+  let found: { skill: SkillEntry; filePath: string } | undefined;
+  for (const skill of getSepServedSkills(scope)) {
+    const root = `${skill.getSkillPath()}/`;
+    if (!uriPath.startsWith(root) || uriPath.length === root.length) continue;
+    const inSkill = uriPath.slice(root.length);
+    if (!found || inSkill.length < found.filePath.length) found = { skill, filePath: inSkill };
+  }
+  return found;
+}
+
+/**
  * Load a skill addressed by its `<skill-path>`, asserting MCP visibility and that the
  * `skills:filter` flow lets the caller see it. It waits for a plugin's runtime skills first, and a
  * path that names no skill while they haven't loaded answers the retryable {@link SkillBundleNotLoadedError}.
@@ -252,6 +271,16 @@ function isTextMimeType(mimeType: string): boolean {
   return false;
 }
 
+/** Whether bytes read as text give the same bytes again; the digest of a skill's file covers the bytes on disk. */
+function isUtf8(bytes: Uint8Array): boolean {
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Read an arbitrary file inside a skill directory by URI-relative path.
  *
@@ -269,8 +298,8 @@ function isTextMimeType(mimeType: string): boolean {
  *
  * A hidden file (a segment that begins with a dot, or a link that leads to one) is not found.
  *
- * Returns either a text or blob result depending on the MIME type, so
- * binary assets (images, archives) are not corrupted by UTF-8 decoding.
+ * Returns a text or a blob result depending on the MIME type, and a blob for text that is not UTF-8, so
+ * no file is corrupted by UTF-8 decoding.
  */
 export async function readSkillFileByPath(instance: SkillInstance, filePath: string): Promise<SkillFileReadResult> {
   // Reject empty / SKILL.md (handled by the dedicated SKILL.md route).
@@ -406,7 +435,7 @@ export async function readSkillFileByPath(instance: SkillInstance, filePath: str
     throw new SkillResourceNotFoundError(`skill://${instance.getSkillPath()}/${filePath}`);
   }
 
-  if (!isTextMimeType(mimeType)) {
+  if (!isTextMimeType(mimeType) || !isUtf8(buffer)) {
     const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
     return { kind: 'blob', blob: buf.toString('base64'), mimeType };
   }

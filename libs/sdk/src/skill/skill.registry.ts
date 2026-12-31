@@ -59,12 +59,18 @@ const DEFAULT_LIST_LIMIT = 50;
  *   other in the second. An id that is its own path addresses only that skill.
  * - Two skills with one id (a skill without an id has its name for it): `skills/load`, the search index and the reads
  *   of a skill's files find its content by the id. One that two apps register is one skill ({@link isSameSkill}).
+ * - Two skills at one `<skill-path>`: their one URI reads the first, and a host refuses a listing that has it twice.
  */
 function findSkillCollision(skills: readonly SkillEntry[]): { skill: SkillEntry; reason: string } | undefined {
   const byPath = new Map<string, SkillEntry>();
   for (const skill of skills) {
     const path = skill.getSkillPath();
-    if (!byPath.has(path)) byPath.set(path, skill);
+    const other = byPath.get(path);
+    if (!other) byPath.set(path, skill);
+    else if ((other.metadata.id ?? other.name) !== (skill.metadata.id ?? skill.name)) {
+      const ids = [other, skill].map((s) => `"${s.metadata.id ?? s.name}"`).join(' and ');
+      return { skill, reason: `the skills ${ids} are both at skill://${path}. Give one another name or skillPath.` };
+    }
   }
   const byId = new Map<string, SkillEntry>();
   for (const skill of skills) {

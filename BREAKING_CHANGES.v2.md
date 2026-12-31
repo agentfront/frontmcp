@@ -7830,6 +7830,116 @@ await client.callTool('export', {}, { maxWaitMs: 60_000 });
 
 **Automatic fix:** no
 
+## BC2-493: A skill does not publish files and folders whose names begin with a dot
+
+**Package:** `@frontmcp/sdk, @frontmcp/skill-bundles, frontmcp` | **Category:** change | **Severity:** medium
+
+In 2.0 a file or folder whose name begins with a dot stays out of a skill: of its entry in `skills/list` and `skills/get`, of `resources/read` and `resources/directory/read`, of the references and examples that `skills/load` names, of a Worker's bundle, and of what `frontmcp build`, `<bin> install`, `frontmcp skills install` and `frontmcp skills export` copy. So does a link that leads to one. The official MCP server package leaves them out too.
+
+The start warns with the folder and the number of names left out. There is no option to publish them.
+
+To change: rename what clients of the skill need.
+
+**Before:**
+
+```typescript
+skills/deploy/SKILL.md
+skills/deploy/.templates/service.yaml // 1.x: listed, and read by clients
+```
+
+**After:**
+
+```typescript
+skills / deploy / SKILL.md;
+skills / deploy / templates / service.yaml; // 2.0: a name with a dot in front stays on the server
+```
+
+**Automatic fix:** no
+
+## BC2-494: A skill's entry lists its files as they are on disk
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+What `skills/list` and `skills/get` say of a skill is now what a client reads:
+
+- Two skills at one `skill://` path stop the start, with the ids of both. Clients refuse a listing that has one URI twice.
+- Frontmatter follows YAML 1.2, as other clients of the Skills extension read it: a date stays the text it is (1.x sends `2026-01-01` as `2026-01-01T00:00:00.000Z`), and `<<` is a key and merges nothing.
+- A text file that is not UTF-8 is sent as a `blob` with the bytes on disk. 1.x sends text in which some characters are replaced.
+- `resources/directory/read` lists folders without files, and answers one with an empty page. 1.x answers `-32602`. It also answers for a skill of a read-only external provider.
+- The files of a skill whose `skillPath` has several segments can be read. 1.x lists them and answers `-32602`.
+- The log warns once about an entry that clients refuse, such as one with a number in `metadata`.
+
+To change: give one of two skills at one path another `name` or `skillPath`, and write out what `<<` merged.
+
+**Before:**
+
+```typescript
+@Skill({ id: 'one', name: 'runbook', … }) // 1.x: both listed as skill://runbook/SKILL.md,
+@Skill({ id: 'two', name: 'runbook', … }) // and the first one read
+```
+
+**After:**
+
+```typescript
+@Skill({ id: 'one', name: 'runbook', … })
+@Skill({ id: 'two', name: 'runbook', skillPath: ['ops', 'runbook'], … })
+```
+
+**Automatic fix:** no
+
+## BC2-495: The skills client refuses more of what a server sends
+
+**Package:** `@frontmcp/sdk, @frontmcp/testing` | **Category:** change | **Severity:** low
+
+`SkillsExtensionClient`, which `DirectClient` and `McpTestClient.skills` use, checks what the official SDK's client checks:
+
+- `list()` refuses every copy of a skill listed twice. With the new option `skipInvalid` it returns the valid entries, and the others in `invalid`.
+- `read()` checks the entry first, and asks only for files inside the skill, also for a skill with `"dynamic"` files. A name matches however it is percent-encoded.
+- An answer with two contents for the file, with text and a blob, or with a blob that is not base64 is refused (`reason: 'contents'`).
+- A skill above 512 files or 16 MiB is refused before a file is read (`reason: 'limits'`). `limits` raises that.
+- An answer may take 6 times the listed size of its file and 64 KiB, so each file within the limits can be read, and a small one cannot fill the memory. On an edge runtime the most is 24 MiB; `maxResponseBytes` sets another.
+- Without the extension in the server's capabilities, `list()` returns no skills, and the other methods throw before a request. `readDirectory()` needs `directoryRead`.
+
+To change: raise `limits` for larger skills. A transport of your own passes `maxResponseBytes` on, and may give the server's `capabilities`.
+
+**Before:**
+
+```typescript
+const { skills } = await client.skills.list(); // 1.x: a skill listed twice is returned twice
+```
+
+**After:**
+
+```typescript
+const skills = new SkillsExtensionClient(transport, { skipInvalid: true });
+const { skills: valid, invalid } = await skills.list(); // 2.0: refused, or named in `invalid`
+```
+
+**Automatic fix:** no
+
+## BC2-496: `publicAccess.resources` decides about every resource that is not a skill
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+The rules for skills decide who sees and reads the files of skills. In 2.0 a resource of your own, or of a remote app, whose URI begins with `skill://` follows `publicAccess.resources` like any other resource, for anonymous callers.
+
+To change: list such a resource in `publicAccess.resources` when anonymous callers may read it.
+
+**Before:**
+
+```typescript
+auth: { mode: 'public', publicAccess: { tools: [], prompts: [] } }
+// 1.x: a resource of your own at skill://notes/today follows the rules for skills
+```
+
+**After:**
+
+```typescript
+auth: { mode: 'public', publicAccess: { tools: [], prompts: [], resources: ['skill://notes/today'] } }
+```
+
+**Automatic fix:** no
+
 ## BC2-480: No cursor of an event stream or of the events client passes an event that was not received
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low

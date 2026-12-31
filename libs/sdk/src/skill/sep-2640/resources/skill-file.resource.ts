@@ -12,7 +12,7 @@ import type { SkillInstance } from '../../skill.instance';
 import {
   assertSkillReadable,
   findAndLoadSkillByPath,
-  findSkillByPath,
+  findSkillOfFile,
   getSepVisibleSkills,
   readSkillFileByPath,
 } from '../sep-2640.resource-helpers';
@@ -92,21 +92,21 @@ export class Sep2640SkillFileResource extends ResourceContext<Params> {
 
     // Find the instance to read from. We don't go through findAndLoadSkillByPath
     // because we don't need the SkillContent — only the base directory.
-    const entry = findSkillByPath(this.scope, params.skillPath);
-    if (!entry) {
+    const found = findSkillOfFile(this.scope, params);
+    if (!found) {
       // Fallback: attempt a load to surface the same error users see for SKILL.md
       await findAndLoadSkillByPath(this.scope, params.skillPath);
       throw new SkillResourceNotFoundError(uri);
     }
-    if (!(await isSkillServable(this.scope, entry))) {
+    if (!(await isSkillServable(this.scope, found.skill))) {
       throw new SkillResourceNotFoundError(uri);
     }
 
-    const instance = entry as SkillInstance;
+    const instance = found.skill as SkillInstance;
     // A skill the caller may not use answers as an unknown skill's files do: not found, naming its SKILL.md
-    const skillMdUri = `skill://${params.skillPath}/SKILL.md`;
+    const skillMdUri = `skill://${instance.getSkillPath()}/SKILL.md`;
     await assertSkillReadable(this.scope, instance, this.getAuthInfo() as Record<string, unknown>, skillMdUri);
-    const result = await readSkillFileByPath(instance, params.filePath);
+    const result = await readSkillFileByPath(instance, found.filePath);
 
     // Emit the MCP `TextResourceContents` branch for text files and the
     // `BlobResourceContents` branch for binary assets (PNG, JPEG,
@@ -123,5 +123,5 @@ export class Sep2640SkillFileResource extends ResourceContext<Params> {
 
 markSkillResource(Sep2640SkillFileResource);
 serveOnly(Sep2640SkillFileResource, {
-  serves: (scope, _uri, { skillPath }) => findSkillByPath(scope, skillPath) !== undefined,
+  serves: (scope, _uri, { skillPath, filePath }) => findSkillOfFile(scope, { skillPath, filePath }) !== undefined,
 });
