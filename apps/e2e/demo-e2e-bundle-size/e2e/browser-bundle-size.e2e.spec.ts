@@ -296,8 +296,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +8,025 and +8,025: the repairs for 2.0.0-rc.4 (state per server name, limits on what the server reads,
   // approvals per call, remote tools, sessions, jobs and widgets), with 512 bytes to spare
   // Then +605 and +606: #2364, #2356, and MCP Events over HTTP with a position for each event, with 512 bytes to spare
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_644_560 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_652_442 },
+  // Then +1,995 and +1,991: tasks of remote apps, the entries of skills and the pages of remote apps, with 512 bytes to
+  // spare
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_646_555 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_654_433 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
