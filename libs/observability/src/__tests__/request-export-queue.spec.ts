@@ -173,6 +173,46 @@ describe('RequestExportQueue', () => {
     expect(exports.map(({ records }) => records)).toEqual([['a1'], ['a1', 'b1', 'c1']]);
   });
 
+  it('waits for the longest of the waits that overlapping exports are asked for', async () => {
+    const queue = queueWith();
+    const answers: Array<(result: SendResult) => void> = [];
+    answer = () => new Promise((resolve) => answers.push(resolve));
+    recordIn(requestNamed('a'), queue, 'a1');
+    recordIn(requestNamed('b'), queue, 'b1');
+    await jest.advanceTimersByTimeAsync(QUIET_MS);
+    answers[0]({ done: 0, retryAfterMs: 60_000 });
+    await jest.advanceTimersByTimeAsync(0);
+    answers[1]({ done: 0, retryAfterMs: 0 });
+    answer = takeAll;
+
+    await jest.advanceTimersByTimeAsync(50_000);
+    recordIn(requestNamed('c'), queue, 'c1');
+    await jest.advanceTimersByTimeAsync(QUIET_MS);
+    expect(exports).toHaveLength(2);
+    await jest.advanceTimersByTimeAsync(10_000);
+    recordIn(requestNamed('d'), queue, 'd1');
+    await jest.advanceTimersByTimeAsync(QUIET_MS);
+
+    expect([...exports[2].records].sort()).toEqual(['a1', 'b1', 'c1', 'd1']);
+  });
+
+  it('loses no record of another request when the clock goes on while it chooses what to send', async () => {
+    const queue = queueWith({ maxWaitMs: 1_000 });
+    // Its timer never fires, so its batch stays open
+    jest.spyOn(globalThis, 'setTimeout').mockImplementationOnce(() => 0 as never);
+    recordIn(requestNamed('a'), queue, 'a1');
+    await jest.advanceTimersByTimeAsync(1_000 + QUIET_MS - 1);
+    recordIn(requestNamed('b'), queue, 'b1');
+    let readings = 0;
+    const now = Date.now();
+    jest.spyOn(Date, 'now').mockImplementation(() => now + readings++);
+
+    await jest.advanceTimersByTimeAsync(QUIET_MS);
+    await queue.flush();
+
+    expect(exports.flatMap(({ records }) => records).sort()).toEqual(['a1', 'b1']);
+  });
+
   it('keeps only the records that are not done with, and sends them with the next request', async () => {
     const queue = queueWith();
     answer = async () => ({ done: 2 });

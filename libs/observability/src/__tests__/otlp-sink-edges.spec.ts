@@ -148,6 +148,28 @@ describe('OtlpSink (edges)', () => {
     }
   });
 
+  it('waits for the longest of the waits that overlapping exports are asked for', async () => {
+    jest.useFakeTimers();
+    try {
+      const answers: Array<(response: Response) => void> = [];
+      fetchSpy.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+      const sink = new OtlpSink({ endpoint: 'http://localhost:4318', batchSize: 1, flushIntervalMs: 1_000 });
+      sink.write(makeEntry());
+      sink.write(makeEntry());
+      answers[0](new Response('', { status: 429, headers: { 'retry-after': '60' } }));
+      await jest.advanceTimersByTimeAsync(0);
+      answers[1](new Response('', { status: 503 }));
+
+      await jest.advanceTimersByTimeAsync(58_000);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      await jest.advanceTimersByTimeAsync(3_000);
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    }
+  });
+
   it('handles non-ok response when body.text() also fails', async () => {
     const failingResponse = {
       ok: false,

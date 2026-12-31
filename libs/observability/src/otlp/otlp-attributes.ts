@@ -4,7 +4,8 @@ import type { Attributes, AttributeValue, HrTime } from '@opentelemetry/api';
 export interface OtlpValue {
   stringValue?: string;
   intValue?: string;
-  doubleValue?: number;
+  /** `NaN` and the infinities as text: JSON has no number for them. */
+  doubleValue?: number | string;
   boolValue?: boolean;
   arrayValue?: { values: OtlpValue[] };
 }
@@ -23,7 +24,8 @@ export function otlpText(text: string): string {
 
 /** A number as an integer, unless `String()` can write an exponent for it, which is no 64-bit integer. */
 export function otlpNumber(value: number): OtlpValue {
-  return Number.isSafeInteger(value) ? { intValue: String(value) } : { doubleValue: value };
+  if (Number.isSafeInteger(value)) return { intValue: String(value) };
+  return { doubleValue: Number.isFinite(value) ? value : String(value) };
 }
 
 function otlpValue(value: AttributeValue | null | undefined): OtlpValue {

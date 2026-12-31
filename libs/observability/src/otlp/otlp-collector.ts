@@ -1,4 +1,4 @@
-import { redactSecrets } from '@frontmcp/utils';
+import { classifyIpAddress, redactSecrets } from '@frontmcp/utils';
 
 /** How long the collector may take to answer one export. */
 export const EXPORT_TIMEOUT_MS = 10_000;
@@ -62,6 +62,14 @@ function credentialsOf(headers: Record<string, string>): string[] {
     .flatMap(([, value]) => [value, value.slice(value.indexOf(' ') + 1)]);
 }
 
+/** Whether what is sent to `address` crosses a network unencrypted. */
+function isSentInTheClear(address: string): boolean {
+  if (!URL.canParse(address)) return false;
+  const { protocol, hostname } = new URL(address);
+  const isThisMachine = hostname === 'localhost' || classifyIpAddress(hostname)?.range === 'loopback';
+  return protocol === 'http:' && !isThisMachine;
+}
+
 /** The wait a `Retry-After` header names, in seconds or as a date, up to a limit. */
 function retryAfterMsOf(header: string | null): number {
   if (!header) return 0;
@@ -81,6 +89,11 @@ export class OtlpCollector {
     while (path && base.endsWith('/')) base = base.slice(0, -1);
     this.url = base + path;
     this.credentials = [this.url, ...credentialsIn(endpoint), ...credentialsOf(headers)];
+    if (credentialsOf(headers).length > 0 && isSentInTheClear(this.url)) {
+      console.warn(
+        `[${options.name}] The headers go unencrypted to ${new URL(this.url).origin}: set ${options.setting} to an https:// address.`,
+      );
+    }
   }
 
   /**

@@ -134,6 +134,36 @@ describe('the script of the dashboard page', () => {
     expect(new Set(shown.tags)).toEqual(new Set(['provider', 'div']));
   });
 
+  it.each<[string, (signal: AbortSignal) => Promise<Response>]>([
+    [
+      'never answers',
+      (signal) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason))),
+    ],
+    [
+      'stops in the middle of its answer',
+      async (signal) =>
+        new Response(
+          new ReadableStream({
+            start: (body) => signal.addEventListener('abort', () => body.error(signal.reason)),
+          }),
+        ),
+    ],
+  ])('gives up after ten seconds on a server that %s', async (_server, answer) => {
+    const deadlines: number[] = [];
+    const timeout = (milliseconds: number) => {
+      deadlines.push(milliseconds);
+      return AbortSignal.timeout(20);
+    };
+
+    const shown = await runDashboardPage(inlinePage, async (_url, init) => answer(init?.signal as AbortSignal), {
+      timeout,
+    });
+
+    expect(deadlines).toEqual([10_000]);
+    expect(shown.text).toContain('Connection Failed');
+    expect(shown.text).toContain('timeout');
+  });
+
   it('leaves the settings of a page from cdn.entrypoint as they are', () => {
     const page = generateDashboardHtml(
       dashboardPluginOptionsSchema.parse({ enabled: true, cdn: { entrypoint: 'https://cdn.example.com/ui.js' } }),

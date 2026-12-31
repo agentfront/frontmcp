@@ -417,9 +417,11 @@ function generateInlineDashboardHtml(options: DashboardPluginOptions, mcpPath: s
      */
     async function callTool(name, args) {
       const protocolVersion = '2026-07-28';
+      const signal = AbortSignal.timeout(10000);
       const response = await fetch(config.mcpPath, {
         method: 'POST',
         credentials: 'same-origin',
+        signal,
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
@@ -442,7 +444,7 @@ function generateInlineDashboardHtml(options: DashboardPluginOptions, mcpPath: s
           }
         })
       });
-      const answer = await response.json().catch(() => null);
+      const answer = await response.json().catch(() => signal.throwIfAborted());
       const content = answer?.result?.content?.[0];
       if (answer?.error || answer?.result?.isError || content?.type !== 'text') {
         const reason = answer?.error?.message ?? content?.text;

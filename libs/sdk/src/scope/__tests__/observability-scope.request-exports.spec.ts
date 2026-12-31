@@ -122,6 +122,22 @@ describe('observability exports of a request', () => {
     expect(logger.info).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [true, "Worker's entry has to hand over @opentelemetry/sdk-trace", false],
+    [false, '@opentelemetry/exporter-trace-otlp-http and @opentelemetry/sdk-trace installed', true],
+  ])('on a Worker: %s, says what the export needs there', (onWorker, needed, namesNodeExporter) => {
+    isWorker = onWorker;
+    registerOtlpTracerProviderFromEnv.mockImplementationOnce(() => {
+      throw new Error('no trace SDK');
+    });
+
+    start();
+
+    const warnings = logger.warn.mock.calls.map(([message]) => String(message)).join();
+    expect(warnings).toContain(needed);
+    expect(warnings.includes('exporter-trace-otlp-http')).toBe(namesNodeExporter);
+  });
+
   it.each([false, true])('starts with the plugin and without traces when @opentelemetry/api is missing', (onWorker) => {
     isWorker = onWorker;
     isApiMissing = true;

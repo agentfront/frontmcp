@@ -123,7 +123,9 @@ export class OtlpSink implements LogSink {
   private async exportBatch(): Promise<void> {
     const records = this.batch.splice(0);
     const { done, retryAfterMs } = await this.collector.send(records.map((record) => JSON.stringify(record)));
-    if (retryAfterMs !== undefined) this.pausedUntil = Date.now() + Math.max(retryAfterMs, RETRY_PAUSE_MS);
+    if (retryAfterMs !== undefined) {
+      this.pausedUntil = Math.max(this.pausedUntil, Date.now() + Math.max(retryAfterMs, RETRY_PAUSE_MS));
+    }
     if (done < records.length) this.requeue(records.slice(done));
   }
 

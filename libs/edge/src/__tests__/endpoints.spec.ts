@@ -200,6 +200,24 @@ describe('createEdgeMcp() with metrics', () => {
       logged.mockRestore();
     }
   });
+
+  it('closes what the server opened when it refuses to start', async () => {
+    const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const onShutdown = jest.fn();
+    const connection = { name: 'connection', provide: Symbol('connection'), useValue: { onShutdown } };
+    try {
+      const metricsWithoutToken = { enabled: true, auth: 'token', tokenEnv: 'UNSET_TOKEN' };
+      const edge = createEdgeMcp(
+        configOf({ apps: [BillingApp], providers: [connection], metrics: metricsWithoutToken }),
+      );
+
+      await edge.fetch(new Request(`${ORIGIN}/healthz`));
+
+      expect(onShutdown).toHaveBeenCalledTimes(1);
+    } finally {
+      logged.mockRestore();
+    }
+  });
 });
 
 describe('createEdgeMcp() and createFetchHandler() with one configuration', () => {

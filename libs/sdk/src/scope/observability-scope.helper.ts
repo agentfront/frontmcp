@@ -16,7 +16,7 @@ import { keepRequestAlive } from '../context/frontmcp-context-storage';
 import LoggerRegistry from '../logger/logger.registry';
 import type ProviderRegistry from '../provider/provider.registry';
 import { probeOptionalDependency } from './optional-dependency.util';
-import { hasRegisteredTracerProvider, registerExportingTracerProvider } from './tracer-provider.utils';
+import { hasRegisteredTracerProvider, registerExportingTracerProvider, type SdkTrace } from './tracer-provider.utils';
 
 export interface ObservabilityScopeOptions {
   config: Exclude<ObservabilityOptionsInput, false | undefined>;
@@ -80,7 +80,9 @@ function registerOtlpTracerProvider(
   } catch (e) {
     logger.warn(
       'observability: tracing.exportFromEnv is set, but the OTLP exporter could not be set up, so no traces are ' +
-        'exported. It needs @opentelemetry/exporter-trace-otlp-http and @opentelemetry/sdk-trace installed.',
+        (request
+          ? "exported. The Worker's entry has to hand over @opentelemetry/sdk-trace, and the endpoint needs its scheme."
+          : 'exported. It needs @opentelemetry/exporter-trace-otlp-http and @opentelemetry/sdk-trace installed.'),
       { error: redactSecrets(e instanceof Error ? e.message : String(e), [endpoint]) },
     );
     return;
@@ -224,8 +226,9 @@ export function observabilityPlugins({
               registerOtlpTracerProvider(ObservabilityPluginModule, otlpEndpoint, logger, request);
             } else {
               if (isDevelopment()) {
-                const sdkTrace = requireOptionalModule<any>('@opentelemetry/sdk-trace', () =>
-                  require('@opentelemetry/sdk-trace'),
+                const sdkTrace = requireOptionalModule<SdkTrace & { ConsoleSpanExporter: new () => unknown }>(
+                  '@opentelemetry/sdk-trace',
+                  () => require('@opentelemetry/sdk-trace'),
                 );
                 const { PrettySpanExporter, samplerFromEnv } = ObservabilityPluginModule;
                 const exporter = PrettySpanExporter ? new PrettySpanExporter() : new sdkTrace.ConsoleSpanExporter();

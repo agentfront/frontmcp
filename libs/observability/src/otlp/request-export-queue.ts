@@ -87,7 +87,9 @@ export class RequestExportQueue {
     this.attempts.add(attempt);
     const { done, retryAfterMs } = await this.options.send(records.map(({ json }) => json));
     this.attempts.delete(attempt);
-    if (retryAfterMs !== undefined) this.retryAt = Date.now() + Math.max(retryAfterMs, RETRY_PAUSE_MS);
+    if (retryAfterMs !== undefined) {
+      this.retryAt = Math.max(this.retryAt, Date.now() + Math.max(retryAfterMs, RETRY_PAUSE_MS));
+    }
 
     const kept = records.slice(done).map(({ json }) => ({ json }));
     this.queued = [...kept, ...this.queued];
@@ -131,8 +133,11 @@ export class RequestExportQueue {
     batch.isOpen = false;
     if (Date.now() < this.retryAt) return;
 
-    const records = this.queued.filter((record) => !this.isSentByItsRequest(record));
-    this.queued = this.queued.filter((record) => this.isSentByItsRequest(record));
+    // In one pass: a record would be in neither list if the clock went on between two
+    const records: QueuedRecord[] = [];
+    const kept: QueuedRecord[] = [];
+    for (const record of this.queued) (this.isSentByItsRequest(record) ? kept : records).push(record);
+    this.queued = kept;
     await this.send(records);
   }
 }

@@ -5529,7 +5529,8 @@ registerOptionalModule('@frontmcp/observability', observability);
 
 The Worker then serves `/metrics`. Set the token of `auth: 'token'` with `wrangler secret put`: without it, the Worker
 refuses to start too. Without use for `/metrics`, take `metrics` out. A Worker that `frontmcp build --target cloudflare`
-builds hands the package over by itself.
+builds hands the package over by itself. A Node server with `metrics` needs the package installed, also when
+`metrics.include` leaves out `process`: without it, the server no longer starts.
 
 Before the update, check which apps the server has. Each `standalone` app and each app of a `splitByApp` server
 is reachable now at `<entryPath>/<app id>`, with the sign-in and the tokens it has on Node: the server's, unless it has an

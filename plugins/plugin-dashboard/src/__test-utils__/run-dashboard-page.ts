@@ -32,7 +32,11 @@ function show(node: unknown, shown: ShownPage): ShownPage {
  * Runs the script of the dashboard page as a browser does, with stand-ins for the libraries it loads from the CDN and
  * `fetchFromPage` for its requests. Resolves with what the page shows once it has its graph or an error.
  */
-export async function runDashboardPage(html: string, fetchFromPage: typeof fetch): Promise<ShownPage> {
+export async function runDashboardPage(
+  html: string,
+  fetchFromPage: typeof fetch,
+  abortSignal: Pick<typeof AbortSignal, 'timeout'> = AbortSignal,
+): Promise<ShownPage> {
   const script = PAGE_SCRIPT.exec(html)?.[1].replace(IMPORT_STATEMENTS, '');
   if (!script) throw new Error('the page has no module script');
 
@@ -73,7 +77,12 @@ export async function runDashboardPage(html: string, fetchFromPage: typeof fetch
       layout: () => undefined,
     },
   };
-  runInNewContext(script, { ...libraries, fetch: fetchFromPage, document: { getElementById: () => ({}) } });
+  runInNewContext(script, {
+    ...libraries,
+    fetch: fetchFromPage,
+    AbortSignal: abortSignal,
+    document: { getElementById: () => ({}) },
+  });
 
   const render = (): ShownPage => {
     stateIndex = 0;

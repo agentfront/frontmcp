@@ -64,6 +64,25 @@ describe('OtlpCollector', () => {
     await expect(collectorAt().send(['one'])).resolves.toEqual({ done: 0, retryAfterMs });
   });
 
+  it.each([
+    ['http://collector.example.com:4318/key-abcdef', { authorization: 'Bearer abc' }, 1],
+    ['http://10.0.0.7:4318', { 'x-key': 'abc' }, 1],
+    ['http://collector.example.com:4318', { 'Content-Type': 'application/json' }, 0],
+    ['https://collector.example.com', { authorization: 'Bearer abc' }, 0],
+    ['http://localhost:4318', { authorization: 'Bearer abc' }, 0],
+    ['http://127.0.0.1:4318', { authorization: 'Bearer abc' }, 0],
+    ['http://[::1]:4318', { authorization: 'Bearer abc' }, 0],
+  ])('warns once when %s gets %j unencrypted', async (endpoint, headers, warnings) => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const collector = collectorAt(endpoint, headers as Record<string, string>);
+    await collector.send(['one']);
+    await collector.send(['two']);
+
+    expect(warn).toHaveBeenCalledTimes(warnings);
+    expect(warn.mock.calls.join()).not.toMatch(/abc/);
+  });
+
   it('leaves out only the record that the collector finds too large', async () => {
     const large = 'x'.repeat(500);
     const records = ['a', 'b', 'c', large, 'd', 'e'];
@@ -176,6 +195,12 @@ describe('the values of an export', () => {
     expect(otlpAttributes({ safe: 9_007_199_254_740_991, large: 1e25 })).toEqual([
       { key: 'safe', value: { intValue: '9007199254740991' } },
       { key: 'large', value: { doubleValue: 1e25 } },
+    ]);
+  });
+
+  it.each(['NaN', 'Infinity', '-Infinity'])('writes %s as text, for which JSON has no number', (text) => {
+    expect(JSON.parse(JSON.stringify(otlpAttributes({ ratio: Number(text) })))).toEqual([
+      { key: 'ratio', value: { doubleValue: text } },
     ]);
   });
 

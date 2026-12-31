@@ -330,6 +330,11 @@ interface BuiltServer {
   controller?: EdgeRefreshController;
 }
 
+/** Runs the steps after an instance is built. When one fails, the instance is released: the next request builds another. */
+function finishStart<T>(instance: FrontMcpInstance, steps: () => Promise<T>): Promise<T> {
+  return steps().catch((error: unknown) => instance.releaseFailedStart(error));
+}
+
 /** Default DurableObject binding name when `sessions` is enabled without an explicit one. */
 const DEFAULT_SESSION_BINDING = 'FRONTMCP_SESSIONS';
 
@@ -516,16 +521,18 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
     }
 
     const instance = await FrontMcpInstance.createForGraph(frontmcpConfig, { ...host, backgroundRuns, changeHub });
-    const primaryScope = instance.getPrimaryScope() as Scope | undefined;
-    if (!primaryScope) {
-      throw new Error('createEdgeMcp: the config produced no scope — declare an app/tool or `managed`.');
-    }
-    // Fast cold start: restore (or build + persist) the skill search index from
-    // KV before the handler serves traffic. Runs for the worker isolate AND each
-    // session Durable Object isolate (both call buildServer), all sharing one KV.
-    await wireSkillIndexCache(primaryScope, config, env);
-    await instance.emitProvidersReady();
-    return { instance, primaryScope, controller };
+    return finishStart(instance, async () => {
+      const primaryScope = instance.getPrimaryScope() as Scope | undefined;
+      if (!primaryScope) {
+        throw new Error('createEdgeMcp: the config produced no scope — declare an app/tool or `managed`.');
+      }
+      // Fast cold start: restore (or build + persist) the skill search index from
+      // KV before the handler serves traffic. Runs for the worker isolate AND each
+      // session Durable Object isolate (both call buildServer), all sharing one KV.
+      await wireSkillIndexCache(primaryScope, config, env);
+      await instance.emitProvidersReady();
+      return { instance, primaryScope, controller };
+    });
   };
   const buildScope = async (env: unknown, host: GraphHostOptions): Promise<Scope> =>
     (await buildServer(env, host)).primaryScope;
@@ -541,17 +548,19 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
 
   const build = async (env: unknown) => {
     const { instance, primaryScope, controller } = await buildServer(env, { clock });
-    if (notice) primaryScope.logger.info(notice);
-    const metricsService = await instance.createMetricsService();
-    const metricsConfig = instance.config.metrics;
-    await reportEdgeStartup(instance, 'a Worker (createEdgeMcp)');
-    // Every scope is served at its own path, as `createFetchHandler()` serves it. The
-    // sessionRouter (if any) routes the primary scope's MCP requests to the Durable Object.
-    const handler = createServerFetchHandler(primaryScope, instance.getScopes() as Scope[], {
-      ...(metricsService && metricsConfig && { metrics: { service: metricsService, config: metricsConfig } }),
-      ...(sessionRouter && { sessionRouter }),
+    return finishStart(instance, async () => {
+      if (notice) primaryScope.logger.info(notice);
+      const metricsService = await instance.createMetricsService();
+      const metricsConfig = instance.config.metrics;
+      await reportEdgeStartup(instance, 'a Worker (createEdgeMcp)');
+      // Every scope is served at its own path, as `createFetchHandler()` serves it. The
+      // sessionRouter (if any) routes the primary scope's MCP requests to the Durable Object.
+      const handler = createServerFetchHandler(primaryScope, instance.getScopes() as Scope[], {
+        ...(metricsService && metricsConfig && { metrics: { service: metricsService, config: metricsConfig } }),
+        ...(sessionRouter && { sessionRouter }),
+      });
+      return { handler, controller };
     });
-    return { handler, controller };
   };
 
   // Build (once) on the first request, resolving the cache from that request's

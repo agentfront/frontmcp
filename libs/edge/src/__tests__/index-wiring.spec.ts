@@ -96,6 +96,7 @@ function builtInstance(scope?: unknown): {
   getScopes: () => unknown[];
   getPrimaryScope: () => unknown;
   createMetricsService: () => Promise<undefined>;
+  releaseFailedStart: (error: unknown) => Promise<never>;
   emitProvidersReady: () => Promise<void>;
 } {
   return {
@@ -103,6 +104,9 @@ function builtInstance(scope?: unknown): {
     getScopes: () => (scope ? [scope] : []),
     getPrimaryScope: () => scope,
     createMetricsService: async () => undefined,
+    releaseFailedStart: async (error) => {
+      throw error;
+    },
     emitProvidersReady: async () => undefined,
   };
 }
