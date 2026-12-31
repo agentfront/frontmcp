@@ -356,7 +356,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     }
   }
 
-  /** A production server that serves MCP over HTTP and starts without `MCP_SESSION_SECRET` says so, and on `/readyz`. */
+  /** A production server that keeps sessions and starts without `MCP_SESSION_SECRET` says so, and on `/readyz`. */
   private reportMissingSessionSecret(): void {
     this.log?.warn(MISSING_SESSION_SECRET_WARNING);
     for (const scope of this.getScopes()) scope.registerHealthProbe(missingSessionSecretProbe);

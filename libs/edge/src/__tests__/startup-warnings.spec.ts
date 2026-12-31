@@ -28,7 +28,13 @@ const ENV_KEYS = ['NODE_ENV', 'MCP_SESSION_SECRET'];
 const savedEnv = new Map(ENV_KEYS.map((key) => [key, process.env[key]]));
 const SECRET = 'startup-warnings-test-secret-0123456789abcdef';
 
-async function start(config: Partial<EdgeMcpConfig> = {}): Promise<{ status: number; body: unknown }> {
+const sessionObjects = { idFromName: (name: string) => name, get: () => ({ fetch: async () => new Response() }) };
+
+/** What an older client's `initialize`, and the readiness probe, are answered. */
+async function start(
+  config: Partial<EdgeMcpConfig> = {},
+  env: Record<string, unknown> = {},
+): Promise<{ status: number; body: unknown; initialized: number }> {
   const worker = createEdgeMcp({
     info: { name: 'desk', version: '1.0.0' },
     apps: [DeskApp],
@@ -37,8 +43,15 @@ async function start(config: Partial<EdgeMcpConfig> = {}): Promise<{ status: num
     logging: { enableConsole: false, transports: [WarningCapture] },
     ...config,
   } as EdgeMcpConfig);
-  const answer = await worker.fetch(new Request('https://desk.example.com/readyz'), {});
-  return { status: answer.status, body: await answer.json() };
+  const answer = await worker.fetch(new Request('https://desk.example.com/readyz'), env);
+  const params = { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'older', version: '1.0.0' } };
+  const initialize = new Request('https://desk.example.com/', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params }),
+  });
+  const { status: initialized } = await worker.fetch(initialize, env);
+  return { status: answer.status, body: await answer.json(), initialized };
 }
 
 const warningsAbout = (text: string) => warnings.filter((warning) => warning.includes(text));
@@ -58,20 +71,33 @@ describe('the startup warnings of createEdgeMcp()', () => {
   });
 
   it.each([undefined, 'legacy', '2026-07-28'] as const)(
-    'names a missing MCP_SESSION_SECRET, and starts, with defaultProtocolVersion %s',
+    'names a missing MCP_SESSION_SECRET where sessions are kept, and starts, with defaultProtocolVersion %s',
     async (defaultProtocolVersion) => {
       delete process.env['MCP_SESSION_SECRET'];
+      const config = { sessions: {}, transport: { defaultProtocolVersion }, health: { includeDetails: true } };
 
-      const { status, body } = await start({
-        transport: { defaultProtocolVersion },
-        health: { includeDetails: true },
-      });
+      const { status, body, initialized } = await start(config, { FRONTMCP_SESSIONS: sessionObjects });
 
+      expect(initialized).toBe(500);
       expect(warningsAbout('MCP_SESSION_SECRET is not set')).toHaveLength(1);
       expect(status).toBe(200);
-      expect(JSON.stringify(body)).toContain('session-secret');
+      expect(body).toMatchObject({ probes: { 'session-secret': { status: 'degraded' } } });
     },
   );
+
+  it.each([
+    ['without `sessions`', {}],
+    ['whose `sessions` have no binding', { sessions: {} }],
+    ['without `sessions` that falls back to the older revisions', { transport: { defaultProtocolVersion: 'legacy' } }],
+  ] as const)('says nothing of the secret for a Worker %s, which serves older clients', async (_label, config) => {
+    delete process.env['MCP_SESSION_SECRET'];
+
+    const { body, initialized } = await start({ ...config, health: { includeDetails: true } } as never);
+
+    expect(initialized).toBe(200);
+    expect(warningsAbout('MCP_SESSION_SECRET')).toEqual([]);
+    expect(JSON.stringify(body)).not.toContain('session-secret');
+  });
 
   it.each([undefined, 'warn', 'error'] as const)(
     'names what is kept in memory, and starts, with storage.memory %s',
@@ -102,7 +128,7 @@ describe('the startup warnings of createEdgeMcp()', () => {
     process.env['NODE_ENV'] = 'development';
     delete process.env['MCP_SESSION_SECRET'];
 
-    await start();
+    await start({ sessions: {} }, { FRONTMCP_SESSIONS: sessionObjects });
 
     expect([...warningsAbout('MCP_SESSION_SECRET'), ...warningsAbout('keeps this state')]).toEqual([]);
   });

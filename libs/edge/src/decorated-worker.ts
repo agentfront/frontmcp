@@ -21,7 +21,7 @@ import { AuthStoreDurableObject, DurableObjectStorageClient, StorageDurableObjec
 import { createEdgeChangeHub, DEFAULT_HUB_BINDING, HubDurableObject } from './change-hub';
 import { type EdgeClockOptions } from './clock';
 import { createEdgeRunDurableObject, createEdgeRunHost, DEFAULT_RUNS_BINDING } from './run-host';
-import { createEdgeSessionDurableObject, createEdgeSessionRouter } from './session-host';
+import { createEdgeSessionDurableObject, createEdgeSessionRouter, sessionObjectsIn } from './session-host';
 import { createEdgeSessionMessageSender, noticeWithoutNotifications } from './session-messages';
 
 type Scope = Awaited<ReturnType<Parameters<typeof createEdgeSessionDurableObject>[0]>>;
@@ -159,7 +159,8 @@ export function createDecoratedWorker(options: DecoratedWorkerOptions = {}): Dec
     handlerPromise ??= runCancellable(ctx, () =>
       startSharedWork(() =>
         FrontMcpInstance.createFetchHandler(resolveServerConfig(), {
-          sessionRouter,
+          // Without its binding the Worker keeps no sessions, so it needs no secret for their ids
+          sessionRouter: sessionsBinding && sessionObjectsIn(env, sessionsBinding) ? sessionRouter : undefined,
           clock,
           backgroundRuns,
           changeHub,

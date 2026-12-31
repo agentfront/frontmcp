@@ -64,7 +64,7 @@ import type { EdgeBundleCacheFactory, EdgeBundleCacheStore } from './kv-cache';
 import { buildManagedOpenApiPluginOptions, type ManagedEdgeOptions } from './managed';
 import { PushReplayDurableObject, resolvePushReplayStore, type EdgePushReplayStore } from './push-replay';
 import { createEdgeRunDurableObject, createEdgeRunHost, DEFAULT_RUNS_BINDING } from './run-host';
-import { createEdgeSessionDurableObject, createEdgeSessionRouter } from './session-host';
+import { createEdgeSessionDurableObject, createEdgeSessionRouter, sessionObjectsIn } from './session-host';
 import { createEdgeSessionMessageSender, noticeWithoutNotifications } from './session-messages';
 import { kvSkillIndexCacheFromEnv, type EdgeSkillIndexCacheFactory } from './skill-index-cache';
 import { logStartFailure } from './start-failure';
@@ -552,7 +552,8 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
       if (notice) primaryScope.logger.info(notice);
       const metricsService = await instance.createMetricsService();
       const metricsConfig = instance.config.metrics;
-      await reportEdgeStartup(instance, 'a Worker (createEdgeMcp)');
+      const keepsSessions = !!sessionsBinding && sessionObjectsIn(env, sessionsBinding) !== undefined;
+      await reportEdgeStartup(instance, 'a Worker (createEdgeMcp)', keepsSessions);
       // Every scope is served at its own path, as `createFetchHandler()` serves it. The
       // sessionRouter (if any) routes the primary scope's MCP requests to the Durable Object.
       const handler = createServerFetchHandler(primaryScope, instance.getScopes() as Scope[], {

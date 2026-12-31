@@ -19,6 +19,7 @@ const SECRETS = {
   DASHBOARD_TOKEN,
   FRONTMCP_METRICS_TOKEN: METRICS_TOKEN,
 };
+const WITHOUT_SECRET = { DASHBOARD_TOKEN, FRONTMCP_METRICS_TOKEN: METRICS_TOKEN, LAYOUT: 'mixed', AUTH_MODE: 'public' };
 const INITIALIZE = {
   protocolVersion: '2025-06-18',
   capabilities: {},
@@ -36,6 +37,8 @@ beforeAll(async () => {
     open: workerWith('mixed', 'public'),
     'signed-in': workerWith('mixed', 'local'),
     split: workerWith('split', 'public'),
+    'no-secret': { bindings: { ...WITHOUT_SECRET, SESSIONS: 'on' }, durableObjects: SESSIONS },
+    'no-secret-no-sessions': { bindings: { ...WITHOUT_SECRET, SESSIONS: 'off' } },
   });
 }, 170_000);
 
@@ -152,6 +155,25 @@ describe('createEdgeMcp() with several endpoints (workerd)', () => {
     expect(JSON.stringify(listed.result)).toContain('charge');
     const atConsole = await workers.call('open', `${ORIGIN}/console`, 'initialize', INITIALIZE);
     expect([atConsole.response.status, atConsole.response.headers.get('mcp-session-id')]).toEqual([200, null]);
+  });
+
+  it('asks for MCP_SESSION_SECRET only where it keeps sessions, and serves older clients without them', async () => {
+    const answersOf = async (worker: string) => {
+      const readiness = await workers.fetch(worker, `${ORIGIN}/readyz`);
+      const { probes } = (await readiness.json()) as { probes?: Record<string, { status: string }> };
+      const initialized = await workers.fetch(worker, `${ORIGIN}/`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: INITIALIZE }),
+      });
+      await initialized.text();
+      return [readiness.status, probes?.['session-secret']?.status, initialized.status];
+    };
+
+    await expect(answersOf('no-secret-no-sessions')).resolves.toEqual([200, undefined, 200]);
+    expect(workers.log).not.toContain('MCP_SESSION_SECRET is not set');
+    await expect(answersOf('no-secret')).resolves.toEqual([200, 'degraded', 500]);
+    expect(workers.log).toContain('MCP_SESSION_SECRET is not set');
   });
 
   it('refuses a denied address and an oversized body at every endpoint', async () => {
