@@ -56,6 +56,7 @@ import {
   mayNameTokenEndpoint,
   meetsRecordedClientAuth,
   prepareAssertionReplayStore,
+  PROVIDER_RENEWAL_TIMEOUT_MS,
   providerAddressProblem,
   providerNamesOtherIssuers,
   redeemsIdJags,
@@ -3859,7 +3860,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
           Accept: 'application/json',
         },
         body: body.toString(),
-        signal: AbortSignal.timeout(PROVIDER_ANSWER_TIMEOUT_MS),
+        signal: AbortSignal.timeout(PROVIDER_RENEWAL_TIMEOUT_MS),
       });
 
       if (!response.ok) {

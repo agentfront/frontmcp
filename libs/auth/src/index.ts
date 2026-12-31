@@ -524,6 +524,7 @@ export {
   type TokenRefreshCallback,
   providerSignInProof,
   withRenewalLock,
+  PROVIDER_RENEWAL_TIMEOUT_MS,
   readIdToken,
   type ProviderSignIn,
   type ProviderSignInProof,

@@ -3,6 +3,12 @@ import { randomUUID, StorageNotSupportedError, type NamespacedStorage, type Stor
 /** How long a lock holds by default when its holder does not release it. */
 export const DEFAULT_LOCK_TTL_MS = 15_000;
 
+/** How long an upstream provider may take to renew its tokens. */
+export const PROVIDER_RENEWAL_TIMEOUT_MS = 30_000;
+
+/** How long the lock on such a renewal holds: past the provider's time, so nobody else spends the same refresh token. */
+export const RENEWAL_LOCK_TTL_MS = PROVIDER_RENEWAL_TIMEOUT_MS + 15_000;
+
 /** How long a wait for a lock lasts at most before it looks again, in ms. */
 const MAX_LOCK_POLL_MS = 250;
 

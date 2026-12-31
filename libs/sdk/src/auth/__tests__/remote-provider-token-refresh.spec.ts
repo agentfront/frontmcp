@@ -297,6 +297,23 @@ describe('remote mode keeps the provider token available', () => {
     expect(await providerToken(server, accessToken)).toBeNull();
   });
 
+  it('waits for a provider that takes nearly as long as it may, and loses no renewed token', async () => {
+    providerExpiresIn = 30;
+    rotatesRefreshTokens = true;
+    const server = await remoteServer();
+    const { clientId, accessToken, refreshToken } = await signIn(server);
+    const renewal = providerToken(server, accessToken);
+    while (tokenRequests.length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+    const now = Date.now.bind(Date);
+    jest.spyOn(Date, 'now').mockImplementation(() => now() + 29_000);
+
+    const refreshed = (await (await refreshWith(server, refreshToken, clientId)).json()) as Record<string, unknown>;
+
+    expect(await renewal).toBe('renewed-with-provider-refresh-1');
+    expect(await providerToken(server, String(refreshed['access_token']))).toBe('renewed-with-provider-refresh-1');
+    expect(tokenRequests.map((form) => form['refresh_token'])).toEqual([undefined, 'provider-refresh-1']);
+  });
+
   it('gives the new token nothing of a sign-in at the provider that ends while the client refreshes', async () => {
     const server = await remoteServer();
     const { clientId, refreshToken } = await signIn(server);

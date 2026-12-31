@@ -11,6 +11,7 @@
 import { createNamespacedStorage, MemoryStorageAdapter, randomBytes, StorageNotSupportedError } from '@frontmcp/utils';
 
 import { EncryptionKeyNotConfiguredError } from '../../errors/auth-internal.errors';
+import { PROVIDER_RENEWAL_TIMEOUT_MS } from '../../utils/store-lock';
 import { REFRESH_TOKEN_TTL_MS } from '../authorization.store';
 import { StorageOrchestratedTokenStore } from '../storage-orchestrated-token.store';
 
@@ -317,6 +318,18 @@ describe('StorageOrchestratedTokenStore', () => {
       expect(await store.replaceTokens('auth-1', 'github', { accessToken: 'new' })).toBe(true);
       expect(await store.getAccessToken('auth-1', 'github')).toBe('new');
     });
+  });
+
+  it('holds the lock on a renewal longer than a provider may take to answer', async () => {
+    const store = new StorageOrchestratedTokenStore(adapter);
+    const start = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(start);
+    await store.lockRenewal('auth-1', 'github');
+    clock.mockReturnValue(start + PROVIDER_RENEWAL_TIMEOUT_MS + 5_000);
+    expect(await store.lockRenewal('auth-1', 'github')).toBeNull();
+    clock.mockReturnValue(start + 60_000);
+    expect(await store.lockRenewal('auth-1', 'github')).not.toBeNull();
+    clock.mockRestore();
   });
 
   describe('copyTokens', () => {

@@ -15,7 +15,7 @@ import { decryptAesGcm, encryptAesGcm, hkdfSha256, randomBytes } from '@frontmcp
 
 import type { TokenStore } from '../authorization/orchestrated.authorization';
 import { EncryptionKeyNotConfiguredError } from '../errors/auth-internal.errors';
-import { DEFAULT_LOCK_TTL_MS, type StoreLock } from '../utils/store-lock';
+import { RENEWAL_LOCK_TTL_MS, type StoreLock } from '../utils/store-lock';
 import { REFRESH_TOKEN_TTL_MS } from './authorization.store';
 import {
   hasLiveAccessToken,
@@ -305,7 +305,7 @@ export class InMemoryOrchestratedTokenStore implements TokenStore {
   async lockRenewal(authorizationId: string, providerId: string): Promise<StoreLock | null> {
     const key = this.buildKey(authorizationId, providerId);
     if ((this.renewals.get(key)?.lapsesAt ?? 0) > Date.now()) return null;
-    const renewal = { lapsesAt: Date.now() + DEFAULT_LOCK_TTL_MS };
+    const renewal = { lapsesAt: Date.now() + RENEWAL_LOCK_TTL_MS };
     this.renewals.set(key, renewal);
     return {
       release: async () => {

@@ -5,7 +5,7 @@
 import { TokenNotAvailableError } from '../errors/auth-internal.errors';
 import type { IdJagSubjectTokenType } from '../id-jag/id-jag.client';
 import { decodeJwtPayloadSafe } from '../jwks/jwks.utils';
-import { DEFAULT_LOCK_TTL_MS, withStoreLock } from '../utils/store-lock';
+import { RENEWAL_LOCK_TTL_MS, withStoreLock } from '../utils/store-lock';
 import type { TokenRefreshCallback, TokenStore } from './orchestrated.authorization';
 
 /** A token that proves a person's sign-in at an identity provider, and whom it names there. */
@@ -111,7 +111,7 @@ export function withRenewalLock<R>(
   meanwhile?: () => Promise<R | null>,
 ): Promise<R> {
   const take = async () => store.lockRenewal?.(authorizationId, providerId);
-  return withStoreLock(take, DEFAULT_LOCK_TTL_MS, work, meanwhile);
+  return withStoreLock(take, RENEWAL_LOCK_TTL_MS, work, meanwhile);
 }
 
 /**
