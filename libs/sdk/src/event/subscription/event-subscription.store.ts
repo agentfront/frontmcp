@@ -140,12 +140,14 @@ export type EventSubscriptionRevision = Pick<EventSubscriptionRecord, 'createdAt
 export interface EventSubscriptionStore {
   /**
    * Create or replace the subscription; with `expected`, only over that revision, or over none live for `null`. With
-   * `maxPerPrincipal`, it stores nothing and answers `'full'` when the owner holds that many others.
+   * `maxPerPrincipal`, it stores nothing and answers `'full'` when the owner holds that many others. The revision it is
+   * `replacing` is not counted among them while it is stored.
    */
   upsert(
     record: EventSubscriptionRecord,
     expected?: EventSubscriptionRevision | null,
     maxPerPrincipal?: number,
+    replacing?: EventSubscriptionRecord,
   ): Promise<boolean | 'full'>;
   get(id: string): Promise<EventSubscriptionRecord | undefined>;
   /** Remove a subscription, expired or not, with `revision` only while it is that one; resolves to it for its remover. */
@@ -240,11 +242,13 @@ export class StorageEventSubscriptionStore implements EventSubscriptionStore {
     record: EventSubscriptionRecord,
     expected?: EventSubscriptionRevision | null,
     maxPerPrincipal?: number,
+    replacing?: EventSubscriptionRecord,
   ): Promise<boolean | 'full'> {
     if (maxPerPrincipal === undefined) return this.write(record, expected);
     return this.whileOwnerLocked(record.principalKey, async () => {
       const held = await this.liveRecordsOf(this.principalIndexPattern(record.principalKey));
-      if (held.filter(({ id }) => id !== record.id).length >= maxPerPrincipal) return 'full';
+      const isReplaced = (other: EventSubscriptionRecord) => other.id === replacing?.id && isRevision(other, replacing);
+      if (held.filter((other) => other.id !== record.id && !isReplaced(other)).length >= maxPerPrincipal) return 'full';
       return this.write(record, expected);
     });
   }

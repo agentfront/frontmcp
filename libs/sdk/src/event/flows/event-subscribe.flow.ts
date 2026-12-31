@@ -367,9 +367,9 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
     // Written only over what findSubscription read; only an explicit false is a write another subscribe won
     const { maxPerPrincipal } = this.subscriptions.settings;
     const expected = existing ?? this.state.abandoned ?? null;
-    // Counted again where it is stored: others may have been stored since `enforceLimits`. The one it replaces still is
-    const mostHeld = maxPerPrincipal + (this.state.superseded ? 1 : 0);
-    const written = await this.subscriptions.store.upsert(record, expected, existing ? undefined : mostHeld);
+    // Counted again where it is stored: others may have been stored since `enforceLimits`
+    const mostHeld = existing ? undefined : maxPerPrincipal;
+    const written = await this.subscriptions.store.upsert(record, expected, mostHeld, this.state.superseded);
     if (written === 'full') throw new EventResourceExhaustedError(this.codes, 'subscriptions', maxPerPrincipal);
     if (written === false) await this.adoptStored(!existing);
     const { createdAt } = this.state.required.record;
@@ -392,7 +392,10 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
     this.logger.verbose(`notifySubscribed: subscription ${record.id} created for event "${event.name}"`);
   }
 
-  /** For an event with `check()`: read its upstream from the request's cursor, or report where a refresh stands. */
+  /**
+   * For an event with `check()`: read its upstream from the request's cursor, or report where a refresh stands. When the
+   * first read of a new subscription fails, the subscription ends again.
+   */
   @Stage('startReplay')
   async startReplay() {
     const { replays } = this.events;
@@ -403,9 +406,20 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
     const cursor = this.input.request.params.cursor ?? this.state.superseded?.replay?.watermark ?? null;
     const step = record.replay
       ? await replays.refresh(record, record.replay)
-      : await replays.begin(event, record, cursor, maxAgeMs);
+      : await replays.begin(event, record, cursor, maxAgeMs).catch((error) => this.takeBack(error));
     this.state.set({ record: { ...record, replay: step.replay }, truncated: step.truncated });
     if ('replaced' in step && step.replaced) await this.adoptStored(true);
+  }
+
+  /** End the subscription this request made, and fail with `cause`: a refused request leaves nothing behind. */
+  private async takeBack(cause: unknown): Promise<never> {
+    const { record, authInfo } = this.state.required;
+    if (!this.state.existing) {
+      await this.subscriptions.unsubscribe(record.id, authInfo, record).catch((error: unknown) => {
+        this.logger.warn(`takeBack: subscription ${record.id} of a refused request is still stored`, error);
+      });
+    }
+    throw cause;
   }
 
   /** Remove the subscription this one takes the place of, now that this one stands: a refused request leaves it as it was. */

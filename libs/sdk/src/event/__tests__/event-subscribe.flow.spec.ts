@@ -313,6 +313,34 @@ describe('events:subscribe', () => {
       expect(await store.get(earlierId)).toBeDefined();
     });
 
+    it('get no more than one place for the one they replace, when two replace it at once', async () => {
+      const { store, settings } = subscriptionsOf(scope);
+      const { id } = await report('Twice');
+      const earlierId = await storeAsEarlier(id, { region: 'twice' });
+      const held = await store.countByPrincipal('principal:https://auth.example.com#ada');
+      const maxPerPrincipal = jest.replaceProperty(settings, 'maxPerPrincipal', held);
+
+      try {
+        // Both have read the earlier one before either stores its own
+        let bothVerify: () => void = () => undefined;
+        const bothRead = new Promise<void>((resolve) => (bothVerify = resolve));
+        verify.mockImplementation(async () => {
+          if (verify.mock.calls.length === 2) bothVerify();
+          await bothRead;
+          return { outcome: 'verified', verifiedAt: Date.now() };
+        });
+        verify.mockClear();
+        const outcomes = await Promise.allSettled([report('Twice'), report('TWICE')]);
+
+        expect(outcomes.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
+      } finally {
+        maxPerPrincipal.restore();
+      }
+
+      expect(await store.get(earlierId)).toBeUndefined();
+      expect(await store.countByPrincipal('principal:https://auth.example.com#ada')).toBe(held);
+    });
+
     it('leave that one as it was when the new one is refused, and remove it once the new one stands', async () => {
       const { store } = subscriptionsOf(scope);
       const { id } = await report('Refused');
