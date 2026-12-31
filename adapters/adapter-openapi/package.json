@@ -1,6 +1,6 @@
 {
   "name": "@frontmcp/adapter-openapi",
-  "version": "1.15.13",
+  "version": "1.15.14",
   "description": "OpenAPI adapter for FrontMCP: turns an OpenAPI spec into MCP tools, one per operation",
   "author": "AgentFront <info@agentfront.dev>",
   "license": "Apache-2.0",
@@ -62,12 +62,12 @@
     }
   },
   "dependencies": {
-    "@frontmcp/sdk": "1.15.13",
-    "@frontmcp/utils": "1.15.13",
+    "@frontmcp/sdk": "1.15.14",
+    "@frontmcp/utils": "1.15.14",
     "mcp-from-openapi": "2.13.1",
     "openapi-spec": "^1.1.0"
   },
   "peerDependencies": {
-    "@frontmcp/lazy-zod": "1.15.13"
+    "@frontmcp/lazy-zod": "1.15.14"
   }
 }
