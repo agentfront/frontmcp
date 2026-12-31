@@ -85,7 +85,7 @@ import {
   verifyPkce,
   WagRegistry,
   wagRegistryMacKey,
-  withRenewalLock,
+  withRenewalLocks,
   type AssertionGrantsOptions,
   type AuthoritiesClaimsMapping,
   type AuthorizationStore,
@@ -2216,32 +2216,31 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     }
   }
 
+  /** Run `work` while nobody renews the provider tokens stored under `authorizationId`. */
+  private async whileNobodyRenews<T>(authorizationId: string | undefined, work: () => Promise<T>): Promise<T> {
+    if (authorizationId === undefined) return work();
+    const store = this.orchestratedTokenStore;
+    const providerIds = await store.getProviderIds(authorizationId).catch(() => []);
+    return withRenewalLocks(store, authorizationId, providerIds, work);
+  }
+
   /**
-   * Remove the provider tokens a refresh copied from `sourceId` to `copyId`. They are copied once more while nobody
-   * renews them: a renewal may have replaced the first copy's refresh token, and a sign-in that ended meanwhile ends.
+   * Remove the provider tokens a refresh copied from `sourceId` to `copyId`. They are copied once more, for a store
+   * without locks: a renewal may have replaced the first copy's refresh token. A sign-in that ended meanwhile ends.
    */
   private async replaceProviderTokens(sourceId: string, copyId: string): Promise<void> {
     const store = this.orchestratedTokenStore;
     try {
-      const copied = (await store.getProviderIds(copyId)).sort();
-      const copyAgain = async () => {
-        await store.copyTokens?.(sourceId, copyId);
-        // Read after the copy: a sign-in that ended before it left nothing to copy, and the first copy goes too
-        const kept = await store.getProviderIds(sourceId);
-        const ended = copied.filter((providerId) => !kept.includes(providerId));
-        await Promise.all(ended.map((providerId) => store.deleteTokens(copyId, providerId)));
-        await this.discardProviderTokens(sourceId);
-      };
-      // In one order everywhere, so two refreshes never wait for each other
-      const whileNobodyRenews = copied.reduceRight(
-        (work, providerId) => () => withRenewalLock(store, { authorizationId: sourceId, providerId }, work),
-        copyAgain,
-      );
-      await whileNobodyRenews();
+      const copied = await store.getProviderIds(copyId);
+      await store.copyTokens?.(sourceId, copyId);
+      // Read after the copy: a sign-in that ended before it left nothing to copy, and the first copy goes too
+      const kept = await store.getProviderIds(sourceId);
+      const ended = copied.filter((providerId) => !kept.includes(providerId));
+      await Promise.all(ended.map((providerId) => store.deleteTokens(copyId, providerId)));
     } catch (err) {
       this.logger.warn(`Failed to copy renewed provider tokens: ${err}`);
-      await this.discardProviderTokens(sourceId);
     }
+    await this.discardProviderTokens(sourceId);
   }
 
   /** Remove the upstream provider tokens stored under `authorizationId`; a failure leaves them to expire. */
@@ -2373,52 +2372,57 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     );
     // Provider tokens are copied to the new access token, and leave the old one only once the rotation succeeded.
     const sourceId = tokenRecord.providerTokensId;
-    const copiedTo = sourceId ? await this.copyProviderTokens(sourceId, accessToken) : undefined;
-    // A concurrent redemption may have rotated this refresh token, and removed the copied source, since it was read.
-    if (sourceId && !(await this.authorizationStore.getRefreshToken(refreshToken))) {
-      if (copiedTo) await this.discardProviderTokens(copiedTo);
-      this.logger.warn('Refresh token was redeemed by a concurrent request');
-      return { error: 'invalid_grant', error_description: 'Refresh token is invalid or expired' };
-    }
-
-    // Rotate refresh token — forward the same grant metadata to the new record.
-    const newRefreshRecord = this.authorizationStore.createRefreshTokenRecord({
-      clientId,
-      userSub: tokenRecord.userSub,
-      subjectIssuer: user.subjectIssuer,
-      subjectOrigin: user.subjectOrigin,
-      scopes: tokenRecord.scopes,
-      resource,
-      userEmail: tokenRecord.userEmail,
-      userName: tokenRecord.userName,
-      consentEnabled: tokenRecord.consentEnabled,
-      selectedToolIds: tokenRecord.selectedToolIds,
-      authorizedAppIds: tokenRecord.authorizedAppIds,
-      customClaims: tokenRecord.customClaims,
-      federatedLoginUsed: tokenRecord.federatedLoginUsed,
-      selectedProviderIds: tokenRecord.selectedProviderIds,
-      skippedProviderIds: tokenRecord.skippedProviderIds,
-      providerTokensId: copiedTo ?? sourceId,
-      clientAuthMethod: clientAuthMethodToRecord(tokenRecord.clientAuthMethod, declared.authMethod),
-      dpopJkt: tokenRecord.dpopJkt,
-      grantTimes: grantTimesOf(tokenRecord),
-    });
-    try {
-      await this.authorizationStore.rotateRefreshToken(refreshToken, newRefreshRecord);
-    } catch (err) {
-      if (copiedTo) await this.discardProviderTokens(copiedTo);
-      if (!isGrantRedeemedError(err)) throw err;
-      this.logger.warn('Refresh token was redeemed by a concurrent request');
-      return { error: 'invalid_grant', error_description: 'Refresh token is invalid or expired' };
-    }
-    if (sourceId && copiedTo) await this.replaceProviderTokens(sourceId, copiedTo);
-    // A store that cannot copy moves them now; the rotated record names their new place once the move succeeded.
-    if (sourceId && !this.orchestratedTokenStore.copyTokens) {
-      const movedTo = await this.moveProviderTokens(sourceId, accessToken);
-      if (movedTo !== sourceId) {
-        await this.authorizationStore.storeRefreshToken({ ...newRefreshRecord, providerTokensId: movedTo });
+    // Waits for a renewal before the rotation: a client that asks again meanwhile still holds a live refresh token
+    const rotated = await this.whileNobodyRenews(sourceId, async () => {
+      const copiedTo = sourceId ? await this.copyProviderTokens(sourceId, accessToken) : undefined;
+      // A concurrent redemption may have rotated this refresh token, and removed the copied source, since it was read.
+      if (sourceId && !(await this.authorizationStore.getRefreshToken(refreshToken))) {
+        if (copiedTo) await this.discardProviderTokens(copiedTo);
+        this.logger.warn('Refresh token was redeemed by a concurrent request');
+        return { error: 'invalid_grant', error_description: 'Refresh token is invalid or expired' };
       }
-    }
+
+      // Rotate refresh token — forward the same grant metadata to the new record.
+      const newRefreshRecord = this.authorizationStore.createRefreshTokenRecord({
+        clientId,
+        userSub: tokenRecord.userSub,
+        subjectIssuer: user.subjectIssuer,
+        subjectOrigin: user.subjectOrigin,
+        scopes: tokenRecord.scopes,
+        resource,
+        userEmail: tokenRecord.userEmail,
+        userName: tokenRecord.userName,
+        consentEnabled: tokenRecord.consentEnabled,
+        selectedToolIds: tokenRecord.selectedToolIds,
+        authorizedAppIds: tokenRecord.authorizedAppIds,
+        customClaims: tokenRecord.customClaims,
+        federatedLoginUsed: tokenRecord.federatedLoginUsed,
+        selectedProviderIds: tokenRecord.selectedProviderIds,
+        skippedProviderIds: tokenRecord.skippedProviderIds,
+        providerTokensId: copiedTo ?? sourceId,
+        clientAuthMethod: clientAuthMethodToRecord(tokenRecord.clientAuthMethod, declared.authMethod),
+        dpopJkt: tokenRecord.dpopJkt,
+        grantTimes: grantTimesOf(tokenRecord),
+      });
+      try {
+        await this.authorizationStore.rotateRefreshToken(refreshToken, newRefreshRecord);
+      } catch (err) {
+        if (copiedTo) await this.discardProviderTokens(copiedTo);
+        if (!isGrantRedeemedError(err)) throw err;
+        this.logger.warn('Refresh token was redeemed by a concurrent request');
+        return { error: 'invalid_grant', error_description: 'Refresh token is invalid or expired' };
+      }
+      if (sourceId && copiedTo) await this.replaceProviderTokens(sourceId, copiedTo);
+      // A store that cannot copy moves them now; the rotated record names their new place once the move succeeded.
+      if (sourceId && !this.orchestratedTokenStore.copyTokens) {
+        const movedTo = await this.moveProviderTokens(sourceId, accessToken);
+        if (movedTo !== sourceId) {
+          await this.authorizationStore.storeRefreshToken({ ...newRefreshRecord, providerTokensId: movedTo });
+        }
+      }
+      return newRefreshRecord;
+    });
+    if ('error' in rotated) return rotated;
 
     await this.dcrClientRegistry.touch(clientId);
     this.logger.info(`Tokens refreshed for user: ${user.sub}`);
@@ -2427,7 +2431,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       access_token: accessToken,
       token_type: dpopJkt === undefined ? 'Bearer' : 'DPoP',
       expires_in: this.accessTokenTtlSeconds,
-      refresh_token: newRefreshRecord.token,
+      refresh_token: rotated.token,
       scope: tokenRecord.scopes.join(' '),
     };
   }

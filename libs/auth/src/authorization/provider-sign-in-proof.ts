@@ -5,7 +5,7 @@
 import { TokenNotAvailableError } from '../errors/auth-internal.errors';
 import type { IdJagSubjectTokenType } from '../id-jag/id-jag.client';
 import { decodeJwtPayloadSafe } from '../jwks/jwks.utils';
-import { RENEWAL_LOCK_TTL_MS, withStoreLock } from '../utils/store-lock';
+import { RENEWAL_LOCK_TTL_MS, withStoreLock, type StoreLock } from '../utils/store-lock';
 import type { TokenRefreshCallback, TokenStore } from './orchestrated.authorization';
 
 /** A token that proves a person's sign-in at an identity provider, and whom it names there. */
@@ -69,7 +69,7 @@ export async function providerSignInProof(
       throw error;
     }
   };
-  return withRenewalLock(store, signIn, renewNow, renewedMeanwhile);
+  return withRenewalLocks(store, signIn.authorizationId, [signIn.providerId], renewNow, renewedMeanwhile);
 }
 
 /** The ID token kept for the sign-in at `issuer`, and whether it still lives. */
@@ -101,16 +101,32 @@ async function renewedProof(
 }
 
 /**
- * Run `work` on the tokens of one sign-in while nobody else renews them, on any instance that shares the store.
- * `meanwhile` may answer instead after each wait.
+ * Run `work` on the tokens of one sign-in while nobody else renews those of `providerIds`, on any instance that shares
+ * the store. All locks are taken or none, so two callers never wait for each other. `meanwhile` may answer instead after
+ * each wait.
  */
-export function withRenewalLock<R>(
+export function withRenewalLocks<R>(
   store: TokenStore,
-  { authorizationId, providerId }: ProviderSignIn,
+  authorizationId: string,
+  providerIds: readonly string[],
   work: () => Promise<R>,
   meanwhile?: () => Promise<R | null>,
 ): Promise<R> {
-  const take = async () => store.lockRenewal?.(authorizationId, providerId);
+  const take = async (): Promise<StoreLock | null> => {
+    const locks: StoreLock[] = [];
+    const release = async () => {
+      await Promise.all(locks.map((lock) => lock.release()));
+    };
+    for (const providerId of providerIds) {
+      const lock = await store.lockRenewal?.(authorizationId, providerId);
+      if (lock === null) {
+        await release();
+        return null;
+      }
+      if (lock) locks.push(lock);
+    }
+    return { release };
+  };
   return withStoreLock(take, RENEWAL_LOCK_TTL_MS, work, meanwhile);
 }
 

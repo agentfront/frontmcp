@@ -55,10 +55,11 @@ let tokenRequests: Record<string, string>[];
 let providerExpiresIn: number;
 /** With `rotatesRefreshTokens`, the provider accepts each refresh token once and takes a while to answer. */
 let rotatesRefreshTokens: boolean;
+let renewalTakesMs: number;
 
 async function rotatedTokens(refreshToken: string): Promise<Response> {
   const isSpent = tokenRequests.filter((form) => form['refresh_token'] === refreshToken).length > 1;
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await new Promise((resolve) => setTimeout(resolve, renewalTakesMs));
   if (isSpent) return Response.json({ error: 'invalid_grant' }, { status: 400 });
   const tokens = { access_token: `renewed-with-${refreshToken}`, refresh_token: `${refreshToken}+` };
   return Response.json({ ...tokens, token_type: 'Bearer', expires_in: 3600 });
@@ -92,6 +93,7 @@ beforeEach(() => {
   tokenRequests = [];
   providerExpiresIn = 3600;
   rotatesRefreshTokens = false;
+  renewalTakesMs = 100;
 });
 
 const servers: TestFetchServer[] = [];
@@ -283,11 +285,8 @@ describe('remote mode keeps the provider token available', () => {
     rotatesRefreshTokens = true;
     const server = await remoteServer();
     const { clientId, accessToken, refreshToken } = await signIn(server);
-    let renewal: Promise<unknown> | undefined;
-    afterFirstCopy(async () => {
-      renewal = providerToken(server, accessToken);
-      while (tokenRequests.length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
-    });
+    const renewal = providerToken(server, accessToken);
+    while (tokenRequests.length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
 
     const refreshed = (await (await refreshWith(server, refreshToken, clientId)).json()) as Record<string, unknown>;
 
@@ -295,6 +294,27 @@ describe('remote mode keeps the provider token available', () => {
     expect(await providerToken(server, String(refreshed['access_token']))).toBe('renewed-with-provider-refresh-1');
     expect(tokenRequests.map((form) => form['refresh_token'])).toEqual([undefined, 'provider-refresh-1']);
     expect(await providerToken(server, accessToken)).toBeNull();
+  });
+
+  it('is not rotated while a renewal runs, so a client that asks again meanwhile stays signed in', async () => {
+    providerExpiresIn = 30;
+    rotatesRefreshTokens = true;
+    renewalTakesMs = 500;
+    const server = await remoteServer();
+    const { clientId, accessToken, refreshToken } = await signIn(server);
+    const renewal = providerToken(server, accessToken);
+    while (tokenRequests.length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+
+    const first = refreshWith(server, refreshToken, clientId);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const answers = await Promise.all([first, refreshWith(server, refreshToken, clientId)]);
+
+    expect(await renewal).toBe('renewed-with-provider-refresh-1');
+    expect(answers.map(({ status }) => status).sort()).toEqual([200, 400]);
+    const refreshed = await answers.find(({ status }) => status === 200)?.json();
+    const { access_token, refresh_token } = refreshed as Record<string, string>;
+    expect(await providerToken(server, access_token)).toBe('renewed-with-provider-refresh-1');
+    expect((await refreshWith(server, refresh_token, clientId)).status).toBe(200);
   });
 
   it('waits for a provider that takes nearly as long as it may, and loses no renewed token', async () => {
@@ -402,10 +422,11 @@ describe('remote mode keeps the provider token available', () => {
     }
   });
 
-  it('refuses a redemption that copies the provider tokens after a concurrent one rotated the refresh token', async () => {
+  it('refuses a redemption that copies the provider tokens after a concurrent one rotated the refresh token, on a store without locks', async () => {
     const server = await remoteServer();
     const { clientId, refreshToken } = await signIn(server);
     const auth = (server.instance.getScopes()[0] as Scope).auth as LocalPrimaryAuth;
+    Object.assign(auth.orchestratedTokenStore, { lockRenewal: undefined });
     const copyTokens = InMemoryOrchestratedTokenStore.prototype.copyTokens;
     let copyStarted = (): void => undefined;
     let releaseCopy = (): void => undefined;

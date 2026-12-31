@@ -8,7 +8,7 @@ import { deriveAuthorizationId } from '../utils/authorization-id.utils';
 import { type StoreLock } from '../utils/store-lock';
 import { AuthorizationBase } from './authorization.class';
 import type { AuthMode, AuthorizationCreateCtx, AuthUser } from './authorization.types';
-import { renewProviderTokens, withRenewalLock } from './provider-sign-in-proof';
+import { renewProviderTokens, withRenewalLocks } from './provider-sign-in-proof';
 
 /**
  * Token store interface for orchestrated mode
@@ -405,7 +405,7 @@ export class OrchestratedAuthorization extends AuthorizationBase {
         throw error;
       }
     };
-    return withRenewalLock(tokenStore, { authorizationId: this.id, providerId }, renew, renewedElsewhere);
+    return withRenewalLocks(tokenStore, this.id, [providerId], renew, renewedElsewhere);
   }
 
   private async renewToken(

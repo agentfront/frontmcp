@@ -5,7 +5,7 @@ import { InMemoryOrchestratedTokenStore } from '../../session/orchestrated-token
 import { StorageOrchestratedTokenStore } from '../../session/storage-orchestrated-token.store';
 import { deriveAuthorizationId } from '../../utils/authorization-id.utils';
 import { OrchestratedAuthorization, type TokenRefreshCallback, type TokenStore } from '../orchestrated.authorization';
-import { providerSignInProof } from '../provider-sign-in-proof';
+import { providerSignInProof, withRenewalLocks } from '../provider-sign-in-proof';
 
 const IDP = 'https://idp.example';
 const signIn = { authorizationId: 'sign-in-1', providerId: 'idp' };
@@ -163,6 +163,19 @@ describe('what proves a sign-in at the provider', () => {
       expect(spent).toEqual(['rt-1']);
       expect(await one.getRefreshToken(signedIn.authorizationId, 'idp')).toBe('rt-1+');
     });
+  });
+
+  it('takes the locks on all renewals of a sign-in or none, so nobody waits for the other', async () => {
+    const store = vault();
+    const order: string[] = [];
+    const held = await store.lockRenewal('sign-in-1', 'second');
+    const all = withRenewalLocks(store, 'sign-in-1', ['first', 'second'], async () => order.push('all'));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await withRenewalLocks(store, 'sign-in-1', ['first'], async () => order.push('first'));
+    await held?.release();
+    await all;
+    expect(order).toEqual(['first', 'all']);
+    expect(await store.lockRenewal('sign-in-1', 'first')).not.toBeNull();
   });
 
   it('is what another instance stored while its own renewal was refused', async () => {

@@ -44,7 +44,7 @@ export type { TransparentAuthorizationCreateCtx, TransparentVerifiedPayload } fr
 
 export { OrchestratedAuthorization } from './orchestrated.authorization';
 export { PROVIDER_RENEWAL_TIMEOUT_MS } from '../utils/store-lock';
-export { providerSignInProof, readIdToken, withRenewalLock } from './provider-sign-in-proof';
+export { providerSignInProof, readIdToken, withRenewalLocks } from './provider-sign-in-proof';
 export type { ProviderSignIn, ProviderSignInProof } from './provider-sign-in-proof';
 export type {
   OrchestratedAuthorizationCreateCtx,
