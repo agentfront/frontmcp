@@ -281,7 +281,7 @@ export class IdentityProvider {
     const redirectUri = params.get('redirect_uri') ?? '';
     const registered = this.clients.get(clientId)?.redirectUris ?? [];
     if (!registered.some((allowed) => isSameRedirect(allowed, redirectUri))) {
-      throw new IdpError('invalid_request', 'unknown client or redirect_uri');
+      throw new IdpError('invalid_request', `${clientId} is unknown, or may not go back to ${redirectUri}`);
     }
     const back = (answer: Record<string, string>): Answer => {
       const target = new URL(redirectUri);

@@ -2,7 +2,7 @@ import 'reflect-metadata';
 
 import { FrontMcp } from '@frontmcp/sdk';
 
-import { appsFrom, authFrom } from '../../../demo-e2e-enterprise-auth/src/mcp-server/options';
+import { appsFrom, authFrom } from './options';
 
 @FrontMcp({
   info: { name: 'cf-enterprise-auth-fixture', version: '1.0.0' },

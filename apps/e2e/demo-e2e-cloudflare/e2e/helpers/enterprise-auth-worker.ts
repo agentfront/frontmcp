@@ -39,7 +39,9 @@ export class EnterpriseAuthWorker {
   /** Start it, on the port of an earlier one or on a free one. */
   static async start(settings: WorkerSettings, port?: number): Promise<EnterpriseAuthWorker> {
     const usedPort = port ?? (await freePort());
-    const vars = Object.entries(settings).flatMap(([name, value]) => ['--var', `${name}:${value}`]);
+    const baseUrl = `http://127.0.0.1:${usedPort}`;
+    const configured = { FRONTMCP_PUBLIC_URL: baseUrl, ...settings };
+    const vars = Object.entries(configured).flatMap(([name, value]) => ['--var', `${name}:${value}`]);
     const wrangler = spawn(WRANGLER_BIN, ['dev', '--port', String(usedPort), '--ip', '127.0.0.1', ...vars], {
       cwd: FIXTURE_DIR,
       env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' },
@@ -49,7 +51,6 @@ export class EnterpriseAuthWorker {
     let log = '';
     wrangler.stdout.on('data', (chunk: Buffer) => (log += chunk));
     wrangler.stderr.on('data', (chunk: Buffer) => (log += chunk));
-    const baseUrl = `http://127.0.0.1:${usedPort}`;
     try {
       await untilReady(baseUrl, wrangler);
       return new EnterpriseAuthWorker(await addressesOf(baseUrl), wrangler);

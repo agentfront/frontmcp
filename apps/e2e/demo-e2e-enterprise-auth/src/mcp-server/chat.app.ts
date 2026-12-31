@@ -8,6 +8,11 @@ interface KeepsProviderTokens {
 
 type DeclaresExtensions = { extensions?: object } | undefined;
 
+/** A request on 2026-07-28 says by itself what its client can do. */
+interface SaysWhatItsClientCan {
+  getMrtrExchange(): { clientCapabilities?: DeclaresExtensions } | undefined;
+}
+
 @Tool({ name: 'whoami', description: 'Names the caller of this request', inputSchema: {} })
 class WhoamiTool extends ToolContext {
   async execute() {
@@ -25,8 +30,7 @@ class WhoamiTool extends ToolContext {
 class ClientExtensionsTool extends ToolContext {
   async execute() {
     const { sessionId } = this.context;
-    // A session declares them in initialize, a request on 2026-07-28 by itself
-    const ofRequest = this.context.getMrtrExchange() as { clientCapabilities?: DeclaresExtensions } | undefined;
+    const ofRequest = (this.context as unknown as SaysWhatItsClientCan).getMrtrExchange();
     const ofSession = this.scope.notifications.getClientCapabilities(sessionId, this.authInfo) as DeclaresExtensions;
     return { extensions: Object.keys((ofRequest?.clientCapabilities ?? ofSession)?.extensions ?? {}) };
   }

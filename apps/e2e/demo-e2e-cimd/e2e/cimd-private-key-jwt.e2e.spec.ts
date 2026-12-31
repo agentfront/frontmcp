@@ -414,12 +414,13 @@ test.describe('CIMD private_key_jwt on a production deployment on Vercel', () =>
       `https://${PRODUCTION_HOST}`,
     ]);
 
-    for (const audience of [String(issuer), String(token_endpoint)]) {
-      const issued = await exchangeUnder(baseUrl, port, PRODUCTION_HOST, audience);
-      expect(issued.status).toBe(200);
-      const opened = await openSession(port, { authorization: `Bearer ${issued.body['access_token']}` });
-      expect(opened.status).toBe(200);
-    }
+    const issued = await exchangeUnder(baseUrl, port, PRODUCTION_HOST, String(issuer));
+    expect(issued.status).toBe(200);
+    const opened = await openSession(port, { authorization: `Bearer ${issued.body['access_token']}` });
+    expect(opened.status).toBe(200);
+
+    const atTheEndpoint = await exchangeUnder(baseUrl, port, PRODUCTION_HOST, String(token_endpoint));
+    expect([atTheEndpoint.status, atTheEndpoint.body['error']]).toEqual([400, 'invalid_client']);
   });
 
   test('refuses an assertion for another host the request names', async ({ server }) => {
