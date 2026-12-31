@@ -32,6 +32,23 @@ test.describe('Tool UI output sanitization E2E', () => {
     });
   }
 
+  test('a link whose address comes from two fields is checked as a whole', async ({ server }) => {
+    const client = await server.createClient({
+      transport: 'streamable-http',
+      clientInfo: { name: 'ChatGPT', version: '1.0.0' },
+    });
+    const linkOf = async (base: string, path: string) => {
+      const result = await client.tools.call('joined-link', { base, path });
+      return /<a id="joined"[^>]*>/.exec(String(result.raw._meta?.['ui/html']))?.[0];
+    };
+    try {
+      expect(await linkOf('https://example.com', '/docs')).toBe('<a id="joined" href="https://example.com\n/docs">');
+      expect(await linkOf('java', 'script:go()')).toBe('<a id="joined" href="#">');
+    } finally {
+      await client.disconnect();
+    }
+  });
+
   test('ui.csp origins reach the CSP of the rendered widget page', async ({ server }) => {
     const client = await server.createClient({
       transport: 'streamable-http',

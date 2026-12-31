@@ -9,7 +9,7 @@
  */
 
 import { escapeHtml } from '../utils';
-import { isScriptUrl, URL_ATTRIBUTES } from './sanitize-html';
+import { withoutInsertedScriptUrls, type Span, type TemplateMarkup } from './template-markup';
 
 // Registered symbol so values made by any bundled copy of uipack are recognised; JSON cannot forge it.
 const TRUSTED_HTML: unique symbol = Symbol.for('@frontmcp/uipack/trusted-html');
@@ -41,20 +41,23 @@ export function isTrustedHtml(value: unknown): value is TrustedHtml {
   );
 }
 
-function interpolate(value: unknown): string {
-  if (isTrustedHtml(value)) return value[TRUSTED_HTML];
-  if (Array.isArray(value)) return value.map(interpolate).join('');
-  if (value === false) return '';
-  return escapeHtml(value);
-}
+/** The values within the result of a template, which the template that takes it in checks where they end up. */
+const insertedSpans = new WeakMap<TrustedHtml, Span[]>();
 
-const ATTRIBUTE_VALUE_START = /(?:^|[\s"'/])([a-z:]+)\s*=\s*(?:["']\s*)?$/i;
-const LONGEST_VALUE_START = 64;
-
-/** Whether a value written after `literal` begins the value of a URL attribute, as in `<a href="${url}">`. */
-function beginsUrlAttribute(literal: string): boolean {
-  const name = ATTRIBUTE_VALUE_START.exec(literal.slice(-LONGEST_VALUE_START))?.[1];
-  return name !== undefined && URL_ATTRIBUTES.has(name.toLowerCase());
+function insert(template: TemplateMarkup, value: unknown): void {
+  if (Array.isArray(value)) {
+    value.forEach((item) => insert(template, item));
+  } else if (isTrustedHtml(value)) {
+    const start = template.markup.length;
+    for (const span of insertedSpans.get(value) ?? []) {
+      template.inserted.push({ start: start + span.start, end: start + span.end });
+    }
+    template.markup += value[TRUSTED_HTML];
+  } else if (value !== false) {
+    const start = template.markup.length;
+    template.markup += escapeHtml(value);
+    if (template.markup.length > start) template.inserted.push({ start, end: template.markup.length });
+  }
 }
 
 /**
@@ -62,8 +65,9 @@ function beginsUrlAttribute(literal: string): boolean {
  *
  * The literal parts are kept as markup. Each interpolated value is HTML-escaped unless it is
  * itself `TrustedHtml`; arrays are joined without a separator and `null`, `undefined` and `false`
- * render nothing. A `javascript:` or `vbscript:` URL that fills an attribute such as `href` is
- * written as `#`, unless it is `TrustedHtml`. Always quote attribute values.
+ * render nothing. The value of an attribute such as `href` is written as `#` when
+ * its parts make a `javascript:` or `vbscript:` URL, unless the template or `TrustedHtml` begins it as one.
+ * Always quote attribute values.
  *
  * @example
  * ```typescript
@@ -71,21 +75,13 @@ function beginsUrlAttribute(literal: string): boolean {
  * ```
  */
 export function html(strings: TemplateStringsArray, ...values: unknown[]): TrustedHtml {
-  let markup = strings[0];
-  let urlStart = -1;
-  for (let index = 0; index < values.length; index++) {
-    if (urlStart === -1 && !isTrustedHtml(values[index]) && beginsUrlAttribute(strings[index])) {
-      urlStart = markup.length;
-    }
-    markup += interpolate(values[index]);
-    const literal = strings[index + 1];
-    if (urlStart !== -1) {
-      const urlEnd = literal.search(/["'\s>]/);
-      const rest = urlEnd === -1 ? literal : literal.slice(0, urlEnd);
-      if (isScriptUrl(markup.slice(urlStart) + rest)) markup = `${markup.slice(0, urlStart)}#`;
-      if (urlEnd !== -1) urlStart = -1;
-    }
-    markup += literal;
-  }
-  return trustedHtml(markup);
+  const template: TemplateMarkup = { markup: '', inserted: [] };
+  strings.forEach((literal, index) => {
+    template.markup += literal;
+    if (index < values.length) insert(template, values[index]);
+  });
+  const { markup, inserted } = withoutInsertedScriptUrls(template);
+  const result = trustedHtml(markup);
+  insertedSpans.set(result, inserted);
+  return result;
 }

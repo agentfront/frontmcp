@@ -11,6 +11,9 @@ function hasParsedBody(req: http.IncomingMessage): boolean {
   return isAnnounced && (isJson(req) || isUrlencoded(req));
 }
 
+/** How long a refused client has to take its answer before its request is cut off all the same. */
+const REFUSAL_MS = 1_000;
+
 /** The requests whose body a host still reads, at most `limit` at once: one more ends the one that waits longest. */
 export class PendingBodies {
   private readonly waiting = new Map<http.IncomingMessage, http.ServerResponse>();
@@ -36,9 +39,17 @@ export class PendingBodies {
     const [req, res] = longestWaiting;
     this.waiting.delete(req);
     if (res.headersSent) return;
+    // Behind an answer of its connection that is still open, this one could not be sent
+    if (!res.socket) {
+      req.destroy();
+      return;
+    }
     const message = 'The server reads too many request bodies at once. Try again.';
     res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8', 'Retry-After': '1', Connection: 'close' });
     res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32000, message } }));
+    const cutOff = setTimeout(() => req.destroy(), REFUSAL_MS);
+    cutOff.unref();
+    res.once('close', () => clearTimeout(cutOff));
   }
 }
 

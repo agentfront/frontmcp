@@ -166,6 +166,7 @@ interface Prepared {
   get: SqliteStatement;
   update: SqliteStatement;
   del: SqliteStatement;
+  delUnchanged: SqliteStatement;
   listBySession: SqliteStatement;
   countBySession: SqliteStatement;
   cleanup: SqliteStatement;
@@ -257,6 +258,7 @@ export class SqliteTaskStore implements TaskStoreInterface {
           'WHERE task_id = ? AND session_id = ? AND record_json = ?',
       ),
       del: this.db.prepare('DELETE FROM mcp_tasks WHERE task_id = ? AND session_id = ?'),
+      delUnchanged: this.db.prepare('DELETE FROM mcp_tasks WHERE task_id = ? AND session_id = ? AND record_json = ?'),
       listBySession: this.db.prepare(
         'SELECT * FROM mcp_tasks WHERE session_id = ? AND expires_at > ? ORDER BY created_at ASC, task_id ASC LIMIT ? OFFSET ?',
       ),
@@ -294,10 +296,7 @@ export class SqliteTaskStore implements TaskStoreInterface {
   async get(taskId: string, sessionId: string): Promise<TaskRecord | null> {
     const row = this.prepared().get.get(taskId, sessionId) as TaskRow | undefined;
     if (!row) return null;
-    if (row.expires_at <= Date.now()) {
-      this.prepared().del.run(taskId, sessionId);
-      return null;
-    }
+    if (row.expires_at <= Date.now()) return this.deleteUnchanged(row) ? null : this.get(taskId, sessionId);
     const record = this.rowToRecord(row);
     // Orphan detection: a running task whose CLI worker died is marked failed.
     return this.isOrphaned(record) ? this.failOrphan(row) : record;
@@ -318,8 +317,8 @@ export class SqliteTaskStore implements TaskStoreInterface {
       const row = this.prepared().get.get(taskId, sessionId) as TaskRow | undefined;
       if (!row) return null;
       if (row.expires_at <= Date.now()) {
-        this.prepared().del.run(taskId, sessionId);
-        return null;
+        if (this.deleteUnchanged(row)) return null;
+        continue;
       }
       const updated = this.writeOver(row, patch, condition);
       if (updated !== undefined) return updated;
@@ -344,10 +343,7 @@ export class SqliteTaskStore implements TaskStoreInterface {
       createdAt: existing.createdAt,
       lastUpdatedAt: new Date().toISOString(),
     };
-    if (merged.expiresAt <= Date.now()) {
-      this.prepared().del.run(taskId, sessionId);
-      return null;
-    }
+    if (merged.expiresAt <= Date.now()) return this.deleteUnchanged(row) ? null : undefined;
     const { changes } = this.prepared().update.run(
       merged.status,
       merged.expiresAt,
@@ -359,6 +355,11 @@ export class SqliteTaskStore implements TaskStoreInterface {
       row.record_json,
     );
     return changes === 1 ? merged : undefined;
+  }
+
+  /** Deletes the task as `row` holds it; false when another write replaced or removed it since. */
+  private deleteUnchanged(row: TaskRow): boolean {
+    return this.prepared().delUnchanged.run(row.task_id, row.session_id, row.record_json).changes === 1;
   }
 
   async delete(taskId: string, sessionId: string): Promise<void> {

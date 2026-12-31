@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Checks a deployed FrontMCP Worker the way the other targets are checked, for the Cloudflare deploy gate (#1621).
 //
-//   node check-deployed-worker.mjs --url https://<worker>.workers.dev --phase without-secret
+//   node check-deployed-worker.mjs --url https://<worker>.workers.dev --phase without-secret [--sessions]
 //   node check-deployed-worker.mjs --url https://<worker>.workers.dev --phase with-secret [--sessions]
 //
-// `without-secret` runs while the Worker has NODE_ENV=production and no MCP_SESSION_SECRET: MCP 2026-07-28 is served,
-// and an older client's initialize answers 500 SESSION_SECRET_REQUIRED. `with-secret` runs once the secret is set:
+// `without-secret` runs while the Worker has NODE_ENV=production and no MCP_SESSION_SECRET: MCP 2026-07-28 is served, and
+// so are older clients, unless the Worker keeps --sessions, whose ids need it: then their initialize answers 500
+// SESSION_SECRET_REQUIRED. `with-secret` runs once the secret is set:
 // initialize, tools/list and tools/call on 2025-11-25 and 2025-06-18, and with --sessions a session that keeps its id
 // and a standalone GET stream. A failed check prints its request, the response status and body, and exits 1.
 
@@ -135,6 +136,8 @@ async function checksWithoutSecret() {
     expectThat(exchange.text.includes('Echo: deploy-gate'), 'expected the echo', exchange);
   });
 
+  if (!values.sessions) return checkOlderClients();
+
   await check('initialize on 2025-06-18 without MCP_SESSION_SECRET answers 500 SESSION_SECRET_REQUIRED', async () => {
     const exchange = await initialize('2025-06-18');
     expectThat(exchange.status === 500, 'expected 500', exchange);
@@ -142,7 +145,7 @@ async function checksWithoutSecret() {
   });
 }
 
-async function checksWithSecret() {
+async function checkOlderClients() {
   for (const version of ['2025-11-25', '2025-06-18']) {
     await check(`initialize, tools/list and tools/call on ${version}`, async () => {
       const init = await initialize(version);
@@ -164,7 +167,10 @@ async function checksWithSecret() {
       expectThat(call.text.includes(`Echo: ${version}`), 'tools/call: expected the echo', call);
     });
   }
+}
 
+async function checksWithSecret() {
+  await checkOlderClients();
   if (!values.sessions) return;
 
   await check('a session keeps its id across requests', async () => {

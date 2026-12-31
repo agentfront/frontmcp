@@ -368,15 +368,7 @@ export class DcrClientRegistry {
   async load(clientId: string): Promise<RegisteredClient | undefined> {
     const known = this.get(clientId);
     if (known || !this.store) return known;
-    let stored: StoredClient | null;
-    try {
-      stored = await this.store.storage.get(storedClientKey(clientId));
-    } catch (error) {
-      this.store.onError?.('read', error);
-      return undefined;
-    }
-    const own = stored && ownRecord<StoredClient>(stored, this.store.serverName, 'accepted');
-    const parsed = storedClientSchema.safeParse(own);
+    const parsed = storedClientSchema.safeParse(await this.readOwnStored(clientId));
     if (!parsed.success || parsed.data.client_id !== clientId || !this.followsRegistrationRules(parsed.data)) {
       return undefined;
     }
@@ -387,6 +379,18 @@ export class DcrClientRegistry {
     }
     this.storedClients.set(clientId, client);
     return client;
+  }
+
+  /** What the token storage keeps of `clientId`, unless another server registered it; null when it cannot be read. */
+  private async readOwnStored(clientId: string): Promise<StoredClient | null> {
+    const { storage, serverName, onError } = this.store!;
+    try {
+      const stored = await storage.get(storedClientKey(clientId));
+      return stored && ownRecord<StoredClient>(stored, serverName, 'accepted');
+    } catch (error) {
+      onError?.('read', error);
+      return null;
+    }
   }
 
   /**
@@ -459,7 +463,7 @@ export class DcrClientRegistry {
   /**
    * After a token grant to a dynamically registered client, keep it in the token storage for another TTL. That holds
    * when this process no longer has it in memory too: a {@link load} for another client can drop it while the grant
-   * runs, and its refresh token still gets a whole lifetime.
+   * runs, and its refresh token still gets a whole lifetime. A client that another server registered is left as it is.
    */
   async touch(clientId: string): Promise<void> {
     const registered = this.clients.get(clientId);
@@ -470,7 +474,7 @@ export class DcrClientRegistry {
     }
     if (!this.store) return;
     const client = this.get(clientId);
-    if (client && !isDynamicClient(client)) return;
+    if (client ? !isDynamicClient(client) : !(await this.readOwnStored(clientId))) return;
     let extended: boolean;
     try {
       extended = await this.store.storage.expire(storedClientKey(clientId), this.store.ttlSeconds);

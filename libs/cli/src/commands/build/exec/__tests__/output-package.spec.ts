@@ -7,6 +7,7 @@ import {
   claimOutputPackage,
   isEsModuleFolder,
   markCompiledFilesCommonJs,
+  markCopiedPackage,
   outputDependencies,
   outputPackageFile,
   writeOutputPackage,
@@ -63,6 +64,23 @@ describe('the package.json of a build output', () => {
     });
   });
 
+  describe('markCopiedPackage', () => {
+    it.each([undefined, 'module'])('makes the next build claim a copy with type %s, and keeps its fields', async (type) => {
+      const own = { name: 'app', description: 'Orders', ...(type && { type }) };
+      await writePackage(outDir, own);
+      await markCopiedPackage(outDir);
+
+      expect(await outputPackage()).toMatchObject(own);
+      expect(await claimOutputPackage(outDir)).toBe(true);
+      expect(await outputPackage()).toBeNull();
+    });
+
+    it('writes nothing where tsc copied none', async () => {
+      await markCopiedPackage(outDir);
+      expect(await outputPackage()).toBeNull();
+    });
+  });
+
   describe('markCompiledFilesCommonJs', () => {
     it('writes nothing in a CommonJS project', async () => {
       await writePackage(project, { name: 'app' });
@@ -87,12 +105,12 @@ describe('the package.json of a build output', () => {
       const emittedEntryDir = path.join(outDir, 'apps', 'orders', 'src');
       await mkdir(emittedEntryDir, { recursive: true });
       await writePackage(project, { name: 'app', type: 'module' });
-      await writePackage(outDir, { name: 'app', type: 'module' });
+      await writePackage(outDir, { name: 'app', description: 'Orders', type: 'module' });
       await writePackage(path.join(outDir, 'apps', 'orders'), { version: '1.2.3', type: 'module' });
 
       await markCompiledFilesCommonJs(outDir, emittedEntryDir);
 
-      expect(await outputPackage()).toMatchObject({ name: 'app', type: 'commonjs' });
+      expect(await outputPackage()).toMatchObject({ name: 'app', description: 'Orders', type: 'commonjs' });
       expect(await readJSON(path.join(outDir, 'apps', 'orders', 'package.json'))).toEqual({
         version: '1.2.3',
         type: 'commonjs',

@@ -35,6 +35,7 @@ jest.mock('../output-package', () => ({
   claimOutputPackage: jest.fn(),
   isEsModuleFolder: jest.fn(),
   markCompiledFilesCommonJs: jest.fn(),
+  markCopiedPackage: jest.fn(),
   outputDependencies: jest.fn(),
   outputPackageFile: jest.requireActual('../output-package').outputPackageFile,
   writeOutputPackage: jest.fn(),
@@ -114,7 +115,7 @@ jest.mock('../../copy-widgets', () => ({
 import { buildExec } from '../index';
 import { loadExecConfig } from '../config';
 import { bundleWithEsbuild } from '../esbuild-bundler';
-import { runCmd, fileExists, rm } from '@frontmcp/utils';
+import { runCmd, fileExists } from '@frontmcp/utils';
 import { validateStepGraph } from '../setup';
 
 // Get typed mock references
@@ -786,21 +787,15 @@ describe('buildExec() integration', () => {
     });
 
     it.each([
-      ['is removed when the compile fails, so that the next build claims the output', true],
+      ['is marked as a copy when the compile fails, so that the next build claims it', true],
       ['is left alone when the compile fails and no build wrote it', false],
     ])('%s', async (_label, isClaimed) => {
-      const removed = jest.mocked(rm).mockImplementation(async (file, options) => fs.rmSync(file, options));
-      const file = path.join(outDir, 'package.json');
       outputPackage.claimOutputPackage.mockResolvedValueOnce(isClaimed);
-      mockRunCmd.mockImplementation(async () => {
-        fs.writeFileSync(file, '{"type":"module"}');
-        throw new Error('tsc failed');
-      });
+      mockRunCmd.mockRejectedValueOnce(new Error('tsc failed'));
 
       await expect(build({ cli: false })).rejects.toThrow('tsc failed');
 
-      expect(fs.existsSync(file)).toBe(!isClaimed);
-      removed.mockReset();
+      expect(outputPackage.markCopiedPackage.mock.calls).toEqual(isClaimed ? [[outDir]] : []);
     });
 
     it('is left alone, with a warning, when it makes the output an ES module', async () => {
