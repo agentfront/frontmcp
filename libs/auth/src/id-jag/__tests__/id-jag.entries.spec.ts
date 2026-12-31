@@ -338,9 +338,21 @@ describe('resolveIssuer', () => {
     expect(resolveIssuer.mock.calls).toEqual([[issuerAt(0)]]);
   });
 
-  it('refuses a tenant auth.tenant would not read back', async () => {
-    const { issuers } = setup({ deps: { tenantSetupProblem: () => 'auth.tenant is not set' } });
+  it('refuses a tenant auth.tenant would not read back, and logs why', async () => {
+    const problem = 'auth.tenant is not set';
+    const { issuers, logger } = setup({ deps: { tenantSetupProblem: () => problem } });
     expect(await issuers.find(CUSTOMER)).toBeUndefined();
+    expect(logger.warn.mock.calls[0][1]).toEqual({ issuer: CUSTOMER, problem });
+  });
+
+  it('refuses two aud_tenant values with one tenant, unless resolvePerson says who a person is', async () => {
+    const merged = customer({ audTenants: { a: 'acme', b: 'acme' }, organization: 'acme' });
+    const { issuers, logger } = setup({ answer: () => merged });
+    expect(await issuers.find(CUSTOMER)).toBeUndefined();
+    expect(logger.warn.mock.calls[0][1]).toMatchObject({ problem: expect.stringContaining('resolvePerson') });
+
+    const options = { issuers: [], resolveIssuer: () => merged, resolvePerson: () => false as const };
+    expect(await new IdJagIssuers(options, entryKey).find(CUSTOMER)).toBeDefined();
   });
 
   it('keeps the tenants and the prefixes of two answered organizations apart', async () => {

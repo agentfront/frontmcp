@@ -3114,6 +3114,17 @@
     "migration": "`resource` (RFC 8707) names the server a token is for. In 1.x a code exchange and a refresh ignore it, and the answer is a token for this server whatever it says. In 2.0 each `resource` of a token request must be this server, as `/oauth/authorize` asks already, for every grant: another one, or one with a fragment, answers `400 invalid_target`. A request may name this server several times, or leave `resource` out.\n\nFrontMCP knows no `authorization_details` (RFC 9396). In 1.x they are ignored; in 2.0 a token request that has any answers `400 invalid_authorization_details`, so that no client takes the token for more or less than it is. An empty list counts as none.\n\nTo change: send the `resource` of `/.well-known/oauth-protected-resource`, or none, and no `authorization_details`."
   },
   {
+    "id": "BC2-394",
+    "title": "An `id-jag` entry that lists `tenants` needs `auth.tenant`",
+    "package": "@frontmcp/auth, @frontmcp/sdk",
+    "category": "change",
+    "severity": "medium",
+    "since": "2.0.0",
+    "old": "// 2.0 release candidate\nauth: {\n  mode: 'local',\n  assertionGrants: { issuers: [{ ...provider, tenants: ['acme', 'globex'] }] },\n}",
+    "new": "// 2.0: `auth.tenant` names the claim that the tenant of a caller is read from\nauth: {\n  mode: 'local',\n  tenant: 'tenant',\n  assertionGrants: { issuers: [{ ...provider, tenants: ['acme', 'globex'] }] },\n}",
+    "migration": "For a server that a release candidate of 2.0 runs with an `id-jag` entry in `auth.assertionGrants`; 1.x has no such grant. An entry that lists `tenants`, one or several, needs `auth.tenant`, which reads the tenant of a caller, as an entry with `tenant` or `audTenants` does. Without it the server does not start, and an entry that `resolveIssuer` answers is refused, with a line in the log that names the setting. This is so also where only the rules read the tenant, through `authorities.claimsMapping.tenantId`: name the same claim in `auth.tenant`. With `auth.tenant`, the tenant is part of who a caller is: what the people of such an entry kept before (connected accounts, memory, webhook subscriptions) belongs to a caller without a tenant and is not found again. `auth.tenant` counts for every caller, so a server that also serves people without a tenant sets `auth.tenantRequired: false`. A function `auth.tenant` answers a tenant of its own for each tenant of the provider, since a subject is unique only within one. Two values of `audTenants` that name one tenant need `auth.assertionGrants.resolvePerson`, which says who a person is: it gets the ID-JAG's `aud_tenant` as `audTenant`, and an answer of `undefined` is refused there. Its `subject` names a person together with `issuer` and `tenant`, so store the links of your users with all three."
+  },
+  {
     "id": "BC2-434",
     "title": "Shown HTML and Markdown keep no style elements, forms or frames",
     "package": "@frontmcp/ui",

@@ -142,6 +142,8 @@ A rule that leaves a user out (`neq`, `notIn`, `not`) leaves out only the user i
 
 `user.subject` is the subject alone, and `user.principalIssuer` the other issuer (`undefined` for the server's own users, and `''` for a token without an `iss`, which `verifyIssuer: false` accepts: `issuer-principal::1042`). `claims.*` and `{ fromClaims }` read the token as it is, so a rule on `claims.sub` needs one on `claims.iss` beside it when the server accepts several issuers. The same holds for a server-level tool that apps with sign-ins of their own share under `splitByApp`: `user.sub` is the subject at each app.
 
+A subject does not say its tenant either. An identity provider with several tenants may give one subject to a person in each, and `user.sub` and `user.subject` are then the same for both: name `user.tenantId` in the rule, the relationship or `audience.tenantId` of an event beside it.
+
 The tenant works the same way: `user.tenantId` is a tenant another issuer named only when `auth.issuerTenants` lists it for that issuer (BC2-241; the server log names one that is not listed), while a claim such as `claims.org_id` is what the token says, whoever issued it. A rule that leaves a tenant out (`neq`, `notIn`, `not`), or asks for none (`exists: false`), admits a caller whose tenant is not listed, as it admits one whose token names no tenant. Put a condition beside it that asks for a tenant, or for the server's own users:
 
 ```typescript

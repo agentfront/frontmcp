@@ -1005,10 +1005,16 @@ both have the same subjects. A subject equal to the client's id is refused, sinc
 - `tenant`: everybody of this provider is in this tenant. An ID-JAG that names another one, in `aud_tenant` or `tenant`, is
   refused.
 - `audTenants`: a provider that serves several tenants names one in `aud_tenant`, the ID you gave that customer. The map
-  says which tenant each value stands for.
+  says which tenant each value stands for. Give each value a tenant of its own: where two have the same one, one subject
+  may be a person in each, so the server starts only with `resolvePerson`, which must say who somebody is (it gets the
+  value as `audTenant`), and refuses when it answers `undefined`.
 - `tenants`: the provider names the tenant itself, and may name these: in `tenant`, or in a claim the token keeps
   (`email`, `name`, `sub`) that a function `auth.tenant` reads. The provider of remote mode names any in such a claim
   unless its entry has a list. The list limits a user that `resolvePerson` names in the same way.
+
+Each of them needs `auth.tenant`, which reads the tenant of a caller; without it the server does not start. A subject is
+unique only within a tenant of its provider, so issuer, tenant and subject together say who a caller is. A function
+`auth.tenant` therefore has to answer a tenant of its own for each tenant of the provider.
 
 With none of them, the entry's people have no tenant, and an ID-JAG that names one is refused. The token carries the
 tenant in the claim a string `auth.tenant` names, and no other claim of the ID-JAG is copied there: where `auth.tenant` is
@@ -1135,9 +1141,9 @@ it is the same person. `resolvePerson` says which of your users someone is:
 ```typescript
 assertionGrants: {
   issuers: [/* … */],
-  resolvePerson: async ({ issuer, subject, email, emailVerified, organization }) => {
+  resolvePerson: async ({ issuer, tenant, subject, email, emailVerified, organization }) => {
     // 1. The link you stored: the only thing that says who somebody is
-    const link = await db.links.findOne({ issuer, subject });
+    const link = await db.links.findOne({ issuer, tenant, subject });
     if (link) return { sub: link.userId, tenant: link.tenantId };
 
     // 2. The first time: an email their provider verified, in a domain that this very customer proved to own
@@ -1147,7 +1153,7 @@ assertionGrants: {
     const user = await db.users.findOne({ tenantId: customer.id, email });
     if (!user) return false;
     // An upsert: the callback may run twice at once for the same person
-    await db.links.upsert({ issuer, subject }, { userId: user.id, tenantId: customer.id });
+    await db.links.upsert({ issuer, tenant, subject }, { userId: user.id, tenantId: customer.id });
     return { sub: user.id, tenant: customer.id };
   },
 },
@@ -1159,6 +1165,9 @@ assertionGrants: {
 | `false`                                                 | `access_denied` ("Access to this server was denied"): you have no account for this person |
 | `undefined`                                             | As without the callback: a user of the provider, or yours with `subjects: 'server'`       |
 | An error, 5 seconds without an answer, or anything else | `invalid_grant`, with `person_not_resolved` in the log                                    |
+
+**Look a person up by `issuer`, `tenant` and `subject`.** A provider with several tenants may give the same subject to a
+person in each. Where several values of the entry's `audTenants` stand for one tenant, use `audTenant` too.
 
 **The same caller everywhere.** `sub` is the subject your own sign-in gives that user: what `authenticate()` returns, or
 the provider's subject in remote mode. `tenant` is the tenant they have when they sign in. Then sessions, credentials and

@@ -133,6 +133,7 @@ export interface UnverifiedIdJag {
 export interface IdJagEntries {
   issuers: readonly AssertionGrantEntryFields[];
   resolveIssuer?: AssertionGrantsOptions['resolveIssuer'];
+  resolvePerson?: AssertionGrantsOptions['resolvePerson'];
 }
 
 /** Verifies ID-JAGs from the `id-jag` entries, keeping each entry's key set under its own cache key. */

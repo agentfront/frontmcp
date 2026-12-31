@@ -377,6 +377,16 @@ describe('auth.assertionGrants options', () => {
   const messagesOf = (result: { error?: { issues: Array<{ message: string }> } }) =>
     (result.error?.issues ?? []).map((issue) => issue.message).join('; ');
 
+  it('gives two aud_tenant values one tenant only with resolvePerson', () => {
+    const issuers = [{ profile: 'id-jag', issuer: IDP, jwks: keys, audTenants: { a: 'acme', b: 'acme' } }];
+
+    const alone = assertionGrantsConfigSchema.safeParse({ issuers });
+    expect(messagesOf(alone)).toContain("audTenants gives tenant 'acme' to several aud_tenant values");
+    expect(messagesOf(alone)).toContain('resolvePerson');
+    expect(assertionGrantsConfigSchema.safeParse({ issuers, resolvePerson: () => false }).success).toBe(true);
+    expect(parse([{ issuer: IDP, jwks: keys, audTenants: { a: 'acme', b: 'globex' } }]).success).toBe(true);
+  });
+
   it('needs a profile on every entry', () => {
     const result = assertionGrantsConfigSchema.safeParse({ issuers: [{ issuer: IDP, jwks: keys }] });
     expect(result.success).toBe(false);

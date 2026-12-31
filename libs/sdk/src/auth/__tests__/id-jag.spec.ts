@@ -364,6 +364,19 @@ describe('ID-JAG grant (SEP-990)', () => {
     }
   });
 
+  it('names one subject in two tenants of a provider as two callers', async () => {
+    const server = await serverWith({
+      tenant: 'tenant',
+      assertionGrants: grants({ issuer: IDP, tenants: ['acme', 'globex'] }),
+    });
+
+    for (const tenant of ['acme', 'globex']) {
+      const token = (await redeem(server, await idJag({ tenant }))).body['access_token'] as string;
+      const { result } = await callToolWithToken(server.handler, 'whoami', token, HOST);
+      expect(result).toMatchObject({ sub: 'U019488227', tenantId: tenant });
+    }
+  });
+
   it('gives the tenant auth.tenant reads from another claim, when the entry lists it', async () => {
     const server = await serverWith({
       tenant: ({ email }: { email?: string }) => email?.split('@')[1],
@@ -416,7 +429,9 @@ describe('ID-JAG grant (SEP-990)', () => {
 
   it('refuses to start when auth.tenant could not read the tenant of an entry back from its tokens', async () => {
     const chosen = grants({ issuer: IDP, tenant: 'acme' });
-    await expect(serverWith({ assertionGrants: chosen })).rejects.toThrow('auth.tenant must name the claim');
+    for (const assertionGrants of [chosen, grants({ issuer: IDP, tenants: ['acme'] })]) {
+      await expect(serverWith({ assertionGrants })).rejects.toThrow('auth.tenant must name the claim');
+    }
     await expect(serverWith({ assertionGrants: chosen, tenant: () => 'acme' })).rejects.toThrow(
       'tenantClaim must name',
     );

@@ -16,7 +16,7 @@ import type { TenantResolver } from '../authorities/authorities.context';
 import { jsonWebKeySetSchema, jwkSchema } from '../common/jwt.types';
 import type { RawZodShape } from '../common/zod-utils';
 import { DPOP_PROOF_MAX_AGE_SECONDS, DPOP_SIGNING_ALGORITHMS } from '../dpop/dpop.constants';
-import { idJagEntryProblems, isSecureIdJagUrl } from '../id-jag/id-jag.config';
+import { idJagEntryProblems, idJagPersonProblem, isSecureIdJagUrl } from '../id-jag/id-jag.config';
 import { ID_JAG_MAX_ACCESS_TOKEN_TTL_SECONDS, ID_JAG_MAX_ASSERTION_LIFETIME_SECONDS } from '../id-jag/id-jag.constants';
 import { redisConfigSchema, type RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
@@ -1018,12 +1018,13 @@ export const idJagGrantEntrySchema = z
   } satisfies RawZodShape<IdJagGrantEntry>)
   .superRefine((entry, ctx) => {
     for (const problem of idJagEntryProblems(entry)) {
-      ctx.addIssue({
-        code: 'custom',
-        message: `auth.assertionGrants.issuers id-jag entry '${entry.id ?? entry.issuer}': ${problem}`,
-      });
+      ctx.addIssue({ code: 'custom', message: idJagEntryMessage(entry, problem) });
     }
   });
+
+function idJagEntryMessage({ id, issuer }: IdJagGrantEntry, problem: string): string {
+  return `auth.assertionGrants.issuers id-jag entry '${id ?? issuer}': ${problem}`;
+}
 
 /** `auth.assertionGrants.resolveIssuer`. */
 const resolveIssuerSchema = z.custom<NonNullable<AssertionGrantsOptions['resolveIssuer']>>(
@@ -1069,6 +1070,14 @@ export const assertionGrantsConfigSchema = z
       } satisfies RawZodShape<AssertionGrantsRateLimit>)
       .optional(),
   } satisfies RawZodShape<AssertionGrantsOptions>)
+  .superRefine(({ issuers, resolvePerson }, ctx) => {
+    if (resolvePerson) return;
+    for (const entry of issuers) {
+      if (entry.profile !== 'id-jag') continue;
+      const problem = idJagPersonProblem(entry);
+      if (problem) ctx.addIssue({ code: 'custom', message: idJagEntryMessage(entry, problem), path: ['issuers'] });
+    }
+  })
   .refine(({ issuers, registry, resolveIssuer }) => issuers.length > 0 || !!registry || !!resolveIssuer, {
     message:
       'auth.assertionGrants.issuers needs at least one entry, unless auth.assertionGrants.registry or ' +

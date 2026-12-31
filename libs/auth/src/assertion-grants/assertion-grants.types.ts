@@ -32,15 +32,20 @@ export interface IdJagGrantEntry extends AssertionGrantKeySource {
   discovery?: boolean;
   /**
    * The tenant of every person this entry names. An ID-JAG that names another one, in `aud_tenant` or `tenant`, is
-   * refused. Set one of `tenant`, `audTenants` and `tenants`; with none, the entry's people have no tenant.
+   * refused. Set one of `tenant`, `audTenants` and `tenants`, which need `auth.tenant` to read the tenant of a caller;
+   * with none, the entry's people have no tenant.
    */
   tenant?: string;
-  /** The tenant for each `aud_tenant` value an ID-JAG may carry; one with no value, or another, is refused. */
+  /**
+   * The tenant for each `aud_tenant` value an ID-JAG may carry; one with no value, or another, is refused. Two values
+   * with one tenant need `resolvePerson`: the provider may give one subject to a person in each.
+   */
   audTenants?: Record<string, string>;
   /**
    * The tenants its ID-JAGs may name themselves: in `tenant`, or in a claim the token keeps (`email`, `name`, `sub`)
-   * that a function `auth.tenant` reads. Unset, they may name none; the provider of remote mode may then name any in
-   * such a claim.
+   * that a function `auth.tenant` reads. A subject is unique only within a tenant, so such a function must answer a
+   * tenant of its own for each tenant of the provider. Unset, they may name none; the provider of remote mode may then
+   * name any in such a claim.
    */
   tenants?: string[];
   /**
@@ -99,8 +104,8 @@ export interface AssertionGrantsOptions {
    * Say whose user the person of an ID-JAG is, once every check of it passed. Without this, or when it answers
    * undefined, the entry says so with its `subjects`: a user of the provider, apart from this server's users, unless it
    * is `'server'`. The user it names is the same caller everywhere as when they sign in here, so answer one only from a
-   * link your server stored for the `issuer` and `subject`, never because an email matches. An error or an answer of
-   * another form refuses. It may be asked more than once for one ID-JAG, and its answer stays in the token until that
+   * link your server stored for the `issuer`, `tenant` and `subject`, never because an email matches. An error or an
+   * answer of another form refuses, and so does undefined where several `audTenants` values stand for one tenant. It may be asked more than once for one ID-JAG, and its answer stays in the token until that
    * expires.
    */
   resolvePerson?: (person: AssertedPerson) => AssertedPersonAnswer | Promise<AssertedPersonAnswer>;
@@ -173,7 +178,10 @@ export type IdJagEntryAnswer = IdJagResolvedEntry | null | undefined;
 export interface AssertedPerson {
   /** The identity provider that named them: the entry's `issuer`. */
   readonly issuer: string;
-  /** Their subject at that provider, without the entry's `subjectPrefix`. It names them only together with `issuer`. */
+  /**
+   * Their subject at that provider, without the entry's `subjectPrefix`. It names them only together with `issuer` and
+   * `tenant`, and with `audTenant` where several of its values stand for one tenant.
+   */
   readonly subject: string;
   /** The entry's `id` and `organization`, when it has them. */
   readonly entryId?: string;
@@ -184,6 +192,8 @@ export interface AssertedPerson {
   readonly name?: string;
   /** The tenant the entry or the ID-JAG puts them in. */
   readonly tenant?: string;
+  /** The ID-JAG's `aud_tenant`, as the provider names the tenant: one the entry maps, or its own `tenant`. */
+  readonly audTenant?: string;
   /** The client that redeems the ID-JAG. */
   readonly clientId: string;
   /** The scopes the token gets, unless the answer names fewer. */

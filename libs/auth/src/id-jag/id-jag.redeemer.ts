@@ -25,6 +25,7 @@ import {
   type IdJagRefusal,
   type IdJagVerification,
 } from './id-jag';
+import { isSharedAudTenant } from './id-jag.config';
 import { ID_JAG_CLOCK_TOLERANCE_SECONDS, ID_JAG_MAX_ACCESS_TOKEN_TTL_SECONDS } from './id-jag.constants';
 import type { IdJagIssuers } from './id-jag.entries';
 import { idJagTokenTenantOf } from './id-jag.people';
@@ -314,6 +315,11 @@ export class IdJagRedeemer {
         tenants: named === undefined ? assertionGrantTenantsOf(entry) : [named],
         signInIssuer,
       });
+      if (answer === undefined && isSharedAudTenant(entry, tenant)) {
+        throw new PersonResolverError(
+          'auth.assertionGrants.resolvePerson answered nobody where several aud_tenant values stand for one tenant',
+        );
+      }
       if (answer !== 'no account') return answer;
     } catch (error) {
       if (!(error instanceof PersonResolverError)) throw error;

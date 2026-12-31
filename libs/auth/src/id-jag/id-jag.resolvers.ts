@@ -43,7 +43,7 @@ export function assertedPersonOf({
   clientId,
   scopes,
 }: PersonQuestion): Readonly<AssertedPerson> {
-  const { email, name } = claims;
+  const { email, name, aud_tenant: audTenant } = claims;
   return Object.freeze({
     issuer: entry.issuer,
     ...(entry.id !== undefined && { entryId: entry.id }),
@@ -53,6 +53,7 @@ export function assertedPersonOf({
     emailVerified: typeof email === 'string' && email !== '' && !isUnverifiedEmail(claims),
     ...(typeof name === 'string' && { name }),
     ...(tenant !== undefined && { tenant }),
+    ...(typeof audTenant === 'string' && { audTenant }),
     clientId,
     scopes: Object.freeze([...scopes]),
   });

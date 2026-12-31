@@ -7426,6 +7426,35 @@ To change: send the `resource` of `/.well-known/oauth-protected-resource`, or no
 
 **Automatic fix:** no
 
+## BC2-394: An `id-jag` entry that lists `tenants` needs `auth.tenant`
+
+**Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+For a server that a release candidate of 2.0 runs with an `id-jag` entry in `auth.assertionGrants`; 1.x has no such grant. An entry that lists `tenants`, one or several, needs `auth.tenant`, which reads the tenant of a caller, as an entry with `tenant` or `audTenants` does. Without it the server does not start, and an entry that `resolveIssuer` answers is refused, with a line in the log that names the setting. This is so also where only the rules read the tenant, through `authorities.claimsMapping.tenantId`: name the same claim in `auth.tenant`. With `auth.tenant`, the tenant is part of who a caller is: what the people of such an entry kept before (connected accounts, memory, webhook subscriptions) belongs to a caller without a tenant and is not found again. `auth.tenant` counts for every caller, so a server that also serves people without a tenant sets `auth.tenantRequired: false`. A function `auth.tenant` answers a tenant of its own for each tenant of the provider, since a subject is unique only within one. Two values of `audTenants` that name one tenant need `auth.assertionGrants.resolvePerson`, which says who a person is: it gets the ID-JAG's `aud_tenant` as `audTenant`, and an answer of `undefined` is refused there. Its `subject` names a person together with `issuer` and `tenant`, so store the links of your users with all three.
+
+**Before:**
+
+```typescript
+// 2.0 release candidate
+auth: {
+  mode: 'local',
+  assertionGrants: { issuers: [{ ...provider, tenants: ['acme', 'globex'] }] },
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: `auth.tenant` names the claim that the tenant of a caller is read from
+auth: {
+  mode: 'local',
+  tenant: 'tenant',
+  assertionGrants: { issuers: [{ ...provider, tenants: ['acme', 'globex'] }] },
+}
+```
+
+**Automatic fix:** no
+
 ## BC2-434: Shown HTML and Markdown keep no style elements, forms or frames
 
 **Package:** `@frontmcp/ui` | **Category:** change | **Severity:** low

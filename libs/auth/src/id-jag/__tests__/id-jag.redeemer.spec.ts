@@ -792,6 +792,32 @@ describe('IdJagRedeemer', () => {
       });
     });
 
+    it('says who a person is where two aud_tenant values stand for one tenant', async () => {
+      const entry = { audTenants: { 'ws-1': 'acme', 'ws-2': 'acme' } };
+      const options = { tenant: 'tenant' };
+      const byWorkspace = await resolving(
+        ({ audTenant }: { audTenant?: string }) => ({ sub: `user-of-${audTenant}` }),
+        {
+          entry,
+          options,
+        },
+      );
+      for (const audTenant of ['ws-1', 'ws-2']) {
+        const assertion = await idJag({ aud_tenant: audTenant, jti: audTenant });
+        await byWorkspace.redeemer.redeem(request(assertion), registered);
+      }
+      expect(byWorkspace.signed.map(({ sub, tenant }) => [sub, tenant])).toEqual([
+        ['user-of-ws-1', 'acme'],
+        ['user-of-ws-2', 'acme'],
+      ]);
+
+      const silent = await resolving(undefined, { entry, options });
+      expect(await silent.redeemer.redeem(request(await idJag({ aud_tenant: 'ws-1' })), registered)).toEqual(NEUTRAL);
+      expect(reasonIn(silent.lines)).toBe('person_not_resolved');
+      expect(JSON.stringify(silent.lines)).toContain('several aud_tenant values');
+      expect(silent.signed).toEqual([]);
+    });
+
     it('denies a person without an account, saying no more, and uses up nothing', async () => {
       const answers: unknown[] = [false, { sub: 'user-7' }];
       const { redeemer, signed, lines } = await resolving(() => answers.shift());

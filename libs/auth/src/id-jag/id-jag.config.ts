@@ -17,6 +17,30 @@ export function idJagEntryProblems(entry: IdJagGrantEntry): string[] {
   return [...keySourceProblems(entry), ...tenantProblems(entry)];
 }
 
+/** The tenants that more than one `aud_tenant` value of an entry stands for. */
+function sharedAudTenants({ audTenants = {} }: Pick<IdJagGrantEntry, 'audTenants'>): string[] {
+  const tenants = Object.values(audTenants);
+  return tenants.filter((tenant, index) => tenants.indexOf(tenant) !== index);
+}
+
+/**
+ * Whether several `aud_tenant` values of an entry stand for `tenant`: one `sub` may then be a person in each of them, so
+ * only `assertionGrants.resolvePerson` can say who somebody is.
+ */
+export function isSharedAudTenant(entry: Pick<IdJagGrantEntry, 'audTenants'>, tenant: string | undefined): boolean {
+  return tenant !== undefined && sharedAudTenants(entry).includes(tenant);
+}
+
+/** Why an entry cannot be used without `assertionGrants.resolvePerson`; undefined when it can. */
+export function idJagPersonProblem(entry: IdJagGrantEntry): string | undefined {
+  const [shared] = sharedAudTenants(entry);
+  if (shared === undefined) return undefined;
+  return (
+    `audTenants gives tenant '${shared}' to several aud_tenant values, where one subject may be several people; ` +
+    'map each to a tenant of its own, or set auth.assertionGrants.resolvePerson'
+  );
+}
+
 function keySourceProblems(entry: IdJagGrantEntry): string[] {
   const hasKeys = entry.jwks !== undefined || entry.jwksUri !== undefined;
   if (entry.discovery !== true) return hasKeys ? [] : ['entries need jwks, jwksUri or discovery: true'];

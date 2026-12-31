@@ -166,7 +166,8 @@ export function idJagAccessTokenClaims(input: IdJagTokenInput): Record<string, u
 
 /**
  * Why the token of an `id-jag` entry could not carry its tenant (its `tenant`, one of its `audTenants`, or the one of its
- * `tenants` the provider names), naming the setting to change; undefined when it can. The claim must have no other
+ * `tenants` the provider names), naming the setting to change; undefined when it can. An entry with one of them needs
+ * `auth.tenant`: without it nothing reads the tenant, which is part of who a person is. The claim must have no other
  * meaning, and `auth.tenant` must read the tenant back from it.
  */
 export function idJagTenantSetupProblem(
@@ -175,13 +176,13 @@ export function idJagTenantSetupProblem(
   issuingServer: Claims,
   mapping?: AuthoritiesClaimsMapping,
 ): string | undefined {
-  const claim = tenant === undefined ? undefined : wagTenantClaimFor(grants, tenant);
+  const claim = wagTenantClaimFor(grants, tenant);
   for (const entry of grants.issuers.filter(isIdJagEntry)) {
     const label = `auth.assertionGrants entry '${entry.id ?? entry.issuer}'`;
     const chosen = entry.tenant === undefined ? Object.values(entry.audTenants ?? {}) : [entry.tenant];
     const named = entry.tenants ?? [];
     if (chosen.length + named.length === 0) continue;
-    if (chosen.length > 0 && tenant === undefined) {
+    if (tenant === undefined) {
       return `${label} names a tenant, so auth.tenant must name the claim that carries it`;
     }
     if (chosen.length > 0 && claim === undefined) {
@@ -192,7 +193,7 @@ export function idJagTenantSetupProblem(
     if (otherMeaning !== undefined) {
       return `Tokens issued for an ID-JAG cannot carry their tenant in '${claim ?? 'tenant'}', ${otherMeaning}`;
     }
-    if (tenant === undefined || claim === undefined) continue;
+    if (claim === undefined) continue;
     // A function may read the tenants a provider names from another claim, such as the domain of `email`
     const values = typeof tenant === 'string' ? [...chosen, ...named] : chosen;
     const unread = values.find((value) => !readsBack(entry, { claim, value }, tenant, issuingServer));

@@ -20,6 +20,7 @@ import type { AuthLogger } from '../common/auth-logger.interface';
 import { idJagGrantEntrySchema } from '../options/shared.schemas';
 import type { IdJagEntries } from './id-jag';
 import { AnsweredEntries } from './id-jag.answered';
+import { idJagPersonProblem } from './id-jag.config';
 import {
   ID_JAG_KNOWN_ISSUER_TTL_MS,
   ID_JAG_MAX_ISSUER_LENGTH,
@@ -289,6 +290,8 @@ export class IdJagIssuers {
     if (entry.organization === undefined && assertionGrantTenantsOf(entry) !== undefined) {
       return 'it names a tenant, so it needs the organization that tenant belongs to';
     }
+    const personProblem = this.options.resolvePerson ? undefined : idJagPersonProblem(entry);
+    if (personProblem !== undefined) return personProblem;
     return assertionGrantsConfigProblem([...this.options.issuers, entry]) ?? this.deps.tenantSetupProblem?.(entry);
   }
 
