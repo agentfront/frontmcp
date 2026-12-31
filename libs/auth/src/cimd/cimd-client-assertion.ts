@@ -184,7 +184,7 @@ async function verifySignedClaims(jose: Jose, context: ClientAssertionContext, h
 }
 
 /**
- * Which of the keys that fit the header signed the assertion.
+ * Which of the keys that fit the header signed the assertion. A key that cannot be used is passed over.
  * @throws the signature error of `jose` when none of the first {@link MAX_KEYS_TRIED} did
  */
 async function signerAmong(jose: Jose, assertion: string, candidates: AsyncIterable<CryptoKey>): Promise<CryptoKey> {
@@ -196,8 +196,10 @@ async function signerAmong(jose: Jose, assertion: string, candidates: AsyncItera
       await jose.compactVerify(assertion, key, { algorithms: CLIENT_ASSERTION_SIGNING_ALGORITHMS });
       return key;
     } catch (error) {
-      if (errorCode(error) !== SIGNATURE_FAILED) throw error;
-      failure = error;
+      const code = errorCode(error);
+      if (code === SIGNATURE_FAILED) failure = error;
+      // A fault of the assertion is the same with each key; any other one is of this key, such as a short RSA key
+      else if (typeof code === 'string' && code.startsWith('ERR_JW')) throw error;
     }
   }
   throw failure;

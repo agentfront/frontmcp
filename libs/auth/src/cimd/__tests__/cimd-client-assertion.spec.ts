@@ -2,6 +2,7 @@
  * `private_key_jwt` client authentication for CIMD clients (RFC 7523): CimdService.verifyClientAssertion and the
  * key sets it fetches from `jwks_uri`.
  */
+import { generateKeyPairSync } from 'node:crypto';
 import * as dns from 'node:dns';
 
 import { exportJWK, generateKeyPair, SignJWT, UnsecuredJWT, type CryptoKey } from 'jose';
@@ -249,6 +250,20 @@ describe('CimdService.verifyClientAssertion', () => {
       expect(await outcomeOf(ecKey)).toBe('bad_signature');
       expect(await outcomeOf(next, { sub: 'somebody' })).toBe('wrong_subject');
       expect(await outcomeOf(next, { kid: 'old' })).toBe('bad_signature');
+    });
+
+    it('goes on with the next key after one that cannot be used', async () => {
+      const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 1024 });
+      const tooShort = { ...publicKey.export({ format: 'jwk' }), kid: 'short' };
+      const outcomeOf = async (signer: SigningKey, keys: Array<Record<string, unknown>>) => {
+        const signed = check(await assertion(signer, { kid: null }));
+        return refusal(service.verifyClientAssertion(document({ jwks: { keys } }), signed));
+      };
+
+      expect(await outcomeOf(rsaKey, [tooShort, rsaKey.publicJwk])).toBe('accepted');
+      expect(await outcomeOf(otherKey, [tooShort, rsaKey.publicJwk])).toBe('bad_signature');
+      expect(await outcomeOf(otherKey, [rsaKey.publicJwk, tooShort])).toBe('bad_signature');
+      expect(await outcomeOf(rsaKey, [tooShort, tooShort])).toBe('unknown_key');
     });
 
     it('tries at most 20 keys for an assertion without a kid', async () => {
