@@ -153,7 +153,6 @@ export class RemoteEnterpriseTokenSource {
    * @throws RemoteAuthError once they are not, or the callback cannot say; their token is dropped
    */
   async assertSignedIn(person: SignedInPerson): Promise<void> {
-    this.keepClientSession(person);
     const isSignedIn = await this.isSignedIn(person).catch((error: unknown) => {
       this.forget(person.key);
       throw this.failureOf(error, []);
@@ -171,7 +170,8 @@ export class RemoteEnterpriseTokenSource {
     return (await this.deps.signInProofs?.stands(idp, person.token)) === true;
   }
 
-  private keepClientSession({ key, authInfo }: SignedInPerson): void {
+  /** Notes the client session a person makes a call in: its end drops their token. */
+  keepClientSession({ key, authInfo }: SignedInPerson): void {
     if (!authInfo.sessionId) return;
     this.clientSessions.delete(key);
     makeRoom(this.clientSessions);
@@ -283,8 +283,8 @@ export class RemoteEnterpriseTokenSource {
     const isSignedIn = await this.isSignedIn(person);
     const isOver = person.endsAt <= Date.now();
     if (!isSignedIn || isOver) {
-      const answer = isOver ? signInExpired(this.appId) : signInEnded(this.appId);
-      throw new SignInProblem('the sign-in here ended meanwhile, so its token is dropped', answer);
+      const refusal = isOver ? signInExpired(this.appId) : signInEnded(this.appId);
+      throw new SignInProblem('the sign-in here ended meanwhile, so its token is dropped', refusal);
     }
     return this.tokenFrom(answer, person);
   }

@@ -1148,6 +1148,7 @@ export class McpClientService {
   ): Promise<CallerConnectionLease> {
     const { appId } = request;
     const person = signedInPersonOf(appId, authInfo);
+    source.keepClientSession(person);
     this.endOverSessions(appId, source);
     await source.assertSignedIn(person).catch((error: unknown) => {
       this.endPersonSession(appId, person.key, source);

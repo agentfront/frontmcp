@@ -49,7 +49,7 @@ describe('a long call at an enterprise remote', () => {
     expect(world.mixUps).toEqual([]);
   });
 
-  async function connect(client: RemoteClientOptions = {}) {
+  async function connect(client: RemoteClientOptions = {}, auth: Parameters<typeof enterpriseAuth>[0] = {}) {
     service = new McpClientService(createMockLogger(), { enableAutoReconnect: false, enableHealthCheck: false });
     await service.connect({
       appId: 'mail',
@@ -57,7 +57,7 @@ describe('a long call at an enterprise remote', () => {
       transportType: 'http',
       url: REMOTE,
       transportOptions: { fallbackToSSE: false, protocolVersion: '2026-07-28', timeout: 300, retryDelayMs: 1 },
-      auth: enterpriseAuth(),
+      auth: enterpriseAuth(auth),
       signInProofs: providerSignInProofs({ auth: world.auth }),
       client,
     });
@@ -81,6 +81,24 @@ describe('a long call at an enterprise remote', () => {
         'io.modelcontextprotocol/enterprise-managed-authorization': {},
       },
     });
+  });
+
+  it('leaves its token to the client session that made it, not to the one before', async () => {
+    await connect({}, { maxSessions: 1 });
+    const before = await world.signIn(ada);
+    const caller = { ...before, sessionId: 'the-next-client-session' };
+    await call(before);
+    const endsAt = Date.now() + 1_500;
+    world.answerCall = (method, _params, person) =>
+      method === 'tools/call' ? started : Date.now() < endsAt ? TASK : doneFor(person);
+    await call(caller);
+    world.answerCall = undefined;
+    // Closes the session at the remote, so that only the token is left
+    await call(await world.signIn(grace));
+
+    service.endClientSession(caller.sessionId);
+    await call(before);
+    expect(world.issuedTo(ada)).toBe(2);
   });
 
   it('ends when the person signs out during it, and asks the remote to stop the task', async () => {
