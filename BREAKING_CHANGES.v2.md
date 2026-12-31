@@ -7727,6 +7727,109 @@ my-server find-orders --no-late     # sends { "late": false }, as --late false d
 
 **Automatic fix:** no
 
+## BC2-490: Requests about a background task name it in the `Mcp-Name` header
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Under protocol 2026-07-28 a client repeats `params.taskId` in the `Mcp-Name` header of `tasks/get`, `tasks/update` and `tasks/cancel`, so a proxy can send the request to the instance that runs the task. A 2.0 server answers a request without the header, or with another id in it, with HTTP 400 and `-32020`, as it does for `tools/call`. 1.x reads only the body.
+
+`McpStatelessClient`, `McpTestClient` and the official MCP client send the header. The clients of 1.x do not.
+
+A server with background tasks turned off answers these methods with HTTP 404 and `-32601`, where 1.x says `-32603` or `-32602`. It refuses a tool with `taskSupport: 'required'` with `-32602`, which says that the server runs no tasks.
+
+To change: send the header where your own code builds these requests. Nothing changes for sessions (2025-11-25 and earlier) and over stdio.
+
+**Before:**
+
+```typescript
+// 1.x: accepted without the header, and with another name in it
+fetch(url, { method: 'POST', headers: { 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'tasks/get' }, body });
+```
+
+**After:**
+
+```typescript
+// 2.0: the header repeats params.taskId, as the Tasks extension says
+fetch(url, {
+  method: 'POST',
+  headers: { 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'tasks/get', 'mcp-name': taskId },
+  body,
+});
+```
+
+**Automatic fix:** no
+
+## BC2-491: A remote app on 2026-07-28 waits for the background tasks of the remote
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+`App.remote()`, `Tool.remote()`, `Resource.remote()` and `Prompt.remote()` take a new option `client`: what this server does as the client of the remote. It counts for remotes on protocol 2026-07-28 (`'2026-07-28'`, or `'auto'` where the remote speaks it).
+
+- `tasks` (default `true`): the remote is told that this server takes background tasks. When a tool runs as one, the call waits for its result. 1.x tells the remote that it takes none, so a tool that needs a task fails with `-32021`.
+- `maxWaitMs` (default 300000): the longest such a wait, also for answers to questions. `transportOptions.timeout` stays the limit on each request. When the time is up, or the caller gives up, the remote is asked to stop the task.
+- `input: { onElicit, onSample }`: answers the questions of the remote, during a call or its task. A handler gets the params and `{ appId, authInfo }` of the call. Without a handler a question fails the call, as before.
+- `ui: true` tells the remote that its MCP Apps pages can be shown.
+
+An unknown key in `client` stops the start. Once the remote made a task, the tool is not called again: a lost connection repeats the poll. In 1.x it could run the tool twice.
+
+A call of a remote tool now ends when its caller cancels it, and so does the request to the remote.
+
+To change: set `client: { tasks: false }` for a remote that must answer at once, or a lower `maxWaitMs` when your callers wait less than 5 minutes.
+
+**Before:**
+
+```typescript
+// 1.x: the remote is told that this server takes no tasks, and a tool that needs one fails
+App.remote(url, { name: 'crm', transportOptions: { protocolVersion: '2026-07-28' } });
+```
+
+**After:**
+
+```typescript
+// 2.0: a call waits for the task, up to 5 minutes; `client` sets how
+App.remote(url, {
+  name: 'crm',
+  transportOptions: { protocolVersion: '2026-07-28' },
+  client: { maxWaitMs: 60_000 }, // or tasks: false, to be answered at once as in 1.x
+});
+```
+
+**Automatic fix:** no
+
+## BC2-492: `McpStatelessClient` takes only the kinds of results it asked for
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x `McpStatelessClient` waits for whatever task a server answers with, for any method. In 2.0 a task is accepted only as the answer to `tools/call`, from a client that declared the Tasks extension in `capabilities`. A handle without a valid id, status or times is refused, and so is any other kind of result the client did not ask for. The error is a `RemoteTaskProtocolError`.
+
+The wait is stricter too. A completed task without a result is an error, where 1.x returns `{}`. Each question of a task is asked and answered once. A poll that gets no answer is repeated, and after 5 of them the wait ends.
+
+The errors have classes of their own, all of them `McpStatelessError`: `RemoteTaskFailedError` (with the code and data of the server), `RemoteTaskCancelledError`, and `RemoteTaskWaitError` when the wait ends before the task does. The last one has `task`, a reference without credentials: save it, and `client.resumeTask(task).wait()` goes on without a second run. A remote app's errors keep their classes.
+
+New: `startTool()` returns the task without waiting, `callTool()` and `request()` take `signal`, `maxWaitMs`, `handlers`, `onTask` and `listen`. With `listen: true` the client hears of the task over `subscriptions/listen`. FrontMCP servers now grant `taskIds` there, and send `notifications/tasks`.
+
+To change: add `TASKS_CLIENT_CAPABILITY` to the `capabilities` of a client whose server runs tools as tasks.
+
+**Before:**
+
+```typescript
+// 1.x: waits for a task although the client declared none
+const client = new McpStatelessClient({ url });
+await client.callTool('export');
+```
+
+**After:**
+
+```typescript
+// 2.0: a client that takes tasks says so
+import { McpStatelessClient, TASKS_CLIENT_CAPABILITY } from '@frontmcp/sdk';
+
+const client = new McpStatelessClient({ url, capabilities: TASKS_CLIENT_CAPABILITY });
+await client.callTool('export', {}, { maxWaitMs: 60_000 });
+```
+
+**Automatic fix:** no
+
 ## BC2-480: No cursor of an event stream or of the events client passes an event that was not received
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low

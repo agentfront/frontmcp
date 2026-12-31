@@ -44,6 +44,7 @@ export const FrontMcpRemoteAppTokens: RawMetadataShape<RemoteAppMetadata> = {
   namespace: tokenFactory.meta('namespace'),
   transportOptions: tokenFactory.meta('transportOptions'),
   remoteAuth: tokenFactory.meta('remoteAuth'),
+  client: tokenFactory.meta('client'),
   refreshInterval: tokenFactory.meta('refreshInterval'),
   cacheTTL: tokenFactory.meta('cacheTTL'),
   packageConfig: tokenFactory.meta('packageConfig'),

@@ -161,6 +161,7 @@ export default class Server {}
 | `standalone`       | `boolean \| 'includeInParent'` | Scope isolation mode (default: `false`)                                                                                                                                                 |
 | `transportOptions` | `RemoteTransportOptions`       | Timeout, retries, headers, SSE fallback, MCP revision                                                                                                                                   |
 | `remoteAuth`       | `RemoteAuthConfig`             | Auth config: `'static'`, `'forward'` (transparent servers only), `'mapped'`, or `'oauth'` (client credentials); requests carrying credentials never follow a redirect to another origin |
+| `client`           | `RemoteClientOptions`          | What this server does as the client of the remote: background tasks, answers to its questions, MCP Apps pages                                                                           |
 | `refreshInterval`  | `number`                       | Interval (ms) to re-list the remote's capabilities, per app (default: `0`, off); a list counts as changed when any entry differs, not only its length                                   |
 | `cacheTTL`         | `number`                       | TTL (ms) for cached capabilities (default: 60000)                                                                                                                                       |
 | `filter`           | `AppFilterConfig`              | Include/exclude filter for primitives                                                                                                                                                   |
@@ -175,6 +176,29 @@ export default class Server {}
 | `fallbackToSSE`   | `boolean`                            | `true`     | Fallback to SSE if Streamable HTTP fails                                                                                        |
 | `headers`         | `Record<string, string>`             | -          | Additional headers for all requests                                                                                             |
 | `protocolVersion` | `'legacy' \| '2026-07-28' \| 'auto'` | `'legacy'` | MCP revision: session + `initialize`, the stateless 2026-07-28 client (URL remotes only), or probe `server/discover` first      |
+
+`RemoteClientOptions` fields (since 2.0; an unknown key stops the start):
+
+| Field       | Type                       | Default  | Description                                                                                                   |
+| ----------- | -------------------------- | -------- | ------------------------------------------------------------------------------------------------------------- |
+| `tasks`     | `boolean`                  | `true`   | Take the background tasks a remote on 2026-07-28 answers a tool call with, and wait for their result          |
+| `maxWaitMs` | `number`                   | `300000` | The longest a call waits for its task and for answers to questions; `timeout` stays the limit on each request |
+| `input`     | `{ onElicit?, onSample? }` | -        | Answers the questions of a remote on 2026-07-28. Without a handler, a question fails the call                 |
+| `ui`        | `boolean`                  | `false`  | Tell the remote that its MCP Apps pages can be shown, for one that offers them only then                      |
+
+```ts
+App.remote('https://crm.example.com/mcp', {
+  name: 'crm',
+  transportOptions: { protocolVersion: '2026-07-28' },
+  client: {
+    maxWaitMs: 60_000,
+    // One handler answers for every caller: `authInfo` says whose call it is
+    input: { onElicit: (question, { appId, authInfo }) => answerFor(authInfo, question) },
+  },
+});
+```
+
+A task that is not done after `maxWaitMs`, or whose caller gave up, is cancelled at the remote. A tool whose call became a task is never called a second time by a retry. The remote is told the same for all callers, since they share its connection.
 
 A transient error is a network failure, a call that ran past `timeout`, or an HTTP `408`, `425`, `429` or `5xx` answer other than `501` and `505`, whatever its body says; a `400` or `404` is not retried, and neither is a JSON-RPC error. A call that timed out or got a `5xx` may have run on the remote already, so a retry can run it twice: set `retryAttempts: 0` for a remote whose tools must not run twice. Up to 1.9.2 a call that ran past `timeout` was not retried. A `Retry-After` header on the refused answer sets the wait, up to the backoff's longest one, on every revision (up to 1.11.2, only on a 2026-07-28 remote).
 

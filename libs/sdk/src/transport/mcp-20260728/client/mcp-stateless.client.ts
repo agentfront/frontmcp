@@ -19,9 +19,12 @@
  * @module transport/mcp-20260728/client
  */
 import {
+  FILES_EXTENSION_ID,
   MCP_20260728_ERROR_CODES,
   MCP_20260728_META,
   PROTOCOL_2026_07_28,
+  SUBSCRIPTIONS_ACKNOWLEDGED_METHOD,
+  UPLOAD_REQUIRED_RESULT_TYPE,
   type Implementation,
 } from '@frontmcp/protocol';
 import { escapeControlCharacters, ReceivedBytes, shownAddress, withoutPathOf, withShownAddress } from '@frontmcp/utils';
@@ -29,8 +32,20 @@ import { escapeControlCharacters, ReceivedBytes, shownAddress, withoutPathOf, wi
 import { listAllPages } from '../../../common/utils/list-all-pages.utils';
 import { fetchWithinOrigin, isRedirect } from '../../../utils/same-origin-fetch.utils';
 import { assertNoReservedHeaders, buildMcpRequestHeaders } from '../request-headers';
-import { TASKS_EXTENSION_ID, TERMINAL_TASK_STATUSES } from '../tasks-extension';
+import { clientSupportsTasks, TASKS_EXTENSION_ID, TERMINAL_TASK_STATUSES } from '../tasks-extension';
 import { validateHeaderParams, type HeaderParamValidation } from './header-params';
+import { McpStatelessError } from './mcp-stateless.error';
+import {
+  readTaskHandle,
+  RemoteTask,
+  RemoteTaskProtocolError,
+  type InputRequest,
+  type RemoteTaskReference,
+  type RemoteTaskWaitOptions,
+  type TaskTransport,
+} from './task-client';
+
+export { McpStatelessError };
 
 /** Answers the client supplies when a server asks for input via MRTR. */
 export interface McpStatelessInputHandlers {
@@ -78,19 +93,6 @@ export interface McpStatelessClientOptions {
   fetchImpl?: typeof fetch;
 }
 
-export class McpStatelessError extends Error {
-  constructor(
-    readonly code: number,
-    message: string,
-    readonly data?: unknown,
-    /** The HTTP status of a response that wasn't a success, and the wait its `Retry-After` asked for. */
-    readonly http?: { status: number; retryAfterMs?: number },
-  ) {
-    super(message);
-    this.name = 'McpStatelessError';
-  }
-}
-
 /** A `Retry-After` header in milliseconds: delay seconds, or an HTTP date. */
 export function retryAfterMsOf(header: string | null): number | undefined {
   if (!header) return undefined;
@@ -99,6 +101,18 @@ export function retryAfterMsOf(header: string | null): number | undefined {
   return Number.isNaN(ms) ? undefined : Math.max(0, ms);
 }
 
+/** How one call is made and waited for. */
+export interface McpStatelessCallOptions extends RemoteTaskWaitOptions {
+  /** Who answers the server's questions during this call, in place of the client's `handlers`. */
+  handlers?: McpStatelessInputHandlers;
+  /** Called with the task the server started for this call. Its `reference` is what `resumeTask()` takes. */
+  onTask?: (task: RemoteTask) => void;
+}
+
+/** What `startTool()` got: the result, or the task that will have it. */
+export type McpStatelessToolStart =
+  { kind: 'result'; result: Record<string, unknown> } | { kind: 'task'; task: RemoteTask };
+
 interface JsonRpcResponse {
   id?: string | number | null;
   result?: Record<string, unknown>;
@@ -106,12 +120,6 @@ interface JsonRpcResponse {
 }
 
 const DEFAULT_CLIENT_INFO: Implementation = { name: 'frontmcp-20260728-client', version: '1.0.0' };
-
-/** The shortest wait between two `tasks/get` polls, whatever `pollIntervalMs` a task handle states. */
-const MIN_POLL_INTERVAL_MS = 100;
-
-/** The longest delay that a timer keeps. */
-const MAX_TIMER_MS = 2_147_483_647;
 
 /** The default `maxResponseBytes`: 16 MiB. */
 export const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
@@ -221,12 +229,41 @@ export class McpStatelessClient {
     return validation;
   }
 
-  async callTool(name: string, args: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-    return this.request('tools/call', { name, arguments: args });
+  /** Calls a tool and waits for its result, also when the server runs the call as a task. */
+  async callTool(
+    name: string,
+    args: Record<string, unknown> = {},
+    options: McpStatelessCallOptions = {},
+  ): Promise<Record<string, unknown>> {
+    return this.request('tools/call', { name, arguments: args }, options);
   }
 
-  async readResource(uri: string): Promise<Record<string, unknown>> {
-    return this.request('resources/read', { uri });
+  /** Calls a tool without waiting for the task the server may run it as. */
+  async startTool(
+    name: string,
+    args: Record<string, unknown> = {},
+    options: Pick<McpStatelessCallOptions, 'signal' | 'handlers'> = {},
+  ): Promise<McpStatelessToolStart> {
+    return this.start('tools/call', { name, arguments: args }, options);
+  }
+
+  /** Takes up a task from its saved reference. The tool does not run again. */
+  resumeTask(reference: RemoteTaskReference, options: Pick<McpStatelessCallOptions, 'handlers'> = {}): RemoteTask {
+    const transport = this.taskTransport(options.handlers);
+    if (reference.v !== 1 || typeof reference.taskId !== 'string' || !reference.taskId) {
+      throw new RemoteTaskProtocolError('The reference names no task');
+    }
+    if (reference.server !== transport.server) {
+      throw new RemoteTaskProtocolError(`The task is at ${reference.server}, not at ${transport.server}`);
+    }
+    return new RemoteTask(transport, { taskId: reference.taskId }, this.options.maxTaskWaitMs);
+  }
+
+  async readResource(
+    uri: string,
+    options: Pick<McpStatelessCallOptions, 'signal' | 'handlers'> = {},
+  ): Promise<Record<string, unknown>> {
+    return this.request('resources/read', { uri }, options);
   }
 
   /** One page of `resources/list`; pass the previous page's `nextCursor` for the next. */
@@ -244,8 +281,12 @@ export class McpStatelessClient {
     return this.request('prompts/list', cursor ? { cursor } : {});
   }
 
-  async getPrompt(name: string, args: Record<string, string> = {}): Promise<Record<string, unknown>> {
-    return this.request('prompts/get', { name, arguments: args });
+  async getPrompt(
+    name: string,
+    args: Record<string, string> = {},
+    options: Pick<McpStatelessCallOptions, 'signal' | 'handlers'> = {},
+  ): Promise<Record<string, unknown>> {
+    return this.request('prompts/get', { name, arguments: args }, options);
   }
 
   /**
@@ -255,7 +296,23 @@ export class McpStatelessClient {
    * point of centralising this: every entry point would otherwise need its own
    * retry loop.
    */
-  async request(method: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  async request(
+    method: string,
+    params: Record<string, unknown> = {},
+    options: McpStatelessCallOptions = {},
+  ): Promise<Record<string, unknown>> {
+    const outcome = await this.start(method, params, options);
+    if (outcome.kind === 'result') return outcome.result;
+    options.onTask?.(outcome.task);
+    return outcome.task.wait(options);
+  }
+
+  /** Issues a request, answers the questions asked before it runs, and returns its result or its task. */
+  private async start(
+    method: string,
+    params: Record<string, unknown>,
+    options: Pick<McpStatelessCallOptions, 'signal' | 'handlers'>,
+  ): Promise<McpStatelessToolStart> {
     let carriedState: string | undefined;
     let inputResponses: Record<string, Record<string, unknown>> | undefined;
 
@@ -265,107 +322,94 @@ export class McpStatelessClient {
       // MUST be echoed back verbatim, and MUST be omitted when the server sent none.
       if (carriedState !== undefined) attemptParams['requestState'] = carriedState;
 
-      const result = await this.withListedSchema(method, params, () => this.send(method, attemptParams));
+      const result = await this.withListedSchema(method, params, () =>
+        this.send(method, attemptParams, options.signal),
+      );
 
       const resultType = result['resultType'];
-
-      if (resultType === 'task') {
-        // FrontMCP servers before 2.0.0 nest the task
-        return this.awaitTask((result['task'] as Record<string, unknown> | undefined) ?? result);
+      if (resultType === 'task' && this.mayAnswerWithTask(method)) {
+        const transport = this.taskTransport(options.handlers);
+        return { kind: 'task', task: new RemoteTask(transport, readTaskHandle(result), this.options.maxTaskWaitMs) };
+      }
+      if (resultType !== 'input_required') {
+        if (!this.understands(resultType)) {
+          throw new RemoteTaskProtocolError(
+            `The server answered ${method} with a result of a kind this client did not ask for`,
+          );
+        }
+        return { kind: 'result', result };
       }
 
-      if (resultType !== 'input_required') return result;
-
-      const requests =
-        (result['inputRequests'] as Record<string, { method: string; params?: Record<string, unknown> }>) ?? {};
-      inputResponses = await this.gatherInputs(requests);
+      inputResponses = await this.gatherInputs(
+        (result['inputRequests'] as Record<string, InputRequest>) ?? {},
+        options.handlers,
+      );
       carriedState = typeof result['requestState'] === 'string' ? (result['requestState'] as string) : undefined;
     }
 
     throw new McpStatelessError(-32603, `Server kept requesting input after ${this.options.maxInputRounds} rounds`);
   }
 
-  /** Fulfil each `inputRequests` entry using the configured handlers. */
+  private mayAnswerWithTask(method: string): boolean {
+    return method === 'tools/call' && clientSupportsTasks(this.options.capabilities ?? {});
+  }
+
+  /** A result without a kind is a complete one; an upload request is for a caller that declared the files extension. */
+  private understands(resultType: unknown): boolean {
+    if (resultType === undefined || resultType === 'complete') return true;
+    const extensions = (this.options.capabilities?.['extensions'] ?? {}) as Record<string, unknown>;
+    return resultType === UPLOAD_REQUIRED_RESULT_TYPE && FILES_EXTENSION_ID in extensions;
+  }
+
+  /** What a task of this server needs of this client. */
+  private taskTransport(handlers = this.options.handlers): TaskTransport {
+    return {
+      server: new URL(this.options.url).origin,
+      send: (method, params, signal) => this.send(method, params, signal),
+      answer: (request) => this.answerOf(request, handlers),
+      listen: async (taskId, onState, signal) => {
+        const { acknowledged, closed, close } = await this.listen(
+          { taskIds: [taskId] },
+          ({ method, params }) => {
+            if (method === 'notifications/tasks' && params) onState(params);
+          },
+          { signal },
+        );
+        const granted = acknowledged['taskIds'];
+        if (Array.isArray(granted) && granted.includes(taskId)) return { closed };
+        close();
+        throw new McpStatelessError(-32603, 'The server does not tell of this task');
+      },
+    };
+  }
+
+  /** Fulfil each `inputRequests` entry using the handlers of the call, or the configured ones. */
   private async gatherInputs(
-    requests: Record<string, { method: string; params?: Record<string, unknown> }>,
+    requests: Record<string, InputRequest>,
+    handlers = this.options.handlers,
   ): Promise<Record<string, Record<string, unknown>>> {
     const answers: Record<string, Record<string, unknown>> = {};
-
     for (const [key, request] of Object.entries(requests)) {
-      const handlers = this.options.handlers ?? {};
-      switch (request.method) {
-        case 'elicitation/create': {
-          if (!handlers.onElicit)
-            throw new McpStatelessError(-32603, 'Server requested elicitation but no handler is configured');
-          answers[key] = await handlers.onElicit(request.params ?? {});
-          break;
-        }
-        case 'sampling/createMessage': {
-          if (!handlers.onSample)
-            throw new McpStatelessError(-32603, 'Server requested sampling but no handler is configured');
-          answers[key] = await handlers.onSample(request.params ?? {});
-          break;
-        }
-        case 'roots/list': {
-          if (!handlers.onListRoots)
-            throw new McpStatelessError(-32603, 'Server requested roots but no handler is configured');
-          answers[key] = (await handlers.onListRoots()) as unknown as Record<string, unknown>;
-          break;
-        }
-        default:
-          throw new McpStatelessError(-32603, `Unsupported input request: ${request.method}`);
+      const answer = this.answerOf(request, handlers);
+      if (!answer) {
+        throw new McpStatelessError(-32603, `Server requested ${request.method} but no handler is configured`);
       }
+      answers[key] = await answer;
     }
-
     return answers;
   }
 
-  /**
-   * Poll a task handle to a terminal state, answering mid-flight input requests.
-   *
-   * Honours the server's `pollIntervalMs` hint rather than picking our own
-   * cadence — the server knows how long its work takes — down to 100 ms, and
-   * stops at `maxTaskWaitMs` when it is set, after one last look at the task.
-   */
-  private async awaitTask(task: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const taskId = String(task['taskId']);
-    const hinted = task['pollIntervalMs'];
-    const interval = Math.max(
-      MIN_POLL_INTERVAL_MS,
-      typeof hinted === 'number' && Number.isFinite(hinted) ? hinted : 250,
-    );
-    // `ttlMs: null` means "unlimited" per the tasks extension; only a numeric
-    // TTL bounds the poll loop. Anything else falls back to a finite default so
-    // a malformed handle cannot spin forever.
-    const rawTtl = task['ttlMs'];
-    const remoteTtl = rawTtl === null ? Number.POSITIVE_INFINITY : typeof rawTtl === 'number' ? rawTtl : 60_000;
-    const ttl = Math.min(remoteTtl, this.options.maxTaskWaitMs ?? Number.POSITIVE_INFINITY);
-    const deadline = ttl === Number.POSITIVE_INFINITY ? Number.POSITIVE_INFINITY : Date.now() + ttl;
-
-    let current = task;
-    for (;;) {
-      const status = String(current['status']);
-
-      if (status === 'completed') return (current['result'] as Record<string, unknown>) ?? {};
-      if (status === 'failed') {
-        const error = current['error'] as { code?: number; message?: string } | undefined;
-        throw new McpStatelessError(error?.code ?? -32603, error?.message ?? 'Task failed');
-      }
-      if (status === 'cancelled') throw new McpStatelessError(-32603, `Task ${taskId} was cancelled`);
-
-      if (status === 'input_required') {
-        const requests =
-          (current['inputRequests'] as Record<string, { method: string; params?: Record<string, unknown> }>) ?? {};
-        const answers = await this.gatherInputs(requests);
-        await this.send('tasks/update', { taskId, inputResponses: answers });
-      }
-
-      const left = deadline - Date.now();
-      if (left <= 0) throw new McpStatelessError(-32603, `Task ${taskId} did not settle within ${ttl}ms`);
-      const pause = Math.min(interval, left, MAX_TIMER_MS);
-      await new Promise((resolve) => setTimeout(resolve, pause));
-      current = await this.send('tasks/get', { taskId });
-    }
+  /** The answer to one question; `undefined` when no handler takes it. */
+  private answerOf(
+    request: InputRequest,
+    handlers: McpStatelessInputHandlers = {},
+  ): Promise<Record<string, unknown>> | undefined {
+    const { onElicit, onSample, onListRoots } = handlers;
+    const params = request.params ?? {};
+    if (request.method === 'elicitation/create' && onElicit) return (async () => onElicit(params))();
+    if (request.method === 'sampling/createMessage' && onSample) return (async () => onSample(params))();
+    if (request.method === 'roots/list' && onListRoots) return (async () => ({ ...(await onListRoots()) }))();
+    return undefined;
   }
 
   /** Cancel a running task. */
@@ -378,64 +422,66 @@ export class McpStatelessClient {
    *
    * Resolves once the server acknowledges the subscription, so callers know
    * which notification types were actually honoured before they start waiting
-   * on them.
+   * on them. An acknowledgement takes no longer than a request may; the stream after it has no time limit.
+   * `closed` resolves when the stream is over, whoever ended it.
    */
   async listen(
     notifications: Record<string, unknown>,
     onNotification: (notification: { method: string; params?: Record<string, unknown> }) => void,
-  ): Promise<{ acknowledged: Record<string, unknown>; close: () => void }> {
+    options: { signal?: AbortSignal } = {},
+  ): Promise<{ acknowledged: Record<string, unknown>; close: () => void; closed: Promise<void> }> {
     const id = this.nextId++;
     const { body, headers } = this.buildRequest('subscriptions/listen', { notifications }, id);
     const controller = new AbortController();
+    const close = () => controller.abort();
+    if (options.signal?.aborted) close();
+    options.signal?.addEventListener('abort', close, { once: true });
+    const timer = setTimeout(close, this.options.requestTimeoutMs);
+    const forget = () => {
+      clearTimeout(timer);
+      options.signal?.removeEventListener('abort', close);
+    };
 
-    const response = await fetchWithinOrigin(
-      this.options.url,
-      { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal },
-      this.fetchImpl,
-    );
-
-    if (!response.ok || !response.body) {
-      await response.body?.cancel().catch(() => undefined);
-      controller.abort();
-      throw new McpStatelessError(-32603, `subscriptions/listen failed with HTTP ${response.status}`);
-    }
-
-    let resolveAck: ((value: Record<string, unknown>) => void) | undefined;
-    let rejectAck: ((reason: Error) => void) | undefined;
-    let settled = false;
-    const acknowledged = new Promise<Record<string, unknown>>((resolve, reject) => {
-      resolveAck = (value) => {
-        settled = true;
-        resolve(value);
-      };
-      rejectAck = reject;
-    });
-
-    void this.pumpSse(response.body, (message) => {
-      if (message['method'] === 'notifications/subscriptions/acknowledged') {
-        const params = message['params'] as Record<string, unknown> | undefined;
-        resolveAck?.((params?.['notifications'] as Record<string, unknown>) ?? {});
-        return;
+    let acknowledge: (value: Record<string, unknown>) => void = () => undefined;
+    const acknowledgement = new Promise<Record<string, unknown>>((resolve) => (acknowledge = resolve));
+    try {
+      const response = await fetchWithinOrigin(
+        this.options.url,
+        { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal },
+        this.fetchImpl,
+      );
+      if (!response.ok || !response.body) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new McpStatelessError(-32603, `subscriptions/listen failed with HTTP ${response.status}`);
       }
-      if (message['method']) onNotification(message as { method: string; params?: Record<string, unknown> });
-    })
-      .then(() => {
-        // The stream ended without ever acknowledging. Settle rather than leave
-        // `await acknowledged` pending for the life of the process.
-        if (!settled) {
-          rejectAck?.(new McpStatelessError(-32603, 'subscriptions/listen stream closed before acknowledgement'));
-        }
-      })
-      .catch((error: unknown) => {
-        if (settled) return; // Aborted by close() after a successful ack — expected.
-        rejectAck?.(
-          error instanceof McpStatelessError
-            ? error
-            : new McpStatelessError(-32603, `subscriptions/listen stream failed: ${String(error)}`),
-        );
-      });
 
-    return { acknowledged: await acknowledged, close: () => controller.abort() };
+      const pumped = this.pumpSse(response.body, (message) => {
+        if (message['method'] === SUBSCRIPTIONS_ACKNOWLEDGED_METHOD) {
+          const params = message['params'] as Record<string, unknown> | undefined;
+          acknowledge((params?.['notifications'] as Record<string, unknown>) ?? {});
+          return;
+        }
+        if (message['method']) onNotification(message as { method: string; params?: Record<string, unknown> });
+      });
+      const closed = pumped.catch(() => undefined).finally(forget);
+      const endedEarly = pumped.then(
+        () => {
+          throw new McpStatelessError(-32603, 'subscriptions/listen stream closed before acknowledgement');
+        },
+        (error: unknown) => {
+          if (error instanceof McpStatelessError) throw error;
+          throw new McpStatelessError(-32603, `subscriptions/listen stream failed: ${String(error)}`);
+        },
+      );
+      endedEarly.catch(() => undefined);
+      const acknowledged = await Promise.race([acknowledgement, endedEarly]);
+      clearTimeout(timer);
+      return { acknowledged, close, closed };
+    } catch (error) {
+      close();
+      forget();
+      throw error;
+    }
   }
 
   /**
@@ -530,7 +576,11 @@ export class McpStatelessClient {
   }
 
   /** Build and issue one JSON-RPC request, returning its result. */
-  private async send(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+  private async send(
+    method: string,
+    params: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown>> {
     // Each retry MUST use a NEW id — the spec treats the retry as an
     // independent request, not a continuation.
     const id = this.nextId++;
@@ -538,7 +588,10 @@ export class McpStatelessClient {
 
     const controller = new AbortController();
     const timeoutMs = this.options.requestTimeoutMs ?? 30_000;
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const abort = () => controller.abort();
+    const timer = setTimeout(abort, timeoutMs);
+    if (signal?.aborted) abort();
+    signal?.addEventListener('abort', abort, { once: true });
 
     let payload: JsonRpcResponse;
     try {
@@ -554,6 +607,7 @@ export class McpStatelessClient {
       // Cleared on BOTH paths, or a rejected request would keep the timer (and
       // the event loop) alive until it fires.
       clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
     }
 
     if (payload.error) {

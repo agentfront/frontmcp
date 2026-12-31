@@ -1035,8 +1035,26 @@ export type {
 // Exported for consumers building a 2026 client (remote proxies, tests, tooling):
 // FrontMCP's implementation, which also speaks FrontMCP's tasks and events
 // extensions.
-export { McpStatelessClient, McpStatelessError, TASKS_CLIENT_CAPABILITY } from './transport/mcp-20260728';
-export type { McpStatelessClientOptions, McpStatelessInputHandlers } from './transport/mcp-20260728';
+export {
+  McpStatelessClient,
+  McpStatelessError,
+  RemoteTask,
+  RemoteTaskCancelledError,
+  RemoteTaskFailedError,
+  RemoteTaskProtocolError,
+  RemoteTaskWaitError,
+  TASKS_CLIENT_CAPABILITY,
+} from './transport/mcp-20260728';
+export type {
+  McpStatelessCallOptions,
+  McpStatelessClientOptions,
+  McpStatelessInputHandlers,
+  McpStatelessToolStart,
+  RemoteTaskReference,
+  RemoteTaskState,
+  RemoteTaskStatus,
+  RemoteTaskWaitOptions,
+} from './transport/mcp-20260728';
 export { validateHeaderParams, buildParamHeaders, buildMcpRequestHeaders } from './transport/mcp-20260728';
 export { FRONTMCP_SUPPORTED_PROTOCOL_VERSIONS, TASKS_EXTENSION_ID } from './transport/mcp-20260728';
 // Remote-proxy adapter so a FrontMCP server can proxy a 2026-07-28 remote.

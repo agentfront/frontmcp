@@ -1,0 +1,110 @@
+/**
+ * Background tasks of a remote that is the official MCP server package, in a process of its own: through a gateway with
+ * `App.remote()`, and with `McpStatelessClient`. Each tool runs once, whatever its call waits for.
+ */
+import { McpStatelessClient, RemoteTaskWaitError, TASKS_CLIENT_CAPABILITY } from '@frontmcp/sdk';
+import { expect, test, TestServer } from '@frontmcp/testing';
+
+let official: TestServer;
+const gatewayEnv: Record<string, string> = {};
+
+beforeAll(async () => {
+  official = await TestServer.start({
+    command: 'npx tsx apps/e2e/demo-e2e-remote/src/official-server/main.ts',
+    project: 'demo-e2e-remote',
+    port: 0,
+    startupTimeout: 60_000,
+    healthCheckPath: '/',
+  });
+  gatewayEnv['OFFICIAL_PORT'] = String(official.info.port);
+}, 120_000);
+
+afterAll(() => official?.stop());
+
+/** What `act` adds to the counts of the remote. */
+async function runsDuring(act: () => Promise<unknown>): Promise<Record<string, number>> {
+  const counts = async () => (await (await fetch(`${official.info.baseUrl}/runs`)).json()) as Record<string, number>;
+  const before = await counts();
+  await act();
+  const after = await counts();
+  return Object.fromEntries(
+    Object.entries(after)
+      .map(([name, count]) => [name, count - (before[name] ?? 0)] as const)
+      .filter(([, count]) => count > 0),
+  );
+}
+
+test.describe('App.remote() to a server whose tools run as tasks', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-remote/src/main-tasks.ts',
+    project: 'demo-e2e-remote',
+    port: 0,
+    publicMode: true,
+    startupTimeout: 60_000,
+    env: gatewayEnv,
+  });
+
+  test('waits for a task longer than one request may take', async ({ mcp }) => {
+    const runs = await runsDuring(async () => {
+      const result = await mcp.tools.call('waits.export', { ms: 2_500 });
+      expect(result).toBeSuccessful();
+      expect(result.text()).toBe('exported');
+    });
+    expect(runs).toEqual({ export: 1 });
+  });
+
+  test('answers the questions of a task through client.input', async ({ mcp }) => {
+    const runs = await runsDuring(async () => {
+      const result = await mcp.tools.call('answers.confirm', {});
+      expect(JSON.parse(result.text() ?? '')).toEqual({
+        first: { action: 'accept', content: { ok: true } },
+        second: { action: 'accept', content: { ok: false } },
+      });
+    });
+    expect(runs).toEqual({ confirm: 1 });
+  });
+
+  test('fails when the task is not done in time, and stops it', async ({ mcp }) => {
+    const late = await runsDuring(async () => {
+      expect(await mcp.tools.call('hurries.export', { ms: 20_000 })).toBeError();
+    });
+    expect(late).toEqual({ export: 1, cancelled: 1 });
+  });
+
+  test('declares no tasks with tasks: false, so the remote starts none', async ({ mcp }) => {
+    const runs = await runsDuring(async () => {
+      expect(await mcp.tools.call('declares-none.export', { ms: 1 })).toBeError();
+    });
+    expect(runs['cancelled']).toBeUndefined();
+  });
+});
+
+describe('McpStatelessClient with the tasks of the official server', () => {
+  const connect = () =>
+    new McpStatelessClient({ url: `${official.info.baseUrl}/mcp`, capabilities: TASKS_CLIENT_CAPABILITY });
+
+  it('leaves a task and takes it up again in another client, without a second run', async () => {
+    const runs = await runsDuring(async () => {
+      const left = await connect()
+        .callTool('export', { ms: 1_500 }, { maxWaitMs: 300 })
+        .catch((error: unknown) => error);
+      expect(left).toBeInstanceOf(RemoteTaskWaitError);
+
+      const saved = JSON.stringify((left as RemoteTaskWaitError).task);
+      expect(await connect().resumeTask(JSON.parse(saved)).wait()).toMatchObject({ content: [{ text: 'exported' }] });
+    });
+    expect(runs).toEqual({ export: 1 });
+  });
+
+  it('cancels a task', async () => {
+    const started = await connect().startTool('export', { ms: 20_000 });
+    if (started.kind !== 'task') throw new Error('No task');
+    await started.task.cancel();
+    await expect(started.task.wait()).rejects.toThrow('was cancelled');
+  });
+
+  it('waits also when the server grants no news of the task', async () => {
+    const result = await connect().callTool('export', { ms: 300 }, { listen: true });
+    expect(result).toMatchObject({ content: [{ text: 'exported' }] });
+  });
+});

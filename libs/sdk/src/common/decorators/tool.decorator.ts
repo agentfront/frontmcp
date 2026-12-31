@@ -109,6 +109,7 @@ function toolRemote(url: string, targetName: string, options?: RemoteOptions<Too
     targetName,
     transportOptions: options?.transportOptions,
     remoteAuth: options?.remoteAuth,
+    client: options?.client,
     options,
     metadata: {
       name: targetName,

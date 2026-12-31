@@ -40,7 +40,8 @@ export function createRemoteToolContextClass(
     class DynamicRemoteToolContext extends ToolContext<ToolInputType, ToolOutputType, unknown, CallToolResult> {
       async execute(input: unknown): Promise<CallToolResult> {
         const authContext = { authInfo: this.getAuthInfo() };
-        return mcpClient.callTool(remoteAppId, remoteToolName, input as Record<string, unknown>, authContext);
+        const args = input as Record<string, unknown>;
+        return mcpClient.callTool(remoteAppId, remoteToolName, args, authContext, this.signal);
       }
     } as Type<ToolContext<ToolInputType, ToolOutputType, unknown, CallToolResult>>,
     remoteServerKey(mcpClient, remoteAppId),

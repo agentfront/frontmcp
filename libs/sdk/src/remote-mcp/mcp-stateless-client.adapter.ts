@@ -12,7 +12,14 @@
  */
 import { type ServerCapabilities } from '@frontmcp/protocol';
 
-import { McpStatelessClient, type McpStatelessClientOptions } from '../transport/mcp-20260728';
+import { DEFAULT_REMOTE_MAX_WAIT_MS, type RemoteClientOptions } from '../common';
+import {
+  McpStatelessClient,
+  RemoteTaskWaitError,
+  type McpStatelessClientOptions,
+  type McpStatelessInputHandlers,
+} from '../transport/mcp-20260728';
+import type { McpRemoteCallOptions } from './mcp-client.types';
 
 /** One page of a list request, as `McpClientService` pages through it. */
 interface ListPageParams {
@@ -22,12 +29,18 @@ interface ListPageParams {
 /** The `Client` surface `McpClientService` depends on. */
 export interface RemoteClientLike {
   listTools(params?: ListPageParams): Promise<{ tools: unknown[]; nextCursor?: string }>;
-  callTool(params: { name: string; arguments?: Record<string, unknown> }): Promise<unknown>;
+  callTool(
+    params: { name: string; arguments?: Record<string, unknown> },
+    options?: McpRemoteCallOptions,
+  ): Promise<unknown>;
   listResources(params?: ListPageParams): Promise<{ resources: unknown[]; nextCursor?: string }>;
-  readResource(params: { uri: string }): Promise<unknown>;
+  readResource(params: { uri: string }, options?: McpRemoteCallOptions): Promise<unknown>;
   listResourceTemplates(params?: ListPageParams): Promise<{ resourceTemplates: unknown[]; nextCursor?: string }>;
   listPrompts(params?: ListPageParams): Promise<{ prompts: unknown[]; nextCursor?: string }>;
-  getPrompt(params: { name: string; arguments?: Record<string, string> }): Promise<unknown>;
+  getPrompt(
+    params: { name: string; arguments?: Record<string, string> },
+    options?: McpRemoteCallOptions,
+  ): Promise<unknown>;
   getServerCapabilities(): ServerCapabilities | undefined;
   close(): Promise<void>;
 }
@@ -42,7 +55,10 @@ export class McpStatelessClientAdapter implements RemoteClientLike {
   private readonly client: McpStatelessClient;
   private capabilities: ServerCapabilities | undefined;
 
-  constructor(options: McpStatelessClientOptions) {
+  constructor(
+    options: McpStatelessClientOptions,
+    private readonly remoteOptions: RemoteClientOptions = {},
+  ) {
     this.client = new McpStatelessClient(options);
   }
 
@@ -69,8 +85,41 @@ export class McpStatelessClientAdapter implements RemoteClientLike {
     return { tools: await this.client.listTools() };
   }
 
-  async callTool(params: { name: string; arguments?: Record<string, unknown> }): Promise<unknown> {
-    return this.client.callTool(params.name, params.arguments ?? {});
+  /** Calls a tool and waits for the task the remote may run it as. A task nobody waits for any more is cancelled. */
+  async callTool(
+    params: { name: string; arguments?: Record<string, unknown> },
+    options: McpRemoteCallOptions = {},
+  ): Promise<unknown> {
+    const { signal, onLongWait } = options;
+    try {
+      return await this.client.callTool(params.name, params.arguments ?? {}, {
+        signal,
+        maxWaitMs: this.remoteOptions.maxWaitMs ?? DEFAULT_REMOTE_MAX_WAIT_MS,
+        handlers: this.handlersFor(options),
+        onTask: () => onLongWait?.({ task: true }),
+      });
+    } catch (error) {
+      if (error instanceof RemoteTaskWaitError) {
+        await this.client
+          .resumeTask(error.task)
+          .cancel()
+          .catch(() => undefined);
+      }
+      throw error;
+    }
+  }
+
+  /** The configured handlers, told for whom they answer. */
+  private handlersFor({ call, onLongWait }: McpRemoteCallOptions): McpStatelessInputHandlers {
+    const { onElicit, onSample } = this.remoteOptions.input ?? {};
+    const answering = (handler: typeof onElicit) =>
+      handler && call
+        ? (params: Record<string, unknown>) => {
+            onLongWait?.({ task: false });
+            return handler(params, call);
+          }
+        : undefined;
+    return { onElicit: answering(onElicit), onSample: answering(onSample) };
   }
 
   async listResources(params?: ListPageParams): Promise<{ resources: unknown[]; nextCursor?: string }> {
@@ -89,8 +138,8 @@ export class McpStatelessClientAdapter implements RemoteClientLike {
     };
   }
 
-  async readResource(params: { uri: string }): Promise<unknown> {
-    return this.client.readResource(params.uri);
+  async readResource(params: { uri: string }, options: McpRemoteCallOptions = {}): Promise<unknown> {
+    return this.client.readResource(params.uri, { handlers: this.handlersFor(options) });
   }
 
   async listPrompts(params?: ListPageParams): Promise<{ prompts: unknown[]; nextCursor?: string }> {
@@ -101,8 +150,11 @@ export class McpStatelessClientAdapter implements RemoteClientLike {
     };
   }
 
-  async getPrompt(params: { name: string; arguments?: Record<string, string> }): Promise<unknown> {
-    return this.client.getPrompt(params.name, params.arguments ?? {});
+  async getPrompt(
+    params: { name: string; arguments?: Record<string, string> },
+    options: McpRemoteCallOptions = {},
+  ): Promise<unknown> {
+    return this.client.getPrompt(params.name, params.arguments ?? {}, { handlers: this.handlersFor(options) });
   }
 
   async close(): Promise<void> {

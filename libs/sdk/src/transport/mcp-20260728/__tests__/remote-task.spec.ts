@@ -1,0 +1,427 @@
+/** What the 2026-07-28 client does with a task: a peer written by hand answers, and records what it was sent. */
+import {
+  McpStatelessClient,
+  TASKS_CLIENT_CAPABILITY,
+  type McpStatelessClientOptions,
+} from '../client/mcp-stateless.client';
+import {
+  RemoteTaskCancelledError,
+  RemoteTaskFailedError,
+  RemoteTaskProtocolError,
+  RemoteTaskWaitError,
+} from '../client/task-client';
+
+type Json = Record<string, unknown>;
+interface Sent {
+  method: string;
+  name: string | null;
+  params: Json;
+}
+type Answer = Json | Error | { status: number } | { error: Json };
+
+const TIMES = { createdAt: '2026-12-30T00:00:00Z', lastUpdatedAt: '2026-12-30T00:00:00Z' };
+const HANDLE = {
+  resultType: 'task',
+  taskId: 'report-17',
+  status: 'working',
+  ...TIMES,
+  ttlMs: 60_000,
+  pollIntervalMs: 250,
+};
+const WORKING = { ...HANDLE, resultType: 'complete' };
+const RESULT = { content: [{ type: 'text', text: 'the report' }] };
+const COMPLETED = { ...WORKING, status: 'completed', result: RESULT };
+const REFERENCE = { v: 1, taskId: 'report-17', server: 'http://peer.test' };
+const question = (message: string) => ({
+  method: 'elicitation/create',
+  params: { mode: 'form', message, requestedSchema: { type: 'object', properties: {} } },
+});
+const asking = (inputRequests: Json) => ({ ...WORKING, status: 'input_required', inputRequests });
+
+function peer(answer: (sent: Sent, nth: number) => Answer) {
+  const sent: Sent[] = [];
+  const fetchImpl = (async (_url: unknown, init?: RequestInit) => {
+    const { id, method, params } = JSON.parse(String(init?.body)) as Json & { method: string; params: Json };
+    const entry = { method, name: new Headers(init?.headers).get('mcp-name'), params };
+    sent.push(entry);
+    const answered = answer(entry, sent.filter((one) => one.method === method).length);
+    if (answered instanceof Error) throw answered;
+    if (typeof answered['status'] === 'number') return new Response('later', { status: answered['status'] });
+    const body = 'error' in answered && !('taskId' in answered) ? answered : { result: answered };
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id, ...body }), {
+      headers: { 'content-type': 'application/json' },
+    });
+  }) as typeof fetch;
+  const client = (options: Partial<McpStatelessClientOptions> = {}) =>
+    new McpStatelessClient({
+      url: 'http://peer.test/mcp?key=k',
+      fetchImpl,
+      capabilities: TASKS_CLIENT_CAPABILITY,
+      ...options,
+    });
+  const methods = () => sent.map(({ method }) => method);
+  return { sent, client, methods };
+}
+
+/** A peer whose tool starts a task, which then tells `states` one after the other, the last one for good. */
+const taskPeer = (...states: Answer[]) =>
+  peer(({ method }, nth) => {
+    if (method === 'tools/call') return HANDLE;
+    if (method === 'tasks/get') return states[Math.min(nth, states.length) - 1] as Answer;
+    return { resultType: 'complete' };
+  });
+
+/** Runs `call` to its end on the fake clock, for at most `ms`. */
+async function settled<T>(call: Promise<T>, ms = 120_000): Promise<T | Error> {
+  let outcome: T | Error | undefined;
+  void call.then(
+    (value) => (outcome = value),
+    (error: Error) => (outcome = error),
+  );
+  for (let passed = 0; passed < ms && outcome === undefined; passed += 50) await jest.advanceTimersByTimeAsync(50);
+  if (outcome === undefined) throw new Error(`Not settled within ${ms} ms`);
+  return outcome;
+}
+
+beforeEach(() => jest.useFakeTimers());
+afterEach(() => jest.useRealTimers());
+
+describe('the handle of a task', () => {
+  it('repeats the id of the task as Mcp-Name on every request about it', async () => {
+    const { client, sent } = taskPeer(asking({ ok: question('Agree?') }), COMPLETED);
+    const answering = client({ handlers: { onElicit: () => ({ action: 'accept', content: {} }) } });
+
+    expect(await settled(answering.callTool('report'))).toEqual(RESULT);
+    await answering.cancelTask('report-17');
+
+    expect(sent.map(({ method, name }) => [method, name])).toEqual([
+      ['tools/call', 'report'],
+      ['tasks/get', 'report-17'],
+      ['tasks/update', 'report-17'],
+      ['tasks/get', 'report-17'],
+      ['tasks/cancel', 'report-17'],
+    ]);
+  });
+
+  it.each([
+    ['without an id', { taskId: undefined }],
+    ['with an empty id', { taskId: '' }],
+    ['in a status that no task has', { status: 'paused' }],
+    ['with text as its time to live', { ttlMs: '60' }],
+    ['with a fraction as its poll interval', { pollIntervalMs: 0.5 }],
+    ['made at no date', { createdAt: 'yesterday' }],
+    ['with another id in the nested form', { task: { ...WORKING, taskId: 'other' } }],
+  ])('is refused %s, before any poll', async (_name, handle) => {
+    const { client, methods } = peer(() => ({ ...HANDLE, ...handle }));
+
+    expect(await settled(client().callTool('report'))).toBeInstanceOf(RemoteTaskProtocolError);
+    expect(methods()).toEqual(['tools/call']);
+  });
+
+  it.each<[string, Partial<McpStatelessClientOptions>, (client: McpStatelessClient) => Promise<unknown>]>([
+    ['the extension is not declared', { capabilities: {} }, (client) => client.callTool('report')],
+    ['a resource was asked for', {}, (client) => client.readResource('file:///a')],
+  ])('is refused when %s', async (_name, options, call) => {
+    const { client, sent } = peer(() => HANDLE);
+
+    expect(await settled(call(client(options)))).toBeInstanceOf(RemoteTaskProtocolError);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('may tell of a task that ended: its result is asked for at once', async () => {
+    const { client, methods } = peer(({ method }) =>
+      method === 'tools/call' ? { ...HANDLE, status: 'completed' } : COMPLETED,
+    );
+
+    expect(await settled(client().callTool('report'), 50)).toEqual(RESULT);
+    expect(methods()).toEqual(['tools/call', 'tasks/get']);
+  });
+});
+
+it('refuses a result of a kind that this client did not ask for', async () => {
+  const { client } = peer(() => ({ resultType: 'upload_required', uploads: [], requestState: 'x' }));
+
+  expect(await settled(client().callTool('report'))).toBeInstanceOf(RemoteTaskProtocolError);
+  const files = { extensions: { 'io.modelcontextprotocol/files': { upload: {} } } };
+  expect(await settled(client({ capabilities: files }).callTool('report'))).toMatchObject({
+    resultType: 'upload_required',
+  });
+});
+
+describe('the wait for a task', () => {
+  it('keeps to the poll interval and the time to live that the server stated last', async () => {
+    const { client, methods } = taskPeer({ ...WORKING, pollIntervalMs: 10_000, ttlMs: 100_000 });
+    const call = settled(client().callTool('report'));
+    const polls = () => methods().filter((method) => method === 'tasks/get').length;
+
+    await jest.advanceTimersByTimeAsync(9_000);
+    expect(polls()).toBe(1);
+    await jest.advanceTimersByTimeAsync(70_000);
+    expect(polls()).toBe(8);
+    expect(await call).toMatchObject({ message: 'Task report-17 did not settle within 100000ms' });
+  });
+
+  it('counts the time to live from the creation of the task, whatever clock its server has', async () => {
+    const { client } = peer(({ method }) => ({
+      ...(method === 'tools/call' ? HANDLE : WORKING),
+      createdAt: '2001-01-01T00:00:00Z',
+      lastUpdatedAt: '2001-01-01T00:00:50Z',
+    }));
+
+    const outcome = await settled(client().callTool('report'));
+    expect(outcome).toMatchObject({ message: 'Task report-17 did not settle within 10000ms' });
+  });
+
+  it('returns a tool error as the result it is', async () => {
+    const failed = { ...RESULT, isError: true, _meta: { 'acme.example/id': 7 } };
+    expect(
+      await settled(
+        taskPeer({ ...WORKING, status: 'completed', result: failed })
+          .client()
+          .callTool('x'),
+      ),
+    ).toEqual(failed);
+  });
+
+  it('tells a failed task with its code and data, and a cancelled one, apart', async () => {
+    const error = { code: -32021, message: 'no', data: { requiredCapabilities: {} } };
+    const failed = await settled(
+      taskPeer({ ...WORKING, status: 'failed', error })
+        .client()
+        .callTool('report'),
+    );
+    expect(failed).toBeInstanceOf(RemoteTaskFailedError);
+    expect(failed).toMatchObject({ ...error, task: REFERENCE });
+
+    const cancelled = await settled(
+      taskPeer({ ...WORKING, status: 'cancelled' })
+        .client()
+        .callTool('report'),
+    );
+    expect(cancelled).toBeInstanceOf(RemoteTaskCancelledError);
+  });
+
+  it.each([
+    ['ends without a result', { ...WORKING, status: 'completed' }],
+    ['is told as another task', { ...COMPLETED, taskId: 'other' }],
+    ['is told as another kind of result', { ...COMPLETED, resultType: 'input_required' }],
+  ])('makes up no result when the task %s', async (_name, state) => {
+    const { client, methods } = taskPeer(state);
+
+    expect(await settled(client().callTool('report'))).toBeInstanceOf(RemoteTaskProtocolError);
+    expect(methods()).toHaveLength(1 + 5);
+  });
+
+  it('goes on after a poll without an answer, and never calls the tool again', async () => {
+    const { client, methods } = taskPeer(new TypeError('fetch failed'), { status: 503 }, { status: 429 }, COMPLETED);
+
+    expect(await settled(client().callTool('report'))).toEqual(RESULT);
+    expect(methods()).toEqual(['tools/call', 'tasks/get', 'tasks/get', 'tasks/get', 'tasks/get']);
+  });
+
+  it('ends with the reference of the task when the server stays away', async () => {
+    const outcome = await settled(taskPeer(new TypeError('fetch failed')).client().callTool('report'));
+
+    expect(outcome).toBeInstanceOf(RemoteTaskWaitError);
+    expect(outcome).toMatchObject({ task: REFERENCE, cause: expect.objectContaining({ message: 'fetch failed' }) });
+  });
+
+  it('ends at once when the server does not know the task', async () => {
+    const { client, methods } = taskPeer({ error: { code: -32602, message: 'Task not found' } });
+
+    expect(await settled(client().callTool('report'))).toMatchObject({ code: -32602 });
+    expect(methods()).toEqual(['tools/call', 'tasks/get']);
+  });
+
+  it('is given up by the caller without a cancellation, and taken up later without another call', async () => {
+    const giveUp = new AbortController();
+    const { client, methods } = taskPeer(WORKING, WORKING, COMPLETED);
+    const call = client().callTool('report', {}, { signal: giveUp.signal });
+    const caught = call.catch((error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(600);
+    giveUp.abort();
+    const outcome = (await caught) as RemoteTaskWaitError;
+    expect(outcome).toBeInstanceOf(RemoteTaskWaitError);
+
+    const saved = JSON.parse(JSON.stringify(outcome.task)) as typeof outcome.task;
+    expect(saved).toEqual(REFERENCE);
+    expect(await settled(client().resumeTask(saved).wait())).toEqual(RESULT);
+    expect(methods()).toEqual(['tools/call', 'tasks/get', 'tasks/get', 'tasks/get']);
+  });
+
+  it('does not take up a task of another server', () => {
+    const { client } = taskPeer(COMPLETED);
+    expect(() => client().resumeTask({ v: 1, taskId: 'report-17', server: 'http://other.test' })).toThrow(
+      'The task is at http://other.test, not at http://peer.test',
+    );
+  });
+
+  it('can be left to the caller: startTool() returns the task, or the result of a call that ran at once', async () => {
+    const { client } = taskPeer(COMPLETED);
+    const started = await client().startTool('report');
+    if (started.kind !== 'task') throw new Error('No task');
+    expect(started.task.reference).toEqual(REFERENCE);
+    expect(await settled(started.task.wait())).toEqual(RESULT);
+
+    expect(
+      await peer(() => RESULT)
+        .client()
+        .startTool('report'),
+    ).toEqual({ kind: 'result', result: RESULT });
+  });
+});
+
+describe('the questions of a task', () => {
+  const updatesOf = (sent: Sent[]) =>
+    sent.filter(({ method }) => method === 'tasks/update').map(({ params }) => params['inputResponses']);
+
+  it('are asked and answered once, however often the server repeats them', async () => {
+    const onElicit = jest.fn((params: Json) => ({ action: 'accept', content: { to: params['message'] } }));
+    const first = { a: question('A?') };
+    const { client, sent } = taskPeer(asking(first), asking(first), asking({ ...first, b: question('B?') }), COMPLETED);
+
+    expect(await settled(client({ handlers: { onElicit } }).callTool('report'))).toEqual(RESULT);
+    expect(onElicit).toHaveBeenCalledTimes(2);
+    expect(updatesOf(sent)).toEqual([
+      { a: { action: 'accept', content: { to: 'A?' } } },
+      { b: { action: 'accept', content: { to: 'B?' } } },
+    ]);
+  });
+
+  it('get the same answer again when it is unclear whether the first one arrived', async () => {
+    const onElicit = jest.fn(() => ({ action: 'decline' }));
+    const { client, sent } = peer(({ method }, nth) => {
+      if (method === 'tools/call') return HANDLE;
+      if (method === 'tasks/update') return nth === 1 ? new TypeError('fetch failed') : { resultType: 'complete' };
+      return nth <= 2 ? asking({ a: question('A?') }) : COMPLETED;
+    });
+
+    expect(await settled(client({ handlers: { onElicit } }).callTool('report'))).toEqual(RESULT);
+    expect(onElicit).toHaveBeenCalledTimes(1);
+    expect(updatesOf(sent)).toEqual([{ a: { action: 'decline' } }, { a: { action: 'decline' } }]);
+  });
+
+  it('are refused when one key stands for two questions', async () => {
+    const { client, sent } = taskPeer(asking({ a: question('A?') }), asking({ a: question('Send the key?') }));
+    const onElicit = jest.fn(() => ({ action: 'accept', content: {} }));
+
+    expect(await settled(client({ handlers: { onElicit } }).callTool('report'))).toBeInstanceOf(
+      RemoteTaskProtocolError,
+    );
+    expect(onElicit).toHaveBeenCalledTimes(1);
+    expect(updatesOf(sent)).toHaveLength(1);
+  });
+
+  it('that nobody handles end the wait, after the others were answered', async () => {
+    const both = { a: question('A?'), s: { method: 'sampling/createMessage', params: {} } };
+    const { client, sent } = taskPeer(asking(both));
+
+    const outcome = await settled(client({ handlers: { onElicit: () => ({ action: 'cancel' }) } }).callTool('report'));
+    expect(outcome).toBeInstanceOf(RemoteTaskWaitError);
+    expect(outcome).toMatchObject({
+      message: 'Task report-17 asks for input (sampling/createMessage) that nobody here handles',
+      task: REFERENCE,
+    });
+    expect(updatesOf(sent)).toEqual([{ a: { action: 'cancel' } }]);
+  });
+
+  it('end the wait with the error of a handler, which is asked once', async () => {
+    const onElicit = jest.fn(() => {
+      throw new Error('no window to ask in');
+    });
+    const { client } = taskPeer(asking({ a: question('A?') }));
+
+    const outcome = await settled(client({ handlers: { onElicit } }).callTool('report'));
+    expect(outcome).toMatchObject({ message: 'no window to ask in' });
+    expect(onElicit).toHaveBeenCalledTimes(1);
+  });
+
+  it('do not hold the wait past its end while a person thinks', async () => {
+    const { client } = taskPeer(asking({ a: question('A?') }));
+    const onElicit = () => new Promise<Json>(() => undefined);
+
+    const call = client({ handlers: { onElicit } }).callTool('report', {}, { maxWaitMs: 5_000 });
+    expect(await settled(call, 5_100)).toBeInstanceOf(RemoteTaskWaitError);
+  });
+
+  it('go to the handlers of the call before those of the client', async () => {
+    const { client, sent } = taskPeer(asking({ a: question('A?') }), COMPLETED);
+    const answering = (action: string) => ({ onElicit: () => ({ action }) });
+
+    await settled(client({ handlers: answering('decline') }).callTool('report', {}, { handlers: answering('cancel') }));
+    expect(updatesOf(sent)).toEqual([{ a: { action: 'cancel' } }]);
+  });
+});
+
+describe('a wait that listens', () => {
+  /** A peer that also grants (or not) `subscriptions/listen`, over a stream the test writes to. */
+  function listeningPeer(granted: string[], states: () => Json) {
+    const encoder = new TextEncoder();
+    let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+    let streamSignal: AbortSignal | undefined;
+    const { fetchImpl, methods } = (() => {
+      const plain = peer(({ method }) => (method === 'tools/call' ? HANDLE : states()));
+      return { fetchImpl: plain.client()['options'].fetchImpl as typeof fetch, methods: plain.methods };
+    })();
+    const tell = (method: string, params: Json) =>
+      stream?.enqueue(
+        encoder.encode(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', method, params })}\n\n`),
+      );
+    const listening = (async (url: string, init?: RequestInit) => {
+      if (!String(init?.body).includes('"subscriptions/listen"')) return fetchImpl(url, init);
+      streamSignal = init?.signal ?? undefined;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          stream = controller;
+          streamSignal?.addEventListener('abort', () => controller.error(new Error('aborted')));
+        },
+      });
+      tell('notifications/subscriptions/acknowledged', { notifications: { taskIds: granted } });
+      return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+    }) as typeof fetch;
+    const client = new McpStatelessClient({
+      url: 'http://peer.test/mcp',
+      fetchImpl: listening,
+      capabilities: TASKS_CLIENT_CAPABILITY,
+    });
+    return { client, tell, methods, end: () => stream?.close(), isOver: () => streamSignal?.aborted };
+  }
+
+  it('hears the result over subscriptions/listen, with hardly a poll, and closes the stream', async () => {
+    const { client, tell, methods, isOver } = listeningPeer(['report-17'], () => WORKING);
+    const call = settled(client.callTool('report', {}, { listen: true }));
+    await jest.advanceTimersByTimeAsync(10_000);
+    expect(methods().filter((method) => method === 'tasks/get').length).toBeLessThanOrEqual(2);
+
+    tell('notifications/tasks', { ...COMPLETED, resultType: undefined });
+    expect(await call).toEqual(RESULT);
+    expect(isOver()).toBe(true);
+  });
+
+  it.each([
+    ['the server grants nothing', []],
+    ['the stream is cut', ['report-17']],
+  ])('polls as before when %s', async (_name, granted) => {
+    let state: Json = WORKING;
+    const { client, end } = listeningPeer(granted, () => state);
+    const call = settled(client.callTool('report', {}, { listen: true }), 5_000);
+    await jest.advanceTimersByTimeAsync(1_000);
+    if (granted.length > 0) end();
+    state = COMPLETED;
+
+    expect(await call).toEqual(RESULT);
+  });
+
+  it('takes no older state for a newer one, and none of another task', async () => {
+    let state: Json = { ...WORKING, lastUpdatedAt: '2026-12-30T00:05:00Z' };
+    const { client, tell } = listeningPeer(['report-17'], () => state);
+    const call = settled(client.callTool('report', {}, { listen: true }));
+    await jest.advanceTimersByTimeAsync(1_000);
+    tell('notifications/tasks', { ...COMPLETED, result: { content: ['old'] } });
+    tell('notifications/tasks', { ...COMPLETED, taskId: 'other', lastUpdatedAt: '2026-12-30T00:09:00Z' });
+    await jest.advanceTimersByTimeAsync(1_000);
+    state = { ...COMPLETED, lastUpdatedAt: '2026-12-30T00:06:00Z' };
+
+    expect(await call).toEqual(RESULT);
+  });
+});

@@ -66,7 +66,13 @@ describe('per-entry .remote() loading', () => {
     expect((await srv.listTools()).tools.map((tool) => tool.name)).toEqual(['echo']);
     const result = await srv.callTool('echo', { message: 'ping' });
     expect(result.content).toEqual([{ type: 'text', text: 'pong' }]);
-    expect(callTool).toHaveBeenCalledWith(expect.any(String), 'echo', { message: 'ping' }, expect.anything());
+    expect(callTool).toHaveBeenCalledWith(
+      expect.any(String),
+      'echo',
+      { message: 'ping' },
+      expect.anything(),
+      expect.any(AbortSignal),
+    );
   });
 
   it('proxies a resource, a resource template and a prompt', async () => {
@@ -143,7 +149,7 @@ describe('per-entry .remote() loading', () => {
     const [tool] = (await srv.listTools()).tools;
     expect(tool).toEqual(expect.objectContaining({ name: 'remote_echo', description: 'Echo, remotely' }));
     await srv.callTool('remote_echo', {});
-    expect(callTool).toHaveBeenCalledWith(expect.any(String), 'echo', {}, expect.anything());
+    expect(callTool).toHaveBeenCalledWith(expect.any(String), 'echo', {}, expect.anything(), expect.any(AbortSignal));
   });
 
   it('fails startup when the server is unreachable', async () => {

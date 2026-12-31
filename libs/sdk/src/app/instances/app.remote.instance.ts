@@ -146,6 +146,7 @@ export class AppRemoteInstance extends AppEntry<RemoteAppMetadata> {
           transportType: this.mapUrlTypeToTransportType(this.metadata.urlType),
           transportOptions: this.metadata.transportOptions,
           remoteAuth: this.metadata.remoteAuth,
+          client: this.metadata.client,
           namespace: this.metadata.namespace,
           refreshInterval: this.metadata.refreshInterval ?? 0,
         }),

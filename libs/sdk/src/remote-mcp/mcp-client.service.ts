@@ -19,7 +19,7 @@ import { sha256Hex, shownAddress, startSharedWork } from '@frontmcp/utils';
 
 import { loadProtocolClient, type ProtocolClientModule } from '#protocol-client';
 
-import { type FrontMcpLogger } from '../common';
+import { DEFAULT_REMOTE_MAX_WAIT_MS, type FrontMcpLogger } from '../common';
 import { listAllPages } from '../common/utils/list-all-pages.utils';
 import { questionSubjectOf } from '../elicitation/questions/question-subject';
 import { InternalMcpError, PublicMcpError } from '../errors/mcp.error';
@@ -46,6 +46,7 @@ import {
 import { answerValidatorOf } from '../schema/answer-validator';
 import { isCredentialName } from '../scope/flows/request-log.redaction';
 import { withAnswerLimit } from './answer-limit';
+import { remoteClientCapabilities } from './client-capabilities';
 import type {
   McpCapabilityChangeCallback,
   McpCapabilityChangeEvent,
@@ -58,6 +59,7 @@ import type {
   McpHttpTransportOptions,
   McpRemoteAuthConfig,
   McpRemoteAuthContext,
+  McpRemoteCallOptions,
   McpRemoteCapabilities,
   McpStaticCredentials,
   McpUnsubscribeFn,
@@ -552,6 +554,7 @@ export class McpClientService {
     toolName: string,
     args: Record<string, unknown>,
     authContext?: McpRemoteAuthContext,
+    signal?: AbortSignal,
   ): Promise<CallToolResult> {
     this.logger.debug(`Calling tool ${toolName} on ${appId}`);
 
@@ -565,6 +568,7 @@ export class McpClientService {
     }
 
     const callerHeaders = await this.callerHeaders(appId, authContext);
+    let hasTask = false;
 
     const operation = async (): Promise<CallToolResult> => {
       const startedOn = this.getConnection(appId);
@@ -586,11 +590,21 @@ export class McpClientService {
         const result = await this.withinTimeout(
           appId,
           toolName,
-          () =>
+          (allowMs) =>
             withRemoteRequestHeaders(
               callerConnection.requestScopes,
               callerHeaders,
-              () => callerConnection.client.callTool({ name: toolName, arguments: args }),
+              () =>
+                callerConnection.client.callTool(
+                  { name: toolName, arguments: args },
+                  {
+                    signal,
+                    ...this.waitingOptions(appId, callerConnection, authContext, (wait) => {
+                      hasTask ||= wait.task;
+                      allowMs(wait.ms);
+                    }),
+                  },
+                ),
               authContext?.authInfo,
             ),
           lease.release,
@@ -610,7 +624,8 @@ export class McpClientService {
         // We normalize it to CallToolResult format
         return result as unknown as CallToolResult;
       } catch (error) {
-        if (isRemoteFailure(error)) void this.countFailure(appId, error as Error, startedOn, breaker);
+        if (isRemoteFailure(error) && !signal?.aborted)
+          void this.countFailure(appId, error as Error, startedOn, breaker);
 
         this.dropLostCallerSession(appId, connection, error);
         if (this.isSharedConnection(appId, connection)) {
@@ -637,6 +652,8 @@ export class McpClientService {
       return withRetry(operation, {
         ...this.retryOptionsFor(appId),
         isRetryable: (error) => {
+          // The tool runs, or ran, as a task: calling it again would run it twice
+          if (hasTask || signal?.aborted) return false;
           // Don't retry non-transient errors
           if (error instanceof RemoteToolNotFoundError) return false;
           if (error instanceof CircuitOpenError) return false;
@@ -670,11 +687,15 @@ export class McpClientService {
       const result = await this.withinTimeout(
         appId,
         uri,
-        () =>
+        (allowMs) =>
           withRemoteRequestHeaders(
             callerConnection.requestScopes,
             callerHeaders,
-            () => callerConnection.client.readResource({ uri }),
+            () =>
+              callerConnection.client.readResource(
+                { uri },
+                this.waitingOptions(appId, callerConnection, authContext, ({ ms }) => allowMs(ms)),
+              ),
             authContext?.authInfo,
           ),
         lease.release,
@@ -731,11 +752,15 @@ export class McpClientService {
       const result = await this.withinTimeout(
         appId,
         promptName,
-        () =>
+        (allowMs) =>
           withRemoteRequestHeaders(
             callerConnection.requestScopes,
             callerHeaders,
-            () => callerConnection.client.getPrompt({ name: promptName, arguments: args }),
+            () =>
+              callerConnection.client.getPrompt(
+                { name: promptName, arguments: args },
+                this.waitingOptions(appId, callerConnection, authContext, ({ ms }) => allowMs(ms)),
+              ),
             authContext?.authInfo,
           ),
         lease.release,
@@ -1176,31 +1201,55 @@ export class McpClientService {
     );
   }
 
+  /** How a protocol 2026-07-28 connection waits for tasks and answers on behalf of one caller; a session has neither. */
+  private waitingOptions(
+    appId: string,
+    connection: McpClientConnection,
+    authContext: McpRemoteAuthContext | undefined,
+    onWait: (wait: { task: boolean; ms: number }) => void,
+  ): McpRemoteCallOptions | undefined {
+    if (connection.transport !== undefined) return undefined;
+    const maxWaitMs = this.configs.get(appId)?.client?.maxWaitMs ?? DEFAULT_REMOTE_MAX_WAIT_MS;
+    return {
+      call: { appId, authInfo: authContext?.authInfo },
+      onLongWait: ({ task }) => onWait({ task, ms: maxWaitMs + this.timeoutOf(appId) }),
+    };
+  }
+
   /** Milliseconds one request to `appId` may take: its `transportOptions.timeout`, else 30 seconds. */
   private timeoutOf(appId: string): number {
     return (this.configs.get(appId)?.transportOptions as McpHttpTransportOptions | undefined)?.timeout ?? 30000;
   }
 
-  /** Runs `run` within the app's timeout (`RemoteTimeoutError`); `settled` runs when the request itself ends. */
+  /**
+   * Runs `run` within the app's timeout (`RemoteTimeoutError`); `settled` runs when the request itself ends. `run` can
+   * allow itself more time from now on, for a wait that is longer than a request.
+   */
   private async withinTimeout<T>(
     appId: string,
     operation: string,
-    run: () => Promise<T>,
+    run: (allowMs: (ms: number) => void) => Promise<T>,
     settled?: () => void,
   ): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let expire: (ms: number) => void = () => undefined;
+    const allowMs = (ms: number) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => expire(ms), ms);
+    };
+    const timedOut = new Promise<never>((_, reject) => {
+      expire = (ms) => reject(new RemoteTimeoutError(appId, operation, ms));
+    });
     let running: Promise<T>;
     try {
-      running = run();
+      running = run(allowMs);
     } catch (error) {
       settled?.();
       throw error;
     }
+    // After the request's own timer, which ends first then: a timeout of the call itself would be tried again
+    allowMs(this.timeoutOf(appId));
     if (settled) void running.then(settled, settled);
-    const timeout = this.timeoutOf(appId);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timedOut = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new RemoteTimeoutError(appId, operation, timeout)), timeout);
-    });
     return Promise.race([running, timedOut]).finally(() => clearTimeout(timer));
   }
 
@@ -1215,7 +1264,10 @@ export class McpClientService {
     let transport = this.createTransport(protocolClient, request, headers, requestScopes);
     const client = new protocolClient.Client(
       { name: this.options.clientName, version: this.options.clientVersion },
-      { capabilities: {}, jsonSchemaValidator: answerValidatorOf(`The remote app "${appId}"`, this.logger) },
+      {
+        capabilities: remoteClientCapabilities(request.client, 'session'),
+        jsonSchemaValidator: answerValidatorOf(`The remote app "${appId}"`, this.logger),
+      },
     );
     try {
       await this.connectWithin(appId, client, transport);
@@ -1291,14 +1343,17 @@ export class McpClientService {
     });
     if (negotiated !== '2026-07-28') return undefined;
 
-    const adapter = new McpStatelessClientAdapter({
-      url: request.url,
-      clientInfo: { name: this.options.clientName, version: this.options.clientVersion },
-      headers,
-      fetchImpl: remoteFetch,
-      requestTimeoutMs,
-      maxTaskWaitMs: requestTimeoutMs,
-    });
+    const adapter = new McpStatelessClientAdapter(
+      {
+        url: request.url,
+        clientInfo: { name: this.options.clientName, version: this.options.clientVersion },
+        capabilities: remoteClientCapabilities(request.client, '2026-07-28'),
+        headers,
+        fetchImpl: remoteFetch,
+        requestTimeoutMs,
+      },
+      request.client,
+    );
     await adapter.connect();
 
     return {

@@ -263,7 +263,9 @@ still works, through the same hookable `tasks:cancel` flow a 2025-11-25 cancel
 runs: it aborts an in-process task and sends a CLI-runner worker `SIGTERM`. A
 worker records the host it runs on, and only that host signals it or checks
 whether it died; a cancel that lands on another host still marks the task
-`cancelled`. `tasks/list` and `tasks/result` were removed. A tool with
+`cancelled`. `tasks/list` and `tasks/result` were removed. The `Mcp-Name` header of `tasks/get`, `tasks/update` and
+`tasks/cancel` repeats `params.taskId`; without it, or with another id, the answer is HTTP 400 `-32020` (BC2-490).
+A tool with
 `taskSupport: 'required'` called by a client that did not declare the tasks
 extension is answered `-32021` with HTTP 400 and
 `data.requiredCapabilities: { extensions: { "io.modelcontextprotocol/tasks": {} } }`,
@@ -283,6 +285,10 @@ log). Under 2026-07-28 that task is **`completed`**, its `result` the `isError`
 a tool error. Up to 1.9.4 such a task was `failed` with an `error` whose message
 was the tool's raw error. Under 2025-11-25 the same task is still `failed` and
 `tasks/result` replays that `isError` result.
+
+Instead of polling, a client can name its tasks in `subscriptions/listen`: `{ "notifications": { "taskIds": ["…"] } }`,
+at most 100. The server acknowledges the ids that `tasks/get` would answer this caller for, and sends
+`notifications/tasks` with the whole state of each: once at the start, then after each change, until the task ends.
 
 While the task works, `statusMessage` tells the latest `this.progress(5, 30, 'reading page 5')` of its tool as
 `5 of 30: reading page 5`, written every 2 seconds at most; the client needs no progress token.
@@ -315,11 +321,11 @@ allowed task in a single `MGET`.
 FrontMCP's `McpStatelessClient` speaks this revision, including FrontMCP's tasks and events extensions:
 
 ```ts
-import { McpStatelessClient } from '@frontmcp/sdk';
+import { McpStatelessClient, TASKS_CLIENT_CAPABILITY } from '@frontmcp/sdk';
 
 const client = new McpStatelessClient({
   url: 'https://example.com/mcp',
-  capabilities: { elicitation: { form: {} } },
+  capabilities: { ...TASKS_CLIENT_CAPABILITY, elicitation: { form: {} } },
   handlers: { onElicit: async () => ({ action: 'accept', content: { confirmed: true } }) },
 });
 
@@ -328,7 +334,29 @@ await client.callTool('confirm', { action: 'deploy' });
 ```
 
 The MRTR retry loop and task polling are handled internally, so `callTool`
-resolves with the final result either way.
+resolves with the final result either way. The server may run a call as a task only when the client declares
+`TASKS_CLIENT_CAPABILITY`; any other kind of result the client did not ask for is refused (`RemoteTaskProtocolError`).
+
+A long call can be left and taken up again, also in another process:
+
+```ts
+const call = client.callTool('export', { year: 2026 }, { maxWaitMs: 30_000, signal, listen: true });
+// `listen` hears of the task over subscriptions/listen where the server grants it, and polls less
+
+try {
+  return await call;
+} catch (error) {
+  if (error instanceof RemoteTaskWaitError) await save(error.task); // { v, taskId, server }: no credentials
+  throw error;
+}
+
+const result = await client.resumeTask(await load()).wait(); // the tool does not run again
+```
+
+`startTool()` returns `{ kind: 'task', task }` without waiting (or `{ kind: 'result', result }`); a task has `get()`,
+`wait()`, `update()`, `cancel()` and `reference`. Leaving a wait never cancels the task. A question of a task is asked
+and answered once; one that no handler takes ends the wait with `RemoteTaskWaitError`. `RemoteTaskFailedError` has the
+code and data of the server's error, `RemoteTaskCancelledError` says that the task was cancelled.
 
 The client writes the MCP headers of each request itself: the protocol version, the method, in `Mcp-Name` the tool,
 prompt, resource, event type or task, and the arguments marked with `x-mcp-header`. It learns the marks from
@@ -350,6 +378,9 @@ App.remote('https://example.com/mcp', {
   },
 });
 ```
+
+A remote on this revision may run a tool as a background task: the call waits for it, up to `client.maxWaitMs`
+(BC2-491, see `multi-app-composition`).
 
 `'auto'` probes `server/discover` and falls back to the session transports; `'2026-07-28'` always uses the stateless client and requires a URL remote (other transports are refused at connect time).
 

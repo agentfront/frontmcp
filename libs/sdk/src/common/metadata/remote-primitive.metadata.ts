@@ -5,6 +5,7 @@
  */
 
 import type { PackageLoader, RemoteAuthConfig, RemoteTransportOptions } from './app.metadata';
+import type { RemoteClientOptions } from './remote-client.metadata';
 
 /**
  * Base ESM loading options shared by all `.esm()` methods (primitives and apps).
@@ -35,6 +36,8 @@ export interface RemoteOptions<M = Record<string, unknown>> {
   transportOptions?: RemoteTransportOptions;
   /** Authentication config for the remote server */
   remoteAuth?: RemoteAuthConfig;
+  /** What this server does as the client of the remote: background tasks, answers to its questions, MCP Apps pages */
+  client?: RemoteClientOptions;
   /** Override or extend the proxied primitive's metadata (e.g., name, description) */
   metadata?: Partial<M>;
 }
