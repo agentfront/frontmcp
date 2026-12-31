@@ -627,7 +627,7 @@ export class McpStatelessClient {
         this.fetchImpl,
       );
 
-      if (!response.ok) throw await this.httpError(response);
+      if (!response.ok) throw await this.httpError(response, maxResponseBytes);
       payload = await this.readResponse(response, maxResponseBytes);
     } finally {
       // Cleared on BOTH paths, or a rejected request would keep the timer (and
@@ -679,8 +679,8 @@ export class McpStatelessClient {
    * as they arrive and the terminating message is returned.
    */
   /** The error for a response that wasn't a success: its JSON-RPC error, else its body, with the HTTP status. */
-  private async httpError(response: Response): Promise<McpStatelessError> {
-    const text = await this.readText(response).catch(() => '');
+  private async httpError(response: Response, maxBytes = this.maxResponseBytes): Promise<McpStatelessError> {
+    const text = await this.readText(response, maxBytes).catch(() => '');
     let rpcError: JsonRpcResponse['error'];
     try {
       const { error } = JSON.parse(text) as { error?: Partial<NonNullable<JsonRpcResponse['error']>> | string };

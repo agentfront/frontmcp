@@ -13,7 +13,7 @@ import type { SpanProcessor } from '@opentelemetry/sdk-trace';
 
 import { isEdgeRuntime, registerOptionalModule, requireOptionalModule, runOutsideRequest } from '@frontmcp/utils';
 
-import { exportAddress, type RequestLifetime } from '../otlp';
+import { exportAddress, mergeHeaders, type RequestLifetime } from '../otlp';
 import type { OTelSetupOptions } from './otel.types';
 import { RequestSpanProcessor } from './request-span-processor';
 import { samplerFromEnv } from './sampler-from-env';
@@ -127,11 +127,11 @@ function requestSpanProcessorFromEnv(request: RequestLifetime): SpanProcessor {
         path: '/v1/traces',
         setting: 'OTEL_EXPORTER_OTLP_ENDPOINT',
       };
-  const headers = {
-    ...headersFromEnv('OTEL_EXPORTER_OTLP_HEADERS'),
-    ...headersFromEnv('OTEL_EXPORTER_OTLP_TRACES_HEADERS'),
-    'Content-Type': 'application/json',
-  };
+  const headers = mergeHeaders(
+    headersFromEnv('OTEL_EXPORTER_OTLP_HEADERS'),
+    headersFromEnv('OTEL_EXPORTER_OTLP_TRACES_HEADERS'),
+    { 'Content-Type': 'application/json' },
+  );
   if (!/^https?:\/\//i.test(destination.endpoint)) {
     throw new Error(`${destination.setting} needs http:// or https:// before the collector's host.`);
   }

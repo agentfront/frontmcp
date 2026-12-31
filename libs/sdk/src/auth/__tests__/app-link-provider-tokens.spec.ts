@@ -28,6 +28,7 @@ import {
 } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { type Scope } from '../../scope/scope.instance';
+import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 
 jest.setTimeout(30_000);
 
@@ -281,7 +282,7 @@ describe('an "authorize this app" link in local mode with two providers', () => 
   const linked = { code: 'code-access-1', tracker: 'tracker-access-2' };
 
   /** Sign in for Notes with both providers, and add Tasks through its link. */
-  async function signInAndAddApp(beforeAdding: () => void = () => undefined) {
+  async function signInAndAddApp(beforeAdding: (server: TestFetchServer) => void = () => undefined) {
     const server = await serverWith({
       mode: 'local',
       dcr: { clients: [{ clientId: LOCAL_CLIENT_ID, redirectUris: [REDIRECT_URI] }] },
@@ -305,7 +306,7 @@ describe('an "authorize this app" link in local mode with two providers', () => 
 
     const ticket = await ticketFor(server, first.access);
     const page = await openAuthorize(server, LOCAL_CLIENT_ID, browser, { ticket });
-    beforeAdding();
+    beforeAdding(server);
     const added = await tokensFor(server, LOCAL_CLIENT_ID, await submit(page, {}));
     expect(appsOf(added.access)).toEqual(['notes', 'tasks']);
     return { server, first, added };
@@ -333,5 +334,43 @@ describe('an "authorize this app" link in local mode with two providers', () => 
 
     expect(issuedByProviders).toBe(2);
     expect(await providerTokens(server, refreshed.access)).toMatchObject(linked);
+  });
+
+  it.each([
+    ['once', 1],
+    ['again at the next refresh', 2],
+  ])('leaves the first grant its provider tokens when the copy failed %s', async (_case, failures) => {
+    const { server, first, added } = await signInAndAddApp(() => {
+      const copyTokens = jest.spyOn(InMemoryOrchestratedTokenStore.prototype, 'copyTokens');
+      for (let i = 0; i < failures; i++) copyTokens.mockRejectedValueOnce(new Error('store unavailable'));
+    });
+
+    let expanded = added;
+    for (let i = 0; i < failures; i++) expanded = await refresh(server, LOCAL_CLIENT_ID, expanded.refresh);
+
+    expect(await providerTokens(server, expanded.access)).toMatchObject(linked);
+    expect(await providerTokens(server, first.access)).toMatchObject(linked);
+    const refreshed = await refresh(server, LOCAL_CLIENT_ID, first.refresh);
+    expect(await providerTokens(server, refreshed.access)).toMatchObject(linked);
+
+    // With tokens of its own, the added grant's refresh takes them along again
+    const last = await refresh(server, LOCAL_CLIENT_ID, expanded.refresh);
+    expect(await providerTokens(server, last.access)).toMatchObject(linked);
+    expect(await providerTokens(server, expanded.access)).toMatchObject({ code: null, tracker: null });
+    expect(await providerTokens(server, refreshed.access)).toMatchObject(linked);
+  });
+
+  it('moves the provider tokens to the added grant at its refresh in a store that cannot copy', async () => {
+    const { server, first, added } = await signInAndAddApp((started) => {
+      const auth = (started.instance.getScopes()[0] as Scope).auth as LocalPrimaryAuth;
+      Object.assign(auth.orchestratedTokenStore, { copyTokens: undefined });
+    });
+    expect(await providerTokens(server, added.access)).toMatchObject({ code: null, tracker: null });
+
+    const once = await refresh(server, LOCAL_CLIENT_ID, added.refresh);
+    const twice = await refresh(server, LOCAL_CLIENT_ID, once.refresh);
+
+    expect(await providerTokens(server, twice.access)).toMatchObject(linked);
+    expect(await providerTokens(server, first.access)).toMatchObject({ code: null, tracker: null });
   });
 });

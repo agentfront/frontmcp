@@ -162,6 +162,32 @@ describe('the OTLP export of a request', () => {
     });
   });
 
+  it('sends one value for each header the environment names in two spellings', async () => {
+    process.env['OTEL_EXPORTER_OTLP_ENDPOINT'] = 'http://collector:4318';
+    process.env['OTEL_EXPORTER_OTLP_HEADERS'] = 'X-Api-Key=general,X-Tenant=desk,content-type=text/plain';
+    process.env['OTEL_EXPORTER_OTLP_TRACES_HEADERS'] = 'x-api-key=traces';
+    registerOtlpTracerProviderFromEnv(lifetime);
+
+    trace.getTracer('frontmcp').startSpan('order').end();
+    await Promise.all(keptAlive);
+
+    expect(Object.fromEntries(new Headers(sent().headers))).toEqual({
+      'x-api-key': 'traces',
+      'x-tenant': 'desk',
+      'content-type': 'application/json',
+    });
+  });
+
+  it('sends the logs with the content type of the sink, whatever its spelling', async () => {
+    const headers = { 'content-type': 'application/json; charset=utf-8', 'x-api-key': 'logs' };
+    const [sink] = createSinks([{ type: 'otlp', endpoint: 'http://collector:4318', headers }], lifetime);
+
+    sink.write(entry('one'));
+    await sink.flush?.();
+
+    expect(Object.fromEntries(new Headers(sent().headers))).toEqual(headers);
+  });
+
   it('takes the traces endpoint as it is, and sends no span that is not sampled', async () => {
     process.env['OTEL_EXPORTER_OTLP_TRACES_ENDPOINT'] = 'http://collector:4318/custom';
     process.env['OTEL_TRACES_SAMPLER'] = 'parentbased_always_off';

@@ -3,13 +3,20 @@
  * then Slack, one page each; Slack is skipped, the last step carries the email, and the sign-in goes on to GitHub
  * as the one-page picker's would. The GitHub token of a sign-in stays readable after a link adds another app to it.
  */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
 import { signIncrementalAuthTicket } from '@frontmcp/auth';
-import { expect, MockOAuthServer, test, TestTokenFactory } from '@frontmcp/testing';
+import { expect, MockOAuthServer, test, TestTokenFactory, type ServerFixture } from '@frontmcp/testing';
 
 import { browserFetch } from './browser-fetch';
 
 let githubServer: MockOAuthServer;
 let slackServer: MockOAuthServer;
+const storageDirectory = mkdtempSync(join(tmpdir(), 'frontmcp-provider-steps-'));
+const sqlitePath = join(storageDirectory, 'tokens.sqlite');
 
 beforeAll(async () => {
   githubServer = new MockOAuthServer(new TestTokenFactory({ issuer: 'https://github.mock.local' }), {
@@ -37,6 +44,7 @@ afterAll(async () => {
   delete process.env['SLACK_ISSUER'];
   delete process.env['SLACK_CLIENT_ID'];
   await Promise.all([githubServer?.stop(), slackServer?.stop()]);
+  rmSync(storageDirectory, { recursive: true, force: true });
 });
 
 const JWT_SECRET = 'orchestrated-e2e-shared-secret-0123456789';
@@ -45,7 +53,7 @@ test.describe('Step-by-step provider picker E2E', () => {
   test.use({
     server: 'apps/e2e/demo-e2e-orchestrated/src/main-multi-provider.ts',
     project: 'demo-e2e-orchestrated',
-    env: { JWT_SECRET, PROVIDER_STEPS: '1', INCREMENTAL_SIGN_IN: '0' },
+    env: { JWT_SECRET, PROVIDER_STEPS: '1', INCREMENTAL_SIGN_IN: '0', TOKEN_STORAGE_SQLITE_PATH: sqlitePath },
   });
 
   function field(html: string, name: string): string {
@@ -139,7 +147,7 @@ test.describe('Step-by-step provider picker E2E', () => {
     expect(html).toContain('Authorization Required');
   });
 
-  /** Walks from `start` to the client as the browser does, answering the consent screen with `consent`; its token and the cookies set. */
+  /** Walks from `start` to the client as the browser does, answering the consent screen with `consent`; its tokens and the cookies set. */
   async function tokenFrom(baseUrl: string, start: string, codeVerifier: string, consent: [string, string][]) {
     let current = start;
     let form: URLSearchParams | undefined;
@@ -193,8 +201,8 @@ test.describe('Step-by-step provider picker E2E', () => {
       }).toString(),
     });
     expect(token.status).toBe(200);
-    const accessToken = ((await token.json()) as { access_token: string }).access_token;
-    return { accessToken, cookiesSet };
+    const issued = (await token.json()) as { access_token: string; refresh_token: string };
+    return { accessToken: issued.access_token, refreshToken: issued.refresh_token, cookiesSet };
   }
 
   test('adds the app through GitHub for the user of the ticket, and names nobody in the sign-in cookie', async ({
@@ -235,40 +243,96 @@ test.describe('Step-by-step provider picker E2E', () => {
       ],
     ],
   ];
+
+  /** Signs in with GitHub for its app, then adds Tasks by the link of a denied call; the tokens of both grants. */
+  async function addTasksByLink(server: ServerFixture, linkFields: [string, string][], beforeAdding?: () => void) {
+    const { generatePkcePair } = await import('@frontmcp/utils');
+    const baseUrl = server.info.baseUrl;
+    const tools: [string, string][] = [
+      ['tools', 'github-repos'],
+      ['tools', 'create-task'],
+    ];
+    const pkce = await generatePkcePair();
+    const toGithub = await linkGithubOnly(baseUrl, pkce.codeChallenge, { apps: 'github' });
+    const start = toGithub.headers.get('location') ?? '';
+    const first = await tokenFrom(baseUrl, start, pkce.codeVerifier, tools);
+    const client = await server.createClient({ token: first.accessToken });
+    const denied = await client.tools.call('create-task', { title: 'needs Tasks' });
+    await client.disconnect();
+    const ticket = new URL(String(denied.raw._meta?.['authUrl']), baseUrl).searchParams.get('ticket') ?? '';
+    expect(ticket).not.toBe('');
+
+    const second = await generatePkcePair();
+    const page = await (await openAuthorize(baseUrl, second.codeChallenge, { ticket })).text();
+    expect(page).toContain('Authorization Required');
+    const pendingAuthId = field(page, 'pending_auth_id');
+    const link = new URLSearchParams([['pending_auth_id', pendingAuthId], ...linkFields]);
+    beforeAdding?.();
+    const expanded = await tokenFrom(baseUrl, `${baseUrl}/oauth/callback?${link}`, second.codeVerifier, [
+      ...tools,
+      ...linkFields,
+    ]);
+    return { first, expanded };
+  }
+
+  async function readsGithubToken(server: ServerFixture, accessToken: string): Promise<boolean> {
+    const client = await server.createClient({ token: accessToken });
+    try {
+      const repos = await client.tools.call('github-repos', { limit: 1 });
+      return repos.json<{ tokenReceived: boolean }>().tokenReceived;
+    } finally {
+      await client.disconnect();
+    }
+  }
+
   for (const [linked, linkFields] of linkCases) {
     test(`keeps the GitHub token readable after a link that links ${linked} adds an app`, async ({ server }) => {
-      const { generatePkcePair } = await import('@frontmcp/utils');
-      const baseUrl = server.info.baseUrl;
-      const tools: [string, string][] = [
-        ['tools', 'github-repos'],
-        ['tools', 'create-task'],
-      ];
-      const first = await generatePkcePair();
-      const toGithub = await linkGithubOnly(baseUrl, first.codeChallenge, { apps: 'github' });
-      const start = toGithub.headers.get('location') ?? '';
-      const { accessToken } = await tokenFrom(baseUrl, start, first.codeVerifier, tools);
-      const client = await server.createClient({ token: accessToken });
-      const denied = await client.tools.call('create-task', { title: 'needs Tasks' });
-      await client.disconnect();
-      const ticket = new URL(String(denied.raw._meta?.['authUrl']), baseUrl).searchParams.get('ticket') ?? '';
-      expect(ticket).not.toBe('');
-
-      const second = await generatePkcePair();
-      const page = await (await openAuthorize(baseUrl, second.codeChallenge, { ticket })).text();
-      expect(page).toContain('Authorization Required');
-      const pendingAuthId = field(page, 'pending_auth_id');
-      const link = new URLSearchParams([['pending_auth_id', pendingAuthId], ...linkFields]);
-      const callback = `${baseUrl}/oauth/callback?${link}`;
-      const expanded = await tokenFrom(baseUrl, callback, second.codeVerifier, [...tools, ...linkFields]);
+      const { expanded } = await addTasksByLink(server, linkFields);
 
       const expandedClient = await server.createClient({ token: expanded.accessToken });
       try {
         expect(await expandedClient.tools.call('create-task', { title: 'now allowed' })).toBeSuccessful();
-        const repos = await expandedClient.tools.call('github-repos', { limit: 1 });
-        expect(repos.json<{ tokenReceived: boolean }>().tokenReceived).toBe(true);
       } finally {
         await expandedClient.disconnect();
       }
+      expect(await readsGithubToken(server, expanded.accessToken)).toBe(true);
     });
   }
+
+  /** The access token a refresh gives. */
+  async function refresh(baseUrl: string, refreshToken: string): Promise<string> {
+    const response = await browserFetch(`${baseUrl}/oauth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: refreshToken,
+        client_id: 'e2e-client',
+      }).toString(),
+    });
+    expect(response.status).toBe(200);
+    return ((await response.json()) as { access_token: string }).access_token;
+  }
+
+  test('keeps the GitHub token of both grants when it could not be copied for the added app', async ({ server }) => {
+    const { baseUrl } = server.info;
+    const database = new DatabaseSync(sqlitePath, { timeout: 5_000 });
+    try {
+      const { first, expanded } = await addTasksByLink(server, [], () =>
+        database.exec(`CREATE TRIGGER refuse_provider_tokens BEFORE INSERT ON kv WHEN NEW.key LIKE '%otok:%'
+          BEGIN SELECT RAISE(ABORT, 'store unavailable'); END`),
+      );
+      expect(await readsGithubToken(server, expanded.accessToken)).toBe(false);
+      database.exec('DROP TRIGGER refuse_provider_tokens');
+
+      const refreshedExpanded = await refresh(baseUrl, expanded.refreshToken);
+      const refreshedFirst = await refresh(baseUrl, first.refreshToken);
+
+      expect(await readsGithubToken(server, refreshedExpanded)).toBe(true);
+      expect(await readsGithubToken(server, refreshedFirst)).toBe(true);
+    } finally {
+      database.exec('DROP TRIGGER IF EXISTS refuse_provider_tokens');
+      database.close();
+    }
+  });
 });

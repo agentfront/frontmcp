@@ -26,7 +26,7 @@
 
 import { runOutsideRequest } from '@frontmcp/utils';
 
-import { OtlpCollector, RequestExportQueue, type RequestLifetime } from '../../otlp';
+import { mergeHeaders, OtlpCollector, RequestExportQueue, type RequestLifetime } from '../../otlp';
 import { otlpJson, otlpNumber, otlpText, type OtlpAttribute } from '../../otlp/otlp-attributes';
 import { MAX_KEPT_CHARACTERS, reportDropped } from '../../otlp/request-export-queue';
 import type { LogSink } from '../log-sink.interface';
@@ -91,7 +91,7 @@ export class OtlpSink implements LogSink {
       name: 'OtlpSink',
       endpoint: options.endpoint,
       path: '/v1/logs',
-      headers: { 'Content-Type': 'application/json', ...(options.headers ?? {}) },
+      headers: mergeHeaders({ 'Content-Type': 'application/json' }, options.headers ?? {}),
       setting: '`endpoint`',
       payload: 'the logs',
       bodyOf: (records) => this.payloadOf(records),

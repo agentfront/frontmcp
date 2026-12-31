@@ -309,6 +309,11 @@ export interface RefreshTokenRecord {
    */
   providerTokensId?: string;
   /**
+   * Whether `providerTokensId` is of the grant this one expands, because the tokens could not be copied yet: a refresh
+   * then copies them and leaves them there. Absent once the grant has its own, and on older records.
+   */
+  providerTokensOfAnotherGrant?: boolean;
+  /**
    * How the client authenticates at the token endpoint (`token_endpoint_auth_method`) when the grant
    * was issued, so a refresh still requires its credentials where its registration is not known.
    * Absent on records written before it was kept.
@@ -451,6 +456,7 @@ export interface CreateRefreshTokenRecordParams {
   selectedProviderIds?: string[];
   skippedProviderIds?: string[];
   providerTokensId?: string;
+  providerTokensOfAnotherGrant?: boolean;
   dpopJkt?: string;
   clientAuthMethod?: string;
   /** The family the token joins: a new one by default. The token's value starts with it, so it names it for good. */
@@ -610,6 +616,7 @@ export function buildRefreshTokenRecord(params: CreateRefreshTokenRecordParams):
     selectedProviderIds: params.selectedProviderIds,
     skippedProviderIds: params.skippedProviderIds,
     providerTokensId: params.providerTokensId,
+    ...(params.providerTokensOfAnotherGrant && { providerTokensOfAnotherGrant: true }),
     clientAuthMethod: params.clientAuthMethod,
     ...(params.dpopJkt !== undefined && { dpopJkt: params.dpopJkt }),
   };
