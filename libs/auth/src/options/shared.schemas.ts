@@ -21,7 +21,9 @@ import { ID_JAG_MAX_ACCESS_TOKEN_TTL_SECONDS, ID_JAG_MAX_ASSERTION_LIFETIME_SECO
 import { redisConfigSchema, type RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
 import type { IssuerTenants } from '../utils/issuer-tenants';
+import { tokenEndpointAudienceClientProblem } from '../utils/token-endpoint-audience-clients';
 import type {
+  ClientAssertionsConfig,
   ConnectLinkConfig,
   DpopOptions,
   SecureStoreCustomBackend,
@@ -1095,6 +1097,19 @@ export const assertionGrantsOutsideTokenEndpointSchema = z
       'mode the upstream authorization server redeems assertion grants (see the transparent-mode assertion grants recipe)',
   })
   .optional();
+
+/** `auth.clientAssertions`: how `private_key_jwt` clients sign their client assertions (RFC 7523, RFC 10070). */
+export const clientAssertionsConfigSchema = z.object({
+  tokenEndpointAudienceClients: z
+    .array(
+      z.string().superRefine((entry, ctx) => {
+        const problem = tokenEndpointAudienceClientProblem(entry);
+        if (!problem) return;
+        ctx.addIssue({ code: 'custom', message: `auth.clientAssertions.tokenEndpointAudienceClients: ${problem}` });
+      }),
+    )
+    .optional(),
+} satisfies RawZodShape<ClientAssertionsConfig>);
 
 /** `auth.dpop`: DPoP-bound access tokens (RFC 9449, SEP-1932). */
 export const dpopConfigSchema = z.object({

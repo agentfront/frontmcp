@@ -55,6 +55,9 @@ export interface RegisteredClient {
   preRegistered?: boolean;
 }
 
+/** The secret a token request presents: one, or each reading of an HTTP Basic header that names the client. */
+export type PresentedClientSecret = string | readonly string[];
+
 /** Shape of a pre-registered client as declared in `dcr.clients`. */
 export interface PreRegisteredClientInput {
   clientId: string;
@@ -269,6 +272,10 @@ function secretDigest(client: RegisteredClient): Uint8Array | undefined {
   return client.client_secret_sha256 ? base64urlDecode(client.client_secret_sha256) : undefined;
 }
 
+function isSameDigest(presented: Uint8Array, expected: Uint8Array): boolean {
+  return presented.length === expected.length && timingSafeEqual(presented, expected);
+}
+
 /**
  * Refuse a `dcr.clients` entry that would hold the `client_credentials` grant without authenticating, or a
  * `private_key_jwt` entry without keys or with another grant: the code grant checks no assertion for such a client.
@@ -352,6 +359,11 @@ export class DcrClientRegistry {
       serverName: options.serverName,
       onError: options.onError,
     };
+  }
+
+  /** The clients `dcr.clients` declares. */
+  preRegisteredClients(): RegisteredClient[] {
+    return [...this.clients.values()].filter((client) => client.preRegistered);
   }
 
   /** Look up a client by id (pre-registered, registered by this process, or already read by {@link load}). */
@@ -492,7 +504,7 @@ export class DcrClientRegistry {
    *   public / CIMD clients are unregistered and treated as "no secret to
    *   verify").
    * - `'ok'`       — public client (`none`), or a confidential client whose
-   *   presented secret matched (constant-time).
+   *   presented secret matched (constant-time, every reading of it compared).
    * - `'invalid'`  — a confidential client with a missing or wrong secret. The
    *   caller MUST reject with `invalid_client`.
    *
@@ -503,7 +515,7 @@ export class DcrClientRegistry {
    */
   verifyClientSecret(
     clientId: string,
-    presentedSecret: string | undefined,
+    presentedSecret: PresentedClientSecret | undefined,
     // The registration a caller already read with {@link load}: a load for another client can drop it from memory.
     client: RegisteredClient | undefined = this.get(clientId),
   ): 'unknown' | 'ok' | 'invalid' {
@@ -515,10 +527,10 @@ export class DcrClientRegistry {
     // fail closed rather than silently accept an empty secret.
     const expected = secretDigest(client);
     if (!expected) return 'invalid';
-    if (!presentedSecret) return 'invalid';
-    // Compare fixed-length SHA-256 digests to avoid leaking length/content via timing.
-    const presented = sha256(presentedSecret);
-    return expected.length === presented.length && timingSafeEqual(presented, expected) ? 'ok' : 'invalid';
+    const secrets = typeof presentedSecret === 'string' ? [presentedSecret] : (presentedSecret ?? []);
+    // Compare fixed-length SHA-256 digests to avoid leaking length/content via timing, and all of them to not say which.
+    const matching = secrets.filter((secret) => secret !== '').map((secret) => isSameDigest(sha256(secret), expected));
+    return matching.includes(true) ? 'ok' : 'invalid';
   }
 
   /** Whether a client id is known to the registry (see {@link get}). */

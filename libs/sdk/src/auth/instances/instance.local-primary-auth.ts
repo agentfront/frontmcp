@@ -6,6 +6,7 @@ import {
   AssertionGrantStartupError,
   AuthoritiesContextBuilder,
   CimdClientAssertionError,
+  clientAssertionIssuers,
   clientAuthMethodToRecord,
   createSecureStore,
   createTokenStorageAdapter,
@@ -49,6 +50,7 @@ import {
   JWT_BEARER_GRANT_TYPE,
   LocalTokenKeys,
   mayIssuerNameTenant,
+  mayNameTokenEndpoint,
   meetsRecordedClientAuth,
   prepareAssertionReplayStore,
   providerAddressProblem,
@@ -68,6 +70,7 @@ import {
   StorageOrchestratedTokenStore,
   SUBJECT_ID_CLAIM,
   subjectIdIssuerOf,
+  TOKEN_ENDPOINT_AUDIENCE_CLIENTS,
   tokenStorageKeyHashSecret,
   tokenVerifyFailureOf,
   unforwardedTenantClaim,
@@ -82,7 +85,9 @@ import {
   type AuthoritiesClaimsMapping,
   type AuthorizationStore,
   type ClientAssertionAddress,
+  type ClientAssertionCheck,
   type ClientAssertionInput,
+  type ClientAssertionsConfig,
   type ConsentStore,
   type DcrRegistryConfig,
   type DpopOptions,
@@ -99,6 +104,7 @@ import {
   type IdJagTokenState,
   type JSONWebKeySet,
   type LocalSigningKeyConfig,
+  type PresentedClientSecret,
   type RegisteredClient,
   type SecureStoreBackend,
   type SecureStoreConfig,
@@ -109,6 +115,7 @@ import {
   type TokenStorageConfig,
   type OrchestratedTokenStore as TokenStore,
   type UnverifiedSignInOptions,
+  type VerifiedClientAssertion,
   type VerifyResult,
   type WagStore,
 } from '@frontmcp/auth';
@@ -222,6 +229,9 @@ export type LocalPrimaryAuthOptions = PublicAuthOptions | StaticAuthOptions | Lo
 /** RFC 7518 §3.2 — HS256 requires a key at least as long as the SHA-256 output. */
 const MIN_HS256_SECRET_BYTES = 32;
 
+/** How many clients the log names for signing for the token endpoint, once each. */
+const MAX_NOTED_CLIENTS = 1000;
+
 let defaultNoAuthSecret: Uint8Array | undefined;
 function getDefaultNoAuthSecret(): Uint8Array {
   if (!defaultNoAuthSecret) {
@@ -293,6 +303,15 @@ export interface UpstreamTokenResponse {
   refresh_token?: string;
   scope?: string;
   id_token?: string;
+}
+
+/** What {@link LocalPrimaryAuth.grantsRedeemedFor} answers. */
+export interface RedeemedGrants {
+  clientCredentials: boolean;
+  idJag: boolean;
+  wag: boolean;
+  /** Whether a registered client of one of these grants authenticates with `private_key_jwt`. */
+  keyClients: boolean;
 }
 
 /**
@@ -596,6 +615,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   private readonly storageClosers: Array<() => Promise<void>> = [];
   /** Whether the empty `VAULT_SECRET` warning was logged. */
   private emptyVaultSecretNoted = false;
+  private readonly tokenEndpointAudienceNoted = new Set<string>();
 
   /**
    * Replay guard for incremental-authorization tickets (GHSA-2c4g-9c8x-6m8g).
@@ -1841,7 +1861,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     clientId: string,
     redirectUri: string,
     codeVerifier: string,
-    clientSecret?: string,
+    clientSecret?: PresentedClientSecret,
     /** The protected resource the token is for when the grant recorded none (#269). */
     defaultAudience?: string,
     /** The issuer the access token names: {@link issuerFor} the token request. */
@@ -2108,11 +2128,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         const { metadata } = await cimd.resolveClientMetadata(clientId);
         if (metadata) cimd.assertSupportedClient(metadata, grantType);
         if (metadata?.token_endpoint_auth_method === 'private_key_jwt') {
-          await cimd.verifyClientAssertion(metadata, {
-            audiences: [],
-            ...clientAssertion,
-            claimOnce: (key, ttlMs) => this.claimOnce(key, ttlMs),
-          });
+          const check = this.clientAssertionCheck(clientId, clientAssertion, registered !== undefined);
+          this.noteTokenEndpointAudience(clientId, await cimd.verifyClientAssertion(metadata, check), check);
         }
         grantTypes = metadata?.grant_types;
         authMethod = metadata?.token_endpoint_auth_method ?? 'none';
@@ -2207,7 +2224,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   async refreshAccessToken(
     refreshToken: string,
     clientId: string,
-    clientSecret?: string,
+    clientSecret?: PresentedClientSecret,
     /** The protected resource the token is for when the grant recorded none (#269). */
     defaultAudience?: string,
     /** The issuer the access token names: {@link issuerFor} the token request. */
@@ -2389,6 +2406,33 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /**
+   * Which grants beside codes and refresh tokens `/oauth/token` redeems at the address `request` came to, and whether a
+   * `dcr.clients` entry with one of them signs assertions. The metadata and the announced extensions follow it. A client
+   * that signs assertions counts only where an assertion for the issuer named to the request is accepted.
+   */
+  grantsRedeemedFor(request: ServerRequest): RedeemedGrants {
+    const takesAssertions = clientAssertionIssuers(this.clientAssertionAddress(request)).includes(
+      this.issuerFor(request),
+    );
+    const redeemsAssertionGrants = this.assertionGrantAudienceFor(request) !== undefined;
+    const signsAssertions = (client: RegisteredClient) => client.token_endpoint_auth_method === 'private_key_jwt';
+    const clientsWith = (grantType: string) =>
+      this.dcrClientRegistry
+        .preRegisteredClients()
+        .filter((client) => client.grant_types.includes(grantType) && (takesAssertions || !signsAssertions(client)));
+    const machines = this.isClientCredentialsEnabled() ? clientsWith('client_credentials') : [];
+    const idJag = redeemsAssertionGrants && this.hasIdJagEntries();
+    const wag = redeemsAssertionGrants && this.hasWagEntries();
+    const redeemers = idJag || wag ? clientsWith(JWT_BEARER_GRANT_TYPE) : [];
+    return {
+      clientCredentials: machines.length > 0,
+      idJag,
+      wag,
+      keyClients: [...machines, ...redeemers].some(signsAssertions),
+    };
+  }
+
+  /**
    * Issue a token to a client acting for itself (RFC 6749 §4.4): a `dcr.clients` entry that lists the grant and
    * authenticates with its secret or a `private_key_jwt` assertion. Its subject is `client:<client id>`, which no
    * person's subject equals, and with `gty` it makes the caller a `machine` principal. It carries the requested scopes, or all the client's when none is requested, each within the
@@ -2396,7 +2440,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    */
   async issueClientCredentialsToken(request: {
     clientId: string;
-    clientSecret?: string;
+    clientSecret?: PresentedClientSecret;
     clientAssertion: ClientAssertionInput;
     requestedScopes: string[];
     audience: string;
@@ -2801,7 +2845,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    */
   async authenticatesWagClient(request: {
     clientId: string | undefined;
-    clientSecret?: string;
+    clientSecret?: PresentedClientSecret;
     clientAssertion: ClientAssertionInput;
   }): Promise<boolean> {
     if (request.clientId === undefined) return false;
@@ -2837,7 +2881,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * audience is this server. No refresh token: the client asks its identity provider for a new ID-JAG.
    */
   async redeemIdJag(
-    request: IdJagRedemptionRequest & { clientSecret?: string; clientAssertion: ClientAssertionInput },
+    request: IdJagRedemptionRequest & { clientSecret?: PresentedClientSecret; clientAssertion: ClientAssertionInput },
   ): Promise<TokenResponse | IdJagTokenError> {
     const client = await this.idJagClientCheck(request);
     return 'error' in client ? client : this.idJagRedeemer().redeem(request, client);
@@ -2870,7 +2914,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /** How the client of an ID-JAG request is authenticated; an error for one neither registered nor known by a URL. */
   private async idJagClientCheck(request: {
     clientId: string;
-    clientSecret?: string;
+    clientSecret?: PresentedClientSecret;
     clientAssertion: ClientAssertionInput;
   }): Promise<IdJagClientCheck | IdJagTokenError> {
     const { clientId, clientAssertion } = request;
@@ -2917,8 +2961,18 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return `${kind}:${requestClientIp() ?? 'unknown'}`;
   }
 
+  /** Whether a client has this id: a registered one, or the URL of a client ID metadata document. */
+  async hasClient(clientId: string): Promise<boolean> {
+    if (this.cimdService?.enabled && this.cimdService.isCimdClientId(clientId)) return true;
+    return (await this.dcrClientRegistry.load(clientId)) !== undefined;
+  }
+
   /** Judges a client's secret; answers 429 instead after too many wrong ones for the client from one address. */
-  private verifyClientSecret(clientId: string, secret: string | undefined, client: RegisteredClient | undefined) {
+  private verifyClientSecret(
+    clientId: string,
+    secret: PresentedClientSecret | undefined,
+    client: RegisteredClient | undefined,
+  ) {
     const attempt = `client:${clientId}`;
     const retryAfter = this.countAttempt(attempt);
     if (retryAfter !== undefined) {
@@ -2941,7 +2995,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /** Whether the request authenticates the client by the method it was registered with: its secret, or its key. */
   private async authenticatesClient(
     client: RegisteredClient,
-    presented: { clientSecret?: string; clientAssertion: ClientAssertionInput },
+    presented: { clientSecret?: PresentedClientSecret; clientAssertion: ClientAssertionInput },
   ): Promise<boolean> {
     const method = client.token_endpoint_auth_method;
     if (method === 'client_secret_basic' || method === 'client_secret_post') {
@@ -2950,17 +3004,45 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     const keys = client.jwks;
     if (method !== 'private_key_jwt' || !keys) return false;
     try {
-      await verifyClientAssertion({
-        ...presented.clientAssertion,
-        clientId: client.client_id,
-        keys: async () => keys,
-        claimOnce: (key, ttlMs) => this.claimOnce(key, ttlMs),
-      });
+      const check = this.clientAssertionCheck(client.client_id, presented.clientAssertion, true);
+      const verified = await verifyClientAssertion({ ...check, clientId: client.client_id, keys: async () => keys });
+      this.noteTokenEndpointAudience(client.client_id, verified, check);
       return true;
     } catch (err) {
       this.logger.warn(`Client assertion refused at token endpoint (client_credentials): ${(err as Error).message}`);
       return false;
     }
+  }
+
+  /** What a client's assertion is checked against, and whether it may name the token endpoint (`auth.clientAssertions`). */
+  private clientAssertionCheck(
+    clientId: string,
+    assertion: ClientAssertionInput | undefined,
+    isRegistered: boolean,
+  ): ClientAssertionCheck {
+    const { clientAssertions } = this.options as { clientAssertions?: ClientAssertionsConfig };
+    const listed = clientAssertions?.tokenEndpointAudienceClients ?? TOKEN_ENDPOINT_AUDIENCE_CLIENTS;
+    return {
+      audiences: [],
+      ...assertion,
+      mayNameTokenEndpoint: mayNameTokenEndpoint(clientId, listed, isRegistered),
+      claimOnce: (key, ttlMs) => this.claimOnce(key, ttlMs),
+    };
+  }
+
+  /** Say once per client that it signs for the token endpoint, so the list of `auth.clientAssertions` can shrink. */
+  private noteTokenEndpointAudience(
+    clientId: string,
+    { audience }: VerifiedClientAssertion,
+    { audiences }: ClientAssertionCheck,
+  ): void {
+    const noted = this.tokenEndpointAudienceNoted;
+    if (audiences.includes(audience) || noted.has(clientId) || noted.size >= MAX_NOTED_CLIENTS) return;
+    noted.add(clientId);
+    this.logger.info(
+      `Client ${clientId} signs its client assertions for the token endpoint instead of the issuer (RFC 10070). ` +
+        'auth.clientAssertions.tokenEndpointAudienceClients allows it.',
+    );
   }
 
   /**

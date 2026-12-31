@@ -66,5 +66,6 @@ export type {
   PreRegisteredClientInput,
   DcrRegistryConfig,
   DcrClientStoreOptions,
+  PresentedClientSecret,
 } from './dcr-client.registry';
 export { clientAuthMethodToRecord, meetsRecordedClientAuth } from './grant-client-auth';

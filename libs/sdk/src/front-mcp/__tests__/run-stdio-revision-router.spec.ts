@@ -1,6 +1,12 @@
 import 'reflect-metadata';
 
-import { MCP_20260728_META, PROTOCOL_2026_07_28, type JSONRPCMessage, type Transport } from '@frontmcp/protocol';
+import {
+  OAUTH_CLIENT_CREDENTIALS_EXTENSION_ID as MACHINE_EXTENSION,
+  MCP_20260728_META,
+  PROTOCOL_2026_07_28,
+  type JSONRPCMessage,
+  type Transport,
+} from '@frontmcp/protocol';
 
 import { App, LogLevel, Tool, ToolContext } from '../../common';
 import { StdioRevisionRouter } from '../../transport/stdio-revision-router';
@@ -84,6 +90,20 @@ describe('runStdio', () => {
     await FrontMcpInstance.runStdio({
       info: { name: 'stdio-router-wiring', version: '1.0.0' },
       apps: [EchoApp],
+      auth: {
+        mode: 'local',
+        clientCredentials: true,
+        dcr: {
+          clients: [
+            {
+              clientId: 'agent',
+              clientSecret: 'agent-test-value',
+              tokenEndpointAuthMethod: 'client_secret_basic',
+              grantTypes: ['client_credentials'],
+            },
+          ],
+        },
+      },
       logging: { level: LogLevel.Off, enableConsole: false },
     });
 
@@ -114,5 +134,7 @@ describe('runStdio', () => {
         _meta: { [MCP_20260728_META.serverInfo]: { name: 'stdio-router-wiring', version: '1.0.0' } },
       },
     });
+    // Nobody signs in at a token endpoint over stdio, so no sign-in extension is announced there
+    expect(mockWritten[0]).not.toHaveProperty(['result', 'capabilities', 'extensions', MACHINE_EXTENSION]);
   });
 });

@@ -27,12 +27,12 @@ test.describe('CIMD private_key_jwt E2E', () => {
     await cimdServer?.stop();
   });
 
-  function clientAssertion(clientId: string, tokenEndpoint: string): Promise<string> {
+  function clientAssertion(clientId: string, issuer: string): Promise<string> {
     return new SignJWT({ jti: crypto.randomUUID() })
       .setProtectedHeader({ alg: 'ES256', kid: 'e2e-1' })
       .setIssuer(clientId)
       .setSubject(clientId)
-      .setAudience(tokenEndpoint)
+      .setAudience(issuer)
       .setIssuedAt()
       .setExpirationTime('2m')
       .sign(privateKey);
@@ -74,7 +74,8 @@ test.describe('CIMD private_key_jwt E2E', () => {
 
   test('exchanges the code and refreshes with assertions signed by a key from jwks_uri', async ({ server }) => {
     const baseUrl = server.info.baseUrl;
-    const tokenEndpoint = `${baseUrl}/oauth/token`;
+    const metadata = await fetch(`${baseUrl}/.well-known/oauth-authorization-server`);
+    const { issuer } = (await metadata.json()) as { issuer: string };
     const clientId = registerKeyClient('signed-desk');
     const codeVerifier = generateCodeVerifier();
     const code = await authorizationCode(baseUrl, clientId, codeVerifier);
@@ -86,7 +87,7 @@ test.describe('CIMD private_key_jwt E2E', () => {
       code_verifier: codeVerifier,
       client_id: clientId,
       client_assertion_type: ASSERTION_TYPE,
-      client_assertion: await clientAssertion(clientId, tokenEndpoint),
+      client_assertion: await clientAssertion(clientId, issuer),
     });
     expect(issued.status).toBe(200);
 
@@ -95,7 +96,7 @@ test.describe('CIMD private_key_jwt E2E', () => {
       refresh_token: String(issued.body['refresh_token']),
       client_id: clientId,
       client_assertion_type: ASSERTION_TYPE,
-      client_assertion: await clientAssertion(clientId, tokenEndpoint),
+      client_assertion: await clientAssertion(clientId, issuer),
     });
     expect(refreshed.status).toBe(200);
     expect(refreshed.body['access_token']).toEqual(expect.any(String));
@@ -149,12 +150,12 @@ function registerKeyClient(name: string): string {
   });
 }
 
-function assertionFor(clientId: string, tokenEndpoint: string): Promise<string> {
+function assertionFor(clientId: string, issuer: string): Promise<string> {
   return new SignJWT({ jti: crypto.randomUUID() })
     .setProtectedHeader({ alg: 'ES256', kid: 'e2e-1' })
     .setIssuer(clientId)
     .setSubject(clientId)
-    .setAudience(tokenEndpoint)
+    .setAudience(issuer)
     .setIssuedAt()
     .setExpirationTime('2m')
     .sign(privateKey);
@@ -239,7 +240,7 @@ async function codeFor(
 
 /**
  * A server that names no address (no FRONTMCP_PUBLIC_URL, local.issuer, expectedAudience or allowed hosts) and answers
- * any Host takes its address from each request, so the token endpoint an assertion must name would follow the Host the
+ * any Host takes its address from each request, so the issuer an assertion must name would follow the Host the
  * client sends: such a server takes no client assertion, apart from one for a loopback address (BC2-210).
  */
 test.describe('CIMD private_key_jwt on a server whose address follows the request', () => {
@@ -255,7 +256,7 @@ test.describe('CIMD private_key_jwt on a server whose address follows the reques
     await cimdServer?.stop();
   });
 
-  test('refuses an assertion for another server’s token endpoint under that server’s Host', async ({ server }) => {
+  test('refuses an assertion for another server under that server’s Host', async ({ server }) => {
     const clientId = registerKeyClient('unpinned-desk');
     const codeVerifier = generateCodeVerifier();
     const code = await codeFor(server.info.baseUrl, clientId, codeVerifier);
@@ -267,7 +268,7 @@ test.describe('CIMD private_key_jwt on a server whose address follows the reques
       code_verifier: codeVerifier,
       client_id: clientId,
       client_assertion_type: ASSERTION_TYPE,
-      client_assertion: await assertionFor(clientId, `http://${OTHER_HOST}/oauth/token`),
+      client_assertion: await assertionFor(clientId, `http://${OTHER_HOST}`),
     });
 
     // A code exchange answers a failed client authentication with 400, as for every CIMD client
@@ -288,7 +289,7 @@ test.describe('CIMD private_key_jwt on a server whose address follows the reques
       code_verifier: codeVerifier,
       client_id: clientId,
       client_assertion_type: ASSERTION_TYPE,
-      client_assertion: await assertionFor(clientId, `http://${loopbackHost}/oauth/token`),
+      client_assertion: await assertionFor(clientId, `http://${loopbackHost}`),
     });
 
     expect(issued.status).toBe(200);
@@ -297,7 +298,7 @@ test.describe('CIMD private_key_jwt on a server whose address follows the reques
 });
 
 /**
- * A server whose only address is auth.expectedAudience, answering any Host: an assertion must name the token endpoint on
+ * A server whose only address is auth.expectedAudience, answering any Host: an assertion must name the issuer on
  * that address, never the one on the Host the client sends (BC2-210).
  */
 test.describe('CIMD private_key_jwt on a server whose only address is expectedAudience', () => {
@@ -315,8 +316,8 @@ test.describe('CIMD private_key_jwt on a server whose only address is expectedAu
     await cimdServer?.stop();
   });
 
-  /** Sign in, then exchange the code under `host` with an assertion for `tokenEndpoint`. */
-  async function exchangeUnder(baseUrl: string, port: number, host: string, tokenEndpoint: string) {
+  /** Sign in, then exchange the code under `host` with an assertion for `issuer`. */
+  async function exchangeUnder(baseUrl: string, port: number, host: string, issuer: string) {
     const clientId = registerKeyClient(`audience-desk-${crypto.randomUUID()}`);
     const codeVerifier = generateCodeVerifier();
     const code = await codeFor(baseUrl, clientId, codeVerifier);
@@ -327,29 +328,19 @@ test.describe('CIMD private_key_jwt on a server whose only address is expectedAu
       code_verifier: codeVerifier,
       client_id: clientId,
       client_assertion_type: ASSERTION_TYPE,
-      client_assertion: await assertionFor(clientId, tokenEndpoint),
+      client_assertion: await assertionFor(clientId, issuer),
     });
   }
 
-  test('refuses an assertion for the token endpoint on a Host expectedAudience does not name', async ({ server }) => {
-    const refused = await exchangeUnder(
-      server.info.baseUrl,
-      server.info.port,
-      OTHER_HOST,
-      `http://${OTHER_HOST}/oauth/token`,
-    );
+  test('refuses an assertion for a Host expectedAudience does not name', async ({ server }) => {
+    const refused = await exchangeUnder(server.info.baseUrl, server.info.port, OTHER_HOST, `http://${OTHER_HOST}`);
 
     expect([refused.status, refused.body['error']]).toEqual([400, 'invalid_client']);
     expect(refused.body['access_token']).toBeUndefined();
   });
 
-  test('takes an assertion for the token endpoint on the expectedAudience address', async ({ server }) => {
-    const issued = await exchangeUnder(
-      server.info.baseUrl,
-      server.info.port,
-      AUDIENCE_HOST,
-      `http://${AUDIENCE_HOST}/oauth/token`,
-    );
+  test('takes an assertion for the expectedAudience address', async ({ server }) => {
+    const issued = await exchangeUnder(server.info.baseUrl, server.info.port, AUDIENCE_HOST, `http://${AUDIENCE_HOST}`);
 
     expect(issued.status).toBe(200);
     expect(issued.body['access_token']).toEqual(expect.any(String));

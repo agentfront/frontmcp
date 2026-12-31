@@ -14,6 +14,7 @@ import type {
 import {
   assertionGrantsConfigSchema,
   cimdConfigSchema,
+  clientAssertionsConfigSchema,
   connectLinkConfigSchema,
   consentConfigSchema,
   dpopConfigSchema,
@@ -120,6 +121,8 @@ const sharedAuthFields = {
   stdio: stdioIdentitySchema.optional(),
   // Redeem JWT authorization grants at the token endpoint, one entry per issuer and profile (RFC 7523)
   assertionGrants: assertionGrantsConfigSchema.optional(),
+  // Which clients may sign their client assertions for the token endpoint (RFC 10070)
+  clientAssertions: clientAssertionsConfigSchema.optional(),
   idJag: removedIdJagSchema,
   // Verify DPoP proofs, and bind issued tokens to the client's key (RFC 9449, SEP-1932)
   dpop: dpopConfigSchema.optional(),

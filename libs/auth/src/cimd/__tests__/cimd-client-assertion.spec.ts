@@ -70,6 +70,7 @@ interface AssertionOptions {
   iat?: number;
   nbf?: number;
   jti?: string | null;
+  typ?: string;
 }
 
 function nowSeconds(): number {
@@ -80,14 +81,14 @@ function assertion(key: SigningKey, options: AssertionOptions = {}): Promise<str
   const claims: Record<string, unknown> = {
     iss: options.iss ?? CLIENT_ID,
     sub: options.sub ?? CLIENT_ID,
-    aud: options.aud ?? TOKEN_ENDPOINT,
+    aud: options.aud ?? ISSUER,
     exp: options.exp ?? nowSeconds() + 60,
     iat: options.iat ?? nowSeconds(),
   };
   if (options.nbf !== undefined) claims['nbf'] = options.nbf;
   if (options.jti !== null) claims['jti'] = options.jti ?? `jti-${Math.random()}`;
   return new SignJWT(claims)
-    .setProtectedHeader({ alg: options.alg ?? key.alg, kid: options.kid ?? key.kid })
+    .setProtectedHeader({ alg: options.alg ?? key.alg, kid: options.kid ?? key.kid, typ: options.typ })
     .sign(key.privateKey);
 }
 
@@ -99,7 +100,9 @@ function check(
   return {
     type: CLIENT_ASSERTION_TYPE_JWT_BEARER,
     assertion: clientAssertion,
-    audiences: [TOKEN_ENDPOINT, ISSUER],
+    audiences: [ISSUER],
+    publishedTokenEndpoint: TOKEN_ENDPOINT,
+    tokenEndpoints: [TOKEN_ENDPOINT],
     claimOnce: async (key) => {
       if (claimed.has(key)) return false;
       claimed.add(key);
@@ -109,7 +112,7 @@ function check(
   };
 }
 
-async function refusal(promise: Promise<void>): Promise<ClientAssertionRefusal | string> {
+async function refusal(promise: Promise<unknown>): Promise<ClientAssertionRefusal | string> {
   try {
     await promise;
     return 'accepted';
@@ -146,20 +149,66 @@ describe('CimdService.verifyClientAssertion', () => {
   describe('with inline jwks', () => {
     const inline = () => document({ jwks: { keys: [rsaKey.publicJwk, ecKey.publicJwk] } });
 
-    it('accepts an RS256 assertion naming the token endpoint', async () => {
-      await expect(service.verifyClientAssertion(inline(), check(await assertion(rsaKey)))).resolves.toBeUndefined();
+    it('accepts an RS256 assertion for the issuer', async () => {
+      await expect(service.verifyClientAssertion(inline(), check(await assertion(rsaKey)))).resolves.toEqual({
+        audience: ISSUER,
+      });
     });
 
-    it('accepts an ES256 assertion naming the issuer', async () => {
-      const signed = await assertion(ecKey, { aud: ISSUER });
+    it('accepts an ES256 assertion whose aud is a list with the issuer alone', async () => {
+      const signed = await assertion(ecKey, { aud: [ISSUER] });
 
-      await expect(service.verifyClientAssertion(inline(), check(signed))).resolves.toBeUndefined();
+      await expect(service.verifyClientAssertion(inline(), check(signed))).resolves.toEqual({ audience: ISSUER });
     });
 
-    it('accepts an assertion whose aud array names this server among others', async () => {
-      const signed = await assertion(rsaKey, { aud: ['https://other.example.com', TOKEN_ENDPOINT] });
+    it.each(['JWT', 'jwt', 'application/jwt', 'client-authentication+jwt', 'application/Client-Authentication+JWT'])(
+      'accepts an assertion of the type %s',
+      async (typ) => {
+        const signed = await assertion(rsaKey, { typ });
 
-      await expect(service.verifyClientAssertion(inline(), check(signed))).resolves.toBeUndefined();
+        await expect(service.verifyClientAssertion(inline(), check(signed))).resolves.toEqual({ audience: ISSUER });
+      },
+    );
+
+    it('says in its error, which the log shows, that an assertion has the token endpoint as audience', async () => {
+      const signed = await assertion(rsaKey, { aud: TOKEN_ENDPOINT });
+
+      await expect(service.verifyClientAssertion(inline(), check(signed))).rejects.toMatchObject({
+        reason: 'token_endpoint_audience',
+        message: expect.stringMatching(/token endpoint as audience.*tokenEndpointAudienceClients/),
+      });
+    });
+
+    describe('of a client that may name the token endpoint', () => {
+      const listed = (signed: string) => check(signed, { mayNameTokenEndpoint: true });
+
+      it.each([[ISSUER], [TOKEN_ENDPOINT], [[TOKEN_ENDPOINT]]])('accepts the aud %j', async (aud) => {
+        const verified = await service.verifyClientAssertion(inline(), listed(await assertion(rsaKey, { aud })));
+
+        expect(verified).toEqual({ audience: String(aud) });
+      });
+
+      it.each<[string | string[], ClientAssertionRefusal]>([
+        [[ISSUER, TOKEN_ENDPOINT], 'token_endpoint_audience'],
+        [[TOKEN_ENDPOINT, 'https://other.example.com'], 'token_endpoint_audience'],
+        ['https://other.example.com/oauth/token', 'wrong_audience'],
+        [`${TOKEN_ENDPOINT}/`, 'wrong_audience'],
+      ])('refuses the aud %j', async (aud, expected) => {
+        const signed = await assertion(rsaKey, { aud });
+
+        await expect(refusal(service.verifyClientAssertion(inline(), listed(signed)))).resolves.toBe(expected);
+      });
+
+      it('refuses the token endpoint when none is published for the issuer', async () => {
+        const without = {
+          ...listed(await assertion(rsaKey, { aud: TOKEN_ENDPOINT })),
+          publishedTokenEndpoint: undefined,
+        };
+
+        await expect(refusal(service.verifyClientAssertion(inline(), without))).resolves.toBe(
+          'token_endpoint_audience',
+        );
+      });
     });
 
     it.each<[string, () => Promise<string | undefined>, ClientAssertionRefusal]>([
@@ -168,7 +217,9 @@ describe('CimdService.verifyClientAssertion', () => {
       ['a bad signature', () => assertion(otherKey), 'bad_signature'],
       ['a wrong iss', () => assertion(rsaKey, { iss: 'https://attacker.example.com/c.json' }), 'wrong_issuer'],
       ['a wrong sub', () => assertion(rsaKey, { sub: 'https://attacker.example.com/c.json' }), 'wrong_subject'],
-      ['a wrong aud', () => assertion(rsaKey, { aud: 'https://other.example.com/oauth/token' }), 'wrong_audience'],
+      ['a wrong aud', () => assertion(rsaKey, { aud: 'https://other.example.com' }), 'wrong_audience'],
+      ['a second aud', () => assertion(rsaKey, { aud: [ISSUER, 'https://other.example.com'] }), 'wrong_audience'],
+      ['an aud with a trailing slash', () => assertion(rsaKey, { aud: `${ISSUER}/` }), 'wrong_audience'],
       ['an expired exp', () => assertion(rsaKey, { exp: nowSeconds() - 120, iat: nowSeconds() - 180 }), 'expired'],
       [
         'an exp too far ahead',
@@ -184,7 +235,7 @@ describe('CimdService.verifyClientAssertion', () => {
     });
 
     it('refuses alg none', async () => {
-      const unsigned = new UnsecuredJWT({ jti: 'j1', aud: TOKEN_ENDPOINT })
+      const unsigned = new UnsecuredJWT({ jti: 'j1', aud: ISSUER })
         .setIssuer(CLIENT_ID)
         .setSubject(CLIENT_ID)
         .setExpirationTime('1m')
@@ -200,7 +251,7 @@ describe('CimdService.verifyClientAssertion', () => {
       const symmetric = document({
         jwks: { keys: [{ kty: 'oct', k: Buffer.from(secret).toString('base64url'), kid: 'shared' }] },
       });
-      const signed = await new SignJWT({ jti: 'j2', aud: TOKEN_ENDPOINT })
+      const signed = await new SignJWT({ jti: 'j2', aud: ISSUER })
         .setProtectedHeader({ alg: 'HS256', kid: 'shared' })
         .setIssuer(CLIENT_ID)
         .setSubject(CLIENT_ID)

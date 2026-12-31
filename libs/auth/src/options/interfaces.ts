@@ -584,6 +584,21 @@ export interface LocalDcrConfig {
   rateLimit?: { maxRequests: number; windowMs?: number };
 }
 
+/** How `private_key_jwt` clients sign the assertions they authenticate with at `/oauth/token` (RFC 7523, RFC 10070). */
+export interface ClientAssertionsConfig {
+  /**
+   * The clients whose assertions may name this server's token endpoint instead of its issuer. RFC 10070 allows the
+   * issuer alone, so every other client is held to it. An entry is a client id, or an http(s) URL ending in `/` for
+   * every client known by a URL below it. The endpoint must be the one the server's metadata publishes, and the only
+   * audience. A `dcr.clients` entry counts only when its own id is listed.
+   *
+   * The list replaces the default one: `[...TOKEN_ENDPOINT_AUDIENCE_CLIENTS, 'my-client']` adds to it, and `[]` holds
+   * every client to the issuer.
+   * @default TOKEN_ENDPOINT_AUDIENCE_CLIENTS: ChatGPT, which signs for the token endpoint, and Claude, which does not say
+   */
+  tokenEndpointAudienceClients?: string[];
+}
+
 /**
  * The connect links of this server: the `this.credentials` connect page, and the connect pages of `authProvidersVault`
  * providers that declare `connect` (#1694).
@@ -1441,6 +1456,8 @@ export interface LocalAuthOptionsInterface {
   stdio?: StdioIdentityOptions;
   /** JWT authorization grants `/oauth/token` redeems (RFC 7523), one entry per issuer and profile; unset, none. */
   assertionGrants?: AssertionGrantsOptions;
+  /** How `private_key_jwt` clients sign their client assertions. See {@link ClientAssertionsConfig}. */
+  clientAssertions?: ClientAssertionsConfig;
   /** Replaced by {@link LocalAuthOptionsInterface.assertionGrants}, with `profile: 'id-jag'` on each issuer. */
   idJag?: never;
   /**
@@ -1518,6 +1535,8 @@ export interface RemoteAuthOptionsInterface {
   stdio?: StdioIdentityOptions;
   /** JWT authorization grants redeemed at `/oauth/token`. See {@link LocalAuthOptionsInterface.assertionGrants}. */
   assertionGrants?: AssertionGrantsOptions;
+  /** How `private_key_jwt` clients sign their client assertions. See {@link ClientAssertionsConfig}. */
+  clientAssertions?: ClientAssertionsConfig;
   /** Replaced by {@link LocalAuthOptionsInterface.assertionGrants}, with `profile: 'id-jag'` on each issuer. */
   idJag?: never;
   /**

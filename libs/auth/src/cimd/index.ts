@@ -63,6 +63,7 @@ export {
   verifyClientAssertion,
   type ClientAssertionInput,
   type ClientAssertionCheck,
+  type VerifiedClientAssertion,
 } from './cimd-client-assertion';
 
 // ============================================

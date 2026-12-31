@@ -53,7 +53,6 @@ class DeskApp {}
 
 const HOST = 'desk.example.com';
 const RESOURCE = `http://${HOST}`;
-const TOKEN_ENDPOINT = `http://${HOST}/oauth/token`;
 const AGENT_ID = 'reporting-agent';
 const AGENT_SECRET = 'reporting-agent-test-value';
 const KEY_AGENT_ID = 'signing-agent';
@@ -149,7 +148,7 @@ function clientAssertion(jti = `jti-${Math.random()}`): Promise<string> {
     .setProtectedHeader({ alg: 'ES256', kid: 'agent-1' })
     .setIssuer(KEY_AGENT_ID)
     .setSubject(KEY_AGENT_ID)
-    .setAudience(TOKEN_ENDPOINT)
+    .setAudience(RESOURCE)
     .setIssuedAt()
     .setExpirationTime('2m')
     .sign(privateKey);
@@ -320,7 +319,7 @@ describe('client_credentials grant', () => {
   });
 
   it('lists the grant and private_key_jwt in the authorization server metadata when it is enabled', async () => {
-    const server = await serverWith({ extra: { cimd: { enabled: false } } });
+    const server = await serverWith({ extra: { cimd: { enabled: false }, local: { issuer: RESOURCE } } });
 
     const metadata = (await (
       await server.handler(new Request(`${RESOURCE}/.well-known/oauth-authorization-server`))
@@ -409,10 +408,10 @@ describe('client_credentials with private_key_jwt on a server that names no addr
     return { status: response.status, body: JSON.parse(await response.text()) as Record<string, unknown> };
   };
 
-  it('refuses an assertion for another server’s token endpoint under that server’s Host', async () => {
+  it('refuses an assertion for another server under that server’s Host', async () => {
     const server = await serverWith();
 
-    const answer = await tokenUnder(server, OTHER_HOST, `http://${OTHER_HOST}/oauth/token`);
+    const answer = await tokenUnder(server, OTHER_HOST, `http://${OTHER_HOST}`);
 
     expect([answer.status, answer.body['error']]).toEqual([401, 'invalid_client']);
     expect(answer.body['access_token']).toBeUndefined();
@@ -421,7 +420,7 @@ describe('client_credentials with private_key_jwt on a server that names no addr
   it('refuses an assertion for its own Host too, since that Host is the client’s to choose', async () => {
     const server = await serverWith();
 
-    const answer = await tokenUnder(server, HOST, TOKEN_ENDPOINT);
+    const answer = await tokenUnder(server, HOST, RESOURCE);
 
     expect([answer.status, answer.body['error']]).toEqual([401, 'invalid_client']);
   });
@@ -429,7 +428,7 @@ describe('client_credentials with private_key_jwt on a server that names no addr
   it('takes an assertion for its loopback address, for local development', async () => {
     const server = await serverWith();
 
-    const answer = await tokenUnder(server, 'localhost:3001', 'http://localhost:3001/oauth/token');
+    const answer = await tokenUnder(server, 'localhost:3001', 'http://localhost:3001');
 
     expect(answer.status).toBe(200);
     expect(typeof answer.body['access_token']).toBe('string');
@@ -438,25 +437,25 @@ describe('client_credentials with private_key_jwt on a server that names no addr
   it('takes an assertion for the address local.issuer names', async () => {
     const server = await serverWith({ extra: { local: { issuer: `http://${HOST}` } } });
 
-    const answer = await tokenUnder(server, OTHER_HOST, TOKEN_ENDPOINT);
+    const answer = await tokenUnder(server, OTHER_HOST, RESOURCE);
 
     expect(answer.status).toBe(200);
   });
 
-  it('refuses an assertion for the token endpoint on a Host that expectedAudience does not name', async () => {
+  it('refuses an assertion for a Host that expectedAudience does not name', async () => {
     const server = await serverWith({ extra: { expectedAudience: RESOURCE } });
 
-    const answer = await tokenUnder(server, OTHER_HOST, `http://${OTHER_HOST}/oauth/token`);
+    const answer = await tokenUnder(server, OTHER_HOST, `http://${OTHER_HOST}`);
 
     expect([answer.status, answer.body['error']]).toEqual([401, 'invalid_client']);
     expect(answer.body['access_token']).toBeUndefined();
   });
 
-  it('takes an assertion for the token endpoint on the address expectedAudience names, under any Host', async () => {
+  it('takes an assertion for the address expectedAudience names, under any Host', async () => {
     const server = await serverWith({ extra: { expectedAudience: RESOURCE } });
 
-    expect((await tokenUnder(server, HOST, TOKEN_ENDPOINT)).status).toBe(200);
-    expect((await tokenUnder(server, OTHER_HOST, TOKEN_ENDPOINT)).status).toBe(200);
+    expect((await tokenUnder(server, HOST, RESOURCE)).status).toBe(200);
+    expect((await tokenUnder(server, OTHER_HOST, RESOURCE)).status).toBe(200);
   });
 });
 

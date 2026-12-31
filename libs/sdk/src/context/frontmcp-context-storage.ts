@@ -23,6 +23,7 @@ import { createRequestStore, randomUUID, runOutsideRequest } from '@frontmcp/uti
 
 import { Provider } from '../common/decorators';
 import { type ScopeEntry } from '../common/entries/scope.entry';
+import type { ServerRequest } from '../common/interfaces';
 import { ProviderScope } from '../common/metadata';
 import { ServerRequestTokens } from '../common/tokens';
 import { getRequestBaseUrl } from '../common/utils/path.utils';
@@ -88,6 +89,15 @@ export function keepRequestAlive(work: Promise<unknown>): boolean {
 /** The client IP of the request the calling code runs in; undefined outside a request, or when no address is known. */
 export function requestClientIp(): string | undefined {
   return frontmcpContextStorage.getStore()?.metadata.clientIp;
+}
+
+/** The incoming HTTP request of each request context, by its own context alone; one over stdio is no HTTP request. */
+const httpRequestOf = new WeakMap<FrontMcpContext, ServerRequest>();
+
+/** The HTTP request the calling code answers; undefined on stdio, in process and in work that outlives its request. */
+export function runningHttpRequest(): ServerRequest | undefined {
+  const context = frontmcpContextStorage.getStore();
+  return context && httpRequestOf.get(context);
 }
 
 /** The exchange of the request being served, or of the task its run belongs to, under protocol 2026-07-28. */
@@ -247,6 +257,7 @@ export class FrontMcpContextStorage {
         const webCtx = (request as Record<PropertyKey, unknown>)[ServerRequestTokens.webCtx] as KeepsAlive | undefined;
         const platform = webCtx?.waitUntil ? webCtx : vercelRequestContext();
         if (platform?.waitUntil) waitUntilOf.set(this.getStoreOrThrow(), platform.waitUntil.bind(platform));
+        if (!fromStdio) httpRequestOf.set(this.getStoreOrThrow(), request as unknown as ServerRequest);
         return fn();
       },
     );

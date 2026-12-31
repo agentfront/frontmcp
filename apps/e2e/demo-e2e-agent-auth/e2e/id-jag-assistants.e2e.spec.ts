@@ -1,7 +1,8 @@
 /**
  * Assistants of two customers over HTTP, shaped like ChatGPT and Claude: each is a client known by the URL of its
  * document and authenticates with a key named there, its issuer publishes its keys through metadata, and all workspaces
- * of the chat platform share one key set. The server is configured with the issuers alone.
+ * of the chat platform share one key set. The server is configured with the issuers, and with the chat platform as a
+ * client whose assertions name the token endpoint.
  */
 import { createServer, type Server as HttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -85,7 +86,15 @@ const idJag = (from: Assistant, issuer: string, claims: Record<string, unknown> 
     ...claims,
   });
 
-async function redeem(from: Assistant, assertion: string, form: Record<string, string> = {}) {
+/** The chat platform signs its client assertions for the token endpoint, the other assistant for the issuer. */
+const ownAudienceOf = (from: Assistant) => (from === chat ? tokenEndpoint : audience);
+
+async function redeem(
+  from: Assistant,
+  assertion: string,
+  form: Record<string, string> = {},
+  aud = ownAudienceOf(from),
+) {
   const clientId = clientIdOf(from);
   const response = await fetch(tokenEndpoint, {
     method: 'POST',
@@ -95,7 +104,7 @@ async function redeem(from: Assistant, assertion: string, form: Record<string, s
       assertion,
       client_id: clientId,
       client_assertion_type: CLIENT_ASSERTION_TYPE_JWT_BEARER,
-      client_assertion: await sign(from.client, 'JWT', { iss: clientId, sub: clientId, aud: tokenEndpoint }),
+      client_assertion: await sign(from.client, 'JWT', { iss: clientId, sub: clientId, aud }),
       resource: audience,
       ...form,
     }).toString(),
@@ -195,6 +204,13 @@ describe('assistants that redeem ID-JAGs', () => {
     expect((await redeem(assistant, assertion)).body['error']).toBe('invalid_grant');
     expect((await redeem(chat, assertion)).status).toBe(200);
     expect((await redeem(chat, assertion)).body['error']).toBe('invalid_grant');
+  });
+
+  it('lets only the client the server lists name the token endpoint in its client assertion', async () => {
+    const unlisted = await redeem(assistant, await idJag(assistant, 'org_acme'), {}, tokenEndpoint);
+
+    expect(unlisted).toMatchObject({ status: 401, body: { error: 'invalid_client' } });
+    expect((await redeem(chat, await idJag(chat, 'ws_acme'), {}, audience)).status).toBe(200);
   });
 
   it('asks for no document of a client that no provider vouched for', async () => {

@@ -536,6 +536,7 @@ export {
   type PreRegisteredClientInput,
   type DcrRegistryConfig,
   type DcrClientStoreOptions,
+  type PresentedClientSecret,
   clientAuthMethodToRecord,
   meetsRecordedClientAuth,
 } from './authorization';
@@ -655,8 +656,23 @@ export {
   // Client assertion audiences (RFC 7523)
   clientAssertionAudiences,
   clientAssertionIssuers,
+  mayNameTokenEndpoint,
+  TOKEN_ENDPOINT_AUDIENCE_CLIENTS,
   type ClientAssertionAddress,
+  type ClientAssertionAudiences,
   type ClientAssertionEndpoint,
+  // Token requests
+  authorizationDetailsRefusal,
+  namesResource,
+  readTokenRequestClient,
+  requestedResources,
+  resolveBasicClient,
+  type BasicClient,
+  type BasicClientCredentials,
+  type BasicCredentialPair,
+  type ClientParameters,
+  type TokenRequestClient,
+  type TokenRequestRefusal,
   // Transparent token audiences
   ambiguousAudienceHosts,
   requestChosenAudienceHosts,
@@ -876,6 +892,7 @@ export {
   verifyClientAssertion,
   type ClientAssertionInput,
   type ClientAssertionCheck,
+  type VerifiedClientAssertion,
   // Validator
   isCimdClientId,
   validateClientIdUrl,

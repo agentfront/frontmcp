@@ -3238,7 +3238,7 @@ async update(session: FederatedAuthSession): Promise<void> {
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-In 1.x a local or remote server that names no address (no `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer`, `auth.expectedAudience`, `http.security.dnsRebindingProtection.allowedHosts` or `FRONTMCP_ALLOWED_HOSTS`) takes its issuer from the Host of each request, and accepts a `private_key_jwt` client assertion (RFC 7523) whose `aud` names the token endpoint on that Host. The client chooses the Host, so it also chooses the audience the server checks, and an assertion a client signed for another server's token endpoint is accepted under that server's Host. A server whose only address is `auth.expectedAudience` does the same: `expectedAudience` sets the `aud` of the tokens it issues but does not pin its issuer, so the token endpoint an assertion must name still follows the Host. In 2.0 a server with no address refuses every client assertion (`invalid_client`: 400 on code exchange and refresh, 401 on `client_credentials`; the server log names the settings below), apart from one sent to a loopback address (`localhost`, `127.0.0.1`, `[::1]`), so local development keeps working. On Vercel, a production deployment that sets none of these takes an assertion for the production address Vercel names (`VERCEL_PROJECT_PRODUCTION_URL`), whatever the Host, so ChatGPT, which signs in with an assertion, connects without a setting. For another domain of the project, set `FRONTMCP_PUBLIC_URL`. A server whose only address is `auth.expectedAudience` takes only an assertion for the issuer or token endpoint of an address `expectedAudience` lists (`<origin>/oauth/token`), whatever the Host, and refuses every assertion when it lists no URL. This reaches a server that answers any Host: behind a proxy that forwards every Host, on the fetch handler or a Worker, or with DNS-rebinding protection off; a routable listener with no address already refuses to start (BC2-170). 1.15.9 warns at startup where this applies, and turns the 2.0 behaviour on with `future: { strictRequestHost: true }` (which also covers BC2-210, BC2-211 and BC2-212). 2.0 no longer accepts the flag: a config that still sets it, true or false, starts with one warning naming BC2-210, and a TypeScript config fails to compile; remove it. Unchanged: client secrets (`client_secret_basic`, `client_secret_post`), public clients, and every server with `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer` or allowed hosts. To prepare: on a server that takes client assertions (CIMD or registered clients with `private_key_jwt`, `client_credentials` with a key), set `FRONTMCP_PUBLIC_URL` to the URL clients use, or `auth.local.issuer`, or list the hosts clients use in `http.security.dnsRebindingProtection.allowedHosts` (or `FRONTMCP_ALLOWED_HOSTS`); a server that sets only `auth.expectedAudience` lists in it each URL clients address assertions to. Verify: a client assertion whose `aud` is `<that URL>/oauth/token` gets a token.
+In 1.x a local or remote server that names no address (no `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer`, `auth.expectedAudience`, `http.security.dnsRebindingProtection.allowedHosts` or `FRONTMCP_ALLOWED_HOSTS`) takes its issuer from the Host of each request, and accepts a `private_key_jwt` client assertion (RFC 7523) whose `aud` names the token endpoint on that Host. The client chooses the Host, so it also chooses the audience the server checks, and an assertion a client signed for another server's token endpoint is accepted under that server's Host. A server whose only address is `auth.expectedAudience` does the same: `expectedAudience` sets the `aud` of the tokens it issues but does not pin its issuer, so the token endpoint an assertion must name still follows the Host. In 2.0 a server with no address refuses every client assertion (`invalid_client`: 400 on code exchange and refresh, 401 on `client_credentials`; the server log names the settings below), apart from one sent to a loopback address (`localhost`, `127.0.0.1`, `[::1]`), so local development keeps working. On Vercel, a production deployment that sets none of these takes an assertion for the production address Vercel names (`VERCEL_PROJECT_PRODUCTION_URL`), whatever the Host, so ChatGPT, which signs in with an assertion, connects without a setting. For another domain of the project, set `FRONTMCP_PUBLIC_URL`. A server whose only address is `auth.expectedAudience` takes only an assertion for the issuer at an address `expectedAudience` lists, whatever the Host, and refuses every assertion when it lists no URL. This reaches a server that answers any Host: behind a proxy that forwards every Host, on the fetch handler or a Worker, or with DNS-rebinding protection off; a routable listener with no address already refuses to start (BC2-170). 1.15.9 warns at startup where this applies, and turns the 2.0 behaviour on with `future: { strictRequestHost: true }` (which also covers BC2-210, BC2-211 and BC2-212). 2.0 no longer accepts the flag: a config that still sets it, true or false, starts with one warning naming BC2-210, and a TypeScript config fails to compile; remove it. Unchanged: client secrets (`client_secret_basic`, `client_secret_post`), public clients, and every server with `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer` or allowed hosts. To prepare: on a server that takes client assertions (CIMD or registered clients with `private_key_jwt`, `client_credentials` with a key), set `FRONTMCP_PUBLIC_URL` to the URL clients use, or `auth.local.issuer`, or list the hosts clients use in `http.security.dnsRebindingProtection.allowedHosts` (or `FRONTMCP_ALLOWED_HOSTS`); a server that sets only `auth.expectedAudience` lists in it each URL clients address assertions to. Verify: a client assertion whose `aud` is the `issuer` of `<that URL>/.well-known/oauth-authorization-server` (BC2-390) gets a token.
 
 On Vercel, a production deployment names itself with `https://` in 2.0. The function that `frontmcp build --target vercel` writes named itself with `http://`, unless `FRONTMCP_PUBLIC_URL` or `FRONTMCP_TRUST_PROXY` was set. After the update of such a server:
 
@@ -3263,8 +3263,8 @@ To keep the data that is not found again, set `auth.local.issuer` to the old iss
 **After:**
 
 ```typescript
-// 2.0: name the address; an assertion's aud is the token endpoint on it, and future.strictRequestHost is gone
-// FRONTMCP_PUBLIC_URL=https://mcp.example.com   (aud: https://mcp.example.com/oauth/token)
+// 2.0: name the address; an assertion's aud is the issuer on it, and future.strictRequestHost is gone
+// FRONTMCP_PUBLIC_URL=https://mcp.example.com   (aud: https://mcp.example.com)
 @FrontMcp({ auth: { mode: 'local' } })
 ```
 
@@ -7336,6 +7336,92 @@ await getJobStatus(runId); // running, until a server starts
 // kill -9 of the instance that runs them, read on another one
 await getTask(taskId); // failed: The server that ran the task stopped before it finished. The task is not run again.
 await getJobStatus(runId); // interrupted: its runner is gone
+```
+
+**Automatic fix:** no
+
+## BC2-390: A client assertion names the issuer of this server
+
+**Package:** `@frontmcp/auth, @frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+A `private_key_jwt` client signs a client assertion (RFC 7523) for each request to `/oauth/token`. In 1.x its `aud` may be the token endpoint or the issuer. RFC 10070 asks for the issuer alone, and so does 2.0: `aud` is the `issuer` of `/.well-known/oauth-authorization-server`, character for character, as text or as a list with this one value. A header `typ`, where the client sets one, is `JWT` or `client-authentication+jwt`. This counts for every grant, and for CIMD clients and `dcr.clients` alike. Any other assertion answers `invalid_client`, and the server log says when it names the token endpoint.
+
+ChatGPT and Claude go on working. ChatGPT signs for the token endpoint, as its documentation says; the documentation of Claude does not name an audience. `auth.clientAssertions.tokenEndpointAudienceClients` lists the clients that may name the token endpoint, as the metadata publishes it and as the only value, and has both by default (`TOKEN_ENDPOINT_AUDIENCE_CLIENTS`).
+
+To change: let a client of your own sign for `issuer` from the metadata. The `PrivateKeyJwtProvider` of the MCP SDK does. For a client you cannot change yet, add its client id to the list: `tokenEndpointAudienceClients: [...TOKEN_ENDPOINT_AUDIENCE_CLIENTS, 'my-client']`. An entry that ends in `/` stands for every client known by a URL below it. `[]` holds every client to the issuer. Client secrets and public clients are not affected.
+
+**Before:**
+
+```typescript
+// 1.x: the aud of a client assertion is the token endpoint or the issuer
+new SignJWT({ jti }).setIssuer(clientId).setSubject(clientId).setAudience(metadata.token_endpoint);
+```
+
+**After:**
+
+```typescript
+// 2.0: the issuer, as /.well-known/oauth-authorization-server writes it
+new SignJWT({ jti }).setIssuer(clientId).setSubject(clientId).setAudience(metadata.issuer);
+```
+
+**Automatic fix:** no
+
+## BC2-391: A token request authenticates its client in one way
+
+**Package:** `@frontmcp/auth, @frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A client authenticates at `/oauth/token` with HTTP Basic, with `client_secret` in the body, or with a client assertion. RFC 6749 allows one of them in a request. In 1.x only the `client_credentials` grant asks for that; in 2.0 every grant does, and a request with two answers `400 invalid_request`. A `client_id` in the body may stay beside the others, and must name the same client: another one than in the Basic header answers `400 invalid_request`, another one than the `sub` of the assertion `invalid_client`. A parameter without a value counts as left out.
+
+HTTP Basic credentials work form-encoded, as RFC 6749 writes them, and as they are, as many clients send them. In 1.x only the second works for a secret with a character such as `%` or `+`.
+
+To change: remove one of the two from a client that sends both. A reverse proxy that protects the server with HTTP Basic of its own must not pass its `Authorization` header on to `/oauth/token`.
+
+**Before:**
+
+```typescript
+// 1.x: a code exchange or refresh may carry both
+fetch(tokenEndpoint, {
+  method: 'POST',
+  headers: { authorization: `Basic ${btoa(`${id}:${secret}`)}` },
+  body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token, client_id: id, client_secret: secret }),
+});
+```
+
+**After:**
+
+```typescript
+// 2.0: the header or the body
+fetch(tokenEndpoint, {
+  method: 'POST',
+  headers: { authorization: `Basic ${btoa(`${id}:${secret}`)}` },
+  body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token }),
+});
+```
+
+**Automatic fix:** no
+
+## BC2-393: A token request asks for this server and for scopes only
+
+**Package:** `@frontmcp/auth, @frontmcp/sdk` | **Category:** change | **Severity:** low
+
+`resource` (RFC 8707) names the server a token is for. In 1.x a code exchange and a refresh ignore it, and the answer is a token for this server whatever it says. In 2.0 each `resource` of a token request must be this server, as `/oauth/authorize` asks already, for every grant: another one, or one with a fragment, answers `400 invalid_target`. A request may name this server several times, or leave `resource` out.
+
+FrontMCP knows no `authorization_details` (RFC 9396). In 1.x they are ignored; in 2.0 a token request that has any answers `400 invalid_authorization_details`, so that no client takes the token for more or less than it is. An empty list counts as none.
+
+To change: send the `resource` of `/.well-known/oauth-protected-resource`, or none, and no `authorization_details`.
+
+**Before:**
+
+```typescript
+// 1.x: a code exchange or refresh ignores both parameters
+{ grant_type: 'refresh_token', refresh_token, resource: 'https://other.example.com', authorization_details: '[{"type":"report"}]' }
+```
+
+**After:**
+
+```typescript
+// 2.0: this server, once or several times, or no resource
+{ grant_type: 'refresh_token', refresh_token, resource: 'https://desk.example.com' }
 ```
 
 **Automatic fix:** no
