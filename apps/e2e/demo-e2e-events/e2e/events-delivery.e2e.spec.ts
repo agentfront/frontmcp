@@ -140,6 +140,20 @@ describe('Events delivery E2E', () => {
     expect(await quietDeliveries()).toHaveLength(1);
   });
 
+  it('sends an event that is published again with its id under the same webhook-id', async () => {
+    const client = await connectAs('ada');
+    await subscribe(client, { region: 'again' });
+    const order = { orderId: 'o-again', status: 'paid', total: 42 };
+
+    const published = await client.tools.call('place-order', order);
+    const { eventId } = published.json<{ eventId: string }>();
+    await client.tools.call('place-order', { ...order, eventId });
+
+    const [first, second] = await receiver.waitForDeliveries(2);
+    expect([first.json['eventId'], second.json['eventId']]).toEqual([eventId, eventId]);
+    expect(second.webhookId).toBe(first.webhookId);
+  });
+
   it('uses the event id as webhook-id for a subscription a client detected as OpenAI created', async () => {
     const chatgpt = await connectAs('bob', [], 'openai');
     const subscriptionId = await subscribe(chatgpt, { region: 'sketch' });

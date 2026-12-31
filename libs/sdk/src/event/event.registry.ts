@@ -21,6 +21,7 @@ import type ProviderRegistry from '../provider/provider.registry';
 import { RegistryAbstract, type RegistryBuildMapResult } from '../regsitry';
 import { type EventMetrics } from './delivery/event-metrics';
 import { type EventOutbox } from './delivery/event-outbox';
+import { type EventWebhookIds } from './delivery/event-webhook-id';
 import { namedSubscriber } from './event-reauthorization';
 import { webhookSubscriptionInfoOf, type EventSubscriptionInfo } from './event-subscription-info';
 import { answerOfUnusableEvent, type NamedEventRequest } from './event-visibility';
@@ -71,6 +72,9 @@ export default class EventRegistry
 
   /** The storage of the server's event records, once a part that keeps some opened it. */
   storage?: RootStorage;
+
+  /** Makes the `webhook-id` of each event message, on a server that delivers by webhook. */
+  webhookIdOf?: EventWebhookIds;
 
   /** The HTTP publish endpoint, on a server that serves one (`events.publishEndpoint.enabled`). */
   publishEndpoint?: EventPublishEndpoint;

@@ -1108,9 +1108,10 @@ The body is serialized once: the same bytes are signed and sent on every attempt
 dialect the subscription was created in: a message id of its own (`msg_…`) under SEP-3415, the `eventId` under the
 design sketch (ChatGPT). Either way it is the same for one event on one subscription, so an event published again
 with the same `eventId` (a retry of a publish that failed part-way) reaches a receiver that deduplicates only once.
-The message id is random. The server keeps it in `events.store` for an hour, or for `retryWindowMs` when that is longer.
-An event that comes again later gets a new one, and so does an event sent to a subscription made anew: a receiver that
-must take an event once ever compares the `eventId` in the body too, per subscription.
+The server derives the message id from the subscription, the `eventId` and the secret of `events.store`, so it is the
+same whenever and wherever the event is published again, and tells nobody else which event it is of. An event sent to a
+subscription made anew gets a new one: a receiver that must take an event once ever compares the `eventId` in the body
+too, per subscription. A memory store without a secret uses a key of its process.
 
 ### What a response means
 
@@ -1498,8 +1499,8 @@ export const ticketUpdated = event({
 - Each item is `{ data, eventId?, timestamp?, cursor? }`. `data` must match `payloadSchema`; an item without an id or a
   time gets `evt_…` and the time of the poll. Set `eventId` to the upstream's id of the event, a different one for each
   event: a client that reads the event again after a cut stream knows it by that id, while `evt_…` is a new one each time;
-  the webhook loop can queue an item a second time, and then sends it with the same `webhook-id` (for [an hour](#the-delivery-request) at
-  least), so a receiver that deduplicates takes it once.
+  the webhook loop can queue an item a second time, and then sends it with the same
+  [`webhook-id`](#the-delivery-request), so a receiver that deduplicates takes it once.
 - The `cursor` of an item is the position after it, for an upstream that has one. A [stream](#streaming) that ends in the
   middle of what one `check()` returned goes on after the last item the client got; without it, those items come again.
 - `limits` is `{ maxEvents, maxAgeMs? }` from the request. `check()` must return at most `limits.maxEvents` items,

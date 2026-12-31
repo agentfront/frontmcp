@@ -24,7 +24,6 @@ import {
   MAX_CALLER_RECHECKS,
   type RegisteredServer,
 } from '../../notification/notification.service';
-import { eventWebhookIdOf } from '../delivery/event-webhook-id';
 import { channelSessionReader, eventChannelMessage, type EventChannelMessage } from '../event-channel';
 import { EVENT_DIALECTS } from '../event-dialect';
 import { ownerRequestOf, type EventOwnerRequest } from '../event-owner';
@@ -62,8 +61,6 @@ const audienceValueSchema = z.union([z.string(), z.array(z.string())]);
 
 const inputSchema = z.object({
   occurrence: EventOccurrenceSchema,
-  /** The server made the event's id: no other publish has it. */
-  hasNewEventId: z.boolean().optional(),
   subscriptionId: z.string().optional(),
   audience: z
     .object({
@@ -342,21 +339,15 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
    */
   @Stage('enqueue')
   async enqueue() {
-    const { outbox, storage } = this.events;
+    const { outbox, webhookIdOf } = this.events;
     const { event, deliveries } = this.state.required;
-    if (!outbox || !storage) return;
-    const { retryWindowMs } = this.events.config.webhook.delivery;
+    if (!outbox || !webhookIdOf) return;
     const priority = this.input.priority ?? event.metadata.priority;
     const failures: unknown[] = [];
     await runEach(deliveries, async ({ subscription, occurrence, body }) => {
       const usesEventId = EVENT_DIALECTS[subscription.dialect].webhookId === 'eventId';
-      // `transform()` may have given it another one
-      const isNew = this.input.hasNewEventId === true && occurrence.eventId === this.input.occurrence.eventId;
-      const eventId = isNew ? undefined : occurrence.eventId;
       try {
-        const webhookId = usesEventId
-          ? occurrence.eventId
-          : await eventWebhookIdOf({ storage, subscription, eventId, retryWindowMs });
+        const webhookId = usesEventId ? occurrence.eventId : webhookIdOf(subscription, occurrence.eventId);
         await outbox.enqueue({
           kind: 'event',
           subscriptionId: subscription.id,

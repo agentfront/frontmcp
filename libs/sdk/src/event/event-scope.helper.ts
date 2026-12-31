@@ -26,6 +26,7 @@ import { outlasts } from '../provider/provider.lifecycle';
 import type ProviderRegistry from '../provider/provider.registry';
 import { createEventMetrics } from './delivery/event-metrics';
 import { EventOutbox } from './delivery/event-outbox';
+import { eventWebhookIds } from './delivery/event-webhook-id';
 import { ScopeEventPublisher } from './event-publisher';
 import { mayKeepOwner, reauthorizeOwner } from './event-reauthorization';
 import EventRegistry from './event.registry';
@@ -262,6 +263,7 @@ async function enableWebhookDelivery(
   eventRegistry.subscriptions = subscriptions;
   eventRegistry.outbox = outbox;
   eventRegistry.storage = storage;
+  eventRegistry.webhookIdOf = eventWebhookIds(secret);
   await scope.registryFlows(EventDeliverFlow, EventEndedFlow);
   subscriptions.start();
   outbox.start();
@@ -280,7 +282,7 @@ async function enableWebhookDelivery(
     intervalMs: eventsConfig.poll.nextPollMs,
     maxEvents: eventsConfig.poll.maxEvents,
     maxBodyBytes: EVENT_DELIVERY_MAX_BYTES,
-    retryWindowMs: webhook.delivery.retryWindowMs,
+    webhookIdOf: eventRegistry.webhookIdOf,
     reauthorizeEveryMs: eventsConfig.subscriptions.reauthorizeEveryMs,
     reauthorize: (event, record) => reauthorizeOwner({ scope, record, event }),
     storedWithoutTenant: (record) => subscriptions.isStoredWithoutTenant(record),

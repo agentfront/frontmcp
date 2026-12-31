@@ -497,34 +497,21 @@ describe('events:publish', () => {
       expect(after).not.toBe(before);
     });
 
-    it('is found again for an id that transform() gives, and stored for no event whose id the server made', async () => {
-      const stored = jest.spyOn(scope.events?.storage as NonNullable<EventRegistry['storage']>, 'setIfAbsent');
+    it('is the same when an event is published again with the id the first publish answered, or transform() gives', async () => {
       await subscribed({ eventName: 'order.imported', dialect: 'sep-3415' });
       await subscribed({ eventName: 'order.shipped', dialect: 'sep-3415' });
 
+      const { eventId } = await publisher().publish(OrderShipped, { orderId: 'o-12' });
+      await publisher().publish(OrderShipped, { orderId: 'o-12' }, { eventId });
       await publisher().publish('order.imported', { orderId: 'o-12' });
       await publisher().publish('order.imported', { orderId: 'o-12' });
-      expect(stored).toHaveBeenCalledTimes(2);
-      await publisher().publish(OrderShipped, { orderId: 'o-12' });
 
-      const all = await deliveries(3);
-      const imported = all.filter((delivery) => delivery.json['name'] === 'order.imported');
-      expect(new Set(imported.map((delivery) => delivery.headers['webhook-id'])).size).toBe(1);
-      expect(stored).toHaveBeenCalledTimes(2);
-      stored.mockRestore();
-    });
-
-    it('fails the publish while the store does not keep it, and the repeat is delivered', async () => {
-      await subscribed({ eventName: 'order.shipped', dialect: 'sep-3415' });
-      const storage = scope.events?.storage as NonNullable<EventRegistry['storage']>;
-      jest.spyOn(storage, 'setIfAbsent').mockRejectedValueOnce(new Error('the store is down'));
-      const publish = () => publisher().publish(OrderShipped, { orderId: 'o-13' }, { eventId: 'evt_unstored' });
-
-      await expect(publish()).rejects.toThrow('the store is down');
-      expect(received).toHaveLength(0);
-      await publish();
-
-      expect(await deliveries(1)).toHaveLength(1);
+      const all = await deliveries(4);
+      for (const eventName of ['order.shipped', 'order.imported']) {
+        const sent = all.filter((delivery) => delivery.json['name'] === eventName);
+        expect(sent).toHaveLength(2);
+        expect(new Set(sent.map((delivery) => delivery.headers['webhook-id'])).size).toBe(1);
+      }
     });
   });
 

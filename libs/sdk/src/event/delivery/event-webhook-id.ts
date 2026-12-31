@@ -1,34 +1,26 @@
-import { generateWebhookMessageId, sha256Hex, type NamespacedStorage } from '@frontmcp/utils';
+import { base64urlEncode, hmacSha256, randomBytes } from '@frontmcp/utils';
 
 import { type EventSubscriptionRecord } from '../subscription/event-subscription.store';
 
-/** How long the `webhook-id` of an event is found again, at least: a longer `retryWindowMs` keeps it as long. */
-export const WEBHOOK_ID_KEPT_SECONDS = 3600;
+const ID_BYTES = 18;
+const encoder = new TextEncoder();
 
-const KEY_PREFIX = 'message:';
-
-export interface EventWebhookIdOptions {
-  /** The storage of the subscription store. */
-  storage: Pick<NamespacedStorage, 'get' | 'setIfAbsent'>;
+/** Makes the `webhook-id` of an event on one subscription. */
+export type EventWebhookIds = (
   /** One stored anew under the same id is another subscription: its messages get ids of their own. */
-  subscription: Pick<EventSubscriptionRecord, 'id' | 'createdAt'>;
-  /** The id its author gave the event; without one it cannot come again, and nothing is stored. */
-  eventId: string | undefined;
-  /** `events.webhook.delivery.retryWindowMs`. */
-  retryWindowMs?: number;
-}
+  subscription: Pick<EventSubscriptionRecord, 'id' | 'createdAt'>,
+  eventId: string,
+) => string;
 
 /**
- * The random `webhook-id` of one event on one subscription. It is stored before the delivery, so when the event is
- * queued again, by this process or another, it is sent with the same one and a receiver takes it once.
+ * Webhook ids derived from the subscription, the event's id and the secret of the subscription store: an event queued
+ * again, by this process or another, is sent with the same one, and nobody else can tell which event an id is of. A
+ * store without a secret is in memory, so a key of this process does.
  */
-export async function eventWebhookIdOf(options: EventWebhookIdOptions): Promise<string> {
-  const { storage, subscription, eventId, retryWindowMs = 0 } = options;
-  const newId = generateWebhookMessageId();
-  if (eventId === undefined) return newId;
-  const message = JSON.stringify([subscription.id, subscription.createdAt, eventId]);
-  const key = KEY_PREFIX + sha256Hex(message).slice(0, 40);
-  const ttlSeconds = Math.max(WEBHOOK_ID_KEPT_SECONDS, Math.ceil(retryWindowMs / 1000));
-  if (await storage.setIfAbsent(key, newId, { ttlSeconds })) return newId;
-  return (await storage.get(key)) ?? newId;
+export function eventWebhookIds(storeSecret?: string): EventWebhookIds {
+  const key = storeSecret === undefined ? randomBytes(32) : encoder.encode(storeSecret);
+  return ({ id, createdAt }, eventId) => {
+    const message = `events:webhook-id:${JSON.stringify([id, createdAt, eventId])}`;
+    return `msg_${base64urlEncode(hmacSha256(key, encoder.encode(message)).subarray(0, ID_BYTES))}`;
+  };
 }

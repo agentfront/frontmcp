@@ -12,7 +12,7 @@ import { runDutyIfDue, type ClockedDutyStorage } from '../../duty/clocked-duty';
 import { LeaseHolder } from '../../duty/lease-holder';
 import { outlasts } from '../../provider/provider.lifecycle';
 import { type EventOutbox } from '../delivery/event-outbox';
-import { eventWebhookIdOf } from '../delivery/event-webhook-id';
+import { type EventWebhookIds } from '../delivery/event-webhook-id';
 import { EVENT_DIALECTS } from '../event-dialect';
 import { newEventId } from '../event-publisher';
 import { type EventReauthorization } from '../event-reauthorization';
@@ -35,8 +35,8 @@ export interface EventReplaysOptions {
   maxEvents: number;
   /** The largest body of one delivery, in bytes. */
   maxBodyBytes: number;
-  /** `events.webhook.delivery.retryWindowMs`: the `webhook-id` of an item is kept as long, or longer. */
-  retryWindowMs?: number;
+  /** Makes the `webhook-id` of each item. */
+  webhookIdOf: EventWebhookIds;
   /** How long a check of a subscription's owner holds: `events.subscriptions.reauthorizeEveryMs`. */
   reauthorizeEveryMs: number;
   /** Check a subscription's owner again: the event's `authorities`, then its `authorize()`. */
@@ -518,10 +518,7 @@ export class EventReplays {
       return undefined;
     }
     const usesEventId = EVENT_DIALECTS[record.dialect].webhookId === 'eventId';
-    const { storage, retryWindowMs } = this.options;
-    const webhookId = usesEventId
-      ? eventId
-      : await eventWebhookIdOf({ storage, subscription: record, eventId: item.eventId, retryWindowMs });
+    const webhookId = usesEventId ? eventId : this.options.webhookIdOf(record, eventId);
     return this.options.outbox.enqueue({
       kind: 'event',
       subscriptionId: record.id,
