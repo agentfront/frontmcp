@@ -5397,7 +5397,7 @@ rg -n "claims\.(acr|amr|auth_time|act)|: '(acr|amr|auth_time|act)" -g '!node_mod
 **Change:** put a condition on `claims.id_jag.iss` beside one on `claims.acr`, `claims.amr`, `claims.auth_time` or
 `claims.act`. Read roles, permissions, the user and the tenant from other claims. Answer `keepSignIn: true` in `resolvePerson`
 where you take the provider's word for how your own user signed in. Where the log says `invalid_claim`, have the provider's
-administrator correct the claim it names. For a `jwksUri` at a private address, set `jwks` instead.
+administrator correct the claim it names. For a `jwksUri` at a private address, or a server whose `fetch` goes through a proxy, set `jwks` instead.
 
 **Verify:** the token of an ID-JAG that says `amr` has it, and a rule that asks for `mfa` refuses one that does not.
 
