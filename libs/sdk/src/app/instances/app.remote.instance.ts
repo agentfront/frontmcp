@@ -34,6 +34,7 @@ import {
 } from '../../remote-mcp/factories';
 import type { McpTransportType } from '../../remote-mcp/mcp-client.types';
 import { buildRemoteConnectRequest, mcpClientServiceOf } from '../../remote-mcp/remote-entries';
+import { unlistedPagesOf } from '../../remote-mcp/unlisted-pages';
 import ResourceRegistry from '../../resource/resource.registry';
 import type { SkillRegistryInterface } from '../../skill/skill.registry';
 import ToolRegistry from '../../tool/tool.registry';
@@ -146,6 +147,7 @@ export class AppRemoteInstance extends AppEntry<RemoteAppMetadata> {
           transportType: this.mapUrlTypeToTransportType(this.metadata.urlType),
           transportOptions: this.metadata.transportOptions,
           remoteAuth: this.metadata.remoteAuth,
+          client: this.metadata.client,
           namespace: this.metadata.namespace,
           refreshInterval: this.metadata.refreshInterval ?? 0,
         }),
@@ -365,7 +367,7 @@ export class AppRemoteInstance extends AppEntry<RemoteAppMetadata> {
     );
     const resources = await Promise.all(
       [
-        ...capabilities.resources
+        ...[...capabilities.resources, ...unlistedPagesOf(capabilities)]
           .filter(included('resources'))
           .map((remoteResource) =>
             createRemoteResourceInstance(

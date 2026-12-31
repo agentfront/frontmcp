@@ -43,6 +43,7 @@ import { enabledOptionSchema, type EnabledOption } from './enabled.metadata';
 import { inputPolicySchema, type InputPolicy } from './input-policy';
 import { outputPolicySchema, type OutputPolicy } from './output-policy';
 import { parseShapes } from './parse-shapes';
+import { remoteClientOptionsSchema, type RemoteClientOptions } from './remote-client.metadata';
 import { type EsmOptions, type RemoteOptions } from './remote-primitive.metadata';
 import type { WidgetServingMode } from './tool-ui.metadata';
 import { widgetServingModeSchema } from './ui-serving-mode';
@@ -302,8 +303,9 @@ export interface RemoteTransportOptions {
   timeout?: number;
 
   /**
-   * How many times a tool call that failed with a transient error (a dropped
-   * connection, a 5xx) is retried. `0` turns retries off.
+   * How many times a failed tool call is retried. `0` turns retries off. A call is retried when the remote surely did
+   * not run it (never reached, HTTP 429, or 503 with `Retry-After`). A tool with `readOnlyHint` or `idempotentHint` is
+   * also called again after a dropped connection, a timeout or another 5xx.
    * @default 2
    */
   retryAttempts?: number;
@@ -563,6 +565,11 @@ export interface RemoteAppMetadata {
   remoteAuth?: RemoteAuthConfig;
 
   /**
+   * What this server does as the client of the remote: background tasks, answers to its questions, MCP Apps pages.
+   */
+  client?: RemoteClientOptions;
+
+  /**
    * Configures the app's default authentication provider.
    * If not provided, the app will use the gateway's default auth provider.
    */
@@ -723,6 +730,7 @@ export const frontMcpRemoteAppMetadataSchema = z
     namespace: z.string().optional(),
     transportOptions: remoteTransportOptionsSchema.optional(),
     remoteAuth: remoteAuthConfigSchema.optional(),
+    client: remoteClientOptionsSchema.optional(),
     auth: authOptionsSchema.optional(),
     refreshInterval: z.number().optional(),
     cacheTTL: z.number().optional(),

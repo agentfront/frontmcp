@@ -120,6 +120,7 @@ export const app = {
       standalone: options?.standalone ?? false,
       transportOptions: options?.transportOptions,
       remoteAuth: options?.remoteAuth,
+      client: options?.client,
       refreshInterval: options?.refreshInterval,
       cacheTTL: options?.cacheTTL,
       filter: options?.filter,

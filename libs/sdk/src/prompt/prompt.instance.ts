@@ -110,6 +110,7 @@ export class PromptInstance extends PromptEntry {
       providers,
       logger,
       authInfo,
+      signal: ctx.signal,
     };
 
     const record = this.record;

@@ -50,6 +50,16 @@ test.describe('App.remote() protocol revisions', () => {
     expect(connectionInfo(result).session).toBe(false);
   });
 
+  test('the log says once which client options a session has no use for', async ({ mcp, server }) => {
+    await mcp.tools.call('legacy.connection-info', {});
+    await mcp.tools.call('modern.connection-info', {});
+    const said = server
+      .getLogs()
+      .join('\n')
+      .match(/The remote app "[^"]+" is called over a session/g);
+    expect(said).toEqual(['The remote app "legacy-remote" is called over a session']);
+  });
+
   test('a remote left on the default revision is called through a session', async ({ mcp }) => {
     const result = await mcp.tools.call('legacy.connection-info', {});
     expect(result).toBeSuccessful();

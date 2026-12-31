@@ -1410,6 +1410,11 @@ export class Scope extends ScopeEntry {
 
     for (const tool of toolsWithUI) {
       const resourceUri = tool.metadata.ui?.resourceUri;
+      if (typeof resourceUri === 'string' && !resourceUri.startsWith('ui://')) {
+        throw new InvalidToolUiConfigError([
+          `Tool "${tool.metadata.name}": ui.resourceUri ${JSON.stringify(resourceUri)} has to begin with "ui://".`,
+        ]);
+      }
       this.toolUIRegistry.registerTool(
         widgetNameOf(tool),
         typeof resourceUri === 'string' ? resourceUri : undefined,

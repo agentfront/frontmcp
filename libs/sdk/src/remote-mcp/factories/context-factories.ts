@@ -40,7 +40,8 @@ export function createRemoteToolContextClass(
     class DynamicRemoteToolContext extends ToolContext<ToolInputType, ToolOutputType, unknown, CallToolResult> {
       async execute(input: unknown): Promise<CallToolResult> {
         const authContext = { authInfo: this.getAuthInfo() };
-        return mcpClient.callTool(remoteAppId, remoteToolName, input as Record<string, unknown>, authContext);
+        const args = input as Record<string, unknown>;
+        return mcpClient.callTool(remoteAppId, remoteToolName, args, authContext, this.signal);
       }
     } as Type<ToolContext<ToolInputType, ToolOutputType, unknown, CallToolResult>>,
     remoteServerKey(mcpClient, remoteAppId),
@@ -62,7 +63,7 @@ export function createRemoteResourceContextClass<Params extends Record<string, a
     class DynamicRemoteResourceContext extends ResourceContext<Params, ReadResourceResult> {
       async execute(uri: string, _params: Params): Promise<ReadResourceResult> {
         const authContext = { authInfo: this.getAuthInfo() };
-        return mcpClient.readResource(remoteAppId, uri, authContext);
+        return mcpClient.readResource(remoteAppId, uri, authContext, this.signal);
       }
     } as Type<ResourceContext<Params, ReadResourceResult>>,
     remoteServerKey(mcpClient, remoteAppId),
@@ -85,7 +86,7 @@ export function createRemotePromptContextClass(
   return class DynamicRemotePromptContext extends PromptContext {
     async execute(args: Record<string, string>): Promise<GetPromptResult> {
       const authContext = { authInfo: this.authInfo };
-      return mcpClient.getPrompt(remoteAppId, remotePromptName, args, authContext);
+      return mcpClient.getPrompt(remoteAppId, remotePromptName, args, authContext, this.signal);
     }
   } as Type<PromptContext>;
 }

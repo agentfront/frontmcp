@@ -5,9 +5,9 @@ import { Skill } from '@frontmcp/sdk';
  *
  * When the server is started with an authorities engine configured (see
  * `main.ts` AUTHORITIES_MODE), this skill is:
- *   - hidden from discovery (skills/list, skills/search, /skills) for
+ *   - hidden from discovery (skills/list, frontmcp/skills/search, /skills) for
  *     callers without the `admin` role, and
- *   - denied on skills/load with AuthorityDeniedError (MCP code -32003), and
+ *   - denied on frontmcp/skills/load with AuthorityDeniedError (MCP code -32003), and
  *     read as an unknown skill at skill://admin-gated/SKILL.md (-32602).
  *
  * Callers carrying the `admin` role see and load it normally.

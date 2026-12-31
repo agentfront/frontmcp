@@ -103,10 +103,10 @@ export class SkillInstance extends SkillEntry {
   }
 
   protected async initialize(): Promise<void> {
-    // Skills don't have hooks like tools do, so initialization is minimal
-    // We could pre-load instructions here if we wanted to fail fast,
-    // but lazy loading is more efficient for large skill sets
-    return Promise.resolve();
+    // Instructions are loaded on first use, which is more efficient for large skill sets
+    if (!this.getPublishedDir() && !this.metadata.resources) return;
+    const { warnHiddenFiles } = await import('./sep-2640/sep-2640.skill-entry.js');
+    await warnHiddenFiles(this, this.scope.logger);
   }
 
   /**

@@ -4,20 +4,7 @@ import { PROTOCOL_2026_07_28 } from '@frontmcp/protocol';
 import { InternalMcpError } from '../../errors/mcp.error';
 import { buildParamHeaders } from './client/header-params';
 import { encodeHeaderValue } from './header-codec';
-
-/** The parameter `Mcp-Name` repeats. A request of another method has no `Mcp-Name`. */
-const NAME_SOURCE: Readonly<Record<string, 'name' | 'uri' | 'taskId'>> = {
-  'tools/call': 'name',
-  'prompts/get': 'name',
-  'resources/read': 'uri',
-  'events/poll': 'name',
-  'events/stream': 'name',
-  'events/subscribe': 'name',
-  'events/unsubscribe': 'name',
-  'tasks/get': 'taskId',
-  'tasks/update': 'taskId',
-  'tasks/cancel': 'taskId',
-};
+import { nameParamOf } from './protocol-20260728.constants';
 
 const RESERVED_HEADERS = [
   'accept',
@@ -51,7 +38,7 @@ export function buildMcpRequestHeaders(
   inputSchema?: unknown,
 ): Record<string, string> {
   const { method, params = {} } = request;
-  const source = NAME_SOURCE[method];
+  const source = nameParamOf(method);
   const name = source && params[source];
   return {
     'MCP-Protocol-Version': PROTOCOL_2026_07_28,

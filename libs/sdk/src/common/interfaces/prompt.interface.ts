@@ -52,6 +52,7 @@ export type PromptCtorArgs = {
   providers: ProviderRegistryInterface;
   logger: FrontMcpLogger;
   authInfo: AuthInfo;
+  signal?: AbortSignal;
 };
 
 /**
@@ -75,10 +76,10 @@ export abstract class PromptContext<
   private readonly _outputHistory: HistoryEntry<PromptExecuteResult>[] = [];
 
   constructor(ctorArgs: PromptCtorArgs) {
-    const { metadata, args, providers, logger, authInfo } = ctorArgs;
+    const { metadata, args, providers, logger, authInfo, signal } = ctorArgs;
     // promptId uses the metadata name as the stable identifier for the prompt type
     // (runId is the unique instance identifier for this specific execution)
-    super({ providers, logger: logger.child(`prompt:${metadata.name}`), authInfo });
+    super({ providers, logger: logger.child(`prompt:${metadata.name}`), authInfo, signal });
     this.promptName = metadata.name;
     this.promptId = metadata.name;
     this.metadata = metadata;

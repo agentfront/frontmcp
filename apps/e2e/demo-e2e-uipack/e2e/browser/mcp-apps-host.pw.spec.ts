@@ -8,6 +8,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { expect, test, type Page } from '@playwright/test';
+import { build } from 'esbuild';
 
 import { buildShell } from '@frontmcp/uipack';
 import { renderCallPageShell, renderToolTemplate } from '@frontmcp/uipack/adapters';
@@ -33,19 +34,24 @@ interface HostWindow {
   toolResult?: Record<string, unknown>;
   /** What the host answers to the handshake, when not that it offers tool calls and messages. */
   handshake?: { result?: object; error?: object };
+  /** After how many milliseconds the host answers the handshake. */
+  handshakeDelay?: number;
+  /** What the frame answers to the requests of the host. */
+  replies?: { id: string; result?: object; error?: { code: number } }[];
 }
 
 /** Opens `html` in the frame of an MCP Apps host, which hands over `toolResult` and gives the frame each height it hears. */
 async function openInHost(
   page: Page,
   html: string,
-  { answers = true, toolResult = {}, handshake }: Partial<HostWindow> = {},
+  { answers = true, toolResult = {}, handshake, handshakeDelay = 0 }: Partial<HostWindow> = {},
 ) {
   await page.addInitScript(
     (host) => {
       if (window.parent !== window) return;
-      const own = Object.assign(window as unknown as HostWindow, { requests: [], ...host });
+      const own = Object.assign(window as unknown as HostWindow, { requests: [], replies: [], ...host });
       window.addEventListener('message', ({ data, source }) => {
+        if (data?.jsonrpc === '2.0' && !data.method) own.replies?.push(data);
         if (data?.jsonrpc !== '2.0' || !data.method) return;
         own.requests.push({ method: data.method, params: data.params });
         const send = (message: object) => (source as Window).postMessage({ jsonrpc: '2.0', ...message }, '*');
@@ -54,6 +60,8 @@ async function openInHost(
         if (view && data.method === 'ui/notifications/size-changed') view.style.height = `${data.params.height}px`;
         if (data.method === 'ui/notifications/initialized') {
           send({ method: 'ui/notifications/tool-result', params: own.toolResult });
+          send({ id: 'known', method: 'ping' });
+          send({ id: 'unknown', method: 'ui/unknown' });
         }
         if (data.id === undefined) return;
         const accepted = {
@@ -62,13 +70,11 @@ async function openInHost(
           hostCapabilities: { serverTools: {}, message: { text: {} } },
           hostContext: {},
         };
-        send({
-          id: data.id,
-          ...(data.method === 'ui/initialize' ? (own.handshake ?? { result: accepted }) : { result: {} }),
-        });
+        if (data.method !== 'ui/initialize') return send({ id: data.id, result: {} });
+        setTimeout(() => send({ id: data.id, ...(own.handshake ?? { result: accepted }) }), own.handshakeDelay);
       });
     },
-    { answers, toolResult, handshake },
+    { answers, toolResult, handshake, handshakeDelay },
   );
   const frame = `<iframe id="view" srcdoc="${html.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></iframe>`;
   await page.goto(await serveHtml(`<!DOCTYPE html><html><body>${frame}</body></html>`));
@@ -107,6 +113,54 @@ test.describe('A widget in an MCP Apps host', () => {
       [],
     );
   });
+
+  test('goes from window.openai to the bridge when the host answers later', async ({ page }) => {
+    const toolResult = { structuredContent: { free: 2 } };
+    const view = await openInHost(page, widgetPage(), { toolResult, handshakeDelay: 1500 });
+    await expect.poll(() => requestsOf(page, 'ui/notifications/initialized')).toHaveLength(1);
+
+    await view.locator('#hold').click();
+
+    await expect.poll(() => requestsOf(page, 'tools/call')).toHaveLength(1);
+    const output = () =>
+      view
+        .locator('html')
+        .evaluate(() =>
+          (window as unknown as { FrontMcpBridge: { getToolOutput(): unknown } }).FrontMcpBridge.getToolOutput(),
+        );
+    await expect.poll(output).toEqual({ free: 2 });
+  });
+
+  /** A page whose own code uses the bridge class of `@frontmcp/ui`, as a bundled widget does. */
+  async function pageWithBridgeClass(): Promise<string> {
+    const contents = `import { ExtAppsAdapter } from '@frontmcp/ui/bridge';
+      const adapter = new ExtAppsAdapter();
+      adapter.onToolResult((content) => { document.getElementById('free').textContent = content[0].text; });
+      adapter.initialize();`;
+    const stdin = { contents, resolveDir: __dirname };
+    const { outputFiles } = await build({ stdin, bundle: true, write: false, format: 'iife', platform: 'browser' });
+    return `<!DOCTYPE html><html><body><p id="free"></p><script>${outputFiles[0].text.replaceAll('</script', '<\\/script')}</script></body></html>`;
+  }
+
+  for (const [bridge, htmlOf] of [
+    ['script', async () => buildShell(WIDGET, { toolName: 'seats' }).html],
+    ['class', pageWithBridgeClass],
+  ] as const) {
+    test(`answers the requests of the host, and says once that it is ready, with the bridge ${bridge}`, async ({
+      page,
+    }) => {
+      const toolResult = { content: [{ type: 'text', text: '2 seats' }] };
+      const view = await openInHost(page, await htmlOf(), { toolResult });
+      const replies = () => page.evaluate(() => (window as unknown as HostWindow).replies);
+
+      await expect.poll(replies).toEqual([
+        { jsonrpc: '2.0', id: 'known', result: {} },
+        { jsonrpc: '2.0', id: 'unknown', error: { code: -32601, message: 'Method not found' } },
+      ]);
+      expect(await requestsOf(page, 'ui/notifications/initialized')).toHaveLength(1);
+      if (bridge === 'class') await expect(view.locator('#free')).toHaveText('2 seats');
+    });
+  }
 
   test('reports its height without any sizing option', async ({ page }) => {
     await openInHost(page, buildShell(WIDGET, { toolName: 'seats' }).html);

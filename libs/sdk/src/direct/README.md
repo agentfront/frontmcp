@@ -188,7 +188,7 @@ const result: SearchSkillsResult = await client.searchSkills('code review', opti
 //   skills: [{ id, name, description, score, tags, tools: [{ name, available }], source }],
 //   total: number,
 //   hasMore: boolean,
-//   guidance: string  // "Found X matching skills. Use skills/load..."
+//   guidance: string  // "Found X matching skills. Use frontmcp/skills/load..."
 // }
 ```
 

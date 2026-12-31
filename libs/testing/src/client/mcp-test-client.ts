@@ -736,6 +736,7 @@ export class McpTestClient {
         }
         return response.data;
       },
+      capabilities: () => (this.initResult ? this.capabilities : undefined),
     });
     return this.skillsClient;
   }

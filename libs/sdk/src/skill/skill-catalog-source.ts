@@ -9,7 +9,7 @@ import { SkillBundleNotLoadedError } from './errors/skill-bundle-not-loaded.erro
 /**
  * How the skill catalog tells a model to load and find skills: the catalog's heading, the hint that ends a truncated
  * catalog, and the `'compact'` instructions line. By default they point to the `skills/list` request, or to
- * the `skills/load` and `skills/search` requests when `skillsConfig.mcpResources` is false.
+ * the `frontmcp/skills/load` and `frontmcp/skills/search` requests when `skillsConfig.mcpResources` is false.
  */
 export interface SkillCatalogPointers {
   /** The catalog's heading, such as "Available skills (load one by name with `load_skill`):". */
@@ -39,8 +39,8 @@ export interface SkillCatalogSource {
   /**
    * Why the plugin's skills aren't loaded once `ready()` has settled, such as a first bundle pull that failed;
    * undefined once they are. While it gives a reason, `initialize` says the skills haven't loaded, and `skills/list`,
-   * `skills/search` answer the retryable {@link SkillBundleNotLoadedError} rather than as if
-   * the server had no skills; `skills/load` and `skill://<path>/SKILL.md` answer it for a skill not found.
+   * `frontmcp/skills/search` answer the retryable {@link SkillBundleNotLoadedError} rather than as if
+   * the server had no skills; `frontmcp/skills/load` and `skill://<path>/SKILL.md` answer it for a skill not found.
    */
   notLoadedReason?(): string | undefined;
   /** How the catalog tells a model to load and find skills, when the plugin serves them through tools of its own. */

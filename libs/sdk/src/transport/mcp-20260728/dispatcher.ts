@@ -169,17 +169,20 @@ async function shouldCreateTask(params: {
   ctx: Record<string, unknown>;
 }): Promise<TaskDecision> {
   if (params.method !== 'tools/call') return { kind: 'skip' };
-  if (!params.scope.taskStore) return { kind: 'skip' };
 
   const toolName = params.params['name'];
   if (typeof toolName !== 'string') return { kind: 'skip' };
 
   const tool = lookupTool(params.scope, toolName);
   // A tool the caller cannot call is answered as unknown by the tools/call gate; its task support must not leak first
-  const args = params.params['arguments'] as Record<string, unknown> | undefined;
-  if (await isToolHiddenFrom(params.scope, tool, { ctx: params.ctx, args })) return { kind: 'skip' };
+  const { arguments: args, _meta: requestMeta } = params.params as Record<string, Record<string, unknown> | undefined>;
+  if (await isToolHiddenFrom(params.scope, tool, { ctx: params.ctx, args, requestMeta })) return { kind: 'skip' };
   const taskSupport = tool?.metadata.execution?.taskSupport;
   if (taskSupport !== 'required' && taskSupport !== 'optional') return { kind: 'skip' };
+  if (!params.scope.taskStore) {
+    if (taskSupport === 'optional') return { kind: 'skip' };
+    return { kind: 'refuse', reason: `Tool "${toolName}" runs as a background task, and this server runs none` };
+  }
 
   if (!clientSupportsTasks(params.clientCapabilities)) {
     // A tool that can ONLY run as a task cannot serve a client that has no way
@@ -339,6 +342,10 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
 
   // ── io.modelcontextprotocol/tasks extension ────────────────────────────────
   if (TASKS_EXTENSION_METHODS.includes(method)) {
+    // A server without background tasks does not offer the extension
+    if (!scope.taskStore) {
+      return { kind: 'error', status: 404, error: { code: -32601, message: `Method not found: ${method}` } };
+    }
     if (!clientSupportsTasks(clientCapabilities)) {
       return {
         kind: 'error',

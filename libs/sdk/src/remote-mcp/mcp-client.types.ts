@@ -29,6 +29,7 @@ import {
 } from '@frontmcp/protocol';
 
 import type { RemoteWagAuthConfig } from '../common/metadata/app.metadata';
+import type { RemoteClientOptions, RemoteInputCall } from '../common/metadata/remote-client.metadata';
 import type { RemoteRequestScopes } from './remote-request-headers';
 
 // ═══════════════════════════════════════════════════════════════════
@@ -50,17 +51,27 @@ export type McpConnectionStatus = 'connecting' | 'connected' | 'disconnected' | 
 export interface McpRemoteClient {
   listTools(params?: ListToolsRequest['params'], options?: RequestOptions): Promise<ListToolsResult>;
   /** The result of `tools/call`; FrontMCP reads it as a {@link CallToolResult}. */
-  callTool(params: CallToolRequest['params']): Promise<unknown>;
+  callTool(params: CallToolRequest['params'], options?: McpRemoteCallOptions): Promise<unknown>;
   listResources(params?: ListResourcesRequest['params'], options?: RequestOptions): Promise<ListResourcesResult>;
-  readResource(params: ReadResourceRequest['params'], options?: RequestOptions): Promise<ReadResourceResult>;
+  readResource(params: ReadResourceRequest['params'], options?: McpRemoteCallOptions): Promise<ReadResourceResult>;
   listResourceTemplates(
     params?: ListResourceTemplatesRequest['params'],
     options?: RequestOptions,
   ): Promise<ListResourceTemplatesResult>;
   listPrompts(params?: ListPromptsRequest['params'], options?: RequestOptions): Promise<ListPromptsResult>;
-  getPrompt(params: GetPromptRequest['params'], options?: RequestOptions): Promise<GetPromptResult>;
+  getPrompt(params: GetPromptRequest['params'], options?: McpRemoteCallOptions): Promise<GetPromptResult>;
   getServerCapabilities(): ServerCapabilities | undefined;
   close(): Promise<void>;
+}
+
+/** How one request to a remote is made. The last two are for a protocol 2026-07-28 remote. */
+export interface McpRemoteCallOptions {
+  /** Ends the call, and asks the remote to stop its task. */
+  signal?: AbortSignal;
+  /** For whom the remote's questions are answered. */
+  call?: RemoteInputCall;
+  /** Called when the call starts to wait for a task or for an answer, which takes longer than a request. */
+  onLongWait?: () => void;
 }
 
 /**
@@ -377,6 +388,8 @@ export interface McpConnectRequest {
   transportOptions?: McpTransportOptions;
   /** Authentication configuration */
   auth?: McpRemoteAuthConfig;
+  /** What this server does as the client of the remote */
+  client?: RemoteClientOptions;
   /** Namespace prefix for tool names (default: appId) */
   namespace?: string;
   /** Interval in ms to re-list the remote's capabilities (0 = never; default: the service's `capabilityRefreshInterval`) */

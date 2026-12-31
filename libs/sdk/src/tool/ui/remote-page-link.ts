@@ -4,6 +4,15 @@ import { remoteServerOf } from '../../resource/resource-precedence';
 /** The older `_meta` keys that name a tool's page, next to `ui.resourceUri`. */
 const OLDER_PAGE_KEYS = ['ui/resourceUri', 'openai/outputTemplate'];
 
+/** The address of the page a tool names in its `_meta`, if it names an MCP Apps one. */
+export function pageAddressOf(meta: Record<string, unknown> | undefined): string | undefined {
+  const ui = meta?.['ui'];
+  const current: unknown = typeof ui === 'object' && ui !== null ? Reflect.get(ui, 'resourceUri') : undefined;
+  return [current, ...OLDER_PAGE_KEYS.map((key) => meta?.[key])].find(
+    (uri): uri is string => typeof uri === 'string' && uri.startsWith('ui://'),
+  );
+}
+
 type AnyToolEntry = Pick<ToolEntry, 'metadata' | 'fullName' | 'record'>;
 
 /** The tools whose page address was left out, so that each is logged once. */

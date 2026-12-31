@@ -128,7 +128,7 @@ describe('tools:filter', () => {
     expect(await namesKept({ ...configOf({}), auth: { mode: 'public', publicAccess } })).toEqual(['charge', 'restart']);
   });
 
-  it('a skill found by a search says which of its tools are available, as `skills/load` does', async () => {
+  it('a skill found by a search says which of its tools are available, as `frontmcp/skills/load` does', async () => {
     const client = await connect(configOf({ billing: 'billing' }));
     try {
       const { skills } = await client.searchSkills('close the month');
@@ -154,7 +154,7 @@ describe('tools:filter', () => {
       .mockResolvedValue([found, { ...without, availableTools: ['refund'], missingTools: ['charge', 'retired'] }]);
     try {
       const { skills } = await scope.runFlowForOutput('skills:search', {
-        request: { method: 'skills/search', params: { query: 'month' } },
+        request: { method: 'frontmcp/skills/search', params: { query: 'month' } },
         ctx: {},
       });
 

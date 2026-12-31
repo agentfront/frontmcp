@@ -6,7 +6,7 @@
  * Mirrors the tool/resource enforcement pattern (`checkEntryAuthorities` for
  * single-entry deny and `filterByAuthorities` for discovery filtering) for the
  * `@Skill({ authorities })` metadata field. Because skills are served across
- * several surfaces (MCP `skills/load` + `skills/search` flows, SEP-2640
+ * several surfaces (MCP `frontmcp/skills/load` + `frontmcp/skills/search` flows, SEP-2640
  * `skill://` resources, and the HTTP `/skills` API), the deny/filter logic is
  * centralised here so every surface enforces the same policy.
  *

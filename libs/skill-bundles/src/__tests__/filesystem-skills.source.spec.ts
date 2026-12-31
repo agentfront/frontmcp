@@ -220,6 +220,38 @@ describe('FilesystemSkillsSource', () => {
     }
   });
 
+  it('emits delete when the SKILL.md becomes a link to a hidden file, and nothing for one that always was', async () => {
+    const root = await mkTempDir();
+    try {
+      const dirs: string[] = [];
+      for (const name of ['a', 'b']) dirs.push(await writeSkill(root, name, { name, description: 'D' }, '# Body'));
+      const hide = async (dir: string) => {
+        await writeFile(pathJoin(dir, '.draft.md'), '---\nname: x\ndescription: D\n---\n# Body');
+        await rm(pathJoin(dir, 'SKILL.md'));
+        await symlink('.draft.md', pathJoin(dir, 'SKILL.md'));
+      };
+      await hide(dirs[1]);
+      const events: FilesystemSkillsEvent[] = [];
+      const source = new FilesystemSkillsSource({ skillsDir: root, watch: false }, noopLogger);
+      source.onChange((event) => events.push(event));
+      await source.start();
+      await hide(dirs[0]);
+      for (let poll = 0; poll < 2; poll++) {
+        await (source as unknown as { pollOnce: () => Promise<void> }).pollOnce();
+      }
+      await source.stop();
+
+      expect(events.map((event) => (isUpsert(event) ? ['upsert', event.skill.id] : ['delete', event.skillId]))).toEqual(
+        [
+          ['upsert', 'a'],
+          ['delete', 'a'],
+        ],
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('emits upsert when SKILL.md content changes', async () => {
     const root = await mkTempDir();
     try {
@@ -425,6 +457,17 @@ describe('FilesystemSkillsSource', () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it.each([3_000_000_000, Number.POSITIVE_INFINITY])('does not poll at once with an interval of %s ms', async (ms) => {
+    const source = new FilesystemSkillsSource({ skillsDir: '/nowhere', pollIntervalMs: ms }, noopLogger);
+    const internal = source as unknown as { beginPolling: () => void; pollOnce: () => Promise<void> };
+    const poll = jest.spyOn(internal, 'pollOnce').mockResolvedValue();
+    internal.beginPolling();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await source.stop();
+
+    expect(poll).not.toHaveBeenCalled();
   });
 
   it('clearing debounce timers via stop() does not throw', async () => {

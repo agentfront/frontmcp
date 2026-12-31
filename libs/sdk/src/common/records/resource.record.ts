@@ -5,6 +5,7 @@ import { type ResourceEntry } from '../entries';
 import {
   type EsmOptions,
   type RemoteAuthConfig,
+  type RemoteClientOptions,
   type RemoteOptions,
   type RemoteTransportOptions,
   type ResourceMetadata,
@@ -64,6 +65,7 @@ export type ResourceRemoteRecord = {
   targetName: string;
   transportOptions?: RemoteTransportOptions;
   remoteAuth?: RemoteAuthConfig;
+  client?: RemoteClientOptions;
   options?: RemoteOptions<ResourceMetadata>;
   metadata: ResourceMetadata;
 };

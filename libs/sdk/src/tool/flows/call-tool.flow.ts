@@ -144,9 +144,9 @@ import { hiddenToolReason, listedSurfaceOf } from '../tool-call-gate';
 import { takeRateLimits } from '../tool-limits.utils';
 import { resolveStructuredContentValidation, toolInputPolicies, toolOutputPolicies } from '../tool-output-policy';
 import { asElicitationFallback, isReturnedCallToolResultAsync } from '../tool.utils';
-import { isAppOnlyTool, knownPlatformOf, rendersAppPages } from '../ui/app-only-tools';
+import { isAppOnlyTool, isModelOnlyTool, knownPlatformOf, rendersAppPages } from '../ui/app-only-tools';
 import { toolServingMode } from '../ui/serving-mode-default';
-import { hasUIConfig, WIDGET_CALL_META_KEY, widgetToolOf } from '../ui/ui-shared';
+import { hasUIConfig, isWidgetCall, widgetToolOf } from '../ui/ui-shared';
 import {
   findUndeclaredArguments,
   formatKeyPath,
@@ -208,13 +208,6 @@ interface ElicitationFallbackResponse {
 function htmlResponsePrefixFor(ui: { htmlResponsePrefix?: string } | undefined, platformType: AIPlatformType) {
   const prefix = ui?.htmlResponsePrefix;
   return typeof prefix === 'string' && platformType === 'claude' ? prefix : undefined;
-}
-
-/** Whether a `tools/call`'s `_meta` marks it as a widget's own call (see `WIDGET_CALL_META_KEY`). */
-function isWidgetCall(requestMeta: unknown): boolean {
-  return (
-    typeof requestMeta === 'object' && requestMeta !== null && Reflect.get(requestMeta, WIDGET_CALL_META_KEY) === true
-  );
 }
 
 const inputSchema = z.object({
@@ -661,6 +654,11 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       !rendersAppPages(this.appPagePlatform(), this.state.authInfo)
     ) {
       this.logger.warn(`findTool: rejecting tools/call of "${name}", a tool for the MCP Apps page only`);
+      throw new ToolNotFoundError(name);
+    }
+
+    if (isModelOnlyTool(tool.metadata) && isWidgetCall(this.state.input?.['_meta'])) {
+      this.logger.warn(`findTool: rejecting tools/call of "${name}" by a page, a tool that is not for pages`);
       throw new ToolNotFoundError(name);
     }
 

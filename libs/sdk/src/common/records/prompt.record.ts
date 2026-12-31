@@ -6,6 +6,7 @@ import {
   type EsmOptions,
   type PromptMetadata,
   type RemoteAuthConfig,
+  type RemoteClientOptions,
   type RemoteOptions,
   type RemoteTransportOptions,
 } from '../metadata';
@@ -59,6 +60,7 @@ export type PromptRemoteRecord = {
   targetName: string;
   transportOptions?: RemoteTransportOptions;
   remoteAuth?: RemoteAuthConfig;
+  client?: RemoteClientOptions;
   options?: RemoteOptions<PromptMetadata>;
   metadata: PromptMetadata;
 };

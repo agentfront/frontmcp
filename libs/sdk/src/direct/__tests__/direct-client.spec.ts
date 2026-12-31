@@ -5,9 +5,10 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { ensureDir, mkdtemp, rm, writeFile } from '@frontmcp/utils';
+import { ensureDir, mkdtemp, rm, symlink, writeFile } from '@frontmcp/utils';
 
 import type { Scope } from '../../scope/scope.instance';
+import { readSkillFilesWith, type SkillFileReader } from '../../skill/skill-files';
 import {
   SkillsListResultSchema,
   SkillsLoadResultSchema,
@@ -638,7 +639,7 @@ describe('DirectClientImpl', () => {
 
       expect(mockMcpClient.request).toHaveBeenCalledWith(
         {
-          method: 'skills/search',
+          method: 'frontmcp/skills/search',
           params: {
             query: 'test query',
             limit: 5,
@@ -675,7 +676,7 @@ describe('DirectClientImpl', () => {
 
       expect(mockMcpClient.request).toHaveBeenCalledWith(
         {
-          method: 'skills/load',
+          method: 'frontmcp/skills/load',
           params: {
             skillIds: ['skill-1', 'skill-2'],
             format: 'full',
@@ -1197,8 +1198,9 @@ describe('DirectClientImpl', () => {
 
     const collect = async (skills: ReturnType<typeof skillStub>[], bundleVersions: Record<string, string> = {}) => {
       const loadSkill = async (id: string) => ({ skill: { bundleVersion: bundleVersions[id] } });
-      const scope = { ...createMockScope(), skills: { getSkills: () => skills, loadSkill } } as unknown as Scope;
-      const client = await DirectClientImpl.create(scope);
+      const logger = { warn: jest.fn() };
+      const scope = { ...createMockScope(), logger, skills: { getSkills: () => skills, loadSkill } };
+      const client = await DirectClientImpl.create(scope as unknown as Scope);
       return (await client.collectSkillAssets()).entries;
     };
 
@@ -1260,6 +1262,45 @@ describe('DirectClientImpl', () => {
       expect(entry.instructionFile).toBe(join(skillDir, 'SKILL.md'));
       expect(entry.instructionContent).toBeUndefined();
       expect(skill.loadInstructions).not.toHaveBeenCalled();
+    });
+
+    it('leaves out a resource folder that is hidden in the folder of the skill, itself or behind a link', async () => {
+      const baseDir = join(workDir, '.agents', 'skill');
+      for (const name of ['.private', 'docs']) await ensureDir(join(baseDir, name));
+      await symlink('.private', join(baseDir, 'linked'));
+      const resources = { references: './linked', examples: './.private', assets: './docs' };
+
+      const [entry] = await collect([skillStub({ name: 'greeting', instructions: 'Hi', baseDir, resources })]);
+
+      expect(entry.resources).toEqual({ assets: join(baseDir, 'docs') });
+    });
+
+    it('looks at the disk, not at the files that a Worker build reads', async () => {
+      const baseDir = join(workDir, 'review');
+      for (const name of ['.private', 'docs']) await ensureDir(join(baseDir, name));
+      await symlink('.private', join(baseDir, 'linked'));
+      const resources = { references: './docs', scripts: './linked' };
+      const bundled = { realpath: jest.fn().mockRejectedValue(new Error('not in the bundle')) };
+      readSkillFilesWith(bundled as unknown as SkillFileReader);
+      try {
+        const [entry] = await collect([skillStub({ name: 'review', instructions: 'Read.', baseDir, resources })]);
+
+        expect(entry.resources).toEqual({ references: join(baseDir, 'docs') });
+        expect(bundled.realpath).not.toHaveBeenCalled();
+      } finally {
+        readSkillFilesWith();
+      }
+    });
+
+    it('keeps a folder that the skill declares outside its own, whatever the names above it', async () => {
+      const [baseDir, outside] = [join(workDir, 'skill'), join(workDir, '.local', 'docs')];
+      for (const dir of [baseDir, outside]) await ensureDir(dir);
+      await symlink(outside, join(baseDir, 'linked'));
+      const resources = { references: outside, examples: '../.local/docs', assets: './linked' };
+
+      const [entry] = await collect([skillStub({ name: 'greeting', instructions: 'Hi', baseDir, resources })]);
+
+      expect(entry.resources).toEqual({ references: outside, examples: outside });
     });
 
     it('leaves content unset when a non-file skill fails to load, instead of throwing', async () => {

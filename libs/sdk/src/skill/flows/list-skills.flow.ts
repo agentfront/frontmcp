@@ -71,7 +71,7 @@ async function listMcpSkills(scope: ScopeEntry, registry: SkillRegistryInterface
   return [...registered, ...(await getExternalProviderSkills(scope))];
 }
 
-/** A listed skill's SEP-2640 entry; one whose files can't be read is listed with `"dynamic"` files and logged. */
+/** A listed skill's SEP-2640 entry; undefined, with a warning, for one whose files can't be read. */
 async function sep2640EntryOf(
   scope: ScopeEntry,
   resolve: SkillEntryResolver,
@@ -86,10 +86,10 @@ async function sep2640EntryOf(
       ? await sep2640.registeredSkillEntry(scope, skill, authInfo)
       : await sep2640.providerSkillEntry(scope, metadata.name, authInfo, filterCtx);
   } catch (error) {
-    scope.logger.warn(`skills/list: listing skill "${metadata.name}" without its files`, {
+    scope.logger.warn(`skills/list: left out skill "${metadata.name}", whose files could not be read`, {
       error: error instanceof Error ? error.message : String(error),
     });
-    return sep2640.degradedSkillEntry(skill, metadata);
+    return undefined;
   }
 }
 
@@ -124,11 +124,16 @@ export default class ListSkillsFlow extends FlowBase<typeof name> {
     await assertSkillCatalogLoaded(this.scope);
   }
 
-  /** A skill with `visibility: 'http'` is discovered over HTTP only. */
+  /** The skills MCP serves: not one for HTTP only, nor one whose path a skill registered at run time has taken. */
   @Stage('findSkills')
   async findSkills() {
     const registry = this.scope.skills as SkillRegistryInterface;
-    const listed = (await listMcpSkills(this.scope, registry)).filter((metadata) => metadata.visibility !== 'http');
+    const served = new Set(registry.getSkills({ visibility: 'mcp', includeHidden: true }));
+    const others = registry.getSkills({ includeHidden: true }).filter((skill) => !served.has(skill));
+    const notServed = new Set(others.map(({ metadata }) => metadata.id ?? metadata.name));
+    const listed = (await listMcpSkills(this.scope, registry)).filter(
+      ({ visibility, id, name }) => visibility !== 'http' && !notServed.has(id ?? name),
+    );
     this.state.set({ listed });
   }
 

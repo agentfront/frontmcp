@@ -67,7 +67,8 @@ export function parseSkillMdFrontmatter(content: string): SkillMdParseResult {
 
   let frontmatter: Record<string, unknown> = {};
   try {
-    const parsed = loadYaml(yamlBlock);
+    // Dates stay text, as other clients of the Skills extension read them
+    const parsed = loadYaml(yamlBlock, { core: true });
     if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
       frontmatter = parsed as Record<string, unknown>;
     }

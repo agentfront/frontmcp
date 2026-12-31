@@ -216,6 +216,7 @@ function resourceRemote(
     targetName,
     transportOptions: options?.transportOptions,
     remoteAuth: options?.remoteAuth,
+    client: options?.client,
     options,
     metadata: {
       name: targetName,

@@ -7727,6 +7727,318 @@ my-server find-orders --no-late     # sends { "late": false }, as --late false d
 
 **Automatic fix:** no
 
+## BC2-490: Requests about a background task name it in the `Mcp-Name` header
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Under protocol 2026-07-28 a client repeats `params.taskId` in the `Mcp-Name` header of `tasks/get`, `tasks/update` and `tasks/cancel`, so a proxy can send the request to the instance that runs the task. A 2.0 server answers a request without the header, or with another id in it, with HTTP 400 and `-32020`, as it does for `tools/call`. 1.x reads only the body.
+
+`McpStatelessClient`, `McpTestClient` and the official MCP client send the header. The clients of 1.x do not.
+
+A server with background tasks turned off answers these methods with HTTP 404 and `-32601`, where 1.x says `-32603` or `-32602`. It refuses a tool with `taskSupport: 'required'` with `-32602`, which says that the server runs no tasks.
+
+To change: send the header where your own code builds these requests. Nothing changes for sessions (2025-11-25 and earlier) and over stdio.
+
+**Before:**
+
+```typescript
+// 1.x: accepted without the header, and with another name in it
+fetch(url, { method: 'POST', headers: { 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'tasks/get' }, body });
+```
+
+**After:**
+
+```typescript
+// 2.0: the header repeats params.taskId, as the Tasks extension says
+fetch(url, {
+  method: 'POST',
+  headers: { 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'tasks/get', 'mcp-name': taskId },
+  body,
+});
+```
+
+**Automatic fix:** no
+
+## BC2-491: A remote app on 2026-07-28 waits for the background tasks of the remote
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+`App.remote()`, `Tool.remote()`, `Resource.remote()` and `Prompt.remote()` take a new option `client`: what this server does as the client of the remote. It counts for remotes on protocol 2026-07-28 (`'2026-07-28'`, or `'auto'` where the remote speaks it).
+
+- `tasks` (default `true`): the remote is told that this server takes background tasks. When a tool runs as one, the call waits for its result. 1.x tells the remote that it takes none, so a tool that needs a task fails with `-32021`.
+- `maxWaitMs` (default 300000): the longest such a wait, also for answers to questions. Each question before the task starts the time anew. `transportOptions.timeout` stays the limit on each request. When the time is up, or the caller gives up, the remote is asked to stop the task.
+- `input: { onElicit, onSample }`: answers the questions of the remote, during a call or its task. A handler gets the params and `{ appId, authInfo }` of the call. Without a handler a question fails the call, as before. A remote that is called over a session has no use for `input`, `tasks` and `maxWaitMs`; the log says so once at the start.
+- `ui: true` tells the remote that its MCP Apps pages can be shown.
+
+An unknown key in `client` stops the start. A remote that is away while its task runs is asked again, with longer and longer pauses, until `maxWaitMs` is over. When the call fails for another reason and the task goes on, the remote is asked to stop it.
+
+Failed calls are repeated less often, on every protocol revision. 1.x calls any tool again after a dropped connection, a timeout, HTTP 408, 425, 429 or 5xx, so a tool can run twice. 2.0 calls a tool again only when:
+
+- the remote surely did not run it: it could not be reached (connection refused, unknown host), or it answered HTTP 429, or 503 with `Retry-After`; or
+- the remote lists the tool with `readOnlyHint` or `idempotentHint`, and the failure is one of those of 1.x.
+
+Once the call became a task, or one of its questions was answered, the tool is not called again in any case. `transportOptions.retryAttempts` stays the number of tries, and `0` turns them off.
+
+A call of a remote tool now ends when its caller cancels it, and so does the request to the remote.
+
+To change: set `client: { tasks: false }` for a remote that must answer at once, or a lower `maxWaitMs` when your callers wait less than 5 minutes. Give the tools of your own remotes `idempotentHint: true` where a second run does no harm, so that they are still called again.
+
+**Before:**
+
+```typescript
+// 1.x: the remote is told that this server takes no tasks, and a tool that needs one fails
+App.remote(url, { name: 'crm', transportOptions: { protocolVersion: '2026-07-28' } });
+```
+
+**After:**
+
+```typescript
+// 2.0: a call waits for the task, up to 5 minutes; `client` sets how
+App.remote(url, {
+  name: 'crm',
+  transportOptions: { protocolVersion: '2026-07-28' },
+  client: { maxWaitMs: 60_000 }, // or tasks: false, to be answered at once as in 1.x
+});
+```
+
+**Automatic fix:** no
+
+## BC2-492: `McpStatelessClient` takes only the kinds of results it asked for
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x `McpStatelessClient` waits for whatever task a server answers with, for any method. In 2.0 a task is accepted only as the answer to `tools/call`, from a client that declared the Tasks extension in `capabilities`. A handle without a valid id, status or times is refused, and so is any other kind of result the client did not ask for. The error is a `RemoteTaskProtocolError`.
+
+The wait is stricter too. A completed task without a result is an error, where 1.x returns `{}`. Each question of a task is asked and answered once, also over several waits for it. A poll that gets no answer is repeated, with longer and longer pauses, until `maxWaitMs` is over, or without that limit until the server was silent for 5 minutes. The end of the wait also ends a request that still runs. `maxResponseBytes` of a call counts for each answer about its task as well.
+
+The errors have classes of their own, all of them `McpStatelessError`: `RemoteTaskFailedError` (with the code and data of the server), `RemoteTaskCancelledError`, and `RemoteTaskWaitError` when the wait ends before the task does. The last one has `task`, a reference without credentials: save it, and `client.resumeTask(task).wait()` goes on without a second run. A remote app's errors keep their classes.
+
+New: `startTool()` returns the task without waiting, `callTool()` and `request()` take `signal`, `maxWaitMs`, `handlers`, `onTask` and `listen`. `signal` and `maxWaitMs` also end the wait for an answer to a question that the server asks before the task starts; an answer that comes later is not sent. With `listen: true` the client hears of the task over `subscriptions/listen`. FrontMCP servers now grant `taskIds` there, and send `notifications/tasks`.
+
+To change: add `TASKS_CLIENT_CAPABILITY` to the `capabilities` of a client whose server runs tools as tasks.
+
+**Before:**
+
+```typescript
+// 1.x: waits for a task although the client declared none
+const client = new McpStatelessClient({ url });
+await client.callTool('export');
+```
+
+**After:**
+
+```typescript
+// 2.0: a client that takes tasks says so
+import { McpStatelessClient, TASKS_CLIENT_CAPABILITY } from '@frontmcp/sdk';
+
+const client = new McpStatelessClient({ url, capabilities: TASKS_CLIENT_CAPABILITY });
+await client.callTool('export', {}, { maxWaitMs: 60_000 });
+```
+
+**Automatic fix:** no
+
+## BC2-493: A skill does not publish files and folders whose names begin with a dot
+
+**Package:** `@frontmcp/sdk, @frontmcp/skill-bundles, frontmcp` | **Category:** change | **Severity:** medium
+
+In 2.0 a file or folder whose name begins with a dot stays out of a skill: of its entry in `skills/list` and `skills/get`, of `resources/read` and `resources/directory/read`, of the references and examples that `skills/load` names, of a Worker's bundle, and of what `frontmcp build`, `<bin> install`, `frontmcp skills install` and `frontmcp skills export` copy. So does a link that leads to one. The names above a folder that a skill declares outside its own do not count: the author named that folder. The official MCP server package leaves them out too.
+
+The start warns with the folder and the number of names left out. There is no option to publish them.
+
+To change: rename what clients of the skill need.
+
+**Before:**
+
+```typescript
+skills/deploy/SKILL.md
+skills/deploy/.templates/service.yaml // 1.x: listed, and read by clients
+```
+
+**After:**
+
+```typescript
+skills / deploy / SKILL.md;
+skills / deploy / templates / service.yaml; // 2.0: a name with a dot in front stays on the server
+```
+
+**Automatic fix:** no
+
+## BC2-494: A skill's entry lists its files as they are on disk
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+What `skills/list` and `skills/get` say of a skill is now what a client reads:
+
+- Two skills that MCP serves at one `skill://` path stop the start, with the ids of both. A skill with `visibility: 'http'`, or one whose `availableWhen` does not hold here, takes no path. A skill registered at run time takes the path of one declared in code until it is unregistered, as in 1.x; `registerSkillContent()` refuses a second one there with `INVALID_PARAMS`. Clients refuse a listing that has one URI twice.
+- Frontmatter follows YAML 1.2, as other clients of the Skills extension read it: a date stays the text it is (1.x sends `2026-01-01` as `2026-01-01T00:00:00.000Z`), and `<<` is a key and merges nothing.
+- A text file that is not UTF-8 is sent as a `blob` with the bytes on disk. 1.x sends text in which some characters are replaced.
+- `resources/directory/read` lists folders without files, and answers one with an empty page. 1.x answers `-32602`. It also answers for a skill of a read-only external provider.
+- A skill whose files cannot be read is left out of `skills/list`, with a warning in the log, and `skills/get` answers `-32603` for it. 1.x lists it with `resources: "dynamic"`, which tells a client to check no digest. FrontMCP itself no longer sends `"dynamic"`.
+- A skill at a path below that of another one (`tools` and `tools/deploy`) owns the files there. The outer skill leaves out its own files below that path, with one warning that names both, since a read of their URIs answers from the inner skill.
+- The files of a skill whose `skillPath` has several segments can be read. 1.x lists them and answers `-32602`.
+- The log warns once about an entry that clients refuse, such as one with a number in `metadata`.
+
+To change: give one of two skills at one path another `name` or `skillPath`, and write out what `<<` merged.
+
+**Before:**
+
+```typescript
+@Skill({ id: 'one', name: 'runbook', … }) // 1.x: both listed as skill://runbook/SKILL.md,
+@Skill({ id: 'two', name: 'runbook', … }) // and the first one read
+```
+
+**After:**
+
+```typescript
+@Skill({ id: 'one', name: 'runbook', … })
+@Skill({ id: 'two', name: 'runbook', skillPath: ['ops', 'runbook'], … })
+```
+
+**Automatic fix:** no
+
+## BC2-495: The skills client refuses more of what a server sends
+
+**Package:** `@frontmcp/sdk, @frontmcp/testing` | **Category:** change | **Severity:** low
+
+`SkillsExtensionClient`, which `DirectClient` and `McpTestClient.skills` use, checks what the official SDK's client checks:
+
+- `list()` refuses every copy of a skill listed twice. With the new option `skipInvalid` it returns the valid entries, and the others in `invalid`.
+- `read()` checks the entry first, and asks only for files inside the skill, also for a skill with `"dynamic"` files. A name matches however it is percent-encoded.
+- An answer with two contents for the file, with text and a blob, or with a blob that is not base64 is refused (`reason: 'contents'`).
+- A skill above 512 files or 16 MiB is refused before a file is read (`reason: 'limits'`). `limits` raises that.
+- An answer may take 6 times the listed size of its file and 64 KiB, so each file within the limits can be read, and a small one cannot fill the memory. On an edge runtime the most is 24 MiB; `maxResponseBytes` sets another.
+- Without the extension in the server's capabilities, `list()` returns no skills, and the other methods throw before a request. `readDirectory()` needs `directoryRead`.
+
+To change: raise `limits` for larger skills. A transport of your own passes `maxResponseBytes` on, and may give the server's `capabilities`.
+
+**Before:**
+
+```typescript
+const { skills } = await client.skills.list(); // 1.x: a skill listed twice is returned twice
+```
+
+**After:**
+
+```typescript
+const skills = new SkillsExtensionClient(transport, { skipInvalid: true });
+const { skills: valid, invalid } = await skills.list(); // 2.0: refused, or named in `invalid`
+```
+
+**Automatic fix:** no
+
+## BC2-496: `publicAccess.resources` decides about every resource that is not a skill
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+The rules for skills decide who sees and reads the files of skills. In 2.0 a resource of your own, or of a remote app, whose URI begins with `skill://` follows `publicAccess.resources` like any other resource, for anonymous callers.
+
+To change: list such a resource in `publicAccess.resources` when anonymous callers may read it.
+
+**Before:**
+
+```typescript
+auth: { mode: 'public', publicAccess: { tools: [], prompts: [] } }
+// 1.x: a resource of your own at skill://notes/today follows the rules for skills
+```
+
+**After:**
+
+```typescript
+auth: { mode: 'public', publicAccess: { tools: [], prompts: [], resources: ['skill://notes/today'] } }
+```
+
+**Automatic fix:** no
+
+## BC2-497: A page does not call a tool whose visibility leaves out the page
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+MCP Apps says who a tool is for in `_meta.ui.visibility`: `'model'`, `'app'` (a page), or both, which is the default. In 2.0 a call that a FrontMCP widget makes (`callTool()` of the bridge, or `ui/callServerTool`) to a tool without `'app'` is answered as one to an unknown tool. The model's calls did not change.
+
+This is no access check. The bridge of the page marks its calls, so a page that leaves out the mark, or calls `window.openai.callTool()`, which cannot carry it, is stopped by its host alone. Protect a tool with `authorities`.
+
+Three more points follow the specification:
+
+- `ui.resourceUri` of a tool has to begin with `ui://`. Another address stops the start.
+- A client that names page types in the MCP Apps extension (`mimeTypes`) counts as an MCP Apps host only when `text/html;profile=mcp-app` is one of them. A client that names none counts, as before.
+- The page that a tool of a remote app names can be read through your server when the remote leaves it out of its lists of resources. It is then listed. The `_meta` of a remote's resources, such as the domains of a page, is passed on.
+
+To change: add `'app'` to the tools that your widgets call.
+
+**Before:**
+
+```typescript
+// 1.x: the widget of another tool can call it too
+@Tool({ name: 'delete_order', _meta: { ui: { visibility: ['model'] } }, … })
+```
+
+**After:**
+
+```typescript
+// 2.0: a tool that both the model and a page call names both, or leaves `visibility` out
+@Tool({ name: 'delete_order', _meta: { ui: { visibility: ['model', 'app'] } }, … })
+```
+
+**Automatic fix:** no
+
+## BC2-498: The widget bridge uses the names of MCP Apps for the host context and answers its host
+
+**Package:** `@frontmcp/ui, @frontmcp/uipack` | **Category:** change | **Severity:** low
+
+The host context has the names of the specification: `timeZone`, `safeAreaInsets` and `containerDimensions`. The names FrontMCP had before, `timezone`, `safeArea` and `viewport`, hold the same values. A change of the context now brings every field that the host sends, where the class in `@frontmcp/ui/bridge` left out those it did not know.
+
+The bridge script and the class also do this now:
+
+- They answer `ping`, and a method that they do not know with `-32601`. 1.x answers neither.
+- The script takes an answer to the handshake that comes after its wait (10 seconds, 1 second beside `window.openai`), says that it is ready, and uses the host from then on.
+- The event `tool:result` of the class has `isError` and `_meta`.
+
+To change: nothing at run time. In TypeScript `ExtAppsHostContextChangeParams` is now `Partial<HostContext>`.
+
+**Before:**
+
+```typescript
+bridge.getHostContext().safeArea; // 1.x: zeros in a host that sends `safeAreaInsets`
+```
+
+**After:**
+
+```typescript
+bridge.getHostContext().safeAreaInsets; // 2.0: what the host sent; `safeArea` has it too
+```
+
+**Automatic fix:** no
+
+## BC2-499: The methods `skills/search` and `skills/load` have the prefix `frontmcp/`
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+`skills/` belongs to the MCP Skills extension (SEP-2640), which has `skills/list` and `skills/get`. The search and the load are FrontMCP's own, so in 2.0 they are `frontmcp/skills/search` and `frontmcp/skills/load`. Their params and results are the same.
+
+The old names work through all of 2.x. The server logs one warning per process when a client uses one of them. They end with 3.0.
+
+The texts that point a client to these requests, such as `instructions` with `mcpResources: false`, have the new names. `searchSkills()` and `loadSkills()` of `connect()` and of a generated CLI send them. A generated CLI goes back to the old names when its daemon still runs a 1.x build. The flows keep their names, `skills:search` and `skills:load`, and so do their spans.
+
+To change: use the new names once all servers of your client run 2.x.
+
+**Before:**
+
+```typescript
+// 1.x
+await client.request({ method: 'skills/search', params: { query: 'refunds' } }, schema);
+await client.request({ method: 'skills/load', params: { skillIds: ['refunds'] } }, schema);
+```
+
+**After:**
+
+```typescript
+// 2.0
+await client.request({ method: 'frontmcp/skills/search', params: { query: 'refunds' } }, schema);
+await client.request({ method: 'frontmcp/skills/load', params: { skillIds: ['refunds'] } }, schema);
+```
+
+**Automatic fix:** no
+
 ## BC2-480: No cursor of an event stream or of the events client passes an event that was not received
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low

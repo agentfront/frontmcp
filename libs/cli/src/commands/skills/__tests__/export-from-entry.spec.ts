@@ -282,6 +282,38 @@ describe('frontmcp skills export --from-entry', () => {
     expect(await run({ check: true, providers: ['claude'] })).toBe(0);
   });
 
+  it.each(['.private', 'linked'])('leaves out a declared folder that is hidden in the skill: %s', async (name) => {
+    const src = path.join(project, 'src');
+    await ensureDir(path.join(src, '.private'));
+    await writeFile(path.join(src, '.private', 'draft.md'), 'not for agents');
+    symlinkSync('.private', path.join(src, 'linked'));
+    const declared = schema();
+    Object.assign(declared.skillAssets[0], { baseDir: src, resourceDirs: { references: path.join(src, name) } });
+    mockExtract.mockResolvedValue(declared);
+
+    expect(await run({ providers: ['claude'] })).toBe(0);
+    expect(await fileExists(path.join(project, '.claude/skills/greeting/references'))).toBe(false);
+    const logs = (console.log as jest.Mock).mock.calls.map((call) => String(call[0])).join('\n');
+    expect(logs).toContain('left out references/ of greeting');
+  });
+
+  it('copies a declared folder outside the skill, whatever the names above it, and none that a link leads to', async () => {
+    const src = path.join(project, 'src');
+    const outside = path.join(project, '.local', 'docs');
+    await ensureDir(outside);
+    await writeFile(path.join(outside, 'limits.md'), 'Up to 100.');
+    symlinkSync(outside, path.join(src, 'linked'));
+    const declared = schema();
+    const resourceDirs = { references: outside, assets: path.join(src, 'linked') };
+    Object.assign(declared.skillAssets[0], { baseDir: src, resourceDirs });
+    mockExtract.mockResolvedValue(declared);
+
+    expect(await run({ providers: ['claude'] })).toBe(0);
+    const copy = path.join(project, '.claude/skills/greeting');
+    expect(await readFile(path.join(copy, 'references', 'limits.md'))).toBe('Up to 100.');
+    expect(await fileExists(path.join(copy, 'assets'))).toBe(false);
+  });
+
   it('reports a broken link in a copy as drift instead of failing', async () => {
     await run({ providers: ['claude'] });
     symlinkSync(path.join(project, 'gone.md'), path.join(project, '.claude/skills/greeting/references/gone.md'));

@@ -131,7 +131,7 @@ export interface SkillSessionOptions {
   defaultPolicyMode?: SkillPolicyMode;
 
   /**
-   * Whether skills must be explicitly activated, by a `skills/load` request with `activateSession: true`.
+   * Whether skills must be explicitly activated, by a `frontmcp/skills/load` request with `activateSession: true`.
    * If false, tool calls without an active skill are always allowed.
    * @default false
    */

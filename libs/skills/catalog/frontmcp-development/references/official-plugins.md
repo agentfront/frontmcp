@@ -1417,7 +1417,7 @@ Gate tools, resources, prompts, and skills behind feature flags. Integrates with
 ### A flag withholds the capability, it does not just hide it
 
 A disabled flag filters the entry out of `tools/list`, `resources/list`, `prompts/list` and
-`skills/search`, **and** refuses it on direct access: `tools/call`, `resources/read` and
+`frontmcp/skills/search`, **and** refuses it on direct access: `tools/call`, `resources/read` and
 `prompts/get` each evaluate the flag before executing.
 
 That matters because a listing is not an access control. Clients cache listings and hold
@@ -1625,13 +1625,13 @@ class ExperimentalTool extends ToolContext {
 
 The plugin hooks into listing and execution flows for tools, resources, resource templates, prompts, and skills. When a flag evaluates to `false`, the corresponding entry is filtered from list results and direct access is refused:
 
-| Capability        | Hidden from                                                                                                                                                                              | Refused on                                                                                                      |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Tool              | `tools/list`, the `toolName` completion of `ui://widget/{toolName}.html`, `codecall.search`, `codecall.describe` and CodeCall scripts; a loaded skill reports it as missing              | `tools/call`                                                                                                    |
-| Resource          | `resources/list`                                                                                                                                                                         | `resources/read`, `completion/complete`                                                                         |
-| Resource template | `resources/templates/list`                                                                                                                                                               | `resources/read` of any URI it matches, `completion/complete`                                                   |
-| Prompt            | `prompts/list`                                                                                                                                                                           | `prompts/get`, `completion/complete`                                                                            |
-| Skill             | `skills/search`, `skills/list`, its `skill://<path>/SKILL.md` entry in `resources/list`, `GET /skills`, `/llm.txt`, `/llm_full.txt`, `codecall.searchSkills`, `codecall.searchKnowledge` | `skills/load`, `skill://<path>/SKILL.md` and its files, `GET /skills/{id}` (same answer as a nonexistent skill) |
+| Capability        | Hidden from                                                                                                                                                                                       | Refused on                                                                                                               |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Tool              | `tools/list`, the `toolName` completion of `ui://widget/{toolName}.html`, `codecall.search`, `codecall.describe` and CodeCall scripts; a loaded skill reports it as missing                       | `tools/call`                                                                                                             |
+| Resource          | `resources/list`                                                                                                                                                                                  | `resources/read`, `completion/complete`                                                                                  |
+| Resource template | `resources/templates/list`                                                                                                                                                                        | `resources/read` of any URI it matches, `completion/complete`                                                            |
+| Prompt            | `prompts/list`                                                                                                                                                                                    | `prompts/get`, `completion/complete`                                                                                     |
+| Skill             | `frontmcp/skills/search`, `skills/list`, its `skill://<path>/SKILL.md` entry in `resources/list`, `GET /skills`, `/llm.txt`, `/llm_full.txt`, `codecall.searchSkills`, `codecall.searchKnowledge` | `frontmcp/skills/load`, `skill://<path>/SKILL.md` and its files, `GET /skills/{id}` (same answer as a nonexistent skill) |
 
 The `toolName` completion of `ui://widget/{toolName}.html` runs the caller's `tools:list-tools` flow, so it offers only the UI tools `tools/list` shows that caller -- a flagged-off tool is left out there too ([#596](https://github.com/agentfront/frontmcp/issues/596)).
 

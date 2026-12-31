@@ -17,8 +17,7 @@ import {
   FRONTMCP_SUPPORTED_PROTOCOL_VERSIONS,
   LEGACY_PROTOCOL_VERSIONS,
   MCP_HEADERS,
-  NAME_FROM_PARAMS_NAME,
-  NAME_FROM_PARAMS_URI,
+  nameParamOf,
   PROTOCOL_20260728_ONLY_METHODS,
 } from './protocol-20260728.constants';
 
@@ -262,9 +261,8 @@ export function validate20260728Request(options: Validate20260728Options): Valid
 
   const params = (body['params'] as Record<string, unknown> | undefined) ?? {};
 
-  const expectsName = NAME_FROM_PARAMS_NAME.includes(method) || NAME_FROM_PARAMS_URI.includes(method);
-  if (expectsName) {
-    const sourceKey = NAME_FROM_PARAMS_URI.includes(method) ? 'uri' : 'name';
+  const sourceKey = nameParamOf(method);
+  if (sourceKey) {
     const bodyValue = params[sourceKey];
     const rawHeader = readHeader(headers, MCP_HEADERS.name);
 

@@ -158,9 +158,9 @@ Load instructions from a remote URL.
 class ApiStandardsSkill extends SkillContext {}
 ```
 
-> **When file and URL instructions are read:** when the server starts, for every skill — the server indexes each skill for `skills/search` and checks its tools then, so a URL is fetched at every start whether or not a client reads the skill. A read that fails is logged (`Failed to load skill <name>: …`) and tried again the first time the skill is loaded; the content is kept once a read succeeds.
+> **When file and URL instructions are read:** when the server starts, for every skill — the server indexes each skill for `frontmcp/skills/search` and checks its tools then, so a URL is fetched at every start whether or not a client reads the skill. A read that fails is logged (`Failed to load skill <name>: …`) and tried again the first time the skill is loaded; the content is kept once a read succeeds.
 
-> **Search index:** `skills/search` ranks with TF-IDF from `vectoriadb`, an optional peer of `@frontmcp/sdk`: install it (`npm i vectoriadb`) when clients search skills, or `skills/search` answers an error naming the package. Under the `browser` and `worker` export conditions it resolves to its TF-IDF/BM25 entry (no Node built-ins), so search works the same in Node, on edge runtimes and in the browser build. The index is created the first time a search runs, not at server start.
+> **Search index:** `frontmcp/skills/search` ranks with TF-IDF from `vectoriadb`, an optional peer of `@frontmcp/sdk`: install it (`npm i vectoriadb`) when clients search skills, or `frontmcp/skills/search` answers an error naming the package. Under the `browser` and `worker` export conditions it resolves to its TF-IDF/BM25 entry (no Node built-ins), so search works the same in Node, on edge runtimes and in the browser build. The index is created the first time a search runs, not at server start.
 >
 > A skill is matched by its description (weighted 3x), its tags (2x), its name, tools, parameters and examples, and, for a skill registered at runtime such as a Skilled OpenAPI bundle skill, its actions: each action's id split into words (`getInventory` is "get inventory"), summary and description. Its instructions count at a lower weight: their distinct words, up to 48, once each.
 >
@@ -168,7 +168,7 @@ class ApiStandardsSkill extends SkillContext {}
 
 ## SkillContext: loadInstructions() and build()
 
-The `SkillContext` class resolves instructions regardless of the source type. When the framework loads a skill, it calls `build()`, which calls `loadInstructions()`. A class that overrides either is instantiated once, the first time the skill is loaded (at server start, when it is indexed for search), and the skill serves what they return, cached like any skill's content. It runs outside every request, also when a load that failed at startup is tried again for a caller, so the caller's request and auth are not available. On a Worker, `this.workerEnv` is then that of the caller's request, and `undefined` at server start. The defaults are the framework's own loading, so an override can start from `super.build()` or `super.loadInstructions()`. A `description` that `build()` returns is the skill's description everywhere: `SKILL.md`, `skills/load`, `skills/search`, `skills/list`, the `SKILL.md` resource in `resources/list`, the skill catalog and `skill://` hints in the instructions, `/llm.txt` and the `/skills` HTTP API (up to 1.9.2 the index, `resources/list`, the instructions, `/llm.txt` and `/skills` kept the decorator's). Up to 1.9.1 these overrides never ran.
+The `SkillContext` class resolves instructions regardless of the source type. When the framework loads a skill, it calls `build()`, which calls `loadInstructions()`. A class that overrides either is instantiated once, the first time the skill is loaded (at server start, when it is indexed for search), and the skill serves what they return, cached like any skill's content. It runs outside every request, also when a load that failed at startup is tried again for a caller, so the caller's request and auth are not available. On a Worker, `this.workerEnv` is then that of the caller's request, and `undefined` at server start. The defaults are the framework's own loading, so an override can start from `super.build()` or `super.loadInstructions()`. A `description` that `build()` returns is the skill's description everywhere: `SKILL.md`, `frontmcp/skills/load`, `frontmcp/skills/search`, `skills/list`, the `SKILL.md` resource in `resources/list`, the skill catalog and `skill://` hints in the instructions, `/llm.txt` and the `/skills` HTTP API (up to 1.9.2 the index, `resources/list`, the instructions, `/llm.txt` and `/skills` kept the decorator's). Up to 1.9.1 these overrides never ran.
 
 ```typescript
 @Skill({
@@ -203,7 +203,7 @@ interface SkillContent {
   specMetadata?: Record<string, string>;
   allowedTools?: string; // client agent tools to pre-approve (SKILL.md `allowed-tools`); the server does not enforce it
   resources?: SkillResources; // bundled scripts/, references/, assets/
-  bundleVersion?: string; // for registerSkillContent(): the bundle it came from, sent in skills/list and skills/search
+  bundleVersion?: string; // for registerSkillContent(): the bundle it came from, sent in skills/list and frontmcp/skills/search
 }
 ```
 
@@ -284,6 +284,13 @@ const CodingStandards = await skillDir('./skills/coding-standards');
 ```
 
 A relative path resolves against the directory of the file that calls `skillDir()` (here, `skills/` next to it), then the working directory; an absolute path is used as is. Up to 1.9.4 a relative path was not found at all.
+
+What clients get of the folder (since 2.0):
+
+- Names that begin with a dot are not published, in no folder of the skill, and neither is a link that leads to one (BC2-493). A folder that `resources` names outside the skill is published, whatever the names above it. The start warns with their number. Builds and installs leave them out too.
+- Each other file is sent as it is on disk, and the entry in `skills/list` has the digest of those bytes. Text that is not UTF-8 is sent as a `blob`.
+- Frontmatter follows YAML 1.2: a date stays text. `metadata` maps strings to strings, so quote a version: `version: '1.0'`. The log warns about an entry that clients refuse.
+- Clients need only accept 512 files and 16 MiB per skill.
 
 The `SKILL.md` file uses YAML frontmatter for metadata, followed by the instructions body:
 
@@ -412,7 +419,7 @@ class StandardsApp {}
 class MyServer {}
 ```
 
-A skill's `id` (its `name`, when it sets none) names one skill of the whole server. Two skills may share a `name` at different paths (`skillPath: ['ops', 'runbook']` and `['help', 'runbook']`) when one of them sets an `id` of its own, in `@Skill` or in the frontmatter of its `SKILL.md`. Two skills with one id stop the server since 2.0, `registerSkillContent()` refuses the second with `INVALID_PARAMS`, and an auto-updated package version that brings one is not loaded. The same skill registered by two apps is one skill: one class or `skill()` result, one folder that each reads with `skillDir()`, or one package that each loads. Leave out a package's skill whose id is taken with that app's `filter: { exclude: { skills: ['runbook'] } }`.
+A skill's `id` (its `name`, when it sets none) names one skill of the whole server, and so does its `skill://` path: two skills at one path stop the start (BC2-494). A skill registered at run time takes the path of one declared in code until it is unregistered. A skill whose folder has files below the path of another skill (`tools` and `tools/deploy`) is served without them, and the log names both. Two skills may share a `name` at different paths (`skillPath: ['ops', 'runbook']` and `['help', 'runbook']`) when one of them sets an `id` of its own, in `@Skill` or in the frontmatter of its `SKILL.md`. Two skills with one id stop the server since 2.0, `registerSkillContent()` refuses the second with `INVALID_PARAMS`, and an auto-updated package version that brings one is not loaded. The same skill registered by two apps is one skill: one class or `skill()` result, one folder that each reads with `skillDir()`, or one package that each loads. Leave out a package's skill whose id is taken with that app's `filter: { exclude: { skills: ['runbook'] } }`.
 
 ## Installing a Project's `@Skill` on a User's Machine
 

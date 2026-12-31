@@ -174,12 +174,14 @@ describe('skills served by an external provider', () => {
     expect((await read(admin, 'admin-notes')).error).toBeUndefined();
   });
 
-  it('loads only the skills the caller may see with skills/load', async () => {
-    const loaded = await viewer.request('skills/load', { skillIds: ['open-notes', 'flagged-notes', 'agent-notes'] });
-    const denied = await viewer.request('skills/load', { skillIds: ['admin-notes'] });
+  it('loads only the skills the caller may see with frontmcp/skills/load', async () => {
+    const loaded = await viewer.request('frontmcp/skills/load', {
+      skillIds: ['open-notes', 'flagged-notes', 'agent-notes'],
+    });
+    const denied = await viewer.request('frontmcp/skills/load', { skillIds: ['admin-notes'] });
 
     expect((loaded.result?.['skills'] as Array<{ id: string }>).map((entry) => entry.id)).toEqual(['open-notes']);
     expect(denied.error?.code).toBe(-32003);
-    expect((await admin.request('skills/load', { skillIds: ['admin-notes'] })).error).toBeUndefined();
+    expect((await admin.request('frontmcp/skills/load', { skillIds: ['admin-notes'] })).error).toBeUndefined();
   });
 });

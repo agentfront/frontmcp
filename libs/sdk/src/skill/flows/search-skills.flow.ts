@@ -98,7 +98,7 @@ const { Stage } = FlowHooksOf<'skills:search'>(name);
  * @example MCP Request
  * ```json
  * {
- *   "method": "skills/search",
+ *   "method": "frontmcp/skills/search",
  *   "params": {
  *     "query": "review pull request",
  *     "tags": ["github"],
@@ -198,7 +198,7 @@ export default class SearchSkillsFlow extends FlowBase<typeof name> {
       ? await filterDiscoverableSkillResults(this.scope, registry, mcpVisibleResults, { authInfo, ctx })
       : mcpVisibleResults;
 
-    // The tools this caller can reach, as `skills/load` reports them, judged once for all the skills found
+    // The tools this caller can reach, as `frontmcp/skills/load` reports them, judged once for all the skills found
     const named = [...new Set(servableResults.flatMap((result) => result.availableTools))];
     const { availableTools } = await skillToolsOfferedTo(
       this.scope,
@@ -227,7 +227,7 @@ export default class SearchSkillsFlow extends FlowBase<typeof name> {
       hasMore: searchResults.length >= (options.topK ?? 10),
       guidance:
         skills.length > 0
-          ? `Found ${skills.length} matching skill(s). Use skills/load with skill IDs to load full content.`
+          ? `Found ${skills.length} matching skill(s). Use frontmcp/skills/load with skill IDs to load full content.`
           : 'No matching skills found. Try different search terms or list all skills with skills/list.',
     };
 

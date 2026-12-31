@@ -10,8 +10,8 @@ import {
 } from '../auth/public-access.utils';
 import type { ResourceEntry, ScopeEntry } from '../common';
 import { PublicAccessDeniedError } from '../errors';
-import { isSkillUri } from '../skill/sep-2640/sep-2640.constants';
 import { toolOfWidget } from '../tool/ui/widget-access';
+import { isSkillResource } from './resource-precedence';
 import { isServedSkillUri } from './served-skill-uri';
 
 /** What the resource checks read of a call's context. */
@@ -33,15 +33,13 @@ export async function publicResourceFilter(
   const publicAccess = publicAccessFor(scope.auth?.options, ctx?.authInfo);
   if (!publicAccess || ctx?.agentPrivateCall === true) return undefined;
   const isListed = await publicAccessMatcher(scope, publicAccess, 'resources');
-  return (resource) =>
-    isSkillUri((resource.isTemplate ? resource.uriTemplate : resource.uri) ?? '') ||
-    isListed(publicResourceEntry(resource));
+  return (resource) => isSkillResource(resource) || isListed(publicResourceEntry(resource));
 }
 
 /**
  * Refuses an anonymous caller a resource `publicAccess.resources` does not list, as `tools/call` refuses a tool, and
  * counts the read against `publicAccess.rateLimit` unless `count` is false. A tool's widget (`ui://`) follows its
- * tool's place in `publicAccess.tools`; a `skill://` file follows the skills rules and is only counted.
+ * tool's place in `publicAccess.tools`; a file of a skill follows the skills rules and is only counted.
  */
 export async function enforceResourcePublicAccess(
   scope: ScopeEntry,
@@ -59,7 +57,7 @@ export async function enforceResourcePublicAccess(
   const count = read.count !== false;
   const guard = scope.publicAccessGuard;
 
-  if (isServedSkillUri(scope, uri)) {
+  if (resource ? isSkillResource(resource) : isServedSkillUri(scope, uri)) {
     if (count) await countPublicAccessCall(publicAccess, guard, partition);
     return;
   }

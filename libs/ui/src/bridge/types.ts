@@ -75,12 +75,18 @@ export interface HostContext {
   /** BCP 47 locale */
   locale: string;
   /** IANA timezone */
+  timeZone?: string;
+  /** Another name for `timeZone` */
   timezone?: string;
   /** User agent capabilities */
   userAgent: UserAgentInfo;
   /** Safe area insets */
+  safeAreaInsets?: SafeAreaInsets;
+  /** Another name for `safeAreaInsets` */
   safeArea: SafeAreaInsets;
-  /** Viewport dimensions */
+  /** The width and height of the widget's frame, or the most it can have */
+  containerDimensions?: ViewportInfo;
+  /** Another name for `containerDimensions` */
   viewport?: ViewportInfo;
   /** Platform identifier */
   platform?: 'web' | 'desktop' | 'ios' | 'android';
@@ -422,19 +428,13 @@ export interface ExtAppsToolResultParams {
   content: unknown;
   structuredContent?: unknown;
   isError?: boolean;
+  _meta?: Record<string, unknown>;
 }
 
 /**
  * SEP-1865 host context change notification params.
  */
-export interface ExtAppsHostContextChangeParams {
-  theme?: 'light' | 'dark';
-  displayMode?: DisplayMode;
-  availableDisplayModes?: DisplayMode[];
-  viewport?: ViewportInfo;
-  locale?: string;
-  timezone?: string;
-}
+export type ExtAppsHostContextChangeParams = Partial<HostContext>;
 
 // ============================================
 // Bridge Events
@@ -466,7 +466,12 @@ export interface BridgeEventPayloads {
   'context:change': Partial<HostContext>;
   'tool:input': { arguments: Record<string, unknown> };
   'tool:input-partial': { arguments: Record<string, unknown> };
-  'tool:result': { content: unknown; structuredContent?: unknown };
+  'tool:result': {
+    content: unknown;
+    structuredContent?: unknown;
+    isError?: boolean;
+    _meta?: Record<string, unknown>;
+  };
   'tool:cancelled': { reason?: string };
 }
 

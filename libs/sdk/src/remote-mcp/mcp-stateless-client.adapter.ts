@@ -12,7 +12,16 @@
  */
 import { type ServerCapabilities } from '@frontmcp/protocol';
 
-import { McpStatelessClient, type McpStatelessClientOptions } from '../transport/mcp-20260728';
+import { DEFAULT_REMOTE_MAX_WAIT_MS, type RemoteClientOptions } from '../common';
+import {
+  McpStatelessClient,
+  RemoteTaskCancelledError,
+  RemoteTaskFailedError,
+  type McpStatelessClientOptions,
+  type McpStatelessInputHandlers,
+  type RemoteTask,
+} from '../transport/mcp-20260728';
+import type { McpRemoteCallOptions } from './mcp-client.types';
 
 /** One page of a list request, as `McpClientService` pages through it. */
 interface ListPageParams {
@@ -22,14 +31,36 @@ interface ListPageParams {
 /** The `Client` surface `McpClientService` depends on. */
 export interface RemoteClientLike {
   listTools(params?: ListPageParams): Promise<{ tools: unknown[]; nextCursor?: string }>;
-  callTool(params: { name: string; arguments?: Record<string, unknown> }): Promise<unknown>;
+  callTool(
+    params: { name: string; arguments?: Record<string, unknown> },
+    options?: McpRemoteCallOptions,
+  ): Promise<unknown>;
   listResources(params?: ListPageParams): Promise<{ resources: unknown[]; nextCursor?: string }>;
-  readResource(params: { uri: string }): Promise<unknown>;
+  readResource(params: { uri: string }, options?: McpRemoteCallOptions): Promise<unknown>;
   listResourceTemplates(params?: ListPageParams): Promise<{ resourceTemplates: unknown[]; nextCursor?: string }>;
   listPrompts(params?: ListPageParams): Promise<{ prompts: unknown[]; nextCursor?: string }>;
-  getPrompt(params: { name: string; arguments?: Record<string, string> }): Promise<unknown>;
+  getPrompt(
+    params: { name: string; arguments?: Record<string, string> },
+    options?: McpRemoteCallOptions,
+  ): Promise<unknown>;
   getServerCapabilities(): ServerCapabilities | undefined;
   close(): Promise<void>;
+}
+
+/** The longest a failed call waits for the remote to hear that its task is not needed. */
+const CANCEL_WAIT_MS = 2_000;
+
+/** Whether the task ended by itself. One whose remote gives no answer may still run. */
+function hasEnded(error: unknown): boolean {
+  return error instanceof RemoteTaskFailedError || error instanceof RemoteTaskCancelledError;
+}
+
+/** Ends with `request` or after `ms`, whichever comes first, also when it fails. */
+async function withinMs(ms: number, request: Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise((resolve) => (timer = setTimeout(resolve, ms)));
+  await Promise.race([request.catch(() => undefined), late]);
+  clearTimeout(timer);
 }
 
 /** `{ nextCursor }` when a list result carries one, else nothing. */
@@ -42,7 +73,10 @@ export class McpStatelessClientAdapter implements RemoteClientLike {
   private readonly client: McpStatelessClient;
   private capabilities: ServerCapabilities | undefined;
 
-  constructor(options: McpStatelessClientOptions) {
+  constructor(
+    options: McpStatelessClientOptions,
+    private readonly remoteOptions: RemoteClientOptions = {},
+  ) {
     this.client = new McpStatelessClient(options);
   }
 
@@ -69,8 +103,44 @@ export class McpStatelessClientAdapter implements RemoteClientLike {
     return { tools: await this.client.listTools() };
   }
 
-  async callTool(params: { name: string; arguments?: Record<string, unknown> }): Promise<unknown> {
-    return this.client.callTool(params.name, params.arguments ?? {});
+  /** Calls a tool and waits for the task the remote may run it as. A task that goes on after its call ended is cancelled. */
+  async callTool(
+    params: { name: string; arguments?: Record<string, unknown> },
+    options: McpRemoteCallOptions = {},
+  ): Promise<unknown> {
+    const { onLongWait } = options;
+    let task: RemoteTask | undefined;
+    try {
+      return await this.client.callTool(params.name, params.arguments ?? {}, {
+        ...this.limitsOf(options),
+        onTask: (started) => {
+          task = started;
+          onLongWait?.();
+        },
+      });
+    } catch (error) {
+      if (task && !hasEnded(error)) await withinMs(CANCEL_WAIT_MS, task.cancel());
+      throw error;
+    }
+  }
+
+  /** What every call to the remote keeps to, with the configured handlers. */
+  private limitsOf(options: McpRemoteCallOptions) {
+    const maxWaitMs = this.remoteOptions.maxWaitMs ?? DEFAULT_REMOTE_MAX_WAIT_MS;
+    return { signal: options.signal, maxWaitMs, handlers: this.handlersFor(options) };
+  }
+
+  /** The configured handlers, told for whom they answer. */
+  private handlersFor({ call, onLongWait }: McpRemoteCallOptions): McpStatelessInputHandlers {
+    const { onElicit, onSample } = this.remoteOptions.input ?? {};
+    const answering = (handler: typeof onElicit) =>
+      handler && call
+        ? (params: Record<string, unknown>) => {
+            onLongWait?.();
+            return handler(params, call);
+          }
+        : undefined;
+    return { onElicit: answering(onElicit), onSample: answering(onSample) };
   }
 
   async listResources(params?: ListPageParams): Promise<{ resources: unknown[]; nextCursor?: string }> {
@@ -89,8 +159,8 @@ export class McpStatelessClientAdapter implements RemoteClientLike {
     };
   }
 
-  async readResource(params: { uri: string }): Promise<unknown> {
-    return this.client.readResource(params.uri);
+  async readResource(params: { uri: string }, options: McpRemoteCallOptions = {}): Promise<unknown> {
+    return this.client.readResource(params.uri, this.limitsOf(options));
   }
 
   async listPrompts(params?: ListPageParams): Promise<{ prompts: unknown[]; nextCursor?: string }> {
@@ -101,8 +171,11 @@ export class McpStatelessClientAdapter implements RemoteClientLike {
     };
   }
 
-  async getPrompt(params: { name: string; arguments?: Record<string, string> }): Promise<unknown> {
-    return this.client.getPrompt(params.name, params.arguments ?? {});
+  async getPrompt(
+    params: { name: string; arguments?: Record<string, string> },
+    options: McpRemoteCallOptions = {},
+  ): Promise<unknown> {
+    return this.client.getPrompt(params.name, params.arguments ?? {}, this.limitsOf(options));
   }
 
   async close(): Promise<void> {

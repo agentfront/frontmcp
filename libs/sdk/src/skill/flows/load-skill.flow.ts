@@ -71,7 +71,7 @@ const { Stage } = FlowHooksOf<'skills:load'>(name);
  * @example MCP Request
  * ```json
  * {
- *   "method": "skills/load",
+ *   "method": "frontmcp/skills/load",
  *   "params": {
  *     "skillIds": ["review-pr", "suggest-fixes"],
  *     "format": "full"

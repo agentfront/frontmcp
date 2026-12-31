@@ -372,6 +372,19 @@ function detectViewport() {
   return undefined;
 }
 
+// The names MCP Apps has for these fields, and the ones FrontMCP had for them before
+var HOST_CONTEXT_NAMES = { timeZone: 'timezone', safeAreaInsets: 'safeArea', containerDimensions: 'viewport' };
+
+function withBothNames(hostContext) {
+  var named = Object.assign({}, hostContext);
+  for (var name in HOST_CONTEXT_NAMES) {
+    var alias = HOST_CONTEXT_NAMES[name];
+    if (named[name] !== undefined) named[alias] = named[name];
+    else if (named[alias] !== undefined) named[name] = named[alias];
+  }
+  return named;
+}
+
 function __applyHostTheme(theme) {
   // Follow a host-supplied theme: <meta name="color-scheme"> sets the frame's
   // canvas and form controls (a widget's own :root color-scheme still wins),
@@ -493,6 +506,7 @@ var OpenAIAdapter = {
     takeData(sdk);
     // The Apps SDK re-dispatches the changed globals in an 'openai:set_globals' event.
     window.addEventListener('openai:set_globals', function(event) {
+      if (!context.sdk) return;
       var globals = (event && event.detail && event.detail.globals) || window.openai || {};
       takeData(globals);
       if (globals.theme && globals.theme !== context.hostContext.theme) {
@@ -580,6 +594,7 @@ var ExtAppsAdapter = {
   requestId: 0,
   hostCapabilities: {},
   handshakeSettled: false,
+  hasLeft: false,
   pendingSize: null,
   modelContext: null,
   canHandle: function() {
@@ -642,6 +657,8 @@ var ExtAppsAdapter = {
     if (!this.isOriginTrusted(event.origin)) return;
     var data = event.data;
     if (!data || typeof data !== 'object' || data.jsonrpc !== '2.0') return;
+    // Once window.openai is used, only an answer to the handshake counts
+    if (this.hasLeft && !this.pendingRequests[data.id]) return;
 
     if ('id' in data && (data.result !== undefined || data.error !== undefined)) {
       var pending = this.pendingRequests[data.id];
@@ -669,10 +686,14 @@ var ExtAppsAdapter = {
     }
   },
   handleRequest: function(context, request, origin) {
-    // ui/resource-teardown: the host is about to unmount the view; reply once listeners have cleaned up.
-    if (request.method !== 'ui/resource-teardown') return;
-    window.dispatchEvent(new CustomEvent('bridge:teardown', { detail: {} }));
-    window.parent.postMessage({ jsonrpc: '2.0', id: request.id, result: {} }, origin);
+    var answer = { jsonrpc: '2.0', id: request.id, result: {} };
+    if (request.method === 'ui/resource-teardown') {
+      // The host is about to unmount the view; reply once listeners have cleaned up.
+      window.dispatchEvent(new CustomEvent('bridge:teardown', { detail: {} }));
+    } else if (request.method !== 'ping') {
+      answer = { jsonrpc: '2.0', id: request.id, error: { code: -32601, message: 'Method not found' } };
+    }
+    window.parent.postMessage(answer, origin);
   },
   handleNotification: function(context, notification) {
     var params = notification.params || {};
@@ -695,6 +716,7 @@ var ExtAppsAdapter = {
         window.dispatchEvent(new CustomEvent('tool:result', { detail: params }));
         break;
       case 'ui/notifications/host-context-changed':
+        params = withBothNames(params);
         // Also for the page of a later call, which takes the context from the handshake
         var handshake = (window.__frontmcpHandshake || {}).result;
         if (handshake) handshake.hostContext = Object.assign({}, handshake.hostContext, params);
@@ -777,14 +799,14 @@ var ExtAppsAdapter = {
 
     return new Promise(function(resolve, reject) {
       var timeout = setTimeout(function() {
-        delete self.pendingRequests[id];
-        // Handshake timeout is non-fatal — notifications may still arrive
+        // Not fatal: the host may still answer, and sends the tool's data only after that
         self.settleHandshake();
         resolve();
       }, patience);
 
       // The host knows MCP Apps and said no: the widget goes on without a host, and without its window.openai
       function endRefused() {
+        if (self.hasLeft) return;
         window.__frontmcpHandshake = { refused: true };
         self.settleHandshake();
         resolve();
@@ -794,8 +816,15 @@ var ExtAppsAdapter = {
         resolve: function(result) {
           var isValid = isRecord(result) && isRecordOrMissing(result.hostCapabilities) && isRecordOrMissing(result.hostContext);
           if (!isValid) return endRefused();
+          var isKnownHost = Boolean((window.__frontmcpHandshake || {}).result);
+          result = Object.assign({}, result, { hostContext: withBothNames(result.hostContext) });
           window.__frontmcpHandshake = { origin: self.trustedOrigin, result: result };
           self.acceptHost(context, result);
+          if (self.hasLeft) {
+            self.hasLeft = false;
+            context.returnToExtApps();
+          }
+          if (isKnownHost) return resolve();
           // Send ui/notifications/initialized to tell the host the view is ready.
           // Per MCP Apps spec, the host waits for this before sending tool-result.
           var targetOrigin = self.trustedOrigin || '*';
@@ -844,8 +873,9 @@ var ExtAppsAdapter = {
     if (result.hostContext) context.notifyContextChange(result.hostContext);
     this.settleHandshake();
   },
+  // The host may answer the handshake later, and is used from then on
   leave: function() {
-    window.removeEventListener('message', this.listener);
+    this.hasLeft = true;
   },
   settleHandshake: function() {
     // Deliver the latest size requested while no host origin was trusted.
@@ -1189,14 +1219,14 @@ function FrontMcpBridge() {
   this._adapter = null;
   this._initialized = false;
   this._context = {
-    hostContext: {
+    hostContext: withBothNames({
       theme: detectTheme(),
       displayMode: 'inline',
       locale: detectLocale(),
       userAgent: detectUserAgent(),
       safeArea: DEFAULT_SAFE_AREA,
       viewport: detectViewport()
-    },
+    }),
     toolInput: {},
     toolOutput: undefined,
     structuredContent: undefined,
@@ -1264,7 +1294,12 @@ FrontMcpBridge.prototype.initialize = function() {
     var openAiAdapter = self._adapter.id === 'ext-apps' && findOpenAiAdapter();
     // The page of a call may have replaced this one meanwhile, with a bridge of its own
     if (!openAiAdapter || window.FrontMcpBridge !== self) return;
-    self._adapter.leave();
+    var extAppsAdapter = self._adapter;
+    self._context.returnToExtApps = function() {
+      self._adapter = extAppsAdapter;
+      self._context.sdk = null;
+    };
+    extAppsAdapter.leave();
     self._adapter = openAiAdapter;
     return openAiAdapter.initialize(self._context);
   }).then(function() {

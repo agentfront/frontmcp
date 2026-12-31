@@ -26,6 +26,7 @@ import rootsListChangedNotificationHandler from './roots-list-changed-notificati
 import skillsGetRequestHandler from './skills-get-request.handler';
 import skillsListRequestHandler from './skills-list-request.handler';
 import skillsLoadRequestHandler from './skills-load-request.handler';
+import { OLD_SKILLS_LOAD_METHOD, OLD_SKILLS_SEARCH_METHOD } from './skills-mcp.types';
 import skillsSearchRequestHandler from './skills-search-request.handler';
 import subscribeRequestHandler from './subscribe-request.handler';
 import tasksCancelRequestHandler from './tasks-cancel-request.handler';
@@ -119,11 +120,18 @@ export function createMcpHandlers(options: McpHandlerOptions) {
 
   // Skills handlers are available when the scope serves skills: it has some, or a plugin registers
   // them at runtime (a session opened before they load still gets the methods).
-  // skills/search and skills/load are FrontMCP's own methods; skills/list, skills/get and
+  // The search and the load are FrontMCP's own methods, also under their names of 1.x; skills/list, skills/get and
   // resources/directory/read are the SEP-2640 extension's, served with the skill:// resources they point at
   const skillRegistry = options.scope?.skills;
   const servesSkills = skillRegistry?.servesSkills?.() ?? skillRegistry?.hasAny();
-  const skillsHandler = servesSkills ? [skillsSearchRequestHandler(options), skillsLoadRequestHandler(options)] : [];
+  const skillsHandler = servesSkills
+    ? [
+        skillsSearchRequestHandler(options),
+        skillsSearchRequestHandler(options, OLD_SKILLS_SEARCH_METHOD),
+        skillsLoadRequestHandler(options),
+        skillsLoadRequestHandler(options, OLD_SKILLS_LOAD_METHOD),
+      ]
+    : [];
   const skillsExtensionHandlers =
     servesSkills && servesSkillResources(options.scope)
       ? [
