@@ -43,6 +43,7 @@ async function vaultWith(
   env: Env,
   options: Partial<AuthProvidersVaultOptions> = {},
   logger = mockLogger(),
+  { registerAuthProvidersVault: register } = { registerAuthProvidersVault },
 ): Promise<AuthProvidersVault> {
   for (const name of envNames) {
     if (env[name] === undefined) delete process.env[name];
@@ -52,9 +53,9 @@ async function vaultWith(
   const registry = {
     addDynamicProviders: async (providers: ProviderType[]) => void registered.push(...providers),
   } as unknown as ProviderRegistry;
-  await registerAuthProvidersVault(registry, { providers: [jira], ...options }, storage, logger);
+  await register(registry, { providers: [jira], ...options }, storage, logger);
   const vaultProvider = registered.find(
-    (provider) => (provider as { provide?: unknown }).provide === AUTH_PROVIDERS_VAULT,
+    (provider) => String((provider as { provide?: unknown }).provide) === String(AUTH_PROVIDERS_VAULT),
   );
   return (vaultProvider as unknown as { useFactory: (...args: unknown[]) => AuthProvidersVault }).useFactory(
     logger,
@@ -173,4 +174,37 @@ describe('authProvidersVault falling back to JWT_SECRET', () => {
       await (await vaultWith(storage, { VAULT_SECRET: OLD_SECRET })).getCredential('s', 'jira', 'user', 'alice'),
     ).toEqual(token);
   });
+
+  it.each(['under-32-bytes', 'under,32,bytes'])(
+    'names the way to a long VAULT_SECRET that keeps what a shorter JWT_SECRET encrypted (%s)',
+    async (short) => {
+      const storage = await connectedStorage();
+      const logger = mockLogger();
+      await jest.isolateModulesAsync(async () => {
+        const vault = await vaultWith(
+          storage,
+          { JWT_SECRET: short },
+          {},
+          logger,
+          await import('../auth-providers.providers'),
+        );
+        await vault.storeCredential('s', 'jira', token, 'user', 'alice');
+        await vault.storeCredential('s', 'jira', token, 'user', 'bob');
+      });
+      const [message] = logger.warn.mock.calls[0];
+      expect(message).toContain('set it to a long value, and VAULT_SECRET_PREVIOUS to the value of JWT_SECRET,');
+      expect(message).toContain('If JWT_SECRET contains a comma, set authProvidersVault.keys instead');
+      expect(message).not.toContain(short);
+
+      const moved = { JWT_SECRET: short, VAULT_SECRET: NEW_SECRET };
+      const without = await vaultWith(storage, moved);
+      const withPrevious = short.includes(',')
+        ? await vaultWith(storage, moved, { keys: [{ secret: NEW_SECRET }, { secret: short }] })
+        : await vaultWith(storage, { ...moved, VAULT_SECRET_PREVIOUS: short });
+
+      expect(await without.getCredential('s', 'jira', 'user', 'alice')).toBeNull();
+      expect(await withPrevious.getCredential('s', 'jira', 'user', 'alice')).toEqual(token);
+      expect(await withPrevious.getCredential('s', 'jira', 'user', 'bob')).toEqual(token);
+    },
+  );
 });

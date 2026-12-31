@@ -172,6 +172,9 @@ describe('breaking-changes catalog', () => {
       'BC-173',
       'BC-174',
       'BC-175',
+      'BC-176',
+      'BC-177',
+      'BC-178',
     ]);
   });
 

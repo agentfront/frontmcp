@@ -461,6 +461,7 @@ test.each([
 });
 ```
 
+- A time limit in ms after the function, as in Jest, replaces `testTimeout` for that test: `test('imports a large file', async ({ mcp }) => { … }, 120_000)`. `test.each`, `test.only` and `test.skip` take one too.
 - `server.info.pid` is the pid of the process that listens on the port. `server.restart()` reconnects `mcp` and every client made with `server.createClient()`.
 - `mcp.logs` holds the log notifications the client received; `server.getLogs()` holds the server process output. They are different sources.
 - `mcp.intercept.failMethod(method, message)` makes matching calls reject with `message`; the returned function removes it.

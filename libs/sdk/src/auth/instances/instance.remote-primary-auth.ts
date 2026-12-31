@@ -13,6 +13,7 @@ import {
   severalAllowedHostsWarning,
   strictRequestHost,
 } from '../request-host-checks';
+import { warnIfJwtSecretIsShort } from '../short-jwt-secret';
 import { acceptsLoopbackAudience, checkedAllowedHosts, severalAllowedHostnames } from '../transparent-audience';
 
 export class RemotePrimaryAuth extends FrontMcpAuth<TransparentAuthOptions> {
@@ -56,6 +57,7 @@ export class RemotePrimaryAuth extends FrontMcpAuth<TransparentAuthOptions> {
     this.warnWithoutConfiguredAudience(scope);
     this.warnOfSeveralAllowedHosts(scope);
     this.describeAudienceRequirement(scope);
+    warnIfJwtSecretIsShort(scope.logger, scope.metadata.authProvidersVault);
     if (this.options.resourceMetadata?.clientId === true && !this.options.clientId) {
       scope.logger.warn(
         'auth.resourceMetadata.clientId is true but auth.clientId is not set, so the protected resource metadata ' +

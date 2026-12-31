@@ -368,6 +368,10 @@ without asking every user to connect again: the first secret encrypts, and every
 - With only `VAULT_SECRET` (or `JWT_SECRET`) set, nothing changes: credentials keep the key id earlier releases wrote,
   so instances on an earlier 1.15 release read what newer ones write.
 
+Moving from `JWT_SECRET` to `VAULT_SECRET` is such a change too: `<old>` below is the value of `JWT_SECRET`. A server in
+`transparent` mode whose `JWT_SECRET` is under 32 bytes says so at startup; 2.0 does not use it for links and stored
+credentials.
+
 Runbook, with every instance on this release or later:
 
 1. Generate the new secret, for example `openssl rand -base64 32`.

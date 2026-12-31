@@ -43,6 +43,7 @@ import {
   UnsupportedTransportTypeError,
 } from '../errors/transport.errors';
 import { answerValidator } from '../schema/answer-validator';
+import { withAnswerLimit } from './answer-limit';
 import type {
   McpCapabilityChangeCallback,
   McpCapabilityChangeEvent,
@@ -1025,7 +1026,7 @@ export class McpClientService {
     const { transportType, url } = request;
     const options = {
       requestInit: headers ? { headers } : undefined,
-      fetch: this.remoteFetchOf(request, headers, requestScopes),
+      fetch: withAnswerLimit(this.remoteFetchOf(request, headers, requestScopes)),
     };
 
     switch (transportType) {
@@ -1058,7 +1059,7 @@ export class McpClientService {
   ): Transport {
     return new SSEClientTransport(new URL(request.url), {
       requestInit: headers ? { headers } : undefined,
-      fetch: this.remoteFetchOf(request, headers, requestScopes),
+      fetch: withAnswerLimit(this.remoteFetchOf(request, headers, requestScopes)),
     });
   }
 

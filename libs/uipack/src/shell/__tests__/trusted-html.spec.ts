@@ -285,6 +285,13 @@ describe('a value that fills a URL attribute', () => {
     expect(written).toEqual([]);
   }, 60_000);
 
+  /** Quadratic work takes 256 times as long for 16 times the length. A slow or busy machine stays far below 80. */
+  function expectLinear(timeOf: (count: number) => number, count: number) {
+    const least = (length: number) => Math.min(...Array.from({ length: 4 }, () => timeOf(length)));
+
+    expect(least(count) / Math.max(least(count / 16), 1)).toBeLessThan(80);
+  }
+
   it.each(['<a', '<a ', '<a/b=', '<a href=', '<a b="', '<a b=\'" ', ' href =', 'title="<" ', '<!-- <a b="'])(
     'reads a long run of %s in linear time',
     (part) => {
@@ -294,10 +301,8 @@ describe('a value that fills a URL attribute', () => {
         html`${markup}${'x'}`;
         return performance.now() - start;
       };
-      const short = Math.min(timeOf(50_000), timeOf(50_000), timeOf(50_000));
-      const fourTimesAsLong = Math.min(timeOf(200_000), timeOf(200_000));
 
-      expect(fourTimesAsLong).toBeLessThan(10 * Math.max(short, 10));
+      expectLinear(timeOf, 200_000);
     },
     120_000,
   );
@@ -310,9 +315,8 @@ describe('a value that fills a URL attribute', () => {
       html(Object.assign(strings, { raw: strings }), ...values);
       return performance.now() - start;
     };
-    const short = Math.min(timeOf(5_000), timeOf(5_000), timeOf(5_000));
 
-    expect(Math.min(timeOf(20_000), timeOf(20_000))).toBeLessThan(10 * Math.max(short, 10));
+    expectLinear(timeOf, 20_000);
   }, 120_000);
 });
 

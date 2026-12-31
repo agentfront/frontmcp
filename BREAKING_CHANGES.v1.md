@@ -4602,3 +4602,79 @@ my-server find-orders --no-late     # sends { "late": false }, as --late false d
 ```
 
 **Automatic fix:** no
+
+## BC-176: 1.15.14: an answer of a remote app has a size limit of 16 MiB
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+An answer that a remote app (`App.remote()`) sends over Streamable HTTP or SSE is read up to 16 MiB: the whole body of a JSON answer, or each event of an event stream. The answer that goes over the limit is ended, and the call that waits for it fails. The next call works. Remote apps with `protocolVersion: '2026-07-28'` have this limit already, and so has every remote app in 2.0. It has no option.
+
+To change: let the remote send large data in parts, or as a link to a resource.
+
+**Before:**
+
+```typescript
+// The remote answers with 20 MiB of text, and the server holds all of it
+await mcp.tools.call('archive:export', {});
+```
+
+**After:**
+
+```typescript
+// The remote has a tool that sends one part at a time
+await mcp.tools.call('archive:export', { page: 1 });
+```
+
+**Automatic fix:** no
+
+## BC-177: 1.15.14: a server of several instances says where it records used client assertions
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+For a server with `auth.clientCredentials: true` and a `private_key_jwt` entry in `dcr.clients`. Such a client gets one token for each client assertion, and the server records which ones were used in `auth.tokenStorage`. A serverless or distributed server without a persistent `tokenStorage` keeps that record in the memory of each instance. It starts as before, and one warning says so: `Used client assertions (private_key_jwt) are recorded once per instance`. With `future: { strictClientAssertionStorage: true }`, it does not start, as in 2.0. With the option, it does not start on a storage without a conditional write (Cloudflare KV) either.
+
+To change: set `auth.tokenStorage` to a storage that all instances share, such as Redis.
+
+**Before:**
+
+```typescript
+// FRONTMCP_DEPLOYMENT_MODE=serverless
+auth: { mode: 'local', clientCredentials: true, dcr: { clients: [signingAgent] } },
+```
+
+**After:**
+
+```typescript
+auth: {
+  mode: 'local',
+  clientCredentials: true,
+  dcr: { clients: [signingAgent] },
+  tokenStorage: { redis: { host: 'redis.internal', port: 6379 } },
+},
+```
+
+**Automatic fix:** no
+
+## BC-178: 1.15.14: a server names a `JWT_SECRET` under 32 bytes that stands in for a `VAULT_SECRET`
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Without a `VAULT_SECRET`, a server signs `requestState` (`elicit()` and `sample()` for clients on MCP 2026-07-28) and connect links with `JWT_SECRET`, and encrypts what `authProvidersVault` keeps in a shared store with it. This stays so for a `JWT_SECRET` of any length. In `transparent` mode, a server whose `JWT_SECRET` has fewer than 32 bytes now says so in one warning at startup, with what it uses it for. The other modes check that length already. 2.0 does not use such a `JWT_SECRET` for `requestState` and connect links, and never uses `JWT_SECRET` for stored credentials.
+
+To change: set `VAULT_SECRET` to a long value, the same on every instance. If `authProvidersVault` keeps credentials in a shared store, set `VAULT_SECRET_PREVIOUS` to the value of `JWT_SECRET` at the same time. Without that, the stored credentials cannot be read any more, and their users connect again. For a `JWT_SECRET` that contains a comma, use `authProvidersVault.keys` in place of both variables.
+
+**Before:**
+
+```bash
+JWT_SECRET="<fewer than 32 bytes>"
+```
+
+**After:**
+
+```bash
+JWT_SECRET="<fewer than 32 bytes>"
+VAULT_SECRET="<openssl rand -hex 32>"
+VAULT_SECRET_PREVIOUS="<the value of JWT_SECRET>"   # only for stored credentials
+```
+
+**Automatic fix:** no

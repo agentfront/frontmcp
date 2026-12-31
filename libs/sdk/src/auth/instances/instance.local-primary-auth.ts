@@ -1,4 +1,5 @@
 import {
+  AuthInvalidInputError,
   clientAuthMethodToRecord,
   createSecureStore,
   createTokenStorageAdapter,
@@ -60,6 +61,7 @@ import { acceptsIssuingServer, issuingServerClaim, TokenNotAvailableError } from
 import {
   fetchWithoutRedirect,
   getEnv,
+  getRuntimeContext,
   isProduction,
   MemoryStorageAdapter,
   randomBytes,
@@ -114,6 +116,7 @@ import WellKnownPrmFlow from '../flows/well-known.prm.flow';
 import { ISSUING_SERVER_NOT_CHECKED_WARNING, strictRequestHost } from '../request-host-checks';
 import { createSecureStoreProviders } from '../secure-store';
 import { secureStoreContextExtension } from '../secure-store/secure-store.context-extension';
+import { MIN_HS256_SECRET_BYTES } from '../short-jwt-secret';
 import { checkedAllowedHosts } from '../transparent-audience';
 import { userStoreIssuerOf, type ServerAuthLayout } from '../user-store-issuer';
 
@@ -140,9 +143,6 @@ export type LocalPrimaryAuthOptions = PublicAuthOptions | StaticAuthOptions | Lo
 // V8-isolate runtimes (Cloudflare Workers) forbid generating random values in
 // global/module-eval scope. The constructor (which runs while a Scope is built,
 // inside a request handler on Workers) calls this, where random is allowed.
-/** RFC 7518 §3.2 — HS256 requires a key at least as long as the SHA-256 output. */
-const MIN_HS256_SECRET_BYTES = 32;
-
 let defaultNoAuthSecret: Uint8Array | undefined;
 function getDefaultNoAuthSecret(): Uint8Array {
   if (!defaultNoAuthSecret) {
@@ -447,6 +447,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   private readonly publicReturnAddress: boolean;
   /** `future.limitGrantAge`: a sign-in ends 90 days after its start, however often it is refreshed. */
   private readonly limitsGrantAge: boolean;
+  /** `future.strictClientAssertionStorage`: refuse to start when each instance would record used assertions itself. */
+  private readonly strictAssertionStorage: boolean;
   private notedUnboundConnectLinks = false;
   /** `future.strictRequestHost`: the 2.0 checks of what the request Host may decide. */
   readonly strictRequestHost: boolean;
@@ -690,6 +692,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     this.publicReturnAddress = this.providers.getActiveScope().metadata.future?.publicReturnAddress === true;
     this.limitsGrantAge = this.providers.getActiveScope().metadata.future?.limitGrantAge === true;
     this.strictRequestHost = strictRequestHost(this.providers.getActiveScope());
+    this.strictAssertionStorage =
+      this.providers.getActiveScope().metadata.future?.strictClientAssertionStorage === true;
     // Boot-time host fallback for the issuer. Previously hard-coded to
     // 'localhost', which produced wrong issuer/discovery URLs behind a proxy
     // or tunnel (#467). An explicit `local.issuer` (preferred) or the
@@ -1193,6 +1197,42 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     } catch (error) {
       this.logger.warn(`Replay guard unavailable: ${String(error)}`);
       return true;
+    }
+  }
+
+  /**
+   * A `private_key_jwt` client gets one token for each assertion, so all instances have to see which ones were used.
+   * Where each would record that itself, say so, or refuse to start (`future.strictClientAssertionStorage`).
+   */
+  private async checkAssertionStorage(): Promise<void> {
+    const clients = this.isClientCredentialsEnabled() ? this.getDcrConfig()?.clients : undefined;
+    if (!clients?.some(({ tokenEndpointAuthMethod }) => tokenEndpointAuthMethod === 'private_key_jwt')) return;
+    const reason = await this.whyAssertionsStayInOneInstance();
+    if (!reason) return;
+    const message =
+      `Used client assertions (private_key_jwt) are recorded once per instance: ${reason}. ` +
+      'Set auth.tokenStorage to a storage that all instances share, such as Redis.';
+    if (this.strictAssertionStorage) throw new AuthInvalidInputError(message);
+    this.logger.warn(
+      `${message} future: { strictClientAssertionStorage: true } refuses to start instead, the default in 2.0.`,
+    );
+  }
+
+  private async whyAssertionsStayInOneInstance(): Promise<string | undefined> {
+    const { storageAdapter } = this;
+    if (!storageAdapter || storageAdapter instanceof MemoryStorageAdapter) {
+      const { deployment } = getRuntimeContext();
+      const hasInstances = deployment === 'serverless' || deployment === 'distributed';
+      return hasInstances ? `this ${deployment} server keeps them in memory` : undefined;
+    }
+    // Without the option, the first assertion says it: a storage is not written to at the start in 1.x
+    if (!this.strictAssertionStorage) return undefined;
+    try {
+      await storageAdapter.set(`assertion-probe:${randomUUID()}`, '1', { ifNotExists: true, ttlSeconds: 1 });
+      return undefined;
+    } catch (error) {
+      if (isUnsupportedOperation(error)) return 'auth.tokenStorage has no conditional write';
+      throw error;
     }
   }
 
@@ -2279,6 +2319,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // Swap in persistent (Redis/SQLite) stores when configured. Runs before the
     // server signals ready, so flows always see the final store instances.
     await this.initializeStores();
+    await this.checkAssertionStorage();
 
     // Bridge declarative `auth.providers` (local-mode multi-provider
     // orchestration) into the upstream-provider registry so the federated

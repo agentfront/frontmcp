@@ -1904,5 +1904,38 @@
     "old": "my-server find-orders               # sends { \"late\": false }, although nobody said so",
     "new": "my-server find-orders               # sends {}\nmy-server find-orders --no-late     # sends { \"late\": false }, as --late false does",
     "migration": "What `frontmcp build --target cli` and `--target node` write does this after a new build:\n\n- An optional yes/no option that is left out is not sent, so the tool's own case for it applies. 1.15.13 sends `false`. `--no-<option>` and `--<option> false` send `false`. A required yes/no option that is left out still counts as `false`, and a default in the input's schema is sent as before.\n- A list of numbers (`--ids 1 2`), a choice between numbers, an input whose name starts with `no`, and an object input with a default reach the tool. Up to 1.15.13 such a call fails, or leaves the value out.\n- `dist/cli` and `dist/node` have a `package.json`. It marks the bundles as CommonJS, so a project with `\"type\": \"module\"` builds and runs, and lists the packages the bundles load from `node_modules`. A `package.json` of your own there stays as it is, and the list is in `<name>.package.json`.\n- `install-<name>.sh` and `<name> install` copy the whole program and run `npm install` for these packages. Up to 1.15.13 the installed program stops with `Cannot find module '@frontmcp/sdk'`. When npm fails, the install fails, unless the packages are already found from the install folder. A single executable needs no npm.\n- The start script works through a symlink, such as the one npm makes for a global program. When the bundle is beside the symlink, that one runs, as before.\n- `frontmcp dev` in a project without `tsx` names the command that installs it.\n\nThe error of a tool stays on stdout, with exit code 1. In 2.0 it is on stderr.\n\nTo change: nothing, unless a script needs the `false` of an optional option that it does not give: add `--no-<option>` there."
+  },
+  {
+    "id": "BC-176",
+    "title": "1.15.14: an answer of a remote app has a size limit of 16 MiB",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "1.15.14",
+    "old": "// The remote answers with 20 MiB of text, and the server holds all of it\nawait mcp.tools.call('archive:export', {});",
+    "new": "// The remote has a tool that sends one part at a time\nawait mcp.tools.call('archive:export', { page: 1 });",
+    "migration": "An answer that a remote app (`App.remote()`) sends over Streamable HTTP or SSE is read up to 16 MiB: the whole body of a JSON answer, or each event of an event stream. The answer that goes over the limit is ended, and the call that waits for it fails. The next call works. Remote apps with `protocolVersion: '2026-07-28'` have this limit already, and so has every remote app in 2.0. It has no option.\n\nTo change: let the remote send large data in parts, or as a link to a resource."
+  },
+  {
+    "id": "BC-177",
+    "title": "1.15.14: a server of several instances says where it records used client assertions",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "1.15.14",
+    "old": "// FRONTMCP_DEPLOYMENT_MODE=serverless\nauth: { mode: 'local', clientCredentials: true, dcr: { clients: [signingAgent] } },",
+    "new": "auth: {\n  mode: 'local',\n  clientCredentials: true,\n  dcr: { clients: [signingAgent] },\n  tokenStorage: { redis: { host: 'redis.internal', port: 6379 } },\n},",
+    "migration": "For a server with `auth.clientCredentials: true` and a `private_key_jwt` entry in `dcr.clients`. Such a client gets one token for each client assertion, and the server records which ones were used in `auth.tokenStorage`. A serverless or distributed server without a persistent `tokenStorage` keeps that record in the memory of each instance. It starts as before, and one warning says so: `Used client assertions (private_key_jwt) are recorded once per instance`. With `future: { strictClientAssertionStorage: true }`, it does not start, as in 2.0. With the option, it does not start on a storage without a conditional write (Cloudflare KV) either.\n\nTo change: set `auth.tokenStorage` to a storage that all instances share, such as Redis."
+  },
+  {
+    "id": "BC-178",
+    "title": "1.15.14: a server names a `JWT_SECRET` under 32 bytes that stands in for a `VAULT_SECRET`",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "1.15.14",
+    "old": "JWT_SECRET=\"<fewer than 32 bytes>\"",
+    "new": "JWT_SECRET=\"<fewer than 32 bytes>\"\nVAULT_SECRET=\"<openssl rand -hex 32>\"\nVAULT_SECRET_PREVIOUS=\"<the value of JWT_SECRET>\"   # only for stored credentials",
+    "migration": "Without a `VAULT_SECRET`, a server signs `requestState` (`elicit()` and `sample()` for clients on MCP 2026-07-28) and connect links with `JWT_SECRET`, and encrypts what `authProvidersVault` keeps in a shared store with it. This stays so for a `JWT_SECRET` of any length. In `transparent` mode, a server whose `JWT_SECRET` has fewer than 32 bytes now says so in one warning at startup, with what it uses it for. The other modes check that length already. 2.0 does not use such a `JWT_SECRET` for `requestState` and connect links, and never uses `JWT_SECRET` for stored credentials.\n\nTo change: set `VAULT_SECRET` to a long value, the same on every instance. If `authProvidersVault` keeps credentials in a shared store, set `VAULT_SECRET_PREVIOUS` to the value of `JWT_SECRET` at the same time. Without that, the stored credentials cannot be read any more, and their users connect again. For a `JWT_SECRET` that contains a comma, use `authProvidersVault.keys` in place of both variables."
   }
 ]
