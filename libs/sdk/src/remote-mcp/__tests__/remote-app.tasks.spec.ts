@@ -104,6 +104,38 @@ describe('a remote app that answers with tasks', () => {
     expect(called()).toEqual(['tools/call', 'tasks/get', 'tasks/get']);
   });
 
+  it('waits for a remote that is away for some seconds, and does not stop its task', async () => {
+    let awayUntil = 0;
+    const { service, called } = await remote(({ method }) => {
+      if (method === 'tools/call') {
+        awayUntil = Date.now() + 1_500;
+        return { ...TASK, resultType: 'task' };
+      }
+      return Date.now() < awayUntil ? new TypeError('fetch failed') : DONE;
+    });
+
+    expect(await service.callTool('far', 'export', {})).toMatchObject(DONE.result);
+    expect(called()).not.toContain('tasks/cancel');
+    expect(called().filter((method) => method === 'tools/call')).toHaveLength(1);
+  });
+
+  it.each([
+    ['the handler of a question fails', { ...TASK, status: 'input_required', inputRequests: { q: QUESTION } }, true],
+    ['the remote tells no valid state', { ...TASK, taskId: 'other' }, true],
+    ['the task failed', { ...TASK, status: 'failed', error: { code: 1, message: 'no' } }, false],
+    ['the task was cancelled', { ...TASK, status: 'cancelled' }, false],
+  ])('asks the remote to stop the task when the call fails and the task goes on: %s', async (_name, state, stops) => {
+    const onElicit = () => Promise.reject(new Error('nobody there'));
+    const { service, called } = await remote(
+      ({ method }) => (method === 'tools/call' ? { ...TASK, resultType: 'task' } : method === 'tasks/get' ? state : {}),
+      { input: { onElicit } },
+    );
+
+    await expect(service.callTool('far', 'export', {})).rejects.toThrow();
+    expect(called().includes('tasks/cancel')).toBe(stops);
+    expect(called().filter((method) => method === 'tools/call')).toHaveLength(1);
+  });
+
   it('declares no tasks with `tasks: false`, and then takes none', async () => {
     const { service, declared, called } = await remote(() => ({ ...TASK, resultType: 'task' }), { tasks: false });
 

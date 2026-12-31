@@ -14,6 +14,7 @@ const remote = (name: string, client?: RemoteClientOptions) =>
     remote('answers', {
       input: { onElicit: ({ message }) => ({ action: 'accept', content: { ok: message === 'Export?' } }) },
     }),
+    remote('fails-to-answer', { input: { onElicit: () => Promise.reject(new Error('Nobody is there')) } }),
     remote('hurries', { maxWaitMs: 400 }),
     remote('declares-none', { tasks: false }),
     remote('shows-pages', { ui: true }),

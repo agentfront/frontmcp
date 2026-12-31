@@ -109,8 +109,12 @@ const DEFAULT_TTL_MS = 60_000;
 const LISTENING_POLL_INTERVAL_MS = 15_000;
 /** The longest delay that a timer keeps. */
 const MAX_TIMER_MS = 2_147_483_647;
-/** The rounds in a row without a usable answer that end the wait. */
-const MAX_FAILURES = 5;
+/** The answers in a row that no task may have, after which the wait ends. */
+const MAX_INVALID_ANSWERS = 5;
+/** The longest pause that grows while the server gives no answer. */
+const MAX_BACKOFF_MS = 15_000;
+/** How long a server may give no answer when nothing else limits the wait. */
+const MAX_SILENCE_MS = 5 * 60_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -180,18 +184,26 @@ function hasDetails(status: RemoteTaskStatus, value: Record<string, unknown>): b
 }
 
 /** A request about a task that got no answer, or one that says "later": it is worth sending again. */
-class UnansweredRequest extends Error {}
+class UnansweredRequest extends Error {
+  constructor(
+    cause: unknown,
+    readonly retryAfterMs = 0,
+  ) {
+    super('The server gave no answer', { cause });
+  }
+}
 
 /** `request`, whose failure without an answer to the question is an {@link UnansweredRequest}. */
 async function answered<T>(request: Promise<T>): Promise<T> {
   try {
     return await request;
   } catch (error) {
-    const status = error instanceof McpStatelessError ? error.http?.status : undefined;
+    const http = error instanceof McpStatelessError ? error.http : undefined;
+    const status = http?.status;
     const isRefusal =
       status === undefined ? error instanceof McpStatelessError : status < 500 && ![408, 425, 429].includes(status);
     if (isRefusal) throw error;
-    throw new UnansweredRequest('The server gave no answer', { cause: error });
+    throw new UnansweredRequest(error, http?.retryAfterMs);
   }
 }
 
@@ -255,7 +267,8 @@ export class RemoteTask {
     const startedAt = Date.now();
     const lastMoment = startedAt + (options.maxWaitMs ?? this.defaultMaxWaitMs ?? Number.POSITIVE_INFINITY);
     let state = this.latest && hasDetails(this.latest.status, this.latest) ? this.latest : undefined;
-    let failures = 0;
+    let invalidAnswers = 0;
+    let silence: { since: number; polls: number; error: UnansweredRequest } | undefined;
 
     for (;;) {
       this.throwIfAborted(signal);
@@ -265,18 +278,26 @@ export class RemoteTask {
         const result = this.outcomeOf(state);
         if (result) return result;
         if (state.status === 'input_required') await this.answerQuestions(state, this.deadline(lastMoment), signal);
-        failures = 0;
+        invalidAnswers = 0;
+        silence = undefined;
       } catch (error) {
         this.throwIfAborted(signal);
-        if (!(error instanceof UnansweredRequest) && !(error instanceof RemoteTaskProtocolError)) throw error;
-        if (++failures === MAX_FAILURES) throw this.lostTouch(error);
+        if (error instanceof UnansweredRequest) {
+          silence = { since: silence?.since ?? Date.now(), polls: (silence?.polls ?? 0) + 1, error };
+        } else if (!(error instanceof RemoteTaskProtocolError) || ++invalidAnswers === MAX_INVALID_ANSWERS) {
+          throw error;
+        }
       }
 
       const deadline = this.deadline(lastMoment);
-      const left = deadline - Date.now();
-      if (left <= 0) throw this.waitedTooLong(deadline - startedAt);
+      const left = Math.min(deadline, silence ? silence.since + this.silenceAllowed(deadline) : deadline) - Date.now();
+      if (left <= 0) throw silence ? this.lostTouch(silence.error) : this.waitedTooLong(deadline - startedAt);
       const interval = Math.max(MIN_POLL_INTERVAL_MS, this.latest?.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS);
-      const pause = news.isLive && failures === 0 ? Math.max(interval, LISTENING_POLL_INTERVAL_MS) : interval;
+      let pause = news.isLive && invalidAnswers === 0 ? Math.max(interval, LISTENING_POLL_INTERVAL_MS) : interval;
+      if (silence) {
+        const backoff = Math.min(interval * 2 ** silence.polls, MAX_BACKOFF_MS);
+        pause = Math.max(interval, backoff, silence.error.retryAfterMs);
+      }
       const told = await news.next(Math.min(pause, left, MAX_TIMER_MS), signal);
       state = told && this.readNews(told);
     }
@@ -392,8 +413,12 @@ export class RemoteTask {
     });
   }
 
-  private lostTouch(error: UnansweredRequest | RemoteTaskProtocolError): McpStatelessError {
-    if (error instanceof RemoteTaskProtocolError) return error;
+  /** Only a wait without an end of its own is ended by the silence of the server. */
+  private silenceAllowed(deadline: number): number {
+    return deadline === Number.POSITIVE_INFINITY ? MAX_SILENCE_MS : Number.POSITIVE_INFINITY;
+  }
+
+  private lostTouch(error: UnansweredRequest): RemoteTaskWaitError {
     const { taskId } = this.reference;
     return new RemoteTaskWaitError(this.reference, `The server no longer tells how task ${taskId} is`, error.cause);
   }

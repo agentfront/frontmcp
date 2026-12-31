@@ -16,8 +16,9 @@ interface Sent {
   method: string;
   name: string | null;
   params: Json;
+  at: number;
 }
-type Answer = Json | Error | { status: number } | { error: Json };
+type Answer = Json | Error | { status: number; retryAfter?: string } | { error: Json };
 
 const TIMES = { createdAt: '2026-12-30T00:00:00Z', lastUpdatedAt: '2026-12-30T00:00:00Z' };
 const HANDLE = {
@@ -42,11 +43,14 @@ function peer(answer: (sent: Sent, nth: number) => Answer) {
   const sent: Sent[] = [];
   const fetchImpl = (async (_url: unknown, init?: RequestInit) => {
     const { id, method, params } = JSON.parse(String(init?.body)) as Json & { method: string; params: Json };
-    const entry = { method, name: new Headers(init?.headers).get('mcp-name'), params };
+    const entry = { method, name: new Headers(init?.headers).get('mcp-name'), params, at: Date.now() };
     sent.push(entry);
     const answered = answer(entry, sent.filter((one) => one.method === method).length);
     if (answered instanceof Error) throw answered;
-    if (typeof answered['status'] === 'number') return new Response('later', { status: answered['status'] });
+    if (typeof answered['status'] === 'number') {
+      const headers = answered['retryAfter'] ? { 'retry-after': String(answered['retryAfter']) } : undefined;
+      return new Response('later', { status: answered['status'], headers });
+    }
     const body = 'error' in answered && !('taskId' in answered) ? answered : { result: answered };
     return new Response(JSON.stringify({ jsonrpc: '2.0', id, ...body }), {
       headers: { 'content-type': 'application/json' },
@@ -217,6 +221,30 @@ describe('the wait for a task', () => {
 
     expect(await settled(client().callTool('report'))).toEqual(RESULT);
     expect(methods()).toEqual(['tools/call', 'tasks/get', 'tasks/get', 'tasks/get', 'tasks/get']);
+  });
+
+  it('waits longer after each poll without an answer, and as long as Retry-After says', async () => {
+    const away = { status: 503 };
+    const states: Answer[] = [away, away, away, { status: 503, retryAfter: '20' }, COMPLETED];
+    const { client, sent } = taskPeer(...states);
+
+    expect(await settled(client().callTool('report'))).toEqual(RESULT);
+    const polls = sent.filter(({ method }) => method === 'tasks/get').map(({ at }) => at);
+    expect(polls.slice(1).map((at, index) => at - polls[index])).toEqual([500, 1_000, 2_000, 20_000]);
+  });
+
+  it('goes on for as long as the task may take when the server is away, and for 5 minutes without such a limit', async () => {
+    const back = (after: number) =>
+      peer(({ method, at }) => {
+        if (method === 'tools/call') return { ...HANDLE, ttlMs: null };
+        return at - start < after ? new TypeError('fetch failed') : COMPLETED;
+      });
+    const start = Date.now();
+
+    expect(await settled(back(200_000).client().callTool('report'), 400_000)).toEqual(RESULT);
+    const silent = await settled(back(9_000_000).client().callTool('report'), 400_000);
+    expect(silent).toBeInstanceOf(RemoteTaskWaitError);
+    expect(Date.now() - start).toBeGreaterThan(400_000);
   });
 
   it('ends with the reference of the task when the server stays away', async () => {

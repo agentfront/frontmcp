@@ -12,6 +12,7 @@ import { z } from 'zod/v4';
 const port = parseInt(process.env['PORT'] ?? '3123', 10);
 const store = new InMemoryTaskStore();
 const runs: Record<string, number> = {};
+let awayUntil = 0;
 const text = (value: string) => ({ content: [{ type: 'text' as const, text: value }] });
 const question = (message: string) => ({
   method: 'elicitation/create' as const,
@@ -34,8 +35,11 @@ const handler = createMcpHandler(() => {
     return { handle, work };
   };
 
-  server.registerTool('export', { inputSchema: z.object({ ms: z.number() }) }, async ({ ms }, ctx) => {
+  // With `awayMs` the whole server answers 503 for that long after it made the task
+  const exportInput = z.object({ ms: z.number(), awayMs: z.number().default(0) });
+  server.registerTool('export', { inputSchema: exportInput }, async ({ ms, awayMs }, ctx) => {
     const { handle, work } = await start('export', ctx);
+    awayUntil = Date.now() + awayMs;
     setTimeout(() => void work.complete(text('exported')).catch(() => undefined), ms);
     return handle;
   });
@@ -64,5 +68,9 @@ const answer = toNodeHandler(handler);
 createServer((request, response) => {
   if (request.url === '/runs') return void response.end(JSON.stringify(runs));
   if (request.method === 'GET') return void response.end('ok');
+  if (Date.now() < awayUntil) {
+    response.statusCode = 503;
+    return void response.end('later');
+  }
   void answer(request, response);
 }).listen(port, '127.0.0.1');

@@ -75,6 +75,21 @@ test.describe('App.remote() to a server whose tools run as tasks', () => {
     expect(runs).toEqual({ confirm: 1 });
   });
 
+  test('waits for a remote that is away for some seconds, without a second run', async ({ mcp }) => {
+    const runs = await runsDuring(async () => {
+      const result = await mcp.tools.call('waits.export', { ms: 100, awayMs: 3_000 });
+      expect(result.text()).toBe('exported');
+    });
+    expect(runs).toEqual({ export: 1 });
+  });
+
+  test('stops the task when its question cannot be answered', async ({ mcp }) => {
+    const runs = await runsDuring(async () => {
+      expect(await mcp.tools.call('fails-to-answer.confirm', {})).toBeError();
+    });
+    expect(runs).toEqual({ confirm: 1, cancelled: 1 });
+  });
+
   test('fails when the task is not done in time, and stops it', async ({ mcp }) => {
     const late = await runsDuring(async () => {
       expect(await mcp.tools.call('hurries.export', { ms: 20_000 })).toBeError();

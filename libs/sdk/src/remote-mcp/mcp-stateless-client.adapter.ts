@@ -15,9 +15,12 @@ import { type ServerCapabilities } from '@frontmcp/protocol';
 import { DEFAULT_REMOTE_MAX_WAIT_MS, type RemoteClientOptions } from '../common';
 import {
   McpStatelessClient,
+  RemoteTaskCancelledError,
+  RemoteTaskFailedError,
   RemoteTaskWaitError,
   type McpStatelessClientOptions,
   type McpStatelessInputHandlers,
+  type RemoteTask,
 } from '../transport/mcp-20260728';
 import type { McpRemoteCallOptions } from './mcp-client.types';
 
@@ -43,6 +46,23 @@ export interface RemoteClientLike {
   ): Promise<unknown>;
   getServerCapabilities(): ServerCapabilities | undefined;
   close(): Promise<void>;
+}
+
+/** The longest a failed call waits for the remote to hear that its task is not needed. */
+const CANCEL_WAIT_MS = 2_000;
+
+/** Whether the task ended by itself, or the remote gives no answer: it may be away for a moment while the task runs. */
+function hasEnded(error: unknown): boolean {
+  if (error instanceof RemoteTaskWaitError) return error.cause !== undefined;
+  return error instanceof RemoteTaskFailedError || error instanceof RemoteTaskCancelledError;
+}
+
+/** Ends with `request` or after `ms`, whichever comes first, also when it fails. */
+async function withinMs(ms: number, request: Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise((resolve) => (timer = setTimeout(resolve, ms)));
+  await Promise.race([request.catch(() => undefined), late]);
+  clearTimeout(timer);
 }
 
 /** `{ nextCursor }` when a list result carries one, else nothing. */
@@ -85,26 +105,25 @@ export class McpStatelessClientAdapter implements RemoteClientLike {
     return { tools: await this.client.listTools() };
   }
 
-  /** Calls a tool and waits for the task the remote may run it as. A task nobody waits for any more is cancelled. */
+  /** Calls a tool and waits for the task the remote may run it as. A task that goes on after its call ended is cancelled. */
   async callTool(
     params: { name: string; arguments?: Record<string, unknown> },
     options: McpRemoteCallOptions = {},
   ): Promise<unknown> {
     const { signal, onLongWait } = options;
+    let task: RemoteTask | undefined;
     try {
       return await this.client.callTool(params.name, params.arguments ?? {}, {
         signal,
         maxWaitMs: this.remoteOptions.maxWaitMs ?? DEFAULT_REMOTE_MAX_WAIT_MS,
         handlers: this.handlersFor(options),
-        onTask: () => onLongWait?.({ task: true }),
+        onTask: (started) => {
+          task = started;
+          onLongWait?.({ task: true });
+        },
       });
     } catch (error) {
-      if (error instanceof RemoteTaskWaitError) {
-        await this.client
-          .resumeTask(error.task)
-          .cancel()
-          .catch(() => undefined);
-      }
+      if (task && !hasEnded(error)) await withinMs(CANCEL_WAIT_MS, task.cancel());
       throw error;
     }
   }
