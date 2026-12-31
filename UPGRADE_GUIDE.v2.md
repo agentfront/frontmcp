@@ -3040,8 +3040,9 @@ A rule that leaves a user out needs that user of every issuer, or the subject al
 ```
 
 Store relationships of such users under the same value, and publish to one of them with it as `audience.sub`:
-`qualifiedSubject(subscriber.sub, { issuer: subscriber.principalIssuer })` for a stored subscriber. Put a rule on
-`claims.iss` beside one on `claims.sub`. For tokens without an `iss` (`verifyIssuer: false`), the issuer is `''`.
+`qualifiedSubject(subscriber.sub, { issuer: subscriber.principalIssuer })` for a stored subscriber. For an issuer with
+several tenants, name `audience.tenantId` beside it: it is the owner's `auth.tenant`, now without `authorities` too. Put a
+rule on `claims.iss` beside one on `claims.sub`. For tokens without an `iss` (`verifyIssuer: false`), the issuer is `''`.
 
 **Verify:** a user of each issuer reaches the entries meant for them, and gets `AUTHORITY_DENIED` on the others; a user a
 rule leaves out still gets `AUTHORITY_DENIED`, with a token of each issuer that names them.

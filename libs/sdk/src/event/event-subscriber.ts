@@ -1,4 +1,4 @@
-import { idJagEntryOf, principalIssuerOf, type AuthoritiesContextBuilder } from '@frontmcp/auth';
+import { idJagEntryOf, principalIssuerOf, tenantOf, type AuthoritiesContextBuilder } from '@frontmcp/auth';
 import { type AuthInfo } from '@frontmcp/protocol';
 
 import { type EventSubscriber } from '../common';
@@ -30,7 +30,7 @@ export function eventSubscriberOf(
   const plainAuthInfo = authInfo as Partial<Record<string, unknown>>;
   const tokenPrincipal = resolvePrincipal(plainAuthInfo);
   const principal = contextBuilder ? resolvePrincipal(plainAuthInfo, contextBuilder) : tokenPrincipal;
-  const tenantId = contextBuilder?.build(plainAuthInfo as never).user.tenantId;
+  const tenantId = contextBuilder ? contextBuilder.build(plainAuthInfo as never).user.tenantId : tenantOf(authInfo);
   const issuer = stringClaim(tokenPrincipal.claims, 'iss');
   const principalIssuer = principalIssuerOf(authInfo);
   const workload = workloadEntryOf(plainAuthInfo);

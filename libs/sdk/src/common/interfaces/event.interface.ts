@@ -86,7 +86,10 @@ export type EventReference<Payload = Record<string, unknown>> =
 
 /** Narrows a published event to the subscriptions of some owners, before `match()` runs. */
 export interface EventAudience {
-  /** The owner's subject, or one of several: `qualifiedSubject(sub, { issuer })` for a user of another issuer. */
+  /**
+   * The owner's subject, or one of several: `qualifiedSubject(sub, { issuer })` for a user of another issuer. An issuer
+   * with several tenants may give one subject to a person in each: name `tenantId` beside it.
+   */
   sub?: string | string[];
   /** The owner's tenant, or one of several. */
   tenantId?: string | string[];

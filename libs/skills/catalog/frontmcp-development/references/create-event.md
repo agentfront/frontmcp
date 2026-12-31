@@ -640,7 +640,9 @@ class PlaceOrderTool extends ToolContext {
 every one. They are compared with the owner as stored on the subscription, which each `events/subscribe` replaces.
 `audience.sub` names a user as a rule on `user.sub` does (since 2.0, BC2-240): by the subject, or by
 `qualifiedSubject(sub, { issuer })` from `@frontmcp/sdk` for a user another issuer named, which is
-`subscriber.principalIssuer`.
+`subscriber.principalIssuer`. A subject does not say its tenant: for an issuer with several tenants, name `tenantId`
+beside `sub`, or the event reaches the person of that subject in each of them. `audience.tenantId` is compared with
+`subscriber.tenantId`, so it reaches no owner without a tenant.
 
 Mistakes of the server author are thrown, not delivered:
 
@@ -1539,8 +1541,7 @@ export const mailReceived = event({
 - The server passes it in every mode: webhook, poll and push. It is optional in the type because code that calls
   `check()` itself, such as a unit test, may leave it out. A `check()` with fewer parameters needs no change.
 - `subscriber` is the owner the server verified; for a webhook subscription, as of its last `events/subscribe`. On a
-  server with several tenants, filter by the tenant too: `subscriber.tenantId` when `authorities` is configured, else
-  the claim in `subscriber.claims`. On one that takes users of several issuers, tell them apart by
+  server with several tenants (`auth.tenant`), filter by `subscriber.tenantId` too. On one that takes users of several issuers, tell them apart by
   `subscriber.principalIssuer`, which is unset for the server's own users.
 - The `cursor` and the arguments come from the client: decide who may read what by `subscription`, never by them.
 - `id` stays the same over a refresh and a restart. For poll and push it stands for the caller, the mode, the event and
@@ -1975,8 +1976,8 @@ options object. A class that extends plain `EventContext` is not checked, and it
 `EventContext` declares optional methods, which `event()` takes beside its options. Every mode calls `authorize`,
 `onSubscribe` and `onUnsubscribe`, and `check` of an event that has it; publishing, polling and streaming call `match`
 and `transform`. The `channel` option calls `authorize` only. `subscriber` is the owner of the
-subscription: `{ sub, iss?, tenantId?, roles, permissions, scopes, claims }`. On a server
-with `authorities`, `tenantId` is the claim `claimsMapping.tenantId` names, else the caller's `auth.tenant`.
+subscription: `{ sub, iss?, tenantId?, roles, permissions, scopes, claims }`. `tenantId` is the caller's `auth.tenant`,
+or on a server with `authorities` first the claim `claimsMapping.tenantId` names.
 
 | Method                                        | Purpose                                                                       |
 | --------------------------------------------- | ----------------------------------------------------------------------------- |

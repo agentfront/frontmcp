@@ -73,6 +73,15 @@ describe('eventSubscriberOf', () => {
     expect(identity?.subscriber).not.toHaveProperty('tenantId');
   });
 
+  it('names the tenant of `auth.tenant`, with or without authorities, and none for a caller without one', () => {
+    const inTenant = { ...signedIn, extra: { tenant: 'acme' } };
+
+    for (const contextBuilder of [undefined, new AuthoritiesContextBuilder()]) {
+      expect(eventSubscriberOf(inTenant, contextBuilder)?.subscriber.tenantId).toBe('acme');
+      expect(eventSubscriberOf(signedIn, contextBuilder)?.subscriber).not.toHaveProperty('tenantId');
+    }
+  });
+
   it("stores the entry a person's ID-JAG was redeemed under, also when a claimsResolver answers other claims", () => {
     const issuer = 'https://acme.idp.example';
     const authInfo = { user: { ...signedIn.user, id_jag: { iss: issuer, entry: 'entry-1' } } };
