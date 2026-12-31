@@ -32,6 +32,10 @@ const MAX_KEPT = 1_000;
 /** How long a person whose sign-in at the remote failed waits for the next one: 1 s, 2 s, 4 s and so on, up to 60 s. */
 const FIRST_WAIT_MS = 1_000;
 const MAX_WAIT_MS = 60_000;
+/** How long the metadata of the remote and of its two authorization servers counts. */
+const METADATA_LIFE_MS = 60 * 60_000;
+/** Metadata this old is read again when a token endpoint it names does not work: the endpoint may have moved. */
+const METADATA_RETRY_MS = 60_000;
 
 /** The refusals only the person can clear, by signing in again. */
 const NEEDS_NEW_SIGN_IN = ['login_required', 'interaction_required', 'insufficient_user_authentication'];
@@ -79,7 +83,8 @@ class SignInProblem extends Error {
  * once at the configured authorization server. A failure asks for a new ID-JAG, and never for another credential.
  */
 export class RemoteEnterpriseTokenSource {
-  private readonly servers = new SharedRun<TokenServers>({ keepsResult: true });
+  private servers = new SharedRun<TokenServers>({ keepsResult: true });
+  private serversAskedAt = Number.NEGATIVE_INFINITY;
   private readonly signIns = new Map<string, RemoteSignIn>();
   private readonly failures = new Map<string, FailedSignIn>();
   /** This server's client at each of the two servers. */
@@ -211,6 +216,7 @@ export class RemoteEnterpriseTokenSource {
       } catch (error) {
         const isCurrent = this.signIns.get(person.key) === signIn;
         if (isCurrent) this.signIns.delete(person.key);
+        if (mayHaveMoved(error)) this.dropServersOlderThan(METADATA_RETRY_MS);
         const failure = this.failureOf(error, secrets);
         if (isCurrent) this.keepFailure(person, failure);
         throw failure;
@@ -220,7 +226,7 @@ export class RemoteEnterpriseTokenSource {
 
   /** One sign-in at the remote. `secrets` gets what it sends, which nothing it logs may repeat. */
   private async requestToken(person: SignedInPerson, secrets: string[]): Promise<RemoteToken> {
-    const { identityProvider, authorizationServer, resource } = await this.servers.join(() => this.findServers());
+    const { identityProvider, authorizationServer, resource } = await this.tokenServers();
     const proof = await this.proofOf(person);
     secrets.push(proof.token);
     const { access_token: assertion } = await requestIdJag({
@@ -296,6 +302,18 @@ export class RemoteEnterpriseTokenSource {
     return { token, type, subject: named.subject, tenant: named.tenant };
   }
 
+  /** What the metadata says now, or said within the hour. */
+  private tokenServers(): Promise<TokenServers> {
+    this.dropServersOlderThan(METADATA_LIFE_MS);
+    return this.servers.join(() => this.findServers());
+  }
+
+  private dropServersOlderThan(ageMs: number): void {
+    if (Date.now() - this.serversAskedAt < ageMs) return;
+    this.servers = new SharedRun({ keepsResult: true });
+    this.serversAskedAt = Date.now();
+  }
+
   private async findServers(): Promise<TokenServers> {
     const endsAt = Date.now() + METADATA_TIMEOUT_MS;
     const { idp, issuer } = this.config;
@@ -364,6 +382,12 @@ export class RemoteEnterpriseTokenSource {
     makeRoom(this.failures);
     this.failures.set(key, { error, count, retryAt: Date.now() + wait });
   }
+}
+
+/** Whether a token endpoint gave no answer, or none an authorization server gives: it is not there any more. */
+function mayHaveMoved(error: unknown): boolean {
+  if (error instanceof SignInProblem) return false;
+  return !(error instanceof TokenEndpointError) || error.status === 404 || error.status === 410;
 }
 
 /** The token endpoint the metadata of `issuer` publishes, and how the client authenticates there. */

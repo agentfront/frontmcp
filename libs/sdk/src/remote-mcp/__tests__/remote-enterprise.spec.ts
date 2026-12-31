@@ -315,6 +315,38 @@ describe.each(['legacy', '2026-07-28'] as const)('an enterprise remote on protoc
     expect(loggedText().match(/lists no grant profiles/g)).toHaveLength(1);
   });
 
+  it('reads the metadata again after an hour, so a remote that names another server signs nobody in', async () => {
+    const start = Date.now();
+    await connect();
+    const [first, second] = [
+      await world.signIn(ada, 'one', { endsIn: 9000 }),
+      await world.signIn(grace, 'one', { endsIn: 9000 }),
+    ];
+    await call(first);
+    world.resourceMetadata = { authorization_servers: ['https://b.example'] };
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(start + 59 * 60_000);
+    await expect(call(second)).resolves.toContain('grace');
+    expect(world.metadataReads).toBe(1);
+
+    clock.mockReturnValue(start + 61 * 60_000);
+    await expect(call(await world.signIn({ sub: 'edsger' }))).rejects.toThrow(RemoteAuthError);
+    expect(world.metadataReads).toBe(2);
+    expect(world.issuedTo({ sub: 'edsger' })).toBe(0);
+  });
+
+  it('finds a token endpoint that moved, without a restart', async () => {
+    const start = Date.now();
+    await connect();
+    await call(await world.signIn(ada));
+    world.tokenPath = '/v2/token';
+    const caller = await world.signIn(grace);
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(start + 90_000);
+    await expect(call(caller)).rejects.toThrow(RemoteAuthError);
+    clock.mockReturnValue(start + 92_000);
+    await expect(call(caller)).resolves.toContain('grace');
+    expect(world.metadataReads).toBe(2);
+  });
+
   it('uses what subjectToken returns, for the person it names', async () => {
     const subjectToken = jest.fn(async (authInfo: { user?: { sub?: string } }) => ({
       token: Buffer.from('saml').toString('base64url'),

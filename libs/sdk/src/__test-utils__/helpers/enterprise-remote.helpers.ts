@@ -69,6 +69,9 @@ export class EnterpriseWorld {
   /** The remote refuses every token (HTTP 401). */
   remoteRefuses = false;
   asMetadata: Claims = {};
+  /** Where the authorization server's token endpoint is, and how often its metadata was read. */
+  tokenPath = '/token';
+  metadataReads = 0;
   resourceMetadata: Claims = {};
   stateless = false;
   /** The input schema of the remote's tools. */
@@ -216,14 +219,15 @@ export class EnterpriseWorld {
 
   private async authorizationServer(path: string, request: Request): Promise<Response> {
     if (path === '/.well-known/oauth-authorization-server') {
+      this.metadataReads += 1;
       return json({
         issuer: REMOTE_AS,
-        token_endpoint: `${REMOTE_AS}/token`,
+        token_endpoint: `${REMOTE_AS}${this.tokenPath}`,
         authorization_grant_profiles_supported: ['urn:ietf:params:oauth:grant-profile:id-jag'],
         ...this.asMetadata,
       });
     }
-    if (path !== '/token') return json({}, 404);
+    if (path !== this.tokenPath) return json({}, 404);
     this.sent.push('as');
     const form = new URLSearchParams(await request.text());
     this.forms.as.push(form);
