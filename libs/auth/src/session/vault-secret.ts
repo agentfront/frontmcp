@@ -1,4 +1,4 @@
-import { getEnv, secretFromEnv } from '@frontmcp/utils';
+import { secretFromEnv } from '@frontmcp/utils';
 
 /** The secret stored credentials are keyed with, as the environment gives it. */
 export interface VaultSecretFromEnv {
@@ -9,7 +9,8 @@ export interface VaultSecretFromEnv {
 }
 
 export function vaultSecretFromEnv(): VaultSecretFromEnv {
-  const vaultSecret = getEnv('VAULT_SECRET');
+  // An edge runtime has a process.env that `getEnv()` leaves alone, and a page has no process
+  const vaultSecret = globalThis.process?.env?.['VAULT_SECRET'];
   return {
     secret: secretFromEnv('VAULT_SECRET') ?? secretFromEnv('JWT_SECRET'),
     blankVaultSecret: vaultSecret !== undefined && vaultSecret.trim().length === 0,

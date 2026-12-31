@@ -173,7 +173,7 @@ describe('events:ended', () => {
     await unsubscribe('twice');
     calls.length = 0;
 
-    await unsubscribe('twice');
+    await expect(unsubscribe('twice')).rejects.toMatchObject({ jsonRpcCode: -32023 });
 
     expect(calls).toEqual([]);
   });

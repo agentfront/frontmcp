@@ -1,3 +1,5 @@
+import { type MachineClientRef } from '@frontmcp/auth';
+
 import { type JobRunner } from '../../common/metadata/job.metadata';
 
 export type JobExecutionState =
@@ -60,6 +62,8 @@ export interface JobRunRecord {
    * @experimental
    */
   ownerWorkload?: { entry: string; issuer: string };
+  /** The client of an owner that acts for itself. The run does not start once the client changed or is gone. */
+  ownerClient?: MachineClientRef;
   /** SHA-256 (base64url) of the run token its anonymous starter got; the token itself is never stored. */
   runTokenHash?: string;
   state: JobExecutionState;

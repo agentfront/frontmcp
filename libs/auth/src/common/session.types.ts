@@ -105,7 +105,7 @@ export type SessionIdPayload = {
   supportsElicitation?: boolean;
   /**
    * Whether this session is in skills-only mode.
-   * When true, tools/list returns empty array but skills/search and skills/load work normally.
+   * When true, tools/list returns empty array but frontmcp/skills/search and frontmcp/skills/load work normally.
    * This is useful for planner agents that only need skill information.
    */
   skillsOnlyMode?: boolean;

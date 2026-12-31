@@ -57,6 +57,19 @@ describe('skill-directory-loader', () => {
       expect(result.hasSkillMd).toBe(true);
     });
 
+    it.each(['./.claude/skills/example', '.claude/skills/../skills/example'])(
+      'finds the directories of a skill in %s, whose own path is no reason to hide them',
+      async (root) => {
+        mockStat.mockResolvedValue({ isDirectory: () => true } as any);
+        mockFileExists.mockResolvedValue(true);
+
+        const { resources } = await scanSkillResources(root);
+
+        expect(resources.scripts).toBe('.claude/skills/example/scripts');
+        expect(Object.keys(resources).sort()).toEqual(['assets', 'examples', 'references', 'scripts']);
+      },
+    );
+
     it('should handle missing optional directories', async () => {
       mockStat.mockRejectedValue(enoent('/skills/my-skill'));
       mockFileExists.mockResolvedValue(true);

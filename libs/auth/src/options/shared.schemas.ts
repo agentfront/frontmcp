@@ -16,12 +16,18 @@ import type { TenantResolver } from '../authorities/authorities.context';
 import { jsonWebKeySetSchema, jwkSchema } from '../common/jwt.types';
 import type { RawZodShape } from '../common/zod-utils';
 import { DPOP_PROOF_MAX_AGE_SECONDS, DPOP_SIGNING_ALGORITHMS } from '../dpop/dpop.constants';
-import { idJagEntryProblems, isSecureIdJagUrl } from '../id-jag/id-jag.config';
-import { ID_JAG_MAX_ACCESS_TOKEN_TTL_SECONDS, ID_JAG_MAX_ASSERTION_LIFETIME_SECONDS } from '../id-jag/id-jag.constants';
+import { idJagEntryProblems, idJagPersonProblem, isSecureIdJagUrl } from '../id-jag/id-jag.config';
+import {
+  ID_JAG_MAX_ACCESS_TOKEN_TTL_SECONDS,
+  ID_JAG_MAX_ASSERTION_LIFETIME_SECONDS,
+  ID_JAG_MAX_SAML_LENGTH,
+} from '../id-jag/id-jag.constants';
 import { redisConfigSchema, type RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
 import type { IssuerTenants } from '../utils/issuer-tenants';
+import { tokenEndpointAudienceClientProblem } from '../utils/token-endpoint-audience-clients';
 import type {
+  ClientAssertionsConfig,
   ConnectLinkConfig,
   DpopOptions,
   SecureStoreCustomBackend,
@@ -380,22 +386,30 @@ export const localDcrClientSchema = z
     clientId: z.string().min(1),
     /**
      * Confidential-client secret. Omit for public clients
-     * (`token_endpoint_auth_method: 'none'`, the default).
+     * (`token_endpoint_auth_method: 'none'`, the default). Two while one replaces the other, the new one first.
      */
-    clientSecret: z.string().min(1).optional(),
+    clientSecret: z
+      .union([z.string().min(1), z.tuple([z.string().min(1)]), z.tuple([z.string().min(1), z.string().min(1)])])
+      .optional(),
     /** Exact redirect URIs this client is allowed to use: at least one for the `authorization_code` grant. */
     redirectUris: z.array(z.string().url()).default([]),
     /** Human-readable name shown on consent/login screens. */
     clientName: z.string().optional(),
     /**
-     * Token-endpoint auth method. Defaults to `'none'` (public PKCE client). `private_key_jwt` needs `jwks` and is
-     * for a client of the `client_credentials` and jwt-bearer grants only.
+     * Token-endpoint auth method. Defaults to `'none'` (public PKCE client). `private_key_jwt` needs `jwks` or
+     * `jwksUri`, and is for a client of the `client_credentials` and jwt-bearer grants only.
      */
     tokenEndpointAuthMethod: z
       .enum(['none', 'client_secret_basic', 'client_secret_post', 'private_key_jwt'])
       .default('none'),
     /** The public keys a `private_key_jwt` client signs its client assertions with (RFC 7523). */
     jwks: jsonWebKeySetSchema.optional(),
+    /** Where the client publishes them instead. */
+    jwksUri: z.string().optional(),
+    /** The life of the client's own tokens, in seconds. */
+    accessTokenTtlSeconds: z.number().optional(),
+    /** The ids of the apps the client may use for itself, on a server with `incrementalAuth`. */
+    apps: z.array(z.string().min(1)).optional(),
     /**
      * Allowed grant types; without `refresh_token`, the client gets no refresh token. Defaults to
      * `authorization_code` and `refresh_token`. `client_credentials` also needs `auth.clientCredentials: true`, and
@@ -1008,6 +1022,7 @@ export const idJagGrantEntrySchema = z
     tenant: z.string().min(1).optional(),
     audTenants: z.record(z.string(), z.string()).optional(),
     tenants: z.array(z.string().min(1)).optional(),
+    samlIssuer: z.string().min(1).max(ID_JAG_MAX_SAML_LENGTH).optional(),
     organization: z.string().min(1).optional(),
     apps: z.array(z.string().min(1)).optional(),
     accessTokenTtlSeconds: z.number().int().min(1).max(ID_JAG_MAX_ACCESS_TOKEN_TTL_SECONDS).optional(),
@@ -1016,12 +1031,13 @@ export const idJagGrantEntrySchema = z
   } satisfies RawZodShape<IdJagGrantEntry>)
   .superRefine((entry, ctx) => {
     for (const problem of idJagEntryProblems(entry)) {
-      ctx.addIssue({
-        code: 'custom',
-        message: `auth.assertionGrants.issuers id-jag entry '${entry.id ?? entry.issuer}': ${problem}`,
-      });
+      ctx.addIssue({ code: 'custom', message: idJagEntryMessage(entry, problem) });
     }
   });
+
+function idJagEntryMessage({ id, issuer }: IdJagGrantEntry, problem: string): string {
+  return `auth.assertionGrants.issuers id-jag entry '${id ?? issuer}': ${problem}`;
+}
 
 /** `auth.assertionGrants.resolveIssuer`. */
 const resolveIssuerSchema = z.custom<NonNullable<AssertionGrantsOptions['resolveIssuer']>>(
@@ -1067,6 +1083,14 @@ export const assertionGrantsConfigSchema = z
       } satisfies RawZodShape<AssertionGrantsRateLimit>)
       .optional(),
   } satisfies RawZodShape<AssertionGrantsOptions>)
+  .superRefine(({ issuers, resolvePerson }, ctx) => {
+    if (resolvePerson) return;
+    for (const entry of issuers) {
+      if (entry.profile !== 'id-jag') continue;
+      const problem = idJagPersonProblem(entry);
+      if (problem) ctx.addIssue({ code: 'custom', message: idJagEntryMessage(entry, problem), path: ['issuers'] });
+    }
+  })
   .refine(({ issuers, registry, resolveIssuer }) => issuers.length > 0 || !!registry || !!resolveIssuer, {
     message:
       'auth.assertionGrants.issuers needs at least one entry, unless auth.assertionGrants.registry or ' +
@@ -1095,6 +1119,20 @@ export const assertionGrantsOutsideTokenEndpointSchema = z
       'mode the upstream authorization server redeems assertion grants (see the transparent-mode assertion grants recipe)',
   })
   .optional();
+
+/** `auth.clientAssertions`: how `private_key_jwt` clients sign their client assertions (RFC 7523, RFC 10070). */
+export const clientAssertionsConfigSchema = z.object({
+  tokenEndpointAudienceClients: z
+    .array(
+      z.string().superRefine((entry, ctx) => {
+        const problem = tokenEndpointAudienceClientProblem(entry);
+        if (!problem) return;
+        ctx.addIssue({ code: 'custom', message: `auth.clientAssertions.tokenEndpointAudienceClients: ${problem}` });
+      }),
+    )
+    .optional(),
+  allowPerInstanceReplay: z.boolean().optional(),
+} satisfies RawZodShape<ClientAssertionsConfig>);
 
 /** `auth.dpop`: DPoP-bound access tokens (RFC 9449, SEP-1932). */
 export const dpopConfigSchema = z.object({

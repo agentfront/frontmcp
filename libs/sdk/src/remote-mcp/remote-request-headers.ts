@@ -63,9 +63,10 @@ export async function withRemoteRequestHeaders<T>(
   }
 }
 
-/** Redacts `secrets` in the message and stack of `error`, in place. */
+/** Redacts `secrets` in the message, the stack and the `data` (the remote's answer) of `error`, in place. */
 function redactError(error: unknown, secrets: string[]): void {
   if (!(error instanceof Error)) return;
+  if ('data' in error && error.data !== undefined) error.data = redactSecrets(error.data, secrets);
   for (const field of ['message', 'stack'] as const) {
     const redacted = redactSecrets(error[field], secrets) as string;
     // The message of a `DOMException` cannot be set

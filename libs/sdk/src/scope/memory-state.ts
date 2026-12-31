@@ -18,6 +18,7 @@ export interface MemoryStateFacts {
   tasks: boolean;
   elicitation: boolean;
   eventStore: boolean;
+  eventSubscriptions: boolean;
   jobs: boolean;
   credentials: boolean;
   plugins: readonly InMemoryStore[];
@@ -30,6 +31,7 @@ const SDK_STORES: ReadonlyArray<[keyof Omit<MemoryStateFacts, 'plugins'>, InMemo
   ['tasks', { store: 'background tasks', option: 'tasks.redis or tasks.sqlite, or tasks.enabled: false' }],
   ['elicitation', { store: 'pending elicitation requests', option: 'elicitation.redis' }],
   ['eventStore', { store: 'SSE resumability events', option: 'transport.eventStore.redis' }],
+  ['eventSubscriptions', { store: 'webhook subscriptions to events, and their deliveries', option: 'events.store' }],
   ['jobs', { store: 'job and workflow runs', option: 'jobs.store' }],
   ['credentials', { store: 'authProviders credentials', option: 'authProvidersVault.storage' }],
 ];

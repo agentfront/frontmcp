@@ -391,7 +391,13 @@ describe('events:publish to Claude Code sessions', () => {
 
       const told = listed.events.find((definition) => definition.name === 'deploy.described');
       const untold = listed.events.find((definition) => definition.name === 'deploy.logged');
-      expect(Object.keys(told ?? {}).sort()).toEqual(['delivery', 'inputSchema', 'name', 'payloadSchema']);
+      expect(Object.keys(told ?? {}).sort()).toEqual([
+        'delivery',
+        'description',
+        'inputSchema',
+        'name',
+        'payloadSchema',
+      ]);
       expect(told?.delivery).toEqual(untold?.delivery);
       expect(told?.delivery).toEqual(['poll', 'push']);
       expect(JSON.stringify(listed)).not.toContain('channel');

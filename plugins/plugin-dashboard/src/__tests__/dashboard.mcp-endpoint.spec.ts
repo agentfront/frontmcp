@@ -291,7 +291,7 @@ describe('Dashboard MCP endpoint', () => {
       expect(res.body).toContain(CANARY);
     });
 
-    it("lets the page's own SSE client (GET /dashboard/sse) in with the cookie, and nobody without it", async () => {
+    it("lets an external page's SSE client (GET /dashboard/sse) in with the cookie, and nobody without it", async () => {
       const page = await fetch(`${server.baseUrl}/dashboard?token=${TOKEN}`);
       await page.text();
       const cookie = (page.headers.getSetCookie().find((c) => c.startsWith('frontmcp_dashboard=')) ?? '').split(';')[0];
@@ -387,8 +387,8 @@ describe('Dashboard MCP endpoint', () => {
       const html = await res.text();
 
       expect(res.status).toBe(200);
-      expect(html).toContain("'/dashboard/sse'");
-      expect(html).not.toContain("'/ops/sse'");
+      expect(html).toContain("mcpPath: '/dashboard'");
+      expect(html).not.toContain("mcpPath: '/ops'");
     });
   });
 

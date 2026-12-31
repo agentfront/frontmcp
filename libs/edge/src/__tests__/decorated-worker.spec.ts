@@ -164,6 +164,27 @@ describe('createDecoratedWorker', () => {
     expect(namespace.idFromName).toHaveBeenCalledWith('session-1');
   });
 
+  it('keeps no sessions without its binding, which one warning names, until it has it', async () => {
+    createFetchHandler.mockImplementation(async (_config, { sessionRouter }) => {
+      return async (request: Request, _ctx: unknown, env: unknown) =>
+        (await sessionRouter(request, env)) ?? new Response('served');
+    });
+    const stub = { fetch: jest.fn(async () => new Response('from the session')) };
+    const FRONTMCP_SESSIONS = { idFromName: jest.fn((name: string) => name), get: jest.fn(() => stub) };
+    const inSession = () =>
+      new Request('https://w.example.com/mcp', { method: 'POST', headers: { 'mcp-session-id': 'session-1' } });
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const worker = createDecoratedWorker({ sessions: {} });
+
+    expect(await (await worker.fetch(inSession(), {})).text()).toBe('served');
+    expect(await (await worker.fetch(inSession(), {})).text()).toBe('served');
+    expect(await (await worker.fetch(inSession(), { FRONTMCP_SESSIONS })).text()).toBe('from the session');
+
+    expect(createFetchHandler.mock.calls).toEqual([[serverConfig, expect.objectContaining({ keepsSessions: false })]]);
+    expect(warn.mock.calls).toEqual([[expect.stringContaining('bound as "FRONTMCP_SESSIONS"')]]);
+    warn.mockRestore();
+  });
+
   it('answers, without throwing, when the session Durable Object cannot build a scope from the config', async () => {
     const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     createForGraph.mockResolvedValue({ getPrimaryScope: () => undefined, emitProvidersReady: jest.fn() });

@@ -552,13 +552,13 @@ describe('InMemoryAuthorizationStore', () => {
         targetAppId: 'app-1',
         targetToolId: 'tool-1',
         existingSessionId: 'session-1',
-        existingAuthorizationId: 'auth-1',
+        existingGrant: { authorizationId: 'auth-1', owner: 'user-1' },
       });
       expect(record.isIncremental).toBe(true);
       expect(record.targetAppId).toBe('app-1');
       expect(record.targetToolId).toBe('tool-1');
       expect(record.existingSessionId).toBe('session-1');
-      expect(record.existingAuthorizationId).toBe('auth-1');
+      expect(record.existingGrant).toEqual({ authorizationId: 'auth-1', owner: 'user-1' });
     });
 
     it('should set consent and federated login state', () => {

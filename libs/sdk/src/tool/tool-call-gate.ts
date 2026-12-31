@@ -3,8 +3,8 @@
  * before any flow (and so any app's hook) runs.
  *
  * A tool the client cannot call is one it is never listed: an unknown name, an `internal` tool, one `availableWhen`
- * keeps from this environment or surface, a tool for the MCP Apps page only on a client that renders no page, any tool
- * in skills-only mode, and one whose `authorities` refuse the caller with nothing the caller can do about it. They
+ * keeps from this environment or surface, a tool for the MCP Apps page only on a client that renders no page, a tool that
+ * is not for pages when a page calls it, any tool in skills-only mode, and one whose `authorities` refuse the caller with nothing the caller can do about it. They
  * all get the answer an unknown tool gets, so a hidden tool's existence does not leak. A call to a tool the session
  * was listed before and that is gone now is left to the flow, which answers `STALE_TOOL_LIST` (an `isError` result
  * whose remedy is to list the tools again).
@@ -13,8 +13,10 @@
  */
 
 import { resolveRequiredScopes, type AuthoritiesMetadata } from '@frontmcp/auth';
+import type { AuthInfo } from '@frontmcp/protocol';
 import { escapeControlCharacters } from '@frontmcp/utils';
 
+import { findPersonTool } from '../app/person-entries.utils';
 import { loadRemoteAppCapabilities } from '../app/remote-capabilities.utils';
 import { argumentsAsParsed } from '../builtin/authorities/authorities-input';
 import { type ScopeEntry, type ToolEntry } from '../common';
@@ -29,7 +31,8 @@ import { type Scope } from '../scope';
 import { isSkillsOnlyRequest } from '../skill/skill-mode.utils';
 import { SURFACE_META_KEY } from '../surface';
 import { isListedByAuthorities, isRefusedForAnyArguments } from '../surface/entry-authorized';
-import { clientRendersAppPages, isAppOnlyTool } from './ui/app-only-tools';
+import { clientRendersAppPages, isAppOnlyTool, isModelOnlyTool } from './ui/app-only-tools';
+import { isWidgetCall } from './ui/ui-shared';
 
 type AuthInfoLike = Record<string, unknown> & { sessionId?: string; sessionIdPayload?: { platformType?: string } };
 
@@ -125,9 +128,10 @@ function notOfferedReason(scope: Scope, tool: ToolEntry, ctx: unknown): string |
 export async function hiddenToolReason(
   scope: Scope,
   tool: ToolEntry | undefined,
-  input: Pick<ToolCallGateInput, 'ctx' | 'args'>,
+  input: Pick<ToolCallGateInput, 'ctx' | 'args' | 'requestMeta'>,
 ): Promise<string | undefined> {
   if (!tool) return 'no such tool';
+  if (isModelOnlyTool(tool.metadata) && isWidgetCall(input.requestMeta)) return 'it is not for a page to call';
   return (
     notOfferedReason(scope, tool, input.ctx) ??
     (await authoritiesHiding(scope, tool, authInfoOf(input.ctx), input.args ?? {}))
@@ -162,7 +166,7 @@ export async function isToolRefusedTo(
 export async function isToolHiddenFrom(
   scope: Scope,
   tool: ToolEntry | undefined,
-  input: Pick<ToolCallGateInput, 'ctx' | 'args'>,
+  input: Pick<ToolCallGateInput, 'ctx' | 'args' | 'requestMeta'>,
 ): Promise<boolean> {
   return (await hiddenToolReason(scope, tool, input)) !== undefined;
 }
@@ -192,7 +196,9 @@ export async function toolCallRefusal(scope: Scope, input: ToolCallGateInput): P
     await loadRemoteAppCapabilities(scope, (appId, error) =>
       scope.logger.warn(`Failed to load capabilities for remote app ${appId}: ${error.message}`),
     );
-    tool = lookupTool(scope, input.name);
+    tool =
+      lookupTool(scope, input.name) ??
+      (await findPersonTool(scope, input.name, authInfoOf(input.ctx) as Partial<AuthInfo>));
     reason = await hiddenToolReason(scope, tool, input);
   } catch (error) {
     // The flow checks the same again, and answers what failed here

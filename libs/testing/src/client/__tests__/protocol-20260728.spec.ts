@@ -140,6 +140,18 @@ describe('McpTestClient on protocol 2026-07-28', () => {
     expect(mcp.sessionId).toBe('');
   });
 
+  it('sends a call whose name is no text as the test wrote it, for the server to refuse', async () => {
+    const sent = stubStatelessServer();
+    const mcp = await connectStateless();
+    const name = { toString: null };
+
+    const response = await mcp.raw.request({ jsonrpc: '2.0', id: 'call-1', method: 'tools/call', params: { name } });
+
+    expect(response.error).toBeUndefined();
+    expect(sent.at(-1)?.body.params?.['name']).toEqual(name);
+    expect(sent.at(-1)?.headers).not.toHaveProperty('Mcp-Name');
+  });
+
   it('declares the revision, client and log level in every request', async () => {
     const sent = stubStatelessServer();
 

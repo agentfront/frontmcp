@@ -30,6 +30,7 @@ export type {
   SharedServerTransport,
 } from './shared/shared-server.options';
 export { assertStaticStartupConfig } from './front-mcp/static-startup.check';
+export { reportEdgeStartup } from './front-mcp/edge-startup.report';
 export { assertExplicitAuth } from './front-mcp/explicit-auth.check';
 export { applyProductionThrottle, PRODUCTION_THROTTLE_DEFAULTS } from './front-mcp/production-throttle';
 export { registerOptionalModule } from './scope/optional-dependency.util';
@@ -513,10 +514,13 @@ export type {
 // The client side of the MCP Skills extension (SEP-2640): list, get and read skills, each file checked
 export { SkillsExtensionClient, SkillVerificationError, skillEntryProblems } from './subsystems';
 export type {
+  InvalidSkillEntry,
   SkillDirectoryResource,
   SkillFile,
+  SkillsClientOptions,
   SkillsClientTransport,
   SkillsPage,
+  SkillsServerCapabilities,
   SkillVerificationReason,
 } from './skill-client';
 // The client side of MCP Events: subscribe as a client, and receive webhook deliveries
@@ -524,12 +528,15 @@ export {
   EventsClient,
   createEventWebhookReceiver,
   EventRequestError,
+  EventsNotSupportedError,
+  httpEventsTransport,
   EventSubscriptionTerminatedError,
   DuplicateEventSubscriptionError,
   NoCompatibleDeliveryModeError,
 } from './subsystems';
 export type {
   EventCursorStore,
+  EventsServerSettings,
   EventsClientOptions,
   EventsClientTransport,
   EventSubscribeOptions,
@@ -1031,9 +1038,27 @@ export type {
 // Exported for consumers building a 2026 client (remote proxies, tests, tooling):
 // FrontMCP's implementation, which also speaks FrontMCP's tasks and events
 // extensions.
-export { McpStatelessClient, McpStatelessError, TASKS_CLIENT_CAPABILITY } from './transport/mcp-20260728';
-export type { McpStatelessClientOptions, McpStatelessInputHandlers } from './transport/mcp-20260728';
-export { validateHeaderParams, buildParamHeaders } from './transport/mcp-20260728';
+export {
+  McpStatelessClient,
+  McpStatelessError,
+  RemoteTask,
+  RemoteTaskCancelledError,
+  RemoteTaskFailedError,
+  RemoteTaskProtocolError,
+  RemoteTaskWaitError,
+  TASKS_CLIENT_CAPABILITY,
+} from './transport/mcp-20260728';
+export type {
+  McpStatelessCallOptions,
+  McpStatelessClientOptions,
+  McpStatelessInputHandlers,
+  McpStatelessToolStart,
+  RemoteTaskReference,
+  RemoteTaskState,
+  RemoteTaskStatus,
+  RemoteTaskWaitOptions,
+} from './transport/mcp-20260728';
+export { validateHeaderParams, buildParamHeaders, buildMcpRequestHeaders } from './transport/mcp-20260728';
 export { FRONTMCP_SUPPORTED_PROTOCOL_VERSIONS, TASKS_EXTENSION_ID } from './transport/mcp-20260728';
 // Remote-proxy adapter so a FrontMCP server can proxy a 2026-07-28 remote.
 export { McpStatelessClientAdapter, negotiateRemoteProtocol } from './subsystems';

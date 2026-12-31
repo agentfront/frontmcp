@@ -9,13 +9,25 @@ function clientOf(answer: (signal?: AbortSignal) => Promise<unknown>, nextId: un
   );
 }
 
+const ANNOUNCED = { extensions: { 'io.modelcontextprotocol/events': { listChanged: true } } };
 const noNotifications = () => () => undefined;
 
 describe('directEventsTransport', () => {
+  it('tells what the server announced when the client connected', async () => {
+    const client = clientOf(() => Promise.resolve({}));
+    const settingsOf = (capabilities: unknown) =>
+      directEventsTransport(client, noNotifications, capabilities).serverSettings?.();
+
+    await expect(settingsOf(ANNOUNCED)).resolves.toEqual({ listChanged: true });
+    await expect(settingsOf({ extensions: {} })).resolves.toBeUndefined();
+    await expect(settingsOf(undefined)).resolves.toBeUndefined();
+  });
+
   it('turns an MCP error into an EventRequestError without the protocol prefix', async () => {
     const transport = directEventsTransport(
       clientOf(() => Promise.reject({ code: -32023, message: 'MCP error -32023: Event "x" is not served', data: 1 })),
       noNotifications,
+      ANNOUNCED,
     );
 
     const error = await transport.request('events/poll', {}).catch((caught: unknown) => caught);
@@ -29,14 +41,17 @@ describe('directEventsTransport', () => {
     const plain = directEventsTransport(
       clientOf(() => Promise.reject(new Error('closed'))),
       noNotifications,
+      ANNOUNCED,
     );
     const bare = directEventsTransport(
       clientOf(() => Promise.reject({ code: -32603 })),
       noNotifications,
+      ANNOUNCED,
     );
     const empty = directEventsTransport(
       clientOf(() => Promise.reject(undefined)),
       noNotifications,
+      ANNOUNCED,
     );
 
     await expect(plain.request('events/list', {})).rejects.toThrow('closed');
@@ -55,6 +70,7 @@ describe('directEventsTransport', () => {
         listener = handler;
         return stopped;
       },
+      ANNOUNCED,
     );
 
     const streaming = transport.openStream?.(
@@ -86,10 +102,12 @@ describe('directEventsTransport', () => {
           new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(new Error('cancelled')))),
       ),
       noNotifications,
+      ANNOUNCED,
     );
     const refusing = directEventsTransport(
       clientOf(() => Promise.reject({ code: -32024, message: 'Forbidden' })),
       noNotifications,
+      ANNOUNCED,
     );
 
     const streaming = aborting.openStream?.({}, () => undefined, controller.signal);
@@ -105,6 +123,7 @@ describe('directEventsTransport', () => {
     const transport = directEventsTransport(
       clientOf(() => Promise.resolve({}), null),
       noNotifications,
+      ANNOUNCED,
     );
 
     await expect(transport.openStream?.({}, () => undefined, new AbortController().signal)).rejects.toThrow(

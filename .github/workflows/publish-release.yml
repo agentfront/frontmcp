@@ -505,11 +505,63 @@ jobs:
           retention-days: 1
 
   # =============================================================================
+  # JOB 2B: STARTERS
+  # - Every starter of agentfront/frontmcp-templates on the packages prepare built, each from a clean copy
+  # - Gates publish: a starter that no longer installs, builds or passes its browser tests stops the release
+  # =============================================================================
+  starters:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # It installs and runs packages from the registry: no release environment, and a read-only token
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/4", "2/4", "3/4", "4/4"]
+
+    steps:
+      - name: Checkout the starters
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: agentfront/frontmcp-templates
+          ref: main
+          path: starters
+          persist-credentials: false
+
+      # No shared cache: this job runs registry code
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-packages
+          path: built
+
+      - name: Pack the packages as publish does
+        run: |
+          set -euo pipefail
+          mkdir packed
+          for manifest in built/*/*/dist/package.json; do
+            npm pack "./$(dirname "$manifest")" --pack-destination packed --silent
+          done
+
+      - name: Test each starter from a clean copy
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: node starters/scripts/check-all.mjs --shard "$SHARD" --chrome --frontmcp "$PWD/packed"
+
+  # =============================================================================
   # JOB 3: PUBLISH (Matrix)
   # - Each package publishes in its own job for independent re-runs
   # =============================================================================
   publish:
-    needs: [prepare, footprint]
+    needs: [prepare, footprint, starters]
     if: ${{ inputs.dry_run != true && inputs.dry_run != 'true' }}
     runs-on: ubuntu-latest
     environment: release

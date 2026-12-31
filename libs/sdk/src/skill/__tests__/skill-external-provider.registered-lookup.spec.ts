@@ -219,9 +219,9 @@ describe('external provider lookup of registered skills', () => {
     },
   );
 
-  it('keeps judging skills/load by the registered skill', async () => {
-    expect((await viewer.request('skills/load', { skillIds: ['runbook'] })).error?.code).toBe(-32003);
-    expect((await admin.request('skills/load', { skillIds: ['runbook'] })).error).toBeUndefined();
+  it('keeps judging frontmcp/skills/load by the registered skill', async () => {
+    expect((await viewer.request('frontmcp/skills/load', { skillIds: ['runbook'] })).error?.code).toBe(-32003);
+    expect((await admin.request('frontmcp/skills/load', { skillIds: ['runbook'] })).error).toBeUndefined();
   });
 
   it("still serves the provider's own skill", async () => {

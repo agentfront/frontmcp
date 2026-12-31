@@ -83,14 +83,22 @@ export default class ReadSkillDirectoryFlow extends FlowBase<typeof name> {
 
   @Stage('findDirectory')
   async findDirectory() {
-    const { findSkillDirectory } = await import('../sep-2640/sep-2640.skill-entry.js');
-    const directory = findSkillDirectory(this.scope, this.state.required.uri);
-    if (!directory) throw this.notDirectory();
-    this.state.set({ skill: directory.skill, path: directory.path });
+    const { findSkillDirectory, readProviderSkillDirectory } = await import('../sep-2640/sep-2640.skill-entry.js');
+    const { uri } = this.state.required;
+    const directory = findSkillDirectory(this.scope, uri);
+    if (directory) {
+      this.state.set({ skill: directory.skill, path: directory.path });
+      return;
+    }
+    // Read here, since the provider's skill is judged as it is found
+    const children = await readProviderSkillDirectory(this.scope, uri, this.authInfo, this.input.ctx ?? {});
+    if (!children) throw this.notDirectory();
+    this.state.set({ children });
   }
 
   @Stage('authorizeDirectory')
   async authorizeDirectory() {
+    if (this.state.children) return;
     const { isSkillShownTo } = await import('../sep-2640/sep-2640.skill-entry.js');
     const skill = this.state.required.skill as SkillEntry;
     if (!(await isSkillShownTo(this.scope, skill, this.authInfo, this.input.ctx ?? {}))) throw this.notDirectory();
@@ -98,6 +106,7 @@ export default class ReadSkillDirectoryFlow extends FlowBase<typeof name> {
 
   @Stage('readDirectory')
   async readDirectory() {
+    if (this.state.children) return;
     const { readSkillDirectory } = await import('../sep-2640/sep-2640.skill-entry.js');
     const { skill, path } = this.state.required;
     const children = await readSkillDirectory(this.scope, skill as SkillEntry, path, this.authInfo);

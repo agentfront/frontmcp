@@ -153,7 +153,9 @@ async function rpc(method: string, params: Record<string, unknown>, token = 'ali
         authorization: `Bearer ${token}`,
         'mcp-protocol-version': '2026-07-28',
         'mcp-method': method,
-        ...(typeof params['name'] === 'string' && { 'mcp-name': params['name'] }),
+        ...(typeof (params['name'] ?? params['taskId']) === 'string' && {
+          'mcp-name': String(params['name'] ?? params['taskId']),
+        }),
       },
       body: JSON.stringify({
         jsonrpc: '2.0',

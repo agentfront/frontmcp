@@ -10,6 +10,7 @@ import { EventUnsubscribeHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
 import {
   subscriptionWithoutSecrets,
+  type EventSubscriptionRecord,
   type EventSubscriptionWithoutSecrets,
 } from '../subscription/event-subscription.store';
 import { type EventSubscriptions } from '../subscription/event-subscriptions';
@@ -118,33 +119,59 @@ describe('events:unsubscribe', () => {
     );
   });
 
-  it('succeeds again for a subscription that is already gone, without telling the event twice', async () => {
+  it('answers NotFound for a subscription that is already gone, without telling the event twice', async () => {
     await subscribe({ arguments: { status: 'twice' } });
     await unsubscribe({ arguments: { status: 'twice' } });
     onUnsubscribe.mockClear();
 
-    await expect(unsubscribe({ arguments: { status: 'twice' } })).resolves.toEqual({});
+    await expect(unsubscribe({ arguments: { status: 'twice' } })).rejects.toMatchObject({
+      jsonRpcCode: -32023,
+      data: { kind: 'subscription', name: 'order.created' },
+    });
     expect(onUnsubscribe).not.toHaveBeenCalled();
   });
 
-  it('finds the subscription whatever the order of the argument keys, and whatever unknown keys are sent', async () => {
+  it('answers {} for one that is gone to a caller of the design sketch', async () => {
+    const chatgpt = { ...ada, sessionIdPayload: { platformType: 'openai' } };
+
+    await expect(
+      unsubscribe({ arguments: { status: 'never-made' }, ctx: { authInfo: chatgpt, surface: 'mcp' } }),
+    ).resolves.toEqual({});
+  });
+
+  it('finds the subscription whatever the order of the argument keys', async () => {
     const id = await subscribe({ arguments: { status: 'paid', region: 'eu' } });
 
-    await unsubscribe({ arguments: { region: 'eu', status: 'paid', unknown: 'dropped' } });
+    await unsubscribe({ arguments: { region: 'eu', status: 'paid' } });
 
     await expect(subscriptions().store.get(id)).resolves.toBeUndefined();
+  });
+
+  it('finds a subscription an earlier version stored under the id of the parsed arguments', async () => {
+    const sent = { status: 'paid', unknown: 'dropped' };
+    const id = await subscribe({ arguments: sent });
+    const { keyedAsSent: _keyed, ...stored } = (await subscriptions().store.get(id)) as EventSubscriptionRecord;
+    const earlier = subscriptions().identityOf(stored.principalKey, CALLBACK, 'order.created', { status: 'paid' });
+    await subscriptions().store.delete(id);
+    await subscriptions().store.upsert({ ...stored, ...earlier });
+
+    await unsubscribe({ arguments: sent });
+
+    await expect(subscriptions().store.get(earlier.id)).resolves.toBeUndefined();
+    expect(onUnsubscribe).toHaveBeenCalledTimes(1);
   });
 
   it.each([
     ['of another caller', { arguments: { status: 'kept' }, ctx: asBob }],
     ['to another callback', { arguments: { status: 'kept' }, url: 'https://hooks.example.com/other' }],
     ['with other arguments', { arguments: { status: 'other' } }],
+    ['with arguments that only parse to the same', { arguments: { status: 'kept', unknown: 'dropped' } }],
     ['with arguments the event refuses', { arguments: { status: 7 } }],
     ['to an event the server does not have', { name: 'order.refunded', arguments: { status: 'kept' } }],
   ])('leaves a subscription alone for a request %s', async (_label, overrides) => {
     const id = await subscribe({ arguments: { status: 'kept' } });
 
-    await expect(unsubscribe(overrides)).resolves.toEqual({});
+    await expect(unsubscribe(overrides)).rejects.toMatchObject({ jsonRpcCode: -32023 });
 
     await expect(subscriptions().store.get(id)).resolves.toBeDefined();
     expect(onUnsubscribe).not.toHaveBeenCalled();
@@ -166,6 +193,7 @@ describe('events:unsubscribe', () => {
   });
 
   it('runs the hooks of a plugin', async () => {
+    await subscribe({ arguments: { status: 'hooked' } });
     await unsubscribe({ arguments: { status: 'hooked' } });
 
     expect(removals).toHaveBeenCalledWith('order.created');
@@ -188,9 +216,10 @@ describe('events:unsubscribe', () => {
   it('names the subscription the request asked for, and nothing removed, when none matched', async () => {
     const id = await subscribe({ arguments: { status: 'audited-twice' } });
     await unsubscribe({ arguments: { status: 'audited-twice' } });
+    const chatgpt = { ...ada, sessionIdPayload: { platformType: 'openai' } };
     removedStates.mockClear();
 
-    await unsubscribe({ arguments: { status: 'audited-twice' } });
+    await unsubscribe({ arguments: { status: 'audited-twice' }, ctx: { authInfo: chatgpt, surface: 'mcp' } });
 
     expect(removedStates).toHaveBeenCalledWith({ subscriptionId: id, removed: undefined });
   });

@@ -3,7 +3,7 @@
  * OTel-compatible backend (Coralogix, Datadog, Logz.io, Grafana, etc.).
  *
  * Posts to `{endpoint}/v1/logs` using the OTel Logs data model.
- * Batches entries and flushes periodically or on demand.
+ * Batches entries and flushes periodically or on demand; on a Worker, each request sends its own when it ends.
  *
  * @example
  * ```typescript
@@ -24,6 +24,8 @@
  * ```
  */
 
+import { OtlpCollector, RequestExportQueue, type RequestLifetime } from '../../otlp';
+import { otlpNumber, otlpText, type OtlpAttribute } from '../../otlp/otlp-attributes';
 import type { LogSink } from '../log-sink.interface';
 import type { StructuredLogEntry } from '../structured-log.types';
 
@@ -47,29 +49,34 @@ export interface OtlpSinkOptions {
   serviceName?: string;
 }
 
+const DEFAULT_FLUSH_INTERVAL_MS = 5000;
+const RETRY_PAUSE_MS = 5_000;
+
 /**
  * OtlpSink — batches structured log entries and exports via OTLP HTTP.
  */
 export class OtlpSink implements LogSink {
   private batch: OtlpLogRecord[] = [];
-  private readonly endpoint: string;
-  private readonly headers: Record<string, string>;
+  private readonly collector: OtlpCollector;
+  /** On a Worker, in place of the batch and its timer. */
+  private readonly requestQueue?: RequestExportQueue;
   private readonly batchSize: number;
   private readonly maxQueueSize: number;
   private readonly serviceName: string;
   private flushTimer?: ReturnType<typeof setInterval>;
   private readonly exporting = new Set<Promise<void>>();
+  private pausedUntil = 0;
 
-  constructor(options: OtlpSinkOptions) {
-    let base = options.endpoint;
-    while (base.endsWith('/')) {
-      base = base.slice(0, -1);
-    }
-    this.endpoint = `${base}/v1/logs`;
-    this.headers = {
-      'Content-Type': 'application/json',
-      ...(options.headers ?? {}),
-    };
+  constructor(options: OtlpSinkOptions, request?: RequestLifetime) {
+    this.collector = new OtlpCollector({
+      name: 'OtlpSink',
+      endpoint: options.endpoint,
+      path: '/v1/logs',
+      headers: { 'Content-Type': 'application/json', ...(options.headers ?? {}) },
+      setting: '`endpoint`',
+      payload: 'the logs',
+      bodyOf: (records) => this.payloadOf(records),
+    });
     this.batchSize = options.batchSize ?? 100;
     this.maxQueueSize = options.maxQueueSize ?? 5000;
     this.serviceName =
@@ -77,11 +84,17 @@ export class OtlpSink implements LogSink {
       (typeof process !== 'undefined' ? process.env?.['OTEL_SERVICE_NAME'] : undefined) ??
       'frontmcp-server';
 
-    const flushMs = options.flushIntervalMs ?? 5000;
-    if (flushMs > 0) {
-      this.flushTimer = setInterval(() => {
-        void this.flush();
-      }, flushMs);
+    const flushMs = options.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS;
+    if (request) {
+      this.requestQueue = new RequestExportQueue({
+        request,
+        send: (records) => this.collector.send(records),
+        maxRecords: this.maxQueueSize,
+        batchSize: this.batchSize,
+        maxWaitMs: flushMs || DEFAULT_FLUSH_INTERVAL_MS,
+      });
+    } else if (flushMs > 0) {
+      this.flushTimer = setInterval(() => this.flushUnlessPaused(), flushMs);
       // Prevent timer from keeping the process alive
       if (this.flushTimer && typeof this.flushTimer === 'object' && 'unref' in this.flushTimer) {
         (this.flushTimer as { unref: () => void }).unref();
@@ -91,14 +104,15 @@ export class OtlpSink implements LogSink {
 
   write(entry: StructuredLogEntry): void {
     // Written out now: an object in it can be another one by the time the batch is sent
-    this.batch.push(this.entryToLogRecord(entry));
+    const record = this.entryToLogRecord(entry);
+    if (this.requestQueue) return this.requestQueue.add(JSON.stringify(record));
+    this.batch.push(record);
     this.enforceCapacity();
-    if (this.batch.length >= this.batchSize) {
-      void this.flush();
-    }
+    if (this.batch.length >= this.batchSize) this.flushUnlessPaused();
   }
 
   async flush(): Promise<void> {
+    if (this.requestQueue) return this.requestQueue.flush();
     if (this.batch.length === 0) return;
     const exported = this.exportBatch();
     this.exporting.add(exported);
@@ -108,49 +122,16 @@ export class OtlpSink implements LogSink {
 
   private async exportBatch(): Promise<void> {
     const records = this.batch.splice(0);
-    const payload = this.buildOtlpPayload(records);
-
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 10_000);
-      try {
-        const response = await fetch(this.endpoint, {
-          method: 'POST',
-          headers: this.headers,
-          body: JSON.stringify(payload),
-          signal: controller.signal,
-          redirect: 'manual',
-        });
-        clearTimeout(timeout);
-        if (!response.ok) {
-          // A browser gives a redirect the status 0
-          const isRedirect = response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400);
-          // Read or cancelled, so the connection can be used again
-          if (isRedirect) await response.body?.cancel().catch(() => undefined);
-          const reason = isRedirect
-            ? `${this.shownEndpoint} redirects: set \`endpoint\` to the URL that takes the logs`
-            : (await response.text().catch(() => '')).slice(0, 200);
-
-          console.error(`[OtlpSink] Export failed: HTTP ${response.status} — ${reason}`);
-          this.requeue(records);
-        }
-      } catch (err) {
-        clearTimeout(timeout);
-
-        console.debug(
-          `[OtlpSink] Export error (${records.length} entries): ${err instanceof Error ? err.message : err}`,
-        );
-        this.requeue(records);
-      }
-    } catch {
-      // Log export failures must not break the application
+    const { done, retryAfterMs } = await this.collector.send(records.map((record) => JSON.stringify(record)));
+    if (retryAfterMs !== undefined) {
+      this.pausedUntil = Math.max(this.pausedUntil, Date.now() + Math.max(retryAfterMs, RETRY_PAUSE_MS));
     }
+    if (done < records.length) this.requeue(records.slice(done));
   }
 
-  /** The endpoint without its query, fragment and user info. */
-  private get shownEndpoint(): string {
-    const { origin, pathname } = new URL(this.endpoint);
-    return `${origin}${pathname}`;
+  /** What the sink does by itself waits after the collector was not reached or asked to try again later. */
+  private flushUnlessPaused(): void {
+    if (Date.now() >= this.pausedUntil) void this.flush();
   }
 
   private requeue(records: OtlpLogRecord[]): void {
@@ -197,13 +178,19 @@ export class OtlpSink implements LogSink {
     };
   }
 
+  /** The payload of records that are written out already. */
+  private payloadOf(records: readonly string[]): string {
+    const empty = JSON.stringify(this.buildOtlpPayload([]));
+    return empty.replace('"logRecords":[]', () => `"logRecords":[${records.join(',')}]`);
+  }
+
   private entryToLogRecord(entry: StructuredLogEntry): OtlpLogRecord {
     const attrs: OtlpAttribute[] = [];
     const record: OtlpLogRecord = {
       timeUnixNano: String(new Date(entry.timestamp).getTime() * 1_000_000),
       severityNumber: entry.severity_number,
       severityText: entry.level.toUpperCase(),
-      body: { stringValue: entry.message },
+      body: { stringValue: otlpText(entry.message) },
       attributes: attrs,
     };
 
@@ -237,16 +224,14 @@ export class OtlpSink implements LogSink {
     if (entry.elapsed_ms !== undefined) {
       attrs.push({
         key: 'elapsed_ms',
-        value: Number.isInteger(entry.elapsed_ms)
-          ? { intValue: String(entry.elapsed_ms) }
-          : { doubleValue: entry.elapsed_ms },
+        value: otlpNumber(entry.elapsed_ms),
       });
     }
 
     // Error attributes
     if (entry.error) {
       attrs.push({ key: 'error.type', value: { stringValue: entry.error.type } });
-      attrs.push({ key: 'error.message', value: { stringValue: entry.error.message } });
+      attrs.push({ key: 'error.message', value: { stringValue: otlpText(entry.error.message) } });
       if (entry.error.code) {
         attrs.push({ key: 'error.code', value: { stringValue: entry.error.code } });
       }
@@ -254,25 +239,23 @@ export class OtlpSink implements LogSink {
         attrs.push({ key: 'error.id', value: { stringValue: entry.error.error_id } });
       }
       if (entry.error.stack) {
-        attrs.push({ key: 'error.stack', value: { stringValue: entry.error.stack } });
+        attrs.push({ key: 'error.stack', value: { stringValue: otlpText(entry.error.stack) } });
       }
     }
 
     // User attributes
     if (entry.attributes) {
-      for (const [key, value] of Object.entries(entry.attributes)) {
+      for (const [name, value] of Object.entries(entry.attributes)) {
         if (value == null) continue;
+        const key = otlpText(name);
         if (typeof value === 'string') {
-          attrs.push({ key, value: { stringValue: value } });
+          attrs.push({ key, value: { stringValue: otlpText(value) } });
         } else if (typeof value === 'number') {
-          attrs.push({
-            key,
-            value: Number.isInteger(value) ? { intValue: String(value) } : { doubleValue: value },
-          });
+          attrs.push({ key, value: otlpNumber(value) });
         } else if (typeof value === 'boolean') {
           attrs.push({ key, value: { boolValue: value } });
         } else {
-          attrs.push({ key, value: { stringValue: JSON.stringify(value) } });
+          attrs.push({ key, value: { stringValue: otlpText(JSON.stringify(value) ?? '') } });
         }
       }
     }
@@ -301,9 +284,4 @@ interface OtlpLogRecord {
   traceId?: string;
   spanId?: string;
   flags?: number;
-}
-
-interface OtlpAttribute {
-  key: string;
-  value: { stringValue?: string; intValue?: string; doubleValue?: number; boolValue?: boolean };
 }

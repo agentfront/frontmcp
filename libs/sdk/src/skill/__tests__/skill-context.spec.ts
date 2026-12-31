@@ -114,7 +114,7 @@ describe('the description an overridden build() returns, wherever skills are lis
     return (await server.handler(new Request(new URL(path, 'http://localhost')))).text();
   }
 
-  it('in skills/search and skills/list', async () => {
+  it('in frontmcp/skills/search and skills/list', async () => {
     const found = await client.searchSkills('triage tickets');
     const listed = await client.listSkills();
 

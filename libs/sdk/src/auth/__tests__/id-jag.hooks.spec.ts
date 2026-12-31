@@ -400,13 +400,14 @@ describe('the customers assertionGrants.resolveIssuer knows', () => {
     expect((await call(server, 'acme_only', globex.body)).result).toBeUndefined();
   });
 
-  it('are in the tenant their ID-JAG names from the list of the entry, for the rules of a server without auth.tenant', async () => {
-    const lists = { tenants: ['acme'], organization: 'acme' };
-    const server = await serverWith({
-      assertionGrants: { issuers: [], resolveIssuer: () => entryOf(ACME, lists) },
-    });
+  it('are in the tenant their ID-JAG names from the list of the entry, on a server with auth.tenant', async () => {
+    const resolveIssuer = () => entryOf(ACME, { tenants: ['acme'], organization: 'acme' });
+    const server = await serverFor(resolveIssuer);
     const { body } = await redeem(server, { tenant: 'acme' });
     expect((await call(server, 'acme_only', body)).result).toEqual({ served: true });
+
+    const without = await serverWith({ assertionGrants: { issuers: [], resolveIssuer } });
+    expect(await redeem(without, { tenant: 'acme' })).toMatchObject({ status: 400, body: { error: 'invalid_grant' } });
   });
 
   it('list the tenants of the tokens issued under their entry, and no others', async () => {

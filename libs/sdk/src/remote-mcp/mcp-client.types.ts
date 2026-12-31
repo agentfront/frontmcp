@@ -3,6 +3,7 @@
  * @description Types for MCP client connections to remote servers
  */
 
+import type { JWK, SignClientAssertion, TokenEndpointAuthMethod } from '@frontmcp/auth';
 import {
   type AuthInfo,
   type CallToolRequest,
@@ -28,7 +29,9 @@ import {
   type Transport,
 } from '@frontmcp/protocol';
 
-import type { RemoteWagAuthConfig } from '../common/metadata/app.metadata';
+import type { RemoteEnterpriseAuthConfig, RemoteWagAuthConfig } from '../common/metadata/app.metadata';
+import type { RemoteClientOptions, RemoteInputCall } from '../common/metadata/remote-client.metadata';
+import type { SignInProofs } from './provider-sign-in-proofs';
 import type { RemoteRequestScopes } from './remote-request-headers';
 
 // ═══════════════════════════════════════════════════════════════════
@@ -50,17 +53,27 @@ export type McpConnectionStatus = 'connecting' | 'connected' | 'disconnected' | 
 export interface McpRemoteClient {
   listTools(params?: ListToolsRequest['params'], options?: RequestOptions): Promise<ListToolsResult>;
   /** The result of `tools/call`; FrontMCP reads it as a {@link CallToolResult}. */
-  callTool(params: CallToolRequest['params']): Promise<unknown>;
+  callTool(params: CallToolRequest['params'], options?: McpRemoteCallOptions): Promise<unknown>;
   listResources(params?: ListResourcesRequest['params'], options?: RequestOptions): Promise<ListResourcesResult>;
-  readResource(params: ReadResourceRequest['params'], options?: RequestOptions): Promise<ReadResourceResult>;
+  readResource(params: ReadResourceRequest['params'], options?: McpRemoteCallOptions): Promise<ReadResourceResult>;
   listResourceTemplates(
     params?: ListResourceTemplatesRequest['params'],
     options?: RequestOptions,
   ): Promise<ListResourceTemplatesResult>;
   listPrompts(params?: ListPromptsRequest['params'], options?: RequestOptions): Promise<ListPromptsResult>;
-  getPrompt(params: GetPromptRequest['params'], options?: RequestOptions): Promise<GetPromptResult>;
+  getPrompt(params: GetPromptRequest['params'], options?: McpRemoteCallOptions): Promise<GetPromptResult>;
   getServerCapabilities(): ServerCapabilities | undefined;
   close(): Promise<void>;
+}
+
+/** How one request to a remote is made. The last two are for a protocol 2026-07-28 remote. */
+export interface McpRemoteCallOptions {
+  /** Ends the call, and asks the remote to stop its task. */
+  signal?: AbortSignal;
+  /** For whom the remote's questions are answered. */
+  call?: RemoteInputCall;
+  /** Called when the call starts to wait for a task or for an answer, which takes longer than a request. */
+  onLongWait?: () => void;
 }
 
 /**
@@ -218,8 +231,14 @@ export type McpRemoteAuthConfig =
       mode: 'oauth';
       /** OAuth client id at the remote's authorization server */
       clientId?: string;
-      /** OAuth client secret, required with `clientId` */
+      /** OAuth client secret; a `clientId` needs this or `clientKey` */
       clientSecret?: string;
+      /** The client's private key, which signs a new assertion for each token request (`private_key_jwt`) */
+      clientKey?: JWK;
+      /** Signs those assertions with a key FrontMCP never sees, instead of `clientKey` */
+      signClientAssertion?: SignClientAssertion;
+      /** How the client authenticates; default: what its credential and the server's metadata have in common */
+      tokenEndpointAuthMethod?: TokenEndpointAuthMethod;
       /** Space-separated scopes to ask for */
       scope?: string;
       /** Token endpoint; default: the one the remote's authorization server publishes */
@@ -227,7 +246,8 @@ export type McpRemoteAuthConfig =
       /** The authorization server the client credentials are for, whose published token endpoint is used */
       issuer?: string;
     }
-  | RemoteWagAuthConfig;
+  | RemoteWagAuthConfig
+  | RemoteEnterpriseAuthConfig;
 
 /**
  * Resolved authentication context for a remote call
@@ -377,10 +397,14 @@ export interface McpConnectRequest {
   transportOptions?: McpTransportOptions;
   /** Authentication configuration */
   auth?: McpRemoteAuthConfig;
+  /** What this server does as the client of the remote */
+  client?: RemoteClientOptions;
   /** Namespace prefix for tool names (default: appId) */
   namespace?: string;
   /** Interval in ms to re-list the remote's capabilities (0 = never; default: the service's `capabilityRefreshInterval`) */
   refreshInterval?: number;
+  /** @internal The sign-ins that `remoteAuth: { mode: 'enterprise' }` exchanges, unless it has a `subjectToken`. */
+  signInProofs?: SignInProofs;
 }
 
 /**

@@ -5,24 +5,29 @@ import { DEFAULT_MAX_RESPONSE_BYTES } from '../transport/mcp-20260728/client/mcp
 const LF = 0x0a;
 const CR = 0x0d;
 
-/** Counts the bytes of an event stream since its last blank line, which ends an event. */
+/** Counts the bytes of an event stream since its last blank line, which ends an event. A line ends with CR, LF or both. */
 function eventCounter(): (chunk: Uint8Array) => number {
   let eventBytes = 0;
-  let lineBytes = 0;
-  let firstOfLine = 0;
+  let isLineEmpty = true;
+  let endedWithCr = false;
   return (chunk) => {
     let largest = 0;
+    let lf = chunk.indexOf(LF);
+    let cr = chunk.indexOf(CR);
     for (let start = 0; start < chunk.length;) {
-      const newline = chunk.indexOf(LF, start);
-      const next = newline === -1 ? chunk.length : newline + 1;
-      if (lineBytes === 0) firstOfLine = chunk[start];
-      lineBytes += next - start;
-      eventBytes += next - start;
+      if (lf !== -1 && lf < start) lf = chunk.indexOf(LF, start);
+      if (cr !== -1 && cr < start) cr = chunk.indexOf(CR, start);
+      const isSecondOfCrLf = endedWithCr && lf === start;
+      const end = lf === -1 || (cr !== -1 && cr < lf) ? cr : lf;
+      const next = end === -1 ? chunk.length : end + 1;
+      // The LF of a CRLF belongs to the line before it, and to no event after a blank line
+      if (!isSecondOfCrLf || eventBytes > 0) eventBytes += next - start;
       largest = Math.max(largest, eventBytes);
-      if (newline !== -1) {
-        if (lineBytes === 1 || (lineBytes === 2 && firstOfLine === CR)) eventBytes = 0;
-        lineBytes = 0;
+      if (!isSecondOfCrLf) {
+        if (isLineEmpty && end === start) eventBytes = 0;
+        isLineEmpty = end !== -1;
       }
+      endedWithCr = end !== -1 && end === cr;
       start = next;
     }
     return largest;

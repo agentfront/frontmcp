@@ -191,13 +191,13 @@ describe('skills:filter flow', () => {
       expectCallerSeen();
     });
 
-    it('runs for skills/search with the caller session and auth info', async () => {
+    it('runs for frontmcp/skills/search with the caller session and auth info', async () => {
       await client.searchSkills('onboarding guide');
 
       expectCallerSeen();
     });
 
-    it('runs for skills/load with the caller session and auth info', async () => {
+    it('runs for frontmcp/skills/load with the caller session and auth info', async () => {
       await client.loadSkills(['public-guide']);
 
       expectCallerSeen();
@@ -221,7 +221,7 @@ describe('skills:filter flow', () => {
       await client.close();
     });
 
-    it('leaves a skill the flow drops out of skills/search', async () => {
+    it('leaves a skill the flow drops out of frontmcp/skills/search', async () => {
       const { skills } = await client.searchSkills('onboarding guide');
 
       expect(skills.map((skill) => skill.id)).toEqual(['public-guide']);
@@ -233,7 +233,7 @@ describe('skills:filter flow', () => {
       expect(skills.map((skill) => skill.frontmatter['name'])).toEqual(['public-guide']);
     });
 
-    it('reports a skill the flow drops as not found from skills/load', async () => {
+    it('reports a skill the flow drops as not found from frontmcp/skills/load', async () => {
       const { skills, summary } = await client.loadSkills(['restricted-guide', 'public-guide']);
 
       expect(skills.map((skill) => skill.id)).toEqual(['public-guide']);

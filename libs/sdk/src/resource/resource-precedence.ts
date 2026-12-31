@@ -16,6 +16,7 @@ export interface ResourceMatch {
 
 /** The remote server that answers for each context class. */
 const remoteContexts = new WeakMap<object, string>();
+const skillResources = new WeakSet<object>();
 const servedUris = new WeakMap<object, ServedUris>();
 
 /**
@@ -25,6 +26,17 @@ const servedUris = new WeakMap<object, ServedUris>();
 export function markRemoteContext<T extends object>(contextClass: T, server: string): T {
   remoteContexts.set(contextClass, server);
   return contextClass;
+}
+
+/** Mark a resource of the SDK that serves skills: the rules for skills decide who may see and read it. */
+export function markSkillResource<T extends object>(resource: T): T {
+  skillResources.add(resource);
+  return resource;
+}
+
+/** Whether a resource serves skills; any other one under `skill://` is a resource of the server or of a remote app. */
+export function isSkillResource(resource: ResourceEntry): boolean {
+  return skillResources.has(resource.record.provide as object);
 }
 
 /** Name the URIs a template of the SDK serves, when it matches more: another resource or template may serve the rest. */

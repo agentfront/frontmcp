@@ -1,9 +1,9 @@
 /**
  * E2E: two behaviors of skills a client meets over HTTP.
  *
- * - `skills/search` orders results with the same score by `priority`, highest first, whatever their registration order.
+ * - `frontmcp/skills/search` orders results with the same score by `priority`, highest first, whatever their registration order.
  * - Instructions fetched from a `{ url }` lose the fetched SKILL.md's own front matter, as instructions read from a
- *   file do, so `skills/load` shows only the body.
+ *   file do, so `frontmcp/skills/load` shows only the body.
  *
  * The fixture skills are registered only with `SKILLS_E2E_FIXTURES=1`; the remote SKILL.md is served by a fixture
  * HTTP server this spec starts.

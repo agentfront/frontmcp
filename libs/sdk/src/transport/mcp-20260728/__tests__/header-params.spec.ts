@@ -47,6 +47,38 @@ describe('validateHeaderParams', () => {
     expect(result.valid).toBe(false);
   });
 
+  it('rejects an annotation that is no string', () => {
+    const result = validateHeaderParams(schema({ a: { type: 'string', 'x-mcp-header': true } }));
+    expect(result).toEqual({ valid: false, reason: 'x-mcp-header must be a string' });
+  });
+
+  it.each([
+    ['no type', {}],
+    ['two types', { type: ['string', 'null'] }],
+  ])('rejects an annotation on an argument with %s', (_, types) => {
+    const result = validateHeaderParams(schema({ a: { ...types, 'x-mcp-header': 'A' } }));
+    expect(result.reason).toBe('x-mcp-header "A" annotates an argument without a single type');
+  });
+
+  const annotated = { type: 'string', 'x-mcp-header': 'A' };
+  it.each([
+    ['the schema itself', { ...schema({}), 'x-mcp-header': 'A' }],
+    ['the items of an array', schema({ list: { type: 'array', items: annotated } })],
+    ['an entry of a tuple', schema({ pair: { type: 'array', prefixItems: [annotated] } })],
+    ['further properties', schema({ map: { type: 'object', additionalProperties: annotated } })],
+    ['a branch of anyOf', schema({ either: { anyOf: [annotated, { type: 'null' }] } })],
+    ['an argument within a branch of oneOf', { type: 'object', oneOf: [schema({ a: annotated })] }],
+    ['a shared definition', { ...schema({ a: { $ref: '#/$defs/region' } }), $defs: { region: annotated } }],
+  ])('rejects an annotation on %s', (_, inputSchema) => {
+    const result = validateHeaderParams(inputSchema);
+    expect(result.reason).toBe('x-mcp-header "A" is not on an argument reached through "properties" only');
+  });
+
+  it('takes an argument named x-mcp-header, and one in a default, for no annotation', () => {
+    const inputSchema = schema({ 'x-mcp-header': { type: 'string' }, a: { default: { 'x-mcp-header': 'A' } } });
+    expect(validateHeaderParams(inputSchema)).toEqual({ valid: true });
+  });
+
   it('accepts integer and boolean annotations', () => {
     expect(
       validateHeaderParams(

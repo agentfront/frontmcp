@@ -198,6 +198,10 @@ answers for one flag. The adapter gets:
 | Anonymous, in a session      | none                                       | the session         |
 | Anonymous, without a session | none                                       | none                |
 
+The `userId` does not say the caller's tenant (`auth.tenant`). An identity provider with several tenants may give one
+subject to a person in each, and a flag that targets it then targets both: give the tenant with `attributesResolver` and
+target that too, or name it in `userIdResolver`.
+
 A session id counts only when the server checked it, so a client can't pick the session a rollout targets. LaunchDarkly
 and Split target the user, else the session, else the key `anonymous`, which all callers without either share. When
 `userIdResolver` or `attributesResolver` throws, lists and gates ask for nobody in particular.

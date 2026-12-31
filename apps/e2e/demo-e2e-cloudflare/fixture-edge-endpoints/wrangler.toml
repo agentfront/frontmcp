@@ -1,0 +1,13 @@
+name = "frontmcp-edge-endpoints-worker"
+main = "worker.ts"
+tsconfig = "tsconfig.worker.json"
+compatibility_date = "2024-11-11"
+compatibility_flags = ["nodejs_compat"]
+
+[[durable_objects.bindings]]
+name = "FRONTMCP_SESSIONS"
+class_name = "FrontMcpSession"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["FrontMcpSession"]

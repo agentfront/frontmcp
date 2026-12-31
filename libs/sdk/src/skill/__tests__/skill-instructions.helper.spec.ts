@@ -129,8 +129,8 @@ describe('skill-instructions.helper', () => {
     it('points at the skills/* methods instead of skill:// when mcpResources is disabled', () => {
       const registry = makeRegistry([{ metadata: { name: 'deploy', description: 'Deploy to production' } }]);
       const summary = buildSkillsCatalogSummary(registry, { mcpResources: false });
-      expect(summary).toContain('skills/load');
-      expect(summary).toContain('skills/search');
+      expect(summary).toContain('frontmcp/skills/load');
+      expect(summary).toContain('frontmcp/skills/search');
       expect(summary).not.toContain('skill://');
       expect(summary).toContain('- **deploy**: Deploy to production');
     });
@@ -140,7 +140,7 @@ describe('skill-instructions.helper', () => {
         metadata: { name: `skill_${i}`, description: 'x'.repeat(200) },
       }));
       const summary = buildSkillsCatalogSummary(makeRegistry(skills), { mcpResources: false });
-      expect(summary).toMatch(/catalog truncated — showing \d+ of 200 skills; use `skills\/search`/);
+      expect(summary).toMatch(/catalog truncated — showing \d+ of 200 skills; use `frontmcp\/skills\/search`/);
       expect(summary).not.toContain('skill://');
       expect(summary.length).toBeLessThanOrEqual(16_000);
     });
@@ -215,7 +215,7 @@ describe('skill-instructions.helper', () => {
     it('forwards mcpResources so a server without skill:// resources never advertises them', () => {
       const out = composeInitializeInstructions({ skillRegistry: registry, mcpResources: false, policy: 'append' });
       expect(out).toContain('- **demo**: A demo skill');
-      expect(out).toContain('skills/load');
+      expect(out).toContain('frontmcp/skills/load');
       expect(out).not.toContain('skill://');
     });
 
@@ -370,7 +370,7 @@ describe('skill-instructions.helper', () => {
     it('points at the skills/* methods when mcpResources is disabled', () => {
       const out = composeInitializeInstructions({ skillRegistry: twoSkills, mcpResources: false });
       expect(out).toBe(
-        'This server has 2 skills: find one with the `skills/search` request and load it with `skills/load`.',
+        'This server has 2 skills: find one with the `frontmcp/skills/search` request and load it with `frontmcp/skills/load`.',
       );
     });
 

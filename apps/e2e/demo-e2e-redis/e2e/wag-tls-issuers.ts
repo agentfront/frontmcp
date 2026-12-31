@@ -5,16 +5,17 @@
  * server of that hostname. The hostname stays the SNI, and the server trusts the test CA through NODE_EXTRA_CA_CERTS,
  * so the certificate checks run. No production check is turned off, and no proxy is involved.
  */
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createSecureContext } from 'node:tls';
+import { createSecureContext, type SecureContext } from 'node:tls';
 
 import type { JWK } from 'jose';
+
+import { makeCa, makeLeaf } from '../../demo-e2e-enterprise-auth/e2e/support/certificates';
 
 /** A platform whose discovery and keys answer, under a certificate from the CA the server trusts. */
 export const TLS_ISSUER = 'https://wip-tls.wag-registry.example.test';
@@ -50,7 +51,7 @@ export async function startTlsIssuers(jwk: JWK): Promise<TlsIssuers> {
     const context = createSecureContext(certificate);
     const options = {
       ...certificate,
-      SNICallback: (servername: string, done: (error: Error | null, context: typeof context) => void) => {
+      SNICallback: (servername: string, done: (error: Error | null, context: SecureContext) => void) => {
         handshakes.push(servername);
         done(null, context);
       },
@@ -105,69 +106,6 @@ function platform(jwk: JWK, requests: string[]) {
     }
     response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(document));
   };
-}
-
-interface Ca {
-  certPath: string;
-  keyPath: string;
-}
-
-function makeCa(folder: string, name: string): Ca {
-  const certPath = join(folder, `${name}.pem`);
-  const keyPath = join(folder, `${name}-key.pem`);
-  openssl([
-    'req',
-    '-x509',
-    ...EC_KEY,
-    '-keyout',
-    keyPath,
-    '-out',
-    certPath,
-    '-days',
-    '1',
-    '-subj',
-    `/CN=${name}`,
-    '-addext',
-    'basicConstraints=critical,CA:TRUE',
-    '-addext',
-    'keyUsage=critical,keyCertSign',
-  ]);
-  return { certPath, keyPath };
-}
-
-function makeLeaf(folder: string, name: string, ca: Ca, hostnames: string[]): { key: Buffer; cert: Buffer } {
-  const keyPath = join(folder, `${name}-key.pem`);
-  const requestPath = join(folder, `${name}.csr`);
-  const certPath = join(folder, `${name}.pem`);
-  const extensionsPath = join(folder, `${name}.ext`);
-  openssl(['req', ...EC_KEY, '-keyout', keyPath, '-out', requestPath, '-subj', `/CN=${hostnames[0]}`]);
-  const altNames = hostnames.map((hostname) => `DNS:${hostname}`).join(',');
-  writeFileSync(extensionsPath, `subjectAltName=${altNames}\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n`);
-  openssl([
-    'x509',
-    '-req',
-    '-in',
-    requestPath,
-    '-CA',
-    ca.certPath,
-    '-CAkey',
-    ca.keyPath,
-    '-set_serial',
-    String(Date.now()),
-    '-out',
-    certPath,
-    '-days',
-    '1',
-    '-extfile',
-    extensionsPath,
-  ]);
-  return { key: readFileSync(keyPath), cert: readFileSync(certPath) };
-}
-
-const EC_KEY = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes'];
-
-function openssl(args: string[]): void {
-  execFileSync('openssl', args, { stdio: 'pipe' });
 }
 
 function hostOf(issuer: string): string {

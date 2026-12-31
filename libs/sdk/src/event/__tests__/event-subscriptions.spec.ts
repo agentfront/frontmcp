@@ -488,7 +488,6 @@ describe('EventSubscriptions', () => {
         active: true,
         lastDeliveryAt: null,
         lastError: null,
-        failedSince: null,
       });
     });
 

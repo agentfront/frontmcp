@@ -34,6 +34,8 @@ import type { Scope } from '../scope/scope.instance';
 import { SkillsExtensionClient, type SkillDirectoryResource, type SkillFile } from '../skill-client';
 import { isSkillUri, SKILL_URI_SCHEME } from '../skill/sep-2640/sep-2640.constants';
 import type { SkillsExtensionEntry } from '../skill/sep-2640/sep-2640.skill-entry';
+import { disk } from '../skill/skill-files';
+import { isHiddenFile } from '../skill/skill-hidden-files';
 import { newInProcessSessionId } from '../transport/in-process-session-id';
 import {
   SkillsListResultSchema,
@@ -146,10 +148,11 @@ export class DirectClientImpl implements DirectClient {
     this.platform = detectPlatform(clientInfo);
     this.serverInfo = serverInfo;
     this.capabilities = capabilities;
-    const transport = directEventsTransport(mcpClient, (handler) => this.onNotification(handler));
+    const transport = directEventsTransport(mcpClient, (handler) => this.onNotification(handler), capabilities);
     this.events = new EventsClient(transport, eventsOptions);
     this.skills = new SkillsExtensionClient({
       request: (method, params) => mcpClient.request({ method, params }, anyResultSchema),
+      capabilities: () => capabilities,
     });
   }
 
@@ -461,7 +464,7 @@ export class DirectClientImpl implements DirectClient {
   async searchSkills(query: string, options?: SearchSkillsOptions): Promise<SearchSkillsResult> {
     return this.mcpClient.request(
       {
-        method: 'skills/search',
+        method: 'frontmcp/skills/search',
         params: {
           query,
           ...options,
@@ -487,7 +490,7 @@ export class DirectClientImpl implements DirectClient {
   ): Promise<LoadSkillsResult<Format>> {
     const result = await this.mcpClient.request(
       {
-        method: 'skills/load',
+        method: 'frontmcp/skills/load',
         params: {
           skillIds,
           ...options,
@@ -747,7 +750,13 @@ export class DirectClientImpl implements DirectClient {
           if (p) {
             const base = entry.baseDir || baseDir;
             const resolved = p.startsWith('/') ? p : base ? pathResolve(base, p) : undefined;
-            if (resolved && (await fileExists(resolved))) {
+            if (!resolved || !(await fileExists(resolved))) continue;
+            // These are paths on the disk, which a Worker build's own reader takes for files it cannot bundle
+            if (base && (await isHiddenFile(base, resolved, disk))) {
+              scope.logger.warn(
+                `Left out ${key}/ of skill "${meta.name}": a name in the path of ${resolved} begins with a dot`,
+              );
+            } else {
               entry.resources[key] = resolved;
             }
           }

@@ -4,7 +4,7 @@ import { z } from '@frontmcp/lazy-zod';
 import { generateStandardWebhookSecret } from '@frontmcp/utils';
 
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
-import { App, event, type FrontMcpConfigInput } from '../../common';
+import { App, event, type EventAudience, type FrontMcpConfigInput } from '../../common';
 import { directAuthInfo } from '../../direct/direct-auth-info';
 import { type Scope } from '../../scope/scope.instance';
 import { type EventSubscriptions } from '../subscription/event-subscriptions';
@@ -22,11 +22,14 @@ const orderCreated = event({ name: 'order.created', payloadSchema: { orderId: z.
 @App({ id: 'shop', name: 'Shop', events: [ledgerClosed, orderCreated] })
 class ShopApp {}
 
+@App({ id: 'orders', name: 'Orders', events: [orderCreated] })
+class OrdersApp {}
+
 /** A webhook subscription is served to the owner who subscribed, whatever issuer their claims name. */
 describe('the owner of a webhook subscription', () => {
   const scopes: Scope[] = [];
 
-  async function startScope(auth: Record<string, unknown> = {}): Promise<Scope> {
+  async function startScope(auth: Record<string, unknown> = {}, config: Record<string, unknown> = {}): Promise<Scope> {
     const { instance } = await createTestFetchServer({
       info: { name: 'event-owners', version: '1.0.0' },
       apps: [ShopApp],
@@ -38,6 +41,7 @@ describe('the owner of a webhook subscription', () => {
       },
       authorities: {},
       events: { webhook: { unsafeAllowLocalCallbacks: true } },
+      ...config,
     } as unknown as FrontMcpConfigInput);
     const scope = instance.getScopes()[0] as Scope;
     scopes.push(scope);
@@ -60,7 +64,7 @@ describe('the owner of a webhook subscription', () => {
     return id;
   }
 
-  const publish = async (scope: Scope, name: string, data: Record<string, unknown>, audience?: { sub: string }) =>
+  const publish = async (scope: Scope, name: string, data: Record<string, unknown>, audience?: EventAudience) =>
     (await scope.events?.publisher?.publish(name, data, { audience }))?.matched;
 
   afterAll(async () => {
@@ -85,5 +89,16 @@ describe('the owner of a webhook subscription', () => {
 
     expect((await storeOf(scope).get(id))?.subscriber.tenantId).toBe('acme');
     expect(await publish(scope, 'order.created', { orderId: 'o-1' })).toBe(1);
+  });
+
+  it('is told from the same subject of another tenant by `audience.tenantId`, on a server without authorities', async () => {
+    const scope = await startScope({ tenant: 'org_id' }, { apps: [OrdersApp], authorities: undefined });
+    for (const extra of [{ tenant: 'acme' }, { tenant: 'globex' }, {}]) await subscribe(scope, 'order.created', extra);
+    const reached = (audience: EventAudience) => publish(scope, 'order.created', { orderId: 'o-2' }, audience);
+
+    expect(await reached({ sub: 'alice' })).toBe(3);
+    expect(await reached({ sub: 'alice', tenantId: 'acme' })).toBe(1);
+    expect(await reached({ sub: 'alice', tenantId: ['acme', 'globex'] })).toBe(2);
+    expect(await reached({ sub: 'alice', tenantId: 'initech' })).toBe(0);
   });
 });

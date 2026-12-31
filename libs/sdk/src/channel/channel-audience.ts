@@ -23,7 +23,5 @@ export function channelReaderOf(
   scope: Pick<ScopeEntry, 'authoritiesContextBuilder'>,
   caller: SessionCaller | undefined,
 ): EventSubscriber | undefined {
-  const reader = eventSubscriberOf(caller ?? {}, scope.authoritiesContextBuilder)?.subscriber;
-  const tenant = caller?.extra?.tenant;
-  return reader && reader.tenantId === undefined && tenant !== undefined ? { ...reader, tenantId: tenant } : reader;
+  return eventSubscriberOf(caller ?? {}, scope.authoritiesContextBuilder)?.subscriber;
 }

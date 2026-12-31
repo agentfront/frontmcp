@@ -14,4 +14,4 @@ export {
   UNIVERSAL_BRIDGE_SCRIPT,
   BRIDGE_SCRIPT_TAGS,
   type IIFEGeneratorOptions,
-} from '@frontmcp/uipack';
+} from '@frontmcp/uipack/bridge-runtime';

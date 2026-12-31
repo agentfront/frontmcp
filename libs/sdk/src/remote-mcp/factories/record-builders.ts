@@ -107,6 +107,8 @@ export function buildRemoteResourceRecord(
     description: remoteResource.description || `Remote resource: ${remoteResource.name}`,
     uri: remoteResource.uri,
     mimeType: remoteResource.mimeType,
+    // Such as the domains an MCP Apps page may use
+    ...(remoteResource._meta !== undefined && { _meta: remoteResource._meta }),
   };
 
   return {
@@ -141,6 +143,7 @@ export function buildRemoteResourceTemplateRecord(
     description: remoteTemplate.description || `Remote resource template: ${remoteTemplate.name}`,
     uriTemplate: remoteTemplate.uriTemplate,
     mimeType: remoteTemplate.mimeType,
+    ...(remoteTemplate._meta !== undefined && { _meta: remoteTemplate._meta }),
   };
 
   return {

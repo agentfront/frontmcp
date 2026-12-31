@@ -69,7 +69,9 @@ import { workspaceRoot } from './helpers/browser-bundle';
 // Then +25 KB: a server or a request without sessions, which needs no session secret
 // Then +76 KB: work that goes on after the request that started it, links of remote apps, and state kept per server name:
 // 60 KB of headroom over the highest value of Linux CI, 26,170,568
-const LIVE_HEAP_MAX_BYTES = 26_231_000;
+// Then +150 KB: tasks, skills and pages of remote servers: 70 KB of headroom over the highest value of Linux CI, 26,310,160
+// Then +118 KB: people signed in at remote apps, keys of clients, and the apps a machine client may use (+117 KB)
+const LIVE_HEAP_MAX_BYTES = 26_499_000;
 // 16 MiB, the official SDK's and V8's default, after the full GC of this measurement too: since the GC that grows
 // the young generation to 8 MiB semi-spaces, 6.3 MB survives, under the 8 MiB that would double it again (#948)
 // Then 32 MiB: what survives that GC now sits at the 8 MiB edge, so V8 doubles it on some runs (2 of 6 on main)
@@ -134,7 +136,9 @@ const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // Then +20 KB: 60 KB of headroom over the highest value of Linux CI, 20,243,008
 // Then +138 KB: work that goes on after the request that started it, links of remote apps, and state kept per server
 // name: 60 KB of headroom over the highest value of Linux CI, 20,383,032
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 20_443_000;
+// Then +122 KB: the client side of tasks and skills: 60 KB of headroom over the value of Linux CI, 20,504,968
+// Then +70 KB: the options of keys and of people signed in at remote apps
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 20_635_000;
 // The modules each loads, measured: one more eager package or chunk fails here (#1623). Then 25 and 29: the MCP SDK
 // and zod run from bundles, and the Node server from @frontmcp/protocol's own transport (#948, #951)
 const REQUIRE_MODULES_MAX = 25;

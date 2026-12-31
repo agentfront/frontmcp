@@ -10,13 +10,15 @@
  *   node scripts/security-tests.mjs --specs [sdk|auth|plugin-codecall ...] [-- <jest arguments>]
  *
  *   --summary      print totals only (see below)
+ *   --find <id>    print the spec a public log named by its id
  *   --if-present   exit with 0 instead of 2 where the submodule is not checked out
  *   --fingerprint  print a hash of the specs (an Nx input, so a cached test run is not replayed
  *                  after the specs changed)
  *
  * --summary is for logs that are public, such as the CI of this repository. Nothing a test prints
  * reaches the output: every project runs as a child process whose output is discarded, and reports
- * through a result file. What is printed is a count per project. No name, no request, no value, no path.
+ * through a result file. What is printed is a count per project, and for a failure an id made of the content of its file
+ * and the place of the test in it. No name, no request, no value, no path.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -24,6 +26,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:f
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { failedSpecIds, specId } from './failed-spec-ids.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const submodule = path.join(root, 'security-tests');
@@ -103,7 +107,8 @@ function holdsSpecs(directory) {
 
 const HOW_TO_REPRODUCE =
   'Details are not written to this log. Run it locally with the private submodule checked out:\n' +
-  '  git submodule update --init security-tests && yarn test:security';
+  '  git submodule update --init security-tests && yarn test:security\n' +
+  'Which spec an id above stands for: node scripts/security-tests.mjs --find <id>';
 
 function runSpecs(projects, named) {
   let exitCode = 0;
@@ -161,6 +166,7 @@ function runSpecs(projects, named) {
             `; ${json.numTotalTests} tests: ${json.numPassedTests} passed, ${json.numFailedTests} failed, ` +
             `${json.numPendingTests + (json.numTodoTests ?? 0)} skipped`,
         );
+        for (const id of failedSpecIds(json.testResults)) say(`${label}: failed ${id}`);
       }
       if (failedSuites > 0 || json.numFailedTests > 0) exitCode = 1;
       // A run in which no test passed has checked nothing, whatever its exit code.
@@ -175,6 +181,15 @@ function runSpecs(projects, named) {
     exitCode = 1;
   }
   return exitCode;
+}
+
+/** The specs with this id, as paths. */
+function find(id, directory = specs) {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const file = path.join(directory, entry.name);
+    if (entry.isDirectory()) return find(id, file);
+    return isSpec(entry.name) && specId(file) === id ? [path.relative(root, file)] : [];
+  });
 }
 
 /** A hash of every spec in the submodule, or `absent`. */
@@ -198,6 +213,15 @@ if (has('--fingerprint')) {
   process.exit(0);
 }
 
+const wanted = has('--find') ? own[own.indexOf('--find') + 1] : undefined;
+if (has('--find') && !/^[0-9a-f]{12}$/.test(wanted ?? '')) {
+  console.error(
+    '--find needs the id of a spec: 12 digits from 0-9 and a-f, as a failed run prints it.\n' +
+      'Usage: node scripts/security-tests.mjs --find <id>',
+  );
+  process.exit(1);
+}
+
 if (!existsSync(specs)) {
   console.error(
     'The security tests are not checked out.\n\n' +
@@ -206,6 +230,12 @@ if (!existsSync(specs)) {
       '  git submodule update --init security-tests\n',
   );
   process.exit(optional ? 0 : 2);
+}
+
+if (wanted) {
+  const found = find(wanted);
+  say(found.join('\n') || 'no spec has this id: check out the commit of security-tests that the log ran with');
+  process.exit(found.length > 0 ? 0 : 1);
 }
 
 const named = own.filter((arg) => !arg.startsWith('--'));

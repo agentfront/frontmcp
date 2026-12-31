@@ -13,6 +13,14 @@ export class EventRequestError extends PublicMcpError {
   }
 }
 
+/** The server did not announce the events extension, so the client sends it no events request. */
+export class EventsNotSupportedError extends PublicMcpError {
+  /** Says what the server does not announce. */
+  constructor() {
+    super('This server does not announce MCP Events (io.modelcontextprotocol/events)', 'EVENTS_NOT_SUPPORTED', 400);
+  }
+}
+
 /** None of the delivery modes the event offers is one this client can use. */
 export class NoCompatibleDeliveryModeError extends PublicMcpError {
   /** Names the modes the event offers and the modes the client can use. */

@@ -25,6 +25,7 @@ export type {
   // Local-AS Dynamic Client Registration config (#462)
   LocalDcrConfig,
   LocalDcrClient,
+  ClientAssertionsConfig,
   PublicAuthOptionsInterface,
   StaticAuthOptionsInterface,
   TransparentAuthOptionsInterface,
@@ -83,6 +84,7 @@ export {
   upstreamProviderSchema,
   localDcrClientSchema,
   localDcrConfigSchema,
+  TOKEN_ENDPOINT_AUDIENCE_CLIENTS,
 } from '@frontmcp/auth/schemas';
 
 export type {

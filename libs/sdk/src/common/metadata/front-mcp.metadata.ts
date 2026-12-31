@@ -126,7 +126,7 @@ export interface FrontMcpBaseMetadata {
    * Keep this short — clients typically include it verbatim in the model
    * context window. The full skill catalog is exposed via the SEP-2640
    * `skills/list` request and `skill://{skillPath}/SKILL.md`
-   * resources, or the `skills/search` and `skills/load` MCP extension
+   * resources, or the `frontmcp/skills/search` and `frontmcp/skills/load` MCP extension
    * methods when `skillsConfig.mcpResources` is false.
    *
    * @see `skillsConfig.injectInstructions` for the merge policy. Note that

@@ -11,10 +11,11 @@ import { isSessionlessProtocol } from '../common/types/options/transport/schema'
 export type ProtocolFallback = 'legacy' | '2026-07-28';
 
 export const MISSING_SESSION_SECRET_WARNING =
-  'MCP_SESSION_SECRET is not set: clients before MCP 2026-07-28 get 500 SESSION_SECRET_REQUIRED on initialize, ' +
-  'while clients on MCP 2026-07-28 are served. Set MCP_SESSION_SECRET (openssl rand -hex 32).';
+  'MCP_SESSION_SECRET is not set: where this server keeps sessions, clients before MCP 2026-07-28 get 500 ' +
+  'SESSION_SECRET_REQUIRED from initialize on. Clients on MCP 2026-07-28 are served. ' +
+  'Set MCP_SESSION_SECRET (openssl rand -hex 32).';
 
-/** The `/readyz` check of a server that starts without `MCP_SESSION_SECRET`: degraded, so the server stays ready. */
+/** The `/readyz` check of a server that keeps sessions and starts without the secret: degraded, so it stays ready. */
 export const missingSessionSecretProbe: HealthProbeDefinition = {
   name: 'session-secret',
   check: async () => ({ status: 'degraded', error: MISSING_SESSION_SECRET_WARNING }),
@@ -22,6 +23,9 @@ export const missingSessionSecretProbe: HealthProbeDefinition = {
 
 /** Where session ids are never encrypted with a key of the machine. */
 const needsSessionSecret = () => isProduction() || getRuntimeContext().deployment === 'distributed';
+
+/** Whether a server can open no session, as the secret that encrypts the ids is missing. */
+export const isSessionSecretMissing = () => needsSessionSecret() && !isSessionSecretConfigured();
 
 /**
  * In production, and in a distributed deployment, the session ids of MCP clients before 2026-07-28 are encrypted with
@@ -37,7 +41,7 @@ export function checkSessionSecret(
   config: Pick<FrontMcpConfigType, 'transport'>,
   entryFallback: ProtocolFallback,
 ): boolean {
-  if (!needsSessionSecret() || isSessionSecretConfigured()) return false;
+  if (!isSessionSecretMissing()) return false;
   if ((config.transport?.defaultProtocolVersion ?? entryFallback) === 'legacy') {
     throw new SessionSecretRequiredError(
       'the session ids of MCP clients before 2026-07-28: set MCP_SESSION_SECRET (openssl rand -hex 32), ' +
@@ -49,7 +53,7 @@ export function checkSessionSecret(
 
 /** Whether a server on this protocol can open a session: the protocol has them, and their ids the secret they need. */
 export function canOpenSessions(protocol: Parameters<typeof isSessionlessProtocol>[0]): boolean {
-  return !isSessionlessProtocol(protocol) && (!needsSessionSecret() || isSessionSecretConfigured());
+  return !isSessionlessProtocol(protocol) && !isSessionSecretMissing();
 }
 
 /** {@link checkSessionSecret} for a Node server, which needs no secret on a protocol without sessions. */

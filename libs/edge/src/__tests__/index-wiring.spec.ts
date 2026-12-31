@@ -30,7 +30,7 @@ const createForGraph = jest.fn();
 const tick = jest.fn(async (_env: unknown) => undefined);
 /** Each clock the module makes, in order: the first is the Worker's own. */
 const clocks: object[] = [];
-const createWebFetchHandler = jest.fn();
+const createServerFetchHandler = jest.fn();
 
 jest.mock('@frontmcp/sdk', () => {
   // The deferred-build helpers are plain logic; use the real ones.
@@ -41,8 +41,9 @@ jest.mock('@frontmcp/sdk', () => {
     assertStaticStartupConfig: () => undefined,
     assertExplicitAuth: () => undefined,
     applyProductionThrottle: () => undefined,
+    reportEdgeStartup: async () => undefined,
     FrontMcpInstance: { createForGraph: (...args: unknown[]) => createForGraph(...args) },
-    createWebFetchHandler: (...args: unknown[]) => createWebFetchHandler(...args),
+    createServerFetchHandler: (...args: unknown[]) => createServerFetchHandler(...args),
     createDeferredServerBuild,
     describeConfigIssues,
     startupFailureResponse,
@@ -68,6 +69,7 @@ const createEdgeSessionDurableObject = jest.fn<unknown, unknown[]>(() => class F
 jest.mock('../session-host', () => ({
   createEdgeSessionRouter: (...args: unknown[]) => createEdgeSessionRouter(...args),
   createEdgeSessionDurableObject: (...args: unknown[]) => createEdgeSessionDurableObject(...args),
+  warningWithoutSessionObjects: () => undefined,
 }));
 
 // ---- helpers ---------------------------------------------------------------
@@ -91,13 +93,21 @@ function makeScope(skills?: Partial<FakeSkills>): { logger: { info: jest.Mock };
 
 /** A built instance whose only scope, and so its primary scope, is `scope`. */
 function builtInstance(scope?: unknown): {
+  config: Record<string, unknown>;
   getScopes: () => unknown[];
   getPrimaryScope: () => unknown;
+  createMetricsService: () => Promise<undefined>;
+  releaseFailedStart: (error: unknown) => Promise<never>;
   emitProvidersReady: () => Promise<void>;
 } {
   return {
+    config: {},
     getScopes: () => (scope ? [scope] : []),
     getPrimaryScope: () => scope,
+    createMetricsService: async () => undefined,
+    releaseFailedStart: async (error) => {
+      throw error;
+    },
     emitProvidersReady: async () => undefined,
   };
 }
@@ -125,11 +135,11 @@ beforeEach(() => {
   createForGraph.mockReset();
   tick.mockClear();
   clocks.length = 0;
-  createWebFetchHandler.mockReset();
+  createServerFetchHandler.mockReset();
   pluginInit.mockClear();
   createEdgeSessionRouter.mockClear();
   createEdgeSessionDurableObject.mockClear();
-  createWebFetchHandler.mockReturnValue(jest.fn(async () => new Response('handler-ok', { status: 200 })));
+  createServerFetchHandler.mockReturnValue(jest.fn(async () => new Response('handler-ok', { status: 200 })));
   // Scrub any keys the bridge test sets so the once-only bridge can re-run.
   delete (process.env as Record<string, string>)['EDGE_TEST_VAR'];
   delete (process.env as Record<string, string>)['EDGE_TEST_PREEXISTING'];
@@ -175,15 +185,15 @@ describe('createEdgeMcp — lazy build & memoization', () => {
     await plain.fetch(new Request('https://w/'), { K: 1 });
     expect(createForGraph).toHaveBeenCalledTimes(1);
     expect(createForGraph.mock.calls[0][0]).toMatchObject({ serve: false });
-    // No sessions → second arg is an empty options object.
-    expect(createWebFetchHandler).toHaveBeenCalledWith(scope, {});
+    // No sessions → the last arg is an empty options object.
+    expect(createServerFetchHandler).toHaveBeenCalledWith(scope, [scope], {});
 
-    createWebFetchHandler.mockClear();
+    createServerFetchHandler.mockClear();
     createForGraph.mockClear();
     mockScopeBuild(scope);
     const stateful = createEdgeMcp({ ...BASE, sessions: {} } as EdgeMcpConfig);
     await stateful.fetch(new Request('https://w/'));
-    expect(createWebFetchHandler).toHaveBeenCalledWith(scope, { sessionRouter: 'ROUTER' });
+    expect(createServerFetchHandler).toHaveBeenCalledWith(scope, [scope], { sessionRouter: 'ROUTER' });
   });
 
   it('memoizes the handler across requests (build runs once)', async () => {
@@ -668,6 +678,29 @@ describe('createEdgeMcp — managed mode', () => {
 
     await expect(edge.scheduled({}, {})).rejects.toThrow(message);
     await expect(edge.scheduled({}, {})).rejects.toThrow(message);
+  });
+
+  it('scheduled() refreshes the bundle of every endpoint, and throws when one of them refuses it', async () => {
+    const outcomes = [
+      APPLIED,
+      { status: 'refused', bundleId: 'acme:billing', bundleVersion: '3.0.0', reason: 'digest' },
+    ];
+    const schedulers = outcomes.map((outcome) => ({
+      start: jest.fn(async () => outcome),
+      refresh: jest.fn(async () => outcome),
+    }));
+    createForGraph.mockImplementation(async (cfg: { providers?: Array<{ provide: symbol; useValue: unknown }> }) => {
+      const provider = (cfg.providers ?? []).find((p) => typeof p.provide === 'symbol');
+      const controller = provider?.useValue as { attach: (attached: (typeof schedulers)[number]) => void };
+      schedulers.forEach((scheduler) => controller.attach(scheduler));
+      return builtInstance(makeScope());
+    });
+    const edge = createEdgeMcp({ ...BASE, managed: MANAGED } as EdgeMcpConfig);
+    if (!edge.scheduled) throw new Error('expected scheduled handler in managed mode');
+    await edge.fetch(new Request('https://w/'), {});
+
+    await expect(edge.scheduled({}, {})).rejects.toThrow('acme:billing@3.0.0 was not applied');
+    expect(schedulers.map((scheduler) => scheduler.refresh.mock.calls.length)).toEqual([1, 1]);
   });
 
   it('scheduled() throws when no bundle source was attached (controller has no source)', async () => {

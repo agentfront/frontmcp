@@ -174,11 +174,11 @@ class StrictWorkflowSkill extends SkillContext {}
 
 In `'strict'` mode the server refuses to start, with `SkillValidationError: Skill '<name>' failed tool validation: missing tools [...]`. Set `@FrontMcp({ skillsConfig: { failOnInvalidSkills: false } })` to start anyway and log such skills as errors. Up to 1.8.7 it started anyway, silently.
 
-When a caller loads the skill (`skills/load`, the `skills:load` flow, `GET /skills/{id}`, `/llm_full.txt`), a referenced tool that `availableWhen.surface` doesn't offer that caller (an agent-only tool, for an MCP client) is reported as missing, without its input schema, just as `tools/list` leaves it out, and `skills/search` gives it as `available: false`. The same skill loaded by an agent lists it as available. A tool for the MCP Apps page only (`_meta.ui.visibility: ['app']`) is reported as missing to a client that renders no page, and in the two HTTP documents. When two apps have a tool of the name, the skill is given the first one, which a call by that name reaches. All four also report as missing, without its input schema, a tool its `authorities` leave out of the caller's `tools/list`, or one `publicAccess` does not list for an anonymous caller. Up to 1.12.0, `skills/load` listed such a tool as available, and in 1.x `GET /skills/{id}` and `/llm_full.txt` do ([BC2-314](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-314-the-http-skill-documents-give-the-tools-of-the-callers-toolslist)).
+When a caller loads the skill (`frontmcp/skills/load`, the `skills:load` flow, `GET /skills/{id}`, `/llm_full.txt`), a referenced tool that `availableWhen.surface` doesn't offer that caller (an agent-only tool, for an MCP client) is reported as missing, without its input schema, just as `tools/list` leaves it out, and `frontmcp/skills/search` gives it as `available: false`. The same skill loaded by an agent lists it as available. A tool for the MCP Apps page only (`_meta.ui.visibility: ['app']`) is reported as missing to a client that renders no page, and in the two HTTP documents. When two apps have a tool of the name, the skill is given the first one, which a call by that name reaches. All four also report as missing, without its input schema, a tool its `authorities` leave out of the caller's `tools/list`, or one `publicAccess` does not list for an anonymous caller. Up to 1.12.0, `frontmcp/skills/load` listed such a tool as available, and in 1.x `GET /skills/{id}` and `/llm_full.txt` do ([BC2-314](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-314-the-http-skill-documents-give-the-tools-of-the-callers-toolslist)).
 
-The tool names a skill lists in its metadata are its author's text: whoever may read the skill sees them (`skills/search`, `codecall.searchSkills`, `GET /skills`, `/llm.txt`), those of tools they aren't offered too, so withhold a skill that must stay hidden as a whole, with `authorities` or a `skills:filter` hook.
+The tool names a skill lists in its metadata are its author's text: whoever may read the skill sees them (`frontmcp/skills/search`, `codecall.searchSkills`, `GET /skills`, `/llm.txt`), those of tools they aren't offered too, so withhold a skill that must stay hidden as a whole, with `authorities` or a `skills:filter` hook.
 
-`skills/load` sends what its `format` asks:
+`frontmcp/skills/load` sends what its `format` asks:
 
 | `format`              | Sent                                                                                                                                               |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -190,10 +190,13 @@ A client that hands the result to a model asks for `format: 'markdown'` to pay f
 
 ## Limiting a Session to a Skill's Tools
 
-A client can limit its own MCP session to the tools a skill lists. It sends `skills/load` with `activateSession: true`, and optionally a `policyMode`:
+A client can limit its own MCP session to the tools a skill lists. It sends `frontmcp/skills/load` with `activateSession: true`, and optionally a `policyMode` (up to 1.x the method was `skills/load`, a name that 2.x still answers):
 
 ```json
-{ "method": "skills/load", "params": { "skillIds": ["review-pr"], "activateSession": true, "policyMode": "strict" } }
+{
+  "method": "frontmcp/skills/load",
+  "params": { "skillIds": ["review-pr"], "activateSession": true, "policyMode": "strict" }
+}
 ```
 
 Each skill in the result then has `session: { activated: true, sessionId, policyMode, allowedTools }`. Later `tools/call` requests on the same MCP session are checked against the tools the active skills list; several active skills combine their lists.
@@ -204,9 +207,9 @@ Each skill in the result then has `session: { activated: true, sessionId, policy
 | `strict`               | Fails: `Tool '<name>' is not permitted during the '<skill>' skill session.`, with the tools the skills allow |
 | `approval`             | Fails: `Tool '<name>' requires approval to be used with skill '<skill>'.`                                    |
 
-The activation lasts as long as the MCP session. With a session store (`redis`, `sqlite`, `transport.persistence`) it is kept in the session's record, so it holds after a restart and on every instance that serves the session. A task that runs in a worker process (`tasks.runner: 'cli'`) runs under the skills that were active when it was created, whatever the session activates later. Without a store, over stdio, and in process under an id the server makes, it is kept in memory, for up to 10,000 sessions, and never dropped early: once the server holds that many, `skills/load` with `activateSession: true` for another session fails with `SKILL_SESSION_LIMIT` until a session ends.
+The activation lasts as long as the MCP session. With a session store (`redis`, `sqlite`, `transport.persistence`) it is kept in the session's record, so it holds after a restart and on every instance that serves the session. A task that runs in a worker process (`tasks.runner: 'cli'`) runs under the skills that were active when it was created, whatever the session activates later. Without a store, over stdio, and in process under an id the server makes, it is kept in memory, for up to 10,000 sessions, and never dropped early: once the server holds that many, `frontmcp/skills/load` with `activateSession: true` for another session fails with `SKILL_SESSION_LIMIT` until a session ends.
 
-A client ends the limit with another `skills/load` in `permissive` mode, or with the session (`DELETE`). When the server cannot tell which skills are active, it runs no tool: while the session store doesn't answer, `tools/call` on a server with skills, and `skills/load` with `activateSession: true`, fail with `SKILL_SESSION_UNKNOWN` (503, retry), and the session goes on once the store answers. A session whose record is gone or does not tell its active skills ends: the call fails, the requests after it get `404`, and the client initializes a new session, in which no skill is active. So does a session that 1.x stored on a server with skills, and one with an active skill on a server without any. Up to 1.x an activation was kept only in the memory of the instance that answered `skills/load` (BC2-318).
+A client ends the limit with another `frontmcp/skills/load` in `permissive` mode, or with the session (`DELETE`). When the server cannot tell which skills are active, it runs no tool: while the session store doesn't answer, `tools/call` on a server with skills, and `frontmcp/skills/load` with `activateSession: true`, fail with `SKILL_SESSION_UNKNOWN` (503, retry), and the session goes on once the store answers. A session whose record is gone or does not tell its active skills ends: the call fails, the requests after it get `404`, and the client initializes a new session, in which no skill is active. So does a session that 1.x stored on a server with skills, and one with an active skill on a server without any. Up to 1.x an activation was kept only in the memory of the instance that answered `frontmcp/skills/load` (BC2-318).
 
 The limit is the client's own: it can lift it. A tool a caller may never use belongs under `authorities`.
 

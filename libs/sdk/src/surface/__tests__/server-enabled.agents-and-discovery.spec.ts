@@ -220,7 +220,7 @@ describe("enabled for agents' entries, skills and widgets", () => {
   });
 
   it('reports a tool that is off as missing from a loaded skill, without its schema', async () => {
-    const answer = await ask('skills/load', { skillIds: ['weekly-notes'], format: 'full' });
+    const answer = await ask('frontmcp/skills/load', { skillIds: ['weekly-notes'], format: 'full' });
     const text = JSON.stringify(answer);
 
     expect(text).toContain('noteText');

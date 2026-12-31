@@ -109,7 +109,9 @@ export class RunsWorker {
         authorization: `Bearer ${token}`,
         'mcp-protocol-version': PROTOCOL_20260728,
         'mcp-method': method,
-        ...(typeof params['name'] === 'string' && { 'mcp-name': params['name'] }),
+        ...(typeof (params['name'] ?? params['taskId']) === 'string' && {
+          'mcp-name': String(params['name'] ?? params['taskId']),
+        }),
       },
       body: JSON.stringify({
         jsonrpc: '2.0',

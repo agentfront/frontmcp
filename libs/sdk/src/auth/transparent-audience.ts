@@ -5,7 +5,13 @@
 import { ambiguousAudienceHosts, deriveExpectedAudience, type TransparentAudienceConfig } from '@frontmcp/auth';
 import { getNodeEnv } from '@frontmcp/utils';
 
-import { defaultHttpPort, isPublicUrlPinned, normalizeEntryPrefix, type ScopeEntry } from '../common';
+import {
+  defaultHttpPort,
+  isPublicUrlPinned,
+  normalizeEntryPrefix,
+  normalizeScopeBase,
+  type ScopeEntry,
+} from '../common';
 import { getVercelProductionUrl } from '../common/utils/vercel-url.utils';
 import { TransparentAudienceRequiredError } from '../errors';
 import { normalizeHost } from '../server/security/host-validation';
@@ -57,10 +63,10 @@ export function assertTransparentAudienceConfigured(options: TransparentAudience
 }
 
 /**
- * The audiences a transparent-mode token must name: `expectedAudience`; else the server's address, from the pinned
- * `FRONTMCP_PUBLIC_URL`, a request host listed in the allowed hosts when they name one host, or, with
- * `audienceFromRequestHost`, any request host; else the production address Vercel names; else, in development and
- * tests, its loopback address on `http.port`.
+ * The audiences a transparent-mode token must name: `expectedAudience`; else the server's address and the resource of
+ * the endpoint it is sent to, from the pinned `FRONTMCP_PUBLIC_URL`, a request host listed in the allowed hosts when
+ * they name one host, or, with `audienceFromRequestHost`, any request host; else the production address Vercel names;
+ * else, in development and tests, its loopback address on `http.port`.
  * None otherwise, which refuses every token that names an audience.
  */
 export function transparentTokenAudiences(
@@ -77,18 +83,27 @@ export function transparentTokenAudiences(
     options.audienceFromRequestHost ||
     (isAllowedHost(requestBaseUrl, scope) && !ambiguousAudienceHosts(audienceConfig(options, scope)).length)
   ) {
-    return deriveExpectedAudience(requestBaseUrl);
+    return serverAudiences(requestBaseUrl, scope);
   }
   const entryPath = normalizeEntryPrefix(scope.entryPath);
   const vercelUrl = vercelAudienceUrl(scope);
   if (vercelUrl) {
-    return deriveExpectedAudience(`${vercelUrl}${entryPath}`);
+    return serverAudiences(`${vercelUrl}${entryPath}`, scope);
   }
   if (!acceptsLoopbackAudience()) {
     return [];
   }
   const port = scope.metadata.http?.port ?? defaultHttpPort();
-  return LOOPBACK_NAMES.flatMap((host) => deriveExpectedAudience(`http://${host}:${port}${entryPath}`));
+  return LOOPBACK_NAMES.flatMap((host) => serverAudiences(`http://${host}:${port}${entryPath}`, scope));
+}
+
+/**
+ * The server's address, with and without its entry path, and the resource the endpoint's own metadata names: for an app
+ * with an endpoint of its own, `<entry path>/<app id>`, which no other endpoint takes.
+ */
+function serverAudiences(serverUrl: string, scope: ScopeEntry): string[] {
+  const appPath = normalizeScopeBase(scope.routeBase);
+  return [...deriveExpectedAudience(serverUrl), ...(appPath ? [`${serverUrl}${appPath}`] : [])];
 }
 
 /** The production address Vercel names, for a server whose allowed hosts name none. */

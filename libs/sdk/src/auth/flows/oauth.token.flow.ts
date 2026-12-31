@@ -63,21 +63,26 @@
 
 import {
   assertionHeaderRefusalDescription,
+  authorizationDetailsRefusal,
   checkAssertionHeader,
   clientAssertionAudiences,
   ID_JAG_NOT_REDEEMED_DESCRIPTION,
   JWT_BEARER_GRANT_TYPE,
+  namesResource,
+  readTokenRequestClient,
+  requestedResources,
+  resolveBasicClient,
   wagClientCredentials,
   wagErrorResponse,
   wagResourceOf,
   type ClientAssertionInput,
+  type PresentedClientSecret,
   type WagEndpointRefusal,
   type WagErrorResponse,
 } from '@frontmcp/auth';
-import { decodeJwtPayloadSafe } from '@frontmcp/auth/schemas';
 import { GuardStorageUnavailableError } from '@frontmcp/guard';
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import { parseAuthorizationCredentials, randomUUID } from '@frontmcp/utils';
+import { randomUUID } from '@frontmcp/utils';
 
 import {
   allowsPublicAccess,
@@ -99,6 +104,7 @@ import {
   type ServerRequest,
 } from '../../common';
 import { oauthBasePath } from '../../flows/flow.http-path';
+import { appsForScopes } from '../app-grant';
 import { dpopRequestUrl } from '../dpop-binding';
 import type { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 import { redactingLogger } from '../wag/wag-log-redaction';
@@ -115,27 +121,6 @@ const inputSchema = httpInputSchema;
  * Returns an empty object when nothing usable is present so the caller's zod
  * validation produces a precise field error rather than throwing.
  */
-/**
- * Parse an `Authorization: Basic base64(client_id:client_secret)` header
- * (RFC 6749 §2.3.1) into its credentials. Runtime-safe base64 decode (Node
- * `Buffer` or Web `atob`). Returns `undefined` when absent/malformed.
- */
-function parseBasicAuthorization(header: string | undefined): { clientId: string; clientSecret: string } | undefined {
-  const b64 = parseAuthorizationCredentials(header, 'Basic');
-  if (b64 === undefined) return undefined;
-  let decoded: string;
-  try {
-    if (typeof Buffer !== 'undefined') decoded = Buffer.from(b64, 'base64').toString('utf8');
-    else if (typeof atob === 'function') decoded = atob(b64);
-    else return undefined;
-  } catch {
-    return undefined;
-  }
-  const idx = decoded.indexOf(':');
-  if (idx < 0) return undefined;
-  return { clientId: decoded.slice(0, idx), clientSecret: decoded.slice(idx + 1) };
-}
-
 function coerceTokenRequestBody(request: ServerRequest): Record<string, unknown> {
   const body: unknown = request.body;
 
@@ -186,6 +171,9 @@ function parseRawTokenBody(raw: string): Record<string, unknown> {
 // RFC 7636 PKCE: code_verifier is 43–128 chars from ALPHA / DIGIT / "-" / "." / "_" / "~"
 const pkceVerifierRegex = /^[A-Za-z0-9_.~-]{43,128}$/;
 
+/** The protected resources the token is for (RFC 8707), in whatever form they arrived: each must be this server. */
+const resourceParameter = z.unknown().optional();
+
 const authorizationCodeGrant = z.object({
   grant_type: z.literal('authorization_code'),
   /** Authorization code returned from the /authorize step */
@@ -204,6 +192,7 @@ const authorizationCodeGrant = z.object({
   code_verifier: z
     .string()
     .regex(pkceVerifierRegex, "code_verifier must be 43–128 chars of A–Z, a–z, 0–9, '-', '.', '_' or '~'"),
+  resource: resourceParameter,
 });
 
 const refreshTokenGrant = z.object({
@@ -218,14 +207,14 @@ const refreshTokenGrant = z.object({
   client_assertion_type: z.string().optional(),
   /** The JWT a `private_key_jwt` client authenticates with (RFC 7523) */
   client_assertion: z.string().optional(),
+  resource: resourceParameter,
 });
 
 const anonymousGrant = z.object({
   grant_type: z.literal('anonymous'),
   /** Public client identifier */
   client_id: z.string().min(1),
-  /** Target resource/audience is required for this custom flow */
-  resource: z.string().url().optional(),
+  resource: resourceParameter,
 });
 
 const clientCredentialsGrant = z.object({
@@ -236,8 +225,7 @@ const clientCredentialsGrant = z.object({
   client_assertion: z.string().optional(),
   /** Space-delimited scopes; without it the token carries every scope the client may hold */
   scope: z.string().optional(),
-  /** The protected resource the token is for (RFC 8707) */
-  resource: z.string().url().optional(),
+  resource: resourceParameter,
 });
 
 const jwtBearerGrant = z.object({
@@ -251,8 +239,7 @@ const jwtBearerGrant = z.object({
   client_assertion: z.string().optional(),
   /** Space-delimited scopes, within those the ID-JAG names */
   scope: z.string().optional(),
-  /** The protected resource the token is for (RFC 8707), in whatever form it arrived: each profile checks it */
-  resource: z.unknown().optional(),
+  resource: resourceParameter,
 });
 
 const tokenRequestSchema = z.discriminatedUnion('grant_type', [
@@ -274,8 +261,8 @@ const stateSchema = z.object({
     .boolean()
     .describe('No sign-in to run: no auth options, or public mode (the same configuration, written out)'),
   isOrchestrated: z.boolean().describe('If auth mode is orchestrated'),
-  // The request authenticated with HTTP Basic and also sent a client_secret or client_assertion in the body
-  basicAndBodyClientAuth: z.boolean().optional(),
+  // The secrets of an HTTP Basic header: form-decoded, and as sent when that is another one
+  basicSecrets: z.array(z.string()).optional(),
   // Token response data
   tokenResponse: z
     .object({
@@ -284,6 +271,7 @@ const stateSchema = z.object({
       expires_in: z.number(),
       refresh_token: z.string().optional(),
       scope: z.string().optional(),
+      resource: z.string().optional(),
     })
     .optional(),
   // The thumbprint of the DPoP key the request proved (RFC 9449 §5): the issued token is bound to it
@@ -367,24 +355,30 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     // parser, but as a defensive fallback we also re-parse the raw body here
     // when `request.body` arrived empty/missing (e.g. a host adapter that did
     // not parse it). This keeps clean single-type bodies working unchanged.
-    const rawBody = coerceTokenRequestBody(request);
+    const rawBody = { ...coerceTokenRequestBody(request) };
 
-    // RFC 6749 §2.3.1 — a confidential client may authenticate via HTTP Basic
-    // (`Authorization: Basic base64(client_id:client_secret)`) instead of body
-    // params. Merge those credentials into the body so downstream client
-    // authentication sees them. Body params take precedence for client_id.
-    const basic = parseBasicAuthorization(request.headers?.['authorization'] as string | undefined);
-    const basicAndBodyClientAuth =
-      !!basic && (rawBody['client_secret'] !== undefined || rawBody['client_assertion'] !== undefined);
-    if (basic && rawBody && typeof rawBody === 'object') {
-      const b = rawBody as Record<string, unknown>;
-      if (b['client_id'] === undefined) b['client_id'] = basic.clientId;
-      if (b['client_secret'] === undefined) b['client_secret'] = basic.clientSecret;
+    const authorization = request.headers?.['authorization'] as string | undefined;
+    const client = readTokenRequestClient(rawBody, authorization);
+    const refusal = 'error' in client ? client : authorizationDetailsRefusal(rawBody['authorization_details']);
+    if (refusal || 'error' in client) {
+      const { error, error_description: errorDescription, reason = errorDescription } = refusal ?? {};
+      this.logger.warn(`Token request refused: ${reason}`);
+      this.state.set({ isDefaultAuthProvider, isOrchestrated, error, errorDescription });
+      return;
     }
-    // RFC 7521 §4.2: with a client assertion, client_id is optional; the assertion's `sub` names the client
-    if (rawBody['client_id'] === undefined && typeof rawBody['client_assertion'] === 'string') {
-      const subject = decodeJwtPayloadSafe(rawBody['client_assertion'])?.['sub'];
-      if (typeof subject === 'string') rawBody['client_id'] = subject;
+    // The client of an assertion or a Basic header goes into the body, where every grant reads it
+    Object.assign(rawBody, client.parameters);
+    let basicSecrets: string[] | undefined;
+    if (client.basic) {
+      const localAuth = this.scope.auth as Partial<LocalPrimaryAuth> | undefined;
+      const { client_id: namedId } = client.parameters;
+      const basicClient = await resolveBasicClient(
+        client.basic,
+        typeof namedId === 'string' ? namedId : undefined,
+        async (clientId) => (await localAuth?.hasClient?.(clientId)) === true,
+      );
+      basicSecrets = [...basicClient.clientSecrets];
+      Object.assign(rawBody, { client_id: basicClient.clientId, client_secret: basicSecrets[0] });
     }
 
     const parsed = tokenRequestSchema.safeParse(rawBody);
@@ -392,7 +386,7 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       this.state.set({
         isDefaultAuthProvider,
         isOrchestrated,
-        basicAndBodyClientAuth,
+        basicSecrets,
         body: parsed.data,
         grantType: parsed.data.grant_type,
       });
@@ -414,19 +408,17 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
 
   @Stage('validateInput')
   async validateInput() {
-    const { error, errorDescription } = this.state;
-
+    const { error, errorDescription = '', body } = this.state;
     if (error) {
-      this.respond(
-        httpRespond.json(
-          {
-            error,
-            error_description: errorDescription,
-          },
-          { status: 400 },
-        ),
-      );
+      this.respondWithTokenError(error, errorDescription);
+      return;
     }
+    // Every `resource` must be this server (RFC 8707 §2); an assertion's grant profile checks its own
+    if (!body || body.grant_type === JWT_BEARER_GRANT_TYPE) return;
+    const own = this.canonicalResource();
+    if (requestedResources(body.resource).every((resource) => namesResource(resource, own, resourceUriMatches))) return;
+    this.logger.warn('Token request refused: its resource parameter names another server');
+    this.respondWithTokenError('invalid_target', 'Resource parameter does not match server URI');
   }
 
   /**
@@ -486,7 +478,7 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       body.client_id,
       body.redirect_uri,
       body.code_verifier,
-      body.client_secret,
+      this.presentedSecret(body),
       this.canonicalResource(),
       localAuth.issuerFor(this.rawInput.request),
       this.clientAssertion(body, localAuth),
@@ -559,7 +551,7 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     const result = await localAuth.refreshAccessToken(
       body.refresh_token,
       body.client_id,
-      body.client_secret,
+      this.presentedSecret(body),
       this.canonicalResource(),
       localAuth.issuerFor(this.rawInput.request),
       this.clientAssertion(body, localAuth),
@@ -615,28 +607,10 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       return;
     }
 
-    // Validate resource parameter against server's canonical URI (RFC 8707)
-    const canonicalResource = this.canonicalResource();
-    if (body?.grant_type === 'anonymous' && body.resource) {
-      if (!resourceUriMatches(body.resource, canonicalResource)) {
-        this.logger.warn(`OAuth token: resource mismatch. Provided: ${body.resource}, canonical: ${canonicalResource}`);
-        this.respond(
-          httpRespond.json(
-            {
-              error: 'invalid_target',
-              error_description: 'Resource parameter does not match server URI',
-            },
-            { status: 400 },
-          ),
-        );
-        return;
-      }
-    }
-
     const localAuth = this.scope.auth as LocalPrimaryAuth;
-    const audience = body?.grant_type === 'anonymous' && body.resource ? body.resource : canonicalResource;
+    const [resource] = body?.grant_type === 'anonymous' ? requestedResources(body.resource) : [];
     const accessToken = await localAuth.signAnonymousJwt({
-      audience,
+      audience: typeof resource === 'string' ? resource : this.canonicalResource(),
       issuer: localAuth.issuerFor(this.rawInput.request),
     });
 
@@ -663,26 +637,13 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       );
       return;
     }
-    // RFC 6749 §2.3: one client authentication method per request
-    if (
-      this.state.basicAndBodyClientAuth ||
-      (body.client_secret !== undefined && body.client_assertion !== undefined)
-    ) {
-      this.respondWithTokenError('invalid_request', 'Use one client authentication method');
-      return;
-    }
-    const canonicalResource = this.canonicalResource();
-    if (body.resource && !resourceUriMatches(body.resource, canonicalResource)) {
-      this.respondWithTokenError('invalid_target', 'Resource parameter does not match server URI');
-      return;
-    }
-
     const result = await localAuth.issueClientCredentialsToken({
+      appsForScopes: (scopes) => appsForScopes(this.scope, scopes),
       clientId: body.client_id,
-      clientSecret: body.client_secret,
+      clientSecret: this.presentedSecret(body),
       clientAssertion: this.clientAssertion(body, localAuth),
       requestedScopes: body.scope ? body.scope.split(' ').filter(Boolean) : [],
-      audience: canonicalResource,
+      audience: this.canonicalResource(),
       issuer: localAuth.issuerFor(this.rawInput.request),
       dpopJkt: this.state.dpopJkt,
     });
@@ -800,16 +761,11 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     const credentials = wagClientCredentials({
       clientSecret: body.client_secret,
       clientAssertion: body.client_assertion,
-      basicAndBody: this.state.basicAndBodyClientAuth,
     });
     if (credentials === 'none') return true;
-    if (credentials === 'conflicting') {
-      this.respondWithTokenError('invalid_request', 'Use one client authentication method');
-      return false;
-    }
     const authenticated = await localAuth.authenticatesWagClient({
       clientId: body.client_id,
-      clientSecret: body.client_secret,
+      clientSecret: this.presentedSecret(body),
       clientAssertion: this.clientAssertion(body, localAuth),
     });
     if (authenticated) return true;
@@ -834,13 +790,6 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       this.respondWithTokenError('invalid_request', 'client_id is required');
       return;
     }
-    if (
-      this.state.basicAndBodyClientAuth ||
-      (body.client_secret !== undefined && body.client_assertion !== undefined)
-    ) {
-      this.respondWithTokenError('invalid_request', 'Use one client authentication method');
-      return;
-    }
     const issuer = localAuth.assertionGrantAudienceFor(this.rawInput.request);
     if (issuer === undefined) {
       this.respondWithTokenError('invalid_grant', "The request's Host is not an address of this server");
@@ -850,14 +799,14 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     const audience = localAuth.assertionGrantResource(this.rawInput.request);
     const result = await localAuth.redeemIdJag({
       clientId,
-      clientSecret: body.client_secret,
+      clientSecret: this.presentedSecret(body),
       clientAssertion: this.clientAssertion(body, localAuth),
       assertion: body.assertion,
       requestedScopes: body.scope ? body.scope.split(' ').filter(Boolean) : [],
       resource: body.resource,
       audience,
       issuer,
-      isThisResource: (resource) => resourceUriMatches(resource, audience),
+      isThisResource: (resource) => namesResource(resource, audience, resourceUriMatches),
       dpopJkt: this.state.dpopJkt,
     });
     if ('error' in result) {
@@ -919,10 +868,15 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     return computeResource(this.rawInput.request, this.scope.entryPath, this.scope.routeBase);
   }
 
+  /** The secret the request presents, in both readings of a Basic header (RFC 6749 §2.3.1). */
+  private presentedSecret(body: { client_secret?: string }): PresentedClientSecret | undefined {
+    return this.state.basicSecrets ?? body.client_secret;
+  }
+
   /**
-   * The request's client assertion, and what its `aud` may name (RFC 7523 §3): the issuer, the token endpoint on
-   * the issuer's origin, and the token endpoint as the authorization server metadata advertises it for this
-   * request when the request's Host is the issuer's host. A Host naming another server never sets the audience.
+   * The request's client assertion, and the issuer its `aud` must be (RFC 10070 §4): the one the authorization server
+   * metadata publishes for this request, or beside it the token endpoint published there, for a client that may name it
+   * (`auth.clientAssertions`). A Host naming another server never sets either.
    *
    * While nothing configures this server's address, its issuer follows the Host the client names, so an assertion a
    * client signed for another server would match under that server's Host: such a server accepts no assertion, apart
@@ -935,18 +889,18 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
   ): ClientAssertionInput {
     const { request } = this.rawInput;
     const tokenPath = `${oauthBasePath(this.scope)}/oauth/token`;
-    const audiences = clientAssertionAudiences(localAuth.clientAssertionAddress(request), {
+    const expected = clientAssertionAudiences(localAuth.clientAssertionAddress(request), {
       tokenPath,
       requestEndpoint: `${getRequestBaseUrl(request)}${tokenPath}`,
     });
-    if (!audiences.length && body.client_assertion !== undefined) {
+    if (!expected.audiences.length && body.client_assertion !== undefined) {
       this.logger.warn(
         'client assertion refused: no configured address names the audience an assertion must name, so it would ' +
           'follow the Host of the request. Set FRONTMCP_PUBLIC_URL, auth.local.issuer, auth.expectedAudience (a URL) ' +
           'or security.dnsRebindingProtection.allowedHosts.',
       );
     }
-    return { type: body.client_assertion_type, assertion: body.client_assertion, audiences };
+    return { type: body.client_assertion_type, assertion: body.client_assertion, ...expected };
   }
 }
 

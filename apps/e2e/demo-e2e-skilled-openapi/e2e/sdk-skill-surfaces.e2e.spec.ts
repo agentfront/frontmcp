@@ -1,4 +1,4 @@
-// The SDK's skill surfaces (skills/list, skills/search, a skill's SKILL.md, initialize) of a server whose bundle
+// The SDK's skill surfaces (skills/list, frontmcp/skills/search, a skill's SKILL.md, initialize) of a server whose bundle
 // server is down when it starts: they answer the retryable SKILL_BUNDLE_NOT_LOADED error, also to a stateless HTTP
 // client that skips initialize, instead of an empty catalog a client would cache. Once a poll loads the bundle they
 // list its skills, and a connected client is sent notifications/resources/list_changed.
@@ -123,11 +123,11 @@ test.describe('a server whose bundle server is down when it starts', () => {
     expect(mcp.instructions).toContain("This server's skills have not loaded yet (");
   });
 
-  test("answers skills/list, skills/search and a skill's SKILL.md with the retryable not-loaded error", async ({
+  test("answers skills/list, frontmcp/skills/search and a skill's SKILL.md with the retryable not-loaded error", async ({
     mcp,
   }) => {
     expectNotLoaded(await sessionRequest(mcp, 'skills/list', {}));
-    expectNotLoaded(await sessionRequest(mcp, 'skills/search', { query: 'invoices' }));
+    expectNotLoaded(await sessionRequest(mcp, 'frontmcp/skills/search', { query: 'invoices' }));
     expectNotLoaded(await sessionRequest(mcp, 'resources/read', { uri: 'skill://invoices/SKILL.md' }));
   });
 
@@ -147,7 +147,7 @@ test.describe('a server whose bundle server is down when it starts', () => {
     );
 
     const listed = listedSkills(await sessionRequest(mcp, 'skills/list', {}));
-    const found = listedSkills(await sessionRequest(mcp, 'skills/search', { query: 'invoices' }));
+    const found = listedSkills(await sessionRequest(mcp, 'frontmcp/skills/search', { query: 'invoices' }));
     const statelessListed = listedSkills(await statelessRequest(server, 'skills/list', {}));
 
     expect(listed.map((skill) => skill.uri).sort()).toEqual(['skill://invoices/SKILL.md', 'skill://reports/SKILL.md']);

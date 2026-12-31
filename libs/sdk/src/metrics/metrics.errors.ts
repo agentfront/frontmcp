@@ -49,13 +49,14 @@ export class MetricsTokenNotConfiguredError extends InternalMcpError {
 
 /**
  * Raised when `metrics.enabled` is on but `@frontmcp/observability`, which keeps the counters and
- * renders the scrape, is not installed.
+ * renders the scrape, is not installed, or a Worker's bundle did not register it.
  */
 export class MetricsObservabilityMissingError extends InternalMcpError {
   constructor(cause?: unknown) {
     super(
       'metrics.enabled needs @frontmcp/observability, which keeps the counters and renders /metrics, ' +
-        'and it is not installed. Install it with: npm install @frontmcp/observability',
+        'and it is not installed. Install it with: npm install @frontmcp/observability. In a Worker or browser ' +
+        "bundle, also import it and call registerOptionalModule('@frontmcp/observability', observability).",
       'METRICS_OBSERVABILITY_MISSING',
     );
     if (cause !== undefined) (this as { cause?: unknown }).cause = cause;

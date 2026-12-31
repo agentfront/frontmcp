@@ -17,7 +17,7 @@ import { formatSkillForLLMWithSchemas } from '../skill-http.utils';
  * A skill names its tools, and loading it reports which of them the caller can use, with their
  * input schemas. A tool `availableWhen.surface` doesn't offer the caller (an agent-only tool, for an
  * MCP client) is one `tools/list` leaves out and `tools/call` answers as unknown, so loading a skill
- * must report it as missing too, without its schema: through `skills/load`, the `skills:load` flow,
+ * must report it as missing too, without its schema: through `frontmcp/skills/load`, the `skills:load` flow,
  * `GET /skills/{id}` and `/llm_full.txt`.
  */
 
@@ -89,7 +89,7 @@ const AGENT_ONLY_FIELD = 'fullRebuild';
 const PAGE_ONLY_FIELD = 'pickedOption';
 
 describe('loading a skill reports the tools the caller can use', () => {
-  describe('skills/load over MCP', () => {
+  describe('frontmcp/skills/load over MCP', () => {
     let client: DirectClient;
 
     beforeAll(async () => {
@@ -137,7 +137,7 @@ describe('loading a skill reports the tools the caller can use', () => {
     async function loadOn(surface: 'mcp' | 'agent', skillId = 'order-support', ctx: object = {}) {
       const output = (await runOnSurface(surface, () =>
         scope.runFlowForOutput('skills:load', {
-          request: { method: 'skills/load', params: { skillIds: [skillId], policyMode: 'permissive' } },
+          request: { method: 'frontmcp/skills/load', params: { skillIds: [skillId], policyMode: 'permissive' } },
           ctx,
         } as never),
       )) as { skills: Array<{ tools: Array<{ name: string; available: boolean; inputSchema?: unknown }> }> };

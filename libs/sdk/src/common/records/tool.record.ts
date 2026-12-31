@@ -5,6 +5,7 @@ import { type ToolContext } from '../interfaces';
 import {
   type EsmOptions,
   type RemoteAuthConfig,
+  type RemoteClientOptions,
   type RemoteOptions,
   type RemoteTransportOptions,
   type ToolMetadata,
@@ -59,6 +60,7 @@ export type ToolRemoteRecord = {
   targetName: string;
   transportOptions?: RemoteTransportOptions;
   remoteAuth?: RemoteAuthConfig;
+  client?: RemoteClientOptions;
   options?: RemoteOptions<ToolMetadata>;
   metadata: ToolMetadata;
 };

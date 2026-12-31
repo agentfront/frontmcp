@@ -23,7 +23,7 @@ import {
   type EventErrorCodes,
 } from '../errors';
 import { STATELESS_SESSION_ID } from '../transport/transport.types';
-import { eventSubscriberOf } from './event-subscriber';
+import { eventSubscriberOf, type EventSubscriberIdentity } from './event-subscriber';
 import type EventRegistry from './event.registry';
 
 /** Who polls or streams an event: a signed-in caller, or the anonymous callers of a public server together. */
@@ -39,18 +39,43 @@ export interface EventReader {
   subscriber: EventSubscriber;
 }
 
-/** The event a request names, when the caller's surface is offered it in `mode`. */
+/** The event a request names. */
+export function namedEventOf(events: EventRegistry, eventName: string, codes: EventErrorCodes): EventEntry {
+  const event = events.findByName(eventName);
+  if (!event) throw new EventNotFoundError(codes, 'event', eventName);
+  return event;
+}
+
+/** Answer an event `availableWhen.surface` keeps from the caller's surface as an unknown one. */
+export function assertEventAvailable(event: EventEntry, requestContext: unknown, codes: EventErrorCodes): void {
+  if (!isOfferedOnSurface(event.metadata.availableWhen, callSurfaceOf(requestContext))) {
+    throw new EventNotFoundError(codes, 'event', event.name);
+  }
+}
+
+/** Refuse a delivery mode other than webhook to an `events/subscribe`, and an event that is not offered by webhook. */
+export function assertWebhookOffered(
+  events: EventRegistry,
+  event: EventEntry,
+  requestedMode: string,
+  codes: EventErrorCodes,
+): void {
+  const subscribableModes = events.deliveryModesOf(event).filter((mode) => mode === 'webhook');
+  if (requestedMode !== 'webhook' || subscribableModes.length === 0) {
+    throw new EventUnsupportedError(codes, 'deliveryMode', requestedMode, subscribableModes);
+  }
+}
+
+/** The event a poll or a stream names, when the caller's surface is offered it in `mode`. */
 export function offeredEventOf(
   events: EventRegistry,
   eventName: string,
-  mode: EventDeliveryMode,
+  mode: Exclude<EventDeliveryMode, 'webhook'>,
   requestContext: unknown,
   codes: EventErrorCodes,
 ): EventEntry {
-  const event = events.findByName(eventName);
-  if (!event || !isOfferedOnSurface(event.metadata.availableWhen, callSurfaceOf(requestContext))) {
-    throw new EventNotFoundError(codes, 'event', eventName);
-  }
+  const event = namedEventOf(events, eventName, codes);
+  assertEventAvailable(event, requestContext, codes);
   const offeredModes = events.deliveryModesOf(event);
   if (!offeredModes.includes(mode)) throw new EventUnsupportedError(codes, 'deliveryMode', mode, offeredModes);
   return event;
@@ -74,6 +99,18 @@ export function eventReaderOf(
   // A new object for each request: the event's methods get it, and a change one makes stays with that request
   const subscriber: EventSubscriber = { sub: '', roles: [], permissions: [], scopes: [], claims: {} };
   return { principalKey: undefined, ...(quotaKey && { quotaKey }), subscriber };
+}
+
+/** The owner of a webhook subscription: an anonymous caller has none. */
+export function webhookOwnerOf(
+  scope: ScopeEntry,
+  authInfo: Partial<AuthInfo>,
+  eventName: string,
+  codes: EventErrorCodes,
+): EventSubscriberIdentity {
+  const owner = eventSubscriberOf(authInfo, scope.authoritiesContextBuilder);
+  if (!owner) throw new EventForbiddenError(codes, eventName, 'a webhook subscription needs a signed-in caller');
+  return owner;
 }
 
 /** The session the server verified for the request (`authInfo.extra.sessionId`); a stateless request has none. */

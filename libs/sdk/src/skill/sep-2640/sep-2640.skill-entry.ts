@@ -14,9 +14,10 @@ import { InvalidSkillError, ResourceNotFoundError } from '../../errors';
 import { filterSkillsByAuthorities } from '../skill-authorities.helper';
 import { skillFiles } from '../skill-files';
 import { isSkillServable } from '../skill-filter.helper';
+import { isHiddenFile } from '../skill-hidden-files';
 import { frontmatterSizeProblem, parseSkillMdFrontmatter } from '../skill-md-parser';
 import type { SkillInstance } from '../skill.instance';
-import { SKILL_MD_MIME_TYPE } from './sep-2640.constants';
+import { SKILL_MD_MIME_TYPE, SKILL_URI_SCHEME } from './sep-2640.constants';
 import {
   findExternalProviderSkill,
   getSepServedSkills,
@@ -50,6 +51,7 @@ const RESOURCE_DIRECTORIES = ['references', 'examples', 'scripts', 'assets'] as 
 
 /** Skills whose size was already reported, so each is warned about once per process. */
 const reportedOverLimit = new Set<string>();
+const reportedInvalid = new Set<string>();
 
 /** The WHATWG form of a URI, which SEP-2640 compares URIs by; undefined when it does not parse. */
 export function canonicalUri(uri: string): string | undefined {
@@ -95,29 +97,34 @@ function bytesOf(result: SkillFileReadResult): Uint8Array {
   return result.kind === 'text' ? textBytes(result.content) : base64Decode(result.blob);
 }
 
-/** Paths of the files below `dir`, relative to it and `/`-separated; none when it does not exist. */
-async function filesBelow(dir: string, watched: Map<string, string>): Promise<string[]> {
+/**
+ * Paths of the files and folders below `dir` that are not hidden, relative to it and `/`-separated, a folder's with a
+ * `/` at its end; undefined when it does not exist.
+ */
+async function pathsBelow(dir: string, watched: Map<string, string>): Promise<string[] | undefined> {
   watched.set(dir, await stampOf(dir));
   let names: string[];
   try {
     names = await skillFiles.readdir(dir);
   } catch (error) {
-    if (isMissing(error)) return [];
+    if (isMissing(error)) return undefined;
     throw error;
   }
-  const files: string[] = [];
+  const paths: string[] = [];
   for (const name of names.sort()) {
+    if (name.startsWith('.')) continue;
     const path = joinPath(dir, name);
     const info = await skillFiles.lstat(path);
     // A linked file is served when it stays inside the skill; a linked directory is not followed.
     if (info.isDirectory()) {
-      for (const child of await filesBelow(path, watched)) files.push(`${name}/${child}`);
+      paths.push(`${name}/`);
+      for (const child of (await pathsBelow(path, watched)) ?? []) paths.push(`${name}/${child}`);
     } else if (info.isFile() || (info.isSymbolicLink() && (await isLinkedFile(path)))) {
       watched.set(path, await stampOf(path));
-      files.push(name);
+      paths.push(name);
     }
   }
-  return files;
+  return paths;
 }
 
 /** What a file or directory looks like now: its modification time and size, or that it is missing. */
@@ -163,29 +170,70 @@ function resourceDirectoryOf(instance: SkillInstance, kind: (typeof RESOURCE_DIR
   return publishedDir ? joinPath(publishedDir, kind) : undefined;
 }
 
+/** Warn when folders a skill serves hold hidden files, which it does not publish: how many, and in which folder. */
+export async function warnHiddenFiles(instance: SkillInstance, logger: FrontMcpLogger): Promise<void> {
+  const publishedDir = instance.getPublishedDir();
+  const dirs = publishedDir ? [publishedDir] : RESOURCE_DIRECTORIES.map((kind) => resourceDirectoryOf(instance, kind));
+  for (const dir of dirs) {
+    const hidden = dir ? await countHiddenFiles(dir) : 0;
+    if (hidden === 0) continue;
+    logger.warn(
+      `Not published from the skill folder ${dir}: ${hidden} files or folders whose names begin with a dot, or links to ` +
+        'them. Rename what clients of the skill need.',
+    );
+  }
+}
+
+/** How many files and folders below `dir` are hidden, a hidden folder counted once. */
+async function countHiddenFiles(dir: string, root = dir): Promise<number> {
+  const names = await skillFiles.readdir(dir).catch((): string[] => []);
+  let hidden = 0;
+  for (const name of names) {
+    // macOS writes this one by itself
+    if (name === '.DS_Store') continue;
+    const path = joinPath(dir, name);
+    if (await isHiddenFile(root, path)) {
+      hidden++;
+      continue;
+    }
+    // A file removed in the meantime is no reason to fail the start
+    const info = await skillFiles.lstat(path).catch(() => undefined);
+    if (info?.isDirectory()) hidden += await countHiddenFiles(path, root);
+  }
+  return hidden;
+}
+
 /**
  * The paths, relative to the skill directory, of every file a skill serves besides its `SKILL.md`: its
  * resource directories and a skill directory's other files, or for a skill declared in code, the references and
  * examples its content carries.
- * Each directory and file read from disk is recorded in `watched` with its stamp.
  */
-export async function listSkillFilePaths(
+export async function listSkillFilePaths(instance: SkillInstance, content: SkillContent): Promise<string[]> {
+  return (await listSkillPaths(instance, content, new Map())).filter((path) => !path.endsWith('/'));
+}
+
+/**
+ * The files of `listSkillFilePaths` and the folders on disk, whose paths end in `/`. Each one read is recorded in
+ * `watched` with its stamp.
+ */
+async function listSkillPaths(
   instance: SkillInstance,
   content: SkillContent,
-  watched = new Map<string, string>(),
+  watched: Map<string, string>,
 ): Promise<string[]> {
   const paths = new Set<string>();
+  const publishedDir = instance.getPublishedDir();
   for (const kind of RESOURCE_DIRECTORIES) {
     const dir = resourceDirectoryOf(instance, kind);
-    if (!dir) continue;
-    for (const file of await filesBelow(dir, watched)) paths.add(`${kind}/${file}`);
+    if (!dir || (publishedDir && (await isHiddenFile(publishedDir, dir)))) continue;
+    const below = await pathsBelow(dir, watched);
+    if (below) for (const path of ['', ...below]) paths.add(`${kind}/${path}`);
   }
-  const publishedDir = instance.getPublishedDir();
   if (publishedDir) {
-    for (const file of await filesBelow(publishedDir, watched)) {
-      const top = file.split('/')[0];
-      if (file.toLowerCase() === 'skill.md' || (RESOURCE_DIRECTORIES as readonly string[]).includes(top)) continue;
-      paths.add(file);
+    for (const path of (await pathsBelow(publishedDir, watched)) ?? []) {
+      const top = path.split('/')[0];
+      if (path.toLowerCase() === 'skill.md' || (RESOURCE_DIRECTORIES as readonly string[]).includes(top)) continue;
+      paths.add(path);
     }
     return [...paths].sort();
   }
@@ -212,7 +260,11 @@ interface ServedSkillFile {
 interface ServedSkill {
   skillMd: string;
   files: ServedSkillFile[];
+  /** Paths of the folders on disk, each with a `/` at its end. */
+  folders: string[];
 }
+
+type OtherFiles = Pick<ServedSkill, 'files' | 'folders'>;
 
 /**
  * The files besides `SKILL.md` each skill serves, kept while its content (its registration or load) is the same and
@@ -220,7 +272,7 @@ interface ServedSkill {
  */
 const otherFilesCache = new WeakMap<
   SkillEntry,
-  { version: unknown; files: Promise<ServedSkillFile[]>; watched: ReadonlyMap<string, string> }
+  { version: unknown; files: Promise<OtherFiles>; watched: ReadonlyMap<string, string> }
 >();
 
 function servedFile(path: string, uri: string, mimeType: string, bytes: Uint8Array): ServedSkillFile {
@@ -232,10 +284,15 @@ async function readOtherFiles(
   skill: SkillEntry,
   content: SkillContent,
   watched: Map<string, string>,
-): Promise<ServedSkillFile[]> {
+): Promise<OtherFiles> {
   const instance = skill as SkillInstance;
   const files: ServedSkillFile[] = [];
-  for (const path of await listSkillFilePaths(instance, content, watched)) {
+  const folders: string[] = [];
+  for (const path of await listSkillPaths(instance, content, watched)) {
+    if (path.endsWith('/')) {
+      folders.push(path);
+      continue;
+    }
     let result: SkillFileReadResult;
     try {
       // The reader takes a URI path, so a name like `100%.txt` is encoded first
@@ -246,7 +303,7 @@ async function readOtherFiles(
     }
     files.push(servedFile(path, buildSkillUri(skill.getSkillPathSegments(), path), result.mimeType, bytesOf(result)));
   }
-  return files;
+  return { files, folders };
 }
 
 /**
@@ -255,7 +312,7 @@ async function readOtherFiles(
  * new version, and only then are its files read again. A check stats what was read, and reads nothing.
  * The list is built from the version it is kept under, the content `resources/read` serves the files from.
  */
-async function otherFilesOf(skill: SkillEntry): Promise<ServedSkillFile[]> {
+async function otherFilesOf(skill: SkillEntry): Promise<OtherFiles> {
   const version = await skill.load();
   const cached = otherFilesCache.get(skill);
   if (cached?.version === version) {
@@ -271,6 +328,34 @@ async function otherFilesOf(skill: SkillEntry): Promise<ServedSkillFile[]> {
   return files;
 }
 
+/** The skills whose files below another skill's path were reported, as `<outer path> <inner path>`. */
+const reportedOverlaps = new Set<string>();
+
+/**
+ * `others` without what lies at or below the path of another served skill: `findSkillOfFile` gives a URI there to the
+ * skill with the longer path. Each pair of skills is warned about once per process.
+ */
+function withoutFilesOfOthers(scope: ScopeEntry, skill: SkillEntry, others: OtherFiles): OtherFiles {
+  const root = `${skill.getSkillPath()}/`;
+  let { files, folders } = others;
+  for (const inner of getSepServedSkills(scope)) {
+    const innerPath = inner.getSkillPath();
+    if (!innerPath.startsWith(root)) continue;
+    const isOwn = (path: string) => !path.startsWith(`${innerPath.slice(root.length)}/`);
+    const own = { files: files.filter(({ path }) => isOwn(path)), folders: folders.filter(isOwn) };
+    const pair = `${root} ${innerPath}`;
+    if (own.files.length < files.length && !reportedOverlaps.has(pair)) {
+      reportedOverlaps.add(pair);
+      scope.logger.warn(
+        `Skill "${skill.name}" is served without its files below skill://${innerPath}, which is the path of skill ` +
+          `"${inner.name}". Give one of them another skillPath, or move the files.`,
+      );
+    }
+    ({ files, folders } = own);
+  }
+  return { files, folders };
+}
+
 /**
  * A registered skill as this caller reads it: the `SKILL.md` rendered for `authInfo` (a plugin's skill source may
  * list only the actions the caller may run), digested on each request, and its other files from the cache.
@@ -283,10 +368,11 @@ async function servedSkill(
 ): Promise<ServedSkill> {
   const skillMd = await renderServedSkillMd(scope, skill, content, authInfo);
   const skillMdFile = servedFile('SKILL.md', skillMdUriOf(skill), SKILL_MD_MIME_TYPE, textBytes(skillMd));
-  return { skillMd, files: [skillMdFile, ...(await otherFilesOf(skill))] };
+  const { files, folders } = withoutFilesOfOthers(scope, skill, await otherFilesOf(skill));
+  return { skillMd, files: [skillMdFile, ...files], folders };
 }
 
-function entryOf({ skillMd, files }: ServedSkill): SkillsExtensionEntry {
+function entryOf({ skillMd, files }: Omit<ServedSkill, 'folders'>): SkillsExtensionEntry {
   const { frontmatter } = parseSkillMdFrontmatter(skillMd);
   const sizeProblem = frontmatterSizeProblem(frontmatter);
   if (sizeProblem) throw new InvalidSkillError(files[0].uri, sizeProblem);
@@ -306,6 +392,7 @@ export async function buildRegisteredSkillEntry(
 ): Promise<SkillsExtensionEntry> {
   const entry = entryOf(await servedSkill(scope, skill, content, authInfo));
   warnOverLimits(scope.logger, entry);
+  await warnInvalid(scope.logger, entry);
   return entry;
 }
 
@@ -317,22 +404,6 @@ export async function registeredSkillEntry(
 ): Promise<SkillsExtensionEntry | undefined> {
   const loaded = await scope.skills?.loadSkill(skill.metadata.id ?? skill.name);
   return loaded ? buildRegisteredSkillEntry(scope, skill, loaded.skill, authInfo) : undefined;
-}
-
-/**
- * The entry of a listed skill whose files could not be read: its `SKILL.md` URI, the frontmatter its metadata gives,
- * and `"dynamic"` files, which a host reads without a manifest to check them against.
- */
-export function degradedSkillEntry(
-  skill: SkillEntry | undefined,
-  metadata: { name: string; description?: string },
-): SkillsExtensionEntry {
-  const segments = skill?.getSkillPathSegments() ?? [metadata.name];
-  return {
-    uri: buildSkillUri(segments, 'SKILL.md'),
-    frontmatter: { name: segments[segments.length - 1], description: metadata.description ?? '' },
-    resources: 'dynamic',
-  };
 }
 
 /**
@@ -385,6 +456,22 @@ export function findSkillDirectory(scope: ScopeEntry, uri: string): { skill: Ski
   return found && { skill: found.skill, path: found.path };
 }
 
+/**
+ * The children of the directory of a skill a read-only external provider serves, which holds its `SKILL.md` alone;
+ * undefined when `uri` is no such directory, or the caller may not see the skill.
+ */
+export async function readProviderSkillDirectory(
+  scope: ScopeEntry,
+  uri: string,
+  authInfo: unknown,
+  filterCtx: object,
+): Promise<SkillDirectoryChild[] | undefined> {
+  const name = uri.startsWith(SKILL_URI_SCHEME) ? decodePath(uri.slice(SKILL_URI_SCHEME.length)) : undefined;
+  const entry = name ? await providerSkillEntry(scope, name, authInfo, filterCtx) : undefined;
+  if (!entry || entry.resources === 'dynamic') return undefined;
+  return entry.resources.map(({ uri, size }) => ({ uri, name: 'SKILL.md', mimeType: SKILL_MD_MIME_TYPE, size }));
+}
+
 function decodePath(encoded: string): string | undefined {
   try {
     return encoded
@@ -411,18 +498,36 @@ export async function readSkillDirectory(
   if (!loaded) return undefined;
   const prefix = path ? `${path}/` : '';
   const children = new Map<string, SkillDirectoryChild>();
-  for (const file of (await servedSkill(scope, skill, loaded.skill, authInfo)).files) {
+  const { files, folders } = await servedSkill(scope, skill, loaded.skill, authInfo);
+  const addFolder = (name: string) => {
+    const uri = buildSkillUri(skill.getSkillPathSegments(), `${prefix}${name}`);
+    children.set(name, { uri, name, mimeType: DIRECTORY_MIME_TYPE });
+  };
+  for (const folder of folders) {
+    const [name, ...below] = folder.startsWith(prefix) ? folder.slice(prefix.length).split('/') : [];
+    if (name && below.length > 0) addFolder(name);
+  }
+  for (const file of files) {
     if (!file.path.startsWith(prefix)) continue;
     const [name, ...below] = file.path.slice(prefix.length).split('/');
     if (below.length === 0) {
       children.set(name, { uri: file.uri, name, mimeType: file.mimeType, size: file.size });
     } else if (!children.has(name)) {
-      const uri = buildSkillUri(skill.getSkillPathSegments(), `${prefix}${name}`);
-      children.set(name, { uri, name, mimeType: DIRECTORY_MIME_TYPE });
+      addFolder(name);
     }
   }
-  if (children.size === 0) return undefined;
+  if (children.size === 0 && !folders.includes(prefix)) return undefined;
   return [...children.values()].sort((left, right) => (left.uri < right.uri ? -1 : left.uri > right.uri ? 1 : 0));
+}
+
+/** Warn, once per skill, about an entry that hosts refuse. */
+async function warnInvalid(logger: FrontMcpLogger, entry: SkillsExtensionEntry): Promise<void> {
+  if (reportedInvalid.has(entry.uri)) return;
+  const { skillEntryProblems } = await import('../../skill-client/skills-client.js');
+  const problems = skillEntryProblems(entry);
+  if (problems.length === 0) return;
+  reportedInvalid.add(entry.uri);
+  logger.warn(`Hosts of the Skills extension may refuse ${entry.uri}: ${problems.join('; ')}`);
 }
 
 /** Warn, once per skill, when a skill serves more files or bytes than hosts must accept. */

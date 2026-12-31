@@ -20,9 +20,11 @@ import type {
 } from '../assertion-grants/assertion-grants.types';
 import { wagTimeRefusal } from '../assertion-grants/wag/wag.claims';
 import { WAG_SIGNING_ALGORITHMS } from '../assertion-grants/wag/wag.constants';
-import { WagKeySource, type WagKeySourceDeps } from '../assertion-grants/wag/wag.keys';
+import { WagKeySource, type WagKeyEntry, type WagKeySourceDeps } from '../assertion-grants/wag/wag.keys';
 import { WagError } from '../assertion-grants/wag/wag.refusals';
 import { loadJose } from '../jwks/jose.loader';
+import { normalizeIssuer } from '../jwks/jwks.utils';
+import { assertedClaimsOf, IdJagClaimError, type AssertedClaims } from './id-jag.claims';
 import { isSecureIdJagUrl } from './id-jag.config';
 import {
   ID_JAG_CLOCK_TOLERANCE_SECONDS,
@@ -60,6 +62,7 @@ type IdJagLoggedRefusal =
   | 'use_not_recorded'
   | 'key_not_proven'
   | 'reserved_subject'
+  | 'invalid_claim'
   | 'issuer_not_resolved'
   | 'person_not_resolved';
 
@@ -120,6 +123,8 @@ export interface IdJagVerification {
   /** What tokens issued under the entry name it by. */
   key: string;
   tenant?: string;
+  /** What else it says of the person, each claim of its type and size. */
+  asserted: AssertedClaims;
 }
 
 /** An ID-JAG as read before its signature is checked: claims nothing vouches for yet, and the entry its `iss` names. */
@@ -133,6 +138,7 @@ export interface UnverifiedIdJag {
 export interface IdJagEntries {
   issuers: readonly AssertionGrantEntryFields[];
   resolveIssuer?: AssertionGrantsOptions['resolveIssuer'];
+  resolvePerson?: AssertionGrantsOptions['resolvePerson'];
 }
 
 /** Verifies ID-JAGs from the `id-jag` entries, keeping each entry's key set under its own cache key. */
@@ -218,8 +224,24 @@ export class IdJagVerifier {
       claims: payload as IdJagClaims,
       entry,
       key,
+      asserted: this.assertedOf(entry, payload, check.audience),
       ...(tenant.tenant !== undefined && { tenant: tenant.tenant }),
     };
+  }
+
+  private assertedOf(entry: IdJagGrantEntry, payload: JWTPayload, ownIssuer: string): AssertedClaims {
+    const { issuer, samlIssuer } = entry;
+    try {
+      return assertedClaimsOf(payload, {
+        provider: normalizeIssuer(issuer),
+        ownIssuer,
+        samlIssuer,
+        nowSeconds: this.now() / 1000,
+      });
+    } catch (error) {
+      if (error instanceof IdJagClaimError) throw new IdJagError('invalid_claim', { cause: error });
+      throw error;
+    }
   }
 
   /** Why the lifetime of an ID-JAG is refused: too long for its entry, or issued later than now. */
@@ -272,18 +294,20 @@ export class IdJagVerifier {
   private async keySourceOf(entry: IdJagGrantEntry): Promise<JWTVerifyGetKey> {
     const jose = await loadJose();
     if (entry.jwks) return jose.createLocalJWKSet(entry.jwks);
-    if (entry.discovery === true && entry.jwksUri === undefined) return this.discoveredKeysOf(entry);
+    if (entry.discovery === true && entry.jwksUri === undefined) {
+      return this.fetchedKeysOf({ issuer: entry.issuer, discovery: true }, entry.issuer);
+    }
     if (!isSecureIdJagUrl(entry.jwksUri ?? '')) throw new IdJagError('untrusted_issuer');
-    return jose.createRemoteJWKSet(new URL(entry.jwksUri ?? ''));
+    return this.fetchedKeysOf({ issuer: entry.issuer, jwksUri: entry.jwksUri }, entry.jwksUri ?? '');
   }
 
-  /** The keys the issuer's metadata names, fetched only from the public addresses its hosts resolve to. */
-  private discoveredKeysOf({ issuer }: IdJagGrantEntry): JWTVerifyGetKey {
-    // A local identity provider is configured by its own http loopback address; no other issuer reaches this machine
-    const allowLoopback = issuer.startsWith('http:') && isSecureIdJagUrl(issuer);
+  /** The keys at an address, or the one the issuer's metadata names: only public addresses its hosts resolve to. */
+  private fetchedKeysOf(source: Pick<WagKeyEntry, 'issuer' | 'jwksUri' | 'discovery'>, address: string) {
+    // A local identity provider is configured by its own http loopback address; no other one reaches this machine
+    const allowLoopback = address.startsWith('http:') && isSecureIdJagUrl(address);
     const context = allowLoopback ? { production: false } : {};
     const algorithms = [...WAG_SIGNING_ALGORITHMS];
-    return new WagKeySource({ issuer, discovery: true, allowLoopback, algorithms }, context, this.deps).getKey;
+    return new WagKeySource({ ...source, allowLoopback, algorithms }, context, this.deps).getKey;
   }
 }
 

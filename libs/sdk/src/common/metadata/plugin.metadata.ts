@@ -170,7 +170,7 @@ export interface PluginMetadata {
   /**
    * The plugin registers skills at runtime (`scope.skills.registerSkillContent`), after the server
    * starts, such as skills from a bundle it loads. The server then serves the skills capability and
-   * methods (`skills/list`, `skills/search`, `skills/load`, the SEP-2640 `skill://` resources and,
+   * methods (`skills/list`, `frontmcp/skills/search`, `frontmcp/skills/load`, the SEP-2640 `skill://` resources and,
    * when enabled, the skills HTTP endpoints) from startup, answering with the skills registered so
    * far, even when no other skill exists.
    */

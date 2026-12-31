@@ -6,6 +6,7 @@ import {
   type InitializeResult,
 } from '@frontmcp/protocol';
 
+import { authExtensionCapabilities } from '../../auth/auth-extensions';
 import { updateSessionPayload } from '../../auth/session/utils/session-id.utils';
 import { UnsupportedClientVersionError } from '../../errors';
 import {
@@ -15,6 +16,7 @@ import {
   type ClientCapabilities,
 } from '../../notification';
 import { type SdkAuthInfo } from '../../server/server.types';
+import type { ServerCapabilitiesWithExtensions } from '../build-scoped-server-options';
 import { INITIALIZE_PROTOCOL_VERSIONS } from '../mcp-20260728/protocol-20260728.constants';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { mcpRequestConnection } from './mcp-surface';
@@ -213,8 +215,13 @@ export default function initializeRequestHandler({
       const composed = await composeInstructions?.(ctx, request.params.clientInfo?.name);
       const instructions = composed !== undefined ? composed : serverOptions.instructions;
 
+      const capabilities: ServerCapabilitiesWithExtensions = serverOptions.capabilities ?? {};
+      const authExtensions = authExtensionCapabilities(scope);
       const result: InitializeResult = {
-        capabilities: serverOptions.capabilities ?? {},
+        capabilities:
+          Object.keys(authExtensions).length > 0
+            ? { ...capabilities, extensions: { ...capabilities.extensions, ...authExtensions } }
+            : capabilities,
         instructions: instructions && instructions.length > 0 ? instructions : undefined,
         serverInfo: { ...configuredInfo, title: configuredInfo.title ?? configuredInfo.name },
         protocolVersion,

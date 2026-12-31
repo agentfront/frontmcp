@@ -39,6 +39,7 @@ import { metricsPath, renderMetricsScrape, type MetricsHttpResult } from '../met
 import { type MetricsService } from '../metrics/metrics.service';
 import { type Scope } from '../scope/scope.instance';
 import { resolveHttpCors } from '../server/middleware/cors-env';
+import { allowedCorsOrigin } from '../server/middleware/cors-preflight';
 import { resolveSecurityHeaders } from '../server/middleware/csp.middleware';
 import {
   compileHostValidation,
@@ -142,8 +143,8 @@ export type WebFetchSessionRouter = (
  * browser MCP client (e.g. the MCP Inspector in "Direct" mode) can connect.
  */
 export interface WebFetchCorsOptions {
-  /** Allowed origin: `true` reflects the request `Origin`, `'*'` allows any, or a specific origin / list. */
-  origin?: boolean | string | string[];
+  /** Allowed origin: `true` reflects the request `Origin`, `'*'` allows any, a specific origin / list, or a function asked for each request. */
+  origin?: CorsOptions['origin'];
   /** Allowed methods. Default `GET, POST, OPTIONS, DELETE`. */
   methods?: string[];
   /** Allowed request headers. Default: reflect `Access-Control-Request-Headers`, else a sensible MCP set. */
@@ -159,20 +160,21 @@ export interface WebFetchCorsOptions {
 /**
  * Map the scope's Express-style `http.cors` to the web-fetch adapter's CORS
  * options so a single `@FrontMcp({ http: { cors } })` config drives CORS on both
- * the Express host and the worker. A function `origin` (the Express `cors`-lib
- * callback) can't be replayed by the stateless web-fetch adapter, so it's left
- * disabled with a warning — use a static origin (`true` / string / `string[]`).
+ * the Node host and the worker.
  */
-function mapHttpCors(httpCors: CorsOptions | false | undefined, scope: Scope): WebFetchCorsOptions | undefined {
+function mapHttpCors(httpCors: CorsOptions | false | undefined): WebFetchCorsOptions | undefined {
   if (!httpCors) return undefined; // `false` or unset → CORS off
   const { origin, credentials, maxAge } = httpCors;
-  if (typeof origin === 'function') {
-    scope.logger.warn(
-      '[web-fetch] http.cors.origin is a function, which the worker adapter cannot replay — CORS left disabled. Use a static origin (true / string / string[]).',
-    );
-    return undefined;
-  }
   return { origin, credentials, maxAge };
+}
+
+type CorsOriginFunction = Extract<CorsOptions['origin'], (...args: never[]) => void>;
+
+/** An origin function whose rejection, when it is async, reaches its callback. */
+function withRejectionsReported(decide: CorsOriginFunction): CorsOriginFunction {
+  return (requestOrigin, callback) => {
+    Promise.resolve(decide(requestOrigin, callback)).catch(callback);
+  };
 }
 
 export interface CreateWebFetchHandlerOptions {
@@ -278,7 +280,7 @@ function buildWebFetchHandler(
   const rawEntry = options.entryPath ?? (normalizeEntryPrefix(resolveEntryPath(httpConfig?.entryPath)) || '/');
   const entryPaths = new Set((Array.isArray(rawEntry) ? rawEntry : [rawEntry]).map(normalizePath));
   // CORS: explicit option wins, else mirror the scope's `http.cors`.
-  const cors = options.cors ?? mapHttpCors(resolveHttpCors(httpConfig?.cors), scope);
+  const cors = options.cors ?? mapHttpCors(resolveHttpCors(httpConfig?.cors));
   const corsEnabled = cors?.origin !== undefined && cors.origin !== false;
 
   // Host / Origin validation (GHSA-mc9g-v2cp-vfff) — the same rules the Express
@@ -328,18 +330,29 @@ function buildWebFetchHandler(
     return configuredHostValidation;
   };
 
+  /** The origin `cors` allows for a request, or undefined; an origin function that fails refuses it. */
+  const allowedOriginFor = async (request: Request): Promise<string | undefined> => {
+    const requestOrigin = request.headers.get('origin') ?? undefined;
+    const origin = cors?.origin;
+    if (origin === true) return requestOrigin || '*';
+    if (typeof origin !== 'function') return allowedCorsOrigin({ origin }, requestOrigin);
+    try {
+      return await allowedCorsOrigin({ origin: withRejectionsReported(origin) }, requestOrigin);
+    } catch (error) {
+      scope.logger.warn('[web-fetch] The http.cors.origin function failed, so the origin is refused.', error);
+      return undefined;
+    }
+  };
+
   /** CORS response headers for this request (empty when CORS is off / origin not allowed). */
-  const corsHeadersFor = (request: Request): Record<string, string> => {
+  const corsHeadersFor = async (request: Request): Promise<Record<string, string>> => {
     if (!corsEnabled) return {};
-    const reqOrigin = request.headers.get('origin') ?? '';
-    let allowOrigin: string | undefined;
-    if (cors!.origin === true) allowOrigin = reqOrigin || '*';
-    else if (cors!.origin === '*' || cors!.origin === reqOrigin) allowOrigin = cors!.origin as string;
-    else if (typeof cors!.origin === 'string') allowOrigin = cors!.origin;
-    else if (Array.isArray(cors!.origin)) allowOrigin = cors!.origin.includes(reqOrigin) ? reqOrigin : undefined;
-    const dependsOnOrigin = cors!.origin === true || Array.isArray(cors!.origin);
-    if (!allowOrigin) return dependsOnOrigin ? { Vary: 'Origin' } : {};
+    const allowOrigin = await allowedOriginFor(request);
+    // Also on a refusal: a cache must not give it to an origin that is allowed
+    const vary: Record<string, string> = cors?.origin === '*' ? {} : { Vary: 'Origin' };
+    if (!allowOrigin) return vary;
     const h: Record<string, string> = {
+      ...vary,
       'Access-Control-Allow-Origin': allowOrigin,
       'Access-Control-Allow-Methods': (cors!.methods ?? ['GET', 'POST', 'OPTIONS', 'DELETE']).join(', '),
       'Access-Control-Allow-Headers': (
@@ -352,18 +365,16 @@ function buildWebFetchHandler(
     };
     if (cors!.credentials) h['Access-Control-Allow-Credentials'] = 'true';
     if (cors!.maxAge !== undefined) h['Access-Control-Max-Age'] = String(cors!.maxAge);
-    if (dependsOnOrigin || allowOrigin !== '*') h['Vary'] = 'Origin';
     return h;
   };
 
   /** Reconstruct a Response with CORS headers merged in (preserves a streaming body); keeps a flow's own CORS (the server card). */
-  const withCors = (response: Response, request: Request): Response => {
+  const withCors = (response: Response, corsHeaders: Record<string, string>): Response => {
     if (!corsEnabled || response.headers.has('access-control-allow-origin')) return response;
     const headers = new Headers(response.headers);
-    for (const [k, v] of Object.entries(corsHeadersFor(request))) {
-      if (k === 'Vary') headers.append(k, v);
-      else headers.set(k, v);
-    }
+    const { Vary: vary, ...corsOnly } = corsHeaders;
+    for (const [k, v] of Object.entries(corsOnly)) headers.set(k, v);
+    if (vary) headers.append('Vary', vary);
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   };
 
@@ -426,15 +437,16 @@ function buildWebFetchHandler(
       }
     }
 
+    const corsHeaders = await corsHeadersFor(request);
     // CORS preflight — answer OPTIONS directly (transport-adapter concern), except the public server card's.
     if (corsEnabled && request.method === 'OPTIONS' && url.pathname !== serverCardPath(scope)) {
-      return new Response(null, { status: 204, headers: corsHeadersFor(request) });
+      return new Response(null, { status: 204, headers: corsHeaders });
     }
 
     // Body size limit (`http.bodyLimit`) — enforced before routing, like the
     // Express body parsers, so an oversized body is never buffered.
     const limited = await enforceBodyLimit(request, bodyLimit, ctx);
-    if (limited instanceof Response) return withCors(limited, request);
+    if (limited instanceof Response) return withCors(limited, corsHeaders);
     request = limited;
 
     // Liveness/readiness — cheap, no MCP server spin-up. A probe is a GET, as on the Node server: other methods go on.
@@ -455,7 +467,7 @@ function buildWebFetchHandler(
             { ...readiness, transport: 'web-fetch' },
             { status: readiness.status === 'ready' ? 200 : 503, headers: { 'Cache-Control': 'no-store' } },
           ),
-          request,
+          corsHeaders,
         );
       }
       if (isHealthz || isReadyz || options.healthPaths) {
@@ -464,7 +476,7 @@ function buildWebFetchHandler(
             { status: 'ok', server: scope.metadata.info, transport: 'web-fetch' },
             { headers: { 'Cache-Control': 'no-store' } },
           ),
-          request,
+          corsHeaders,
         );
       }
     }
@@ -472,13 +484,13 @@ function buildWebFetchHandler(
     // After the health probes, which the Express host also registers first.
     if (metrics && metricsEndpoint === normalizePath(url.pathname) && request.method === 'GET') {
       const refused = await ipFilterRejectionWeb(scope, request, ctx, env);
-      if (refused) return withCors(refused, request);
+      if (refused) return withCors(refused, corsHeaders);
       const scrape = renderMetricsScrape(
         metrics.service,
         metrics.config,
         request.headers.get('authorization') ?? undefined,
       );
-      return withCors(metricsResponse(scrape), request);
+      return withCors(metricsResponse(scrape), corsHeaders);
     }
 
     // MCP is served only at the configured entry path(s). Everything else is
@@ -492,12 +504,12 @@ function buildWebFetchHandler(
     const onEntryPath = entryPaths.has(normalizePath(url.pathname));
     if (!onEntryPath || claimedByHttpRoute(scope, request, url)) {
       const flowResponse = await runMatchingHttpFlowWeb(scope, request, { ctx, env });
-      if (flowResponse) return withCors(flowResponse, request);
+      if (flowResponse) return withCors(flowResponse, corsHeaders);
     }
     if (!onEntryPath) {
       return withCors(
         Response.json({ error: 'Not Found', entryPaths: listedEntryPaths ?? [...entryPaths] }, { status: 404 }),
-        request,
+        corsHeaders,
       );
     }
 
@@ -517,11 +529,11 @@ function buildWebFetchHandler(
       accept: request.headers.get('accept'),
     });
     const routed = opensLandingPage ? undefined : await options.sessionRouter?.(request, env, ctx);
-    if (routed && !('transport' in routed)) return withCors(routed, request);
+    if (routed && !('transport' in routed)) return withCors(routed, corsHeaders);
 
     const rendered = await runHttpRequestFlowWeb(scope, request, { ctx, env, persistent: routed });
     // `next`/`handled`/no-output means no MCP handler claimed the request.
-    return withCors(rendered ?? Response.json({ error: 'Not Found' }, { status: 404 }), request);
+    return withCors(rendered ?? Response.json({ error: 'Not Found' }, { status: 404 }), corsHeaders);
   };
 
   return function handle(request: Request, ctx?: FetchHandlerCtx, env?: unknown): Promise<Response> {

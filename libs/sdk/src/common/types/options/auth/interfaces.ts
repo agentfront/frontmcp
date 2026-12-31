@@ -17,6 +17,7 @@ export type {
   UpstreamProviderOptions,
   LocalDcrConfig,
   LocalDcrClient,
+  ClientAssertionsConfig,
   PublicAuthOptionsInterface,
   TransparentAuthOptionsInterface,
   LocalAuthOptionsInterface,

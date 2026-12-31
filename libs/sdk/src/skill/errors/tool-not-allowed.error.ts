@@ -78,7 +78,7 @@ export class ToolNotAllowedError extends PublicMcpError {
       case 'no_active_skill':
         return (
           `Cannot call tool '${toolName}': no skill is active and explicit activation is required.\n\n` +
-          `Activate a skill first: send a skills/load request with activateSession: true.`
+          `Activate a skill first: send a frontmcp/skills/load request with activateSession: true.`
         );
 
       default:

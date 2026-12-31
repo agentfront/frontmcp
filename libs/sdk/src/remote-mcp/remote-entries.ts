@@ -1,10 +1,12 @@
 import { sha256Hex } from '@frontmcp/utils';
 
 import {
+  remoteClientOptionsSchema,
   type FrontMcpLogger,
   type PromptRecord,
   type PromptRemoteRecord,
   type RemoteAuthConfig,
+  type RemoteClientOptions,
   type RemoteTransportOptions,
   type ResourceRecord,
   type ResourceRemoteRecord,
@@ -19,6 +21,7 @@ import {
   type ExternalEntryCandidate,
 } from '../common/utils/external-entry.utils';
 import { ExternalEntryLoadError, type ExternalEntryKind } from '../errors/external-entry.errors';
+import { RemoteAuthError } from '../errors/remote.errors';
 import {
   buildRemotePromptRecord,
   buildRemoteResourceRecord,
@@ -33,6 +36,7 @@ import type {
   McpRemoteCapabilities,
   McpTransportType,
 } from './mcp-client.types';
+import type { SignInProofs } from './provider-sign-in-proofs';
 
 interface ScopeWithMcpClient {
   logger: FrontMcpLogger;
@@ -55,8 +59,10 @@ export function buildRemoteConnectRequest(target: {
   transportType?: McpTransportType;
   transportOptions?: RemoteTransportOptions;
   remoteAuth?: RemoteAuthConfig;
+  client?: RemoteClientOptions;
   namespace?: string;
   refreshInterval?: number;
+  signInProofs?: SignInProofs;
 }): McpConnectRequest {
   const { transportOptions } = target;
   return {
@@ -73,12 +79,14 @@ export function buildRemoteConnectRequest(target: {
       protocolVersion: transportOptions?.protocolVersion,
     },
     auth: target.remoteAuth as McpRemoteAuthConfig | undefined,
+    client: target.client && remoteClientOptionsSchema.parse(target.client),
     namespace: target.namespace,
     refreshInterval: target.refreshInterval,
+    signInProofs: target.signInProofs,
   };
 }
 
-type RemoteEntrySource = Pick<ToolRemoteRecord, 'url' | 'targetName' | 'transportOptions' | 'remoteAuth'>;
+type RemoteEntrySource = Pick<ToolRemoteRecord, 'url' | 'targetName' | 'transportOptions' | 'remoteAuth' | 'client'>;
 
 interface RemoteEntryServer {
   client: McpClientService;
@@ -103,7 +111,8 @@ function functionIdOf(fn: object): number {
 
 /** One id per URL and connection options, so entries with different credentials or headers never share a connection. */
 function remoteEntryAppId(source: RemoteEntrySource): string {
-  const connection = { url: source.url, transportOptions: source.transportOptions, remoteAuth: source.remoteAuth };
+  const { url, transportOptions, remoteAuth, client } = source;
+  const connection = { url, transportOptions, remoteAuth, client };
   const serialized = JSON.stringify(connection, (_key, value: unknown) =>
     typeof value === 'function' ? `function#${functionIdOf(value)}` : value,
   );
@@ -115,6 +124,13 @@ async function connectRemoteEntryServer(
   source: RemoteEntrySource,
   appId: string,
 ): Promise<RemoteEntryServer> {
+  if (source.remoteAuth?.mode === 'enterprise') {
+    throw new RemoteAuthError(
+      source.url,
+      'remoteAuth enterprise signs in the person who calls, and a .remote() entry is loaded at startup, without one; ' +
+        'add the server as a remote app (App.remote())',
+    );
+  }
   const client = mcpClientServiceOf(scope);
   await client.connect(
     buildRemoteConnectRequest({
@@ -123,6 +139,7 @@ async function connectRemoteEntryServer(
       url: source.url,
       transportOptions: source.transportOptions,
       remoteAuth: source.remoteAuth,
+      client: source.client,
     }),
   );
   const capabilities = client.getCapabilities(appId) ?? (await client.discoverCapabilities(appId));

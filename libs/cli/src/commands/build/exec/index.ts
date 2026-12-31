@@ -30,6 +30,7 @@ import { ensureDir, fileExists } from '@frontmcp/utils';
 import { resolveEmittedEntry } from '../../../shared/emitted-entry';
 import { runTsc, runTscOnFiles } from '../../../shared/tsc';
 import { cleanIntermediateFiles } from './clean-intermediates';
+import { COMPILED_CLI_MODULES } from './cli-runtime/compiled-modules';
 import {
   assertClientInstalled,
   claimOutputPackage,
@@ -346,15 +347,8 @@ export async function buildExec(
     // error. The Skilled OpenAPI commands (`./skilled-commands`) and the
     // bundle skills `install` writes (`./bundle-skills`) are compiled modules
     // as well, with the error snippet the commands share. Tolerate absence in test/source-only contexts.
-    const compiledModules = [
-      'plugin-emitter.js',
-      'skill-tree.js',
-      'skill-md-compose.js',
-      'skilled-commands.js',
-      'bundle-skills.js',
-      'extract-public-message.snippet.js',
-    ];
-    for (const compiledModule of compiledModules) {
+    for (const moduleName of COMPILED_CLI_MODULES) {
+      const compiledModule = `${moduleName}.js`;
       const compiledModulePath = path.join(__dirname, 'cli-runtime', compiledModule);
       if (fs.existsSync(compiledModulePath)) {
         fs.copyFileSync(compiledModulePath, path.join(tempDir, compiledModule));

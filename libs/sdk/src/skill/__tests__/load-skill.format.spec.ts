@@ -1,5 +1,5 @@
 /**
- * `skills/load`'s `format`: `'full'` (the default) and `'instructions-only'` send the fields and `formattedContent`, as
+ * `frontmcp/skills/load`'s `format`: `'full'` (the default) and `'instructions-only'` send the fields and `formattedContent`, as
  * 1.11.0 did (#1125), and `'markdown'` sends `formattedContent` alone, so each part of the skill goes once (#1066).
  */
 import 'reflect-metadata';
@@ -45,7 +45,7 @@ afterAll(async () => {
   await client?.close();
 });
 
-describe('skills/load format', () => {
+describe('frontmcp/skills/load format', () => {
   it("'full' (the default) sends the instructions, the tool's input schema and formattedContent, as 1.11.0 did", async () => {
     const {
       skills: [loaded],

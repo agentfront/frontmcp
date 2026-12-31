@@ -19,6 +19,7 @@
 // actually instantiates this source on a non-Node target.
 import {
   basename,
+  isHiddenBelow,
   joinPath,
   pathResolve,
   readdir,
@@ -83,6 +84,9 @@ export interface FilesystemSkillsSourceOptions {
    */
   pollIntervalMs?: number;
 }
+
+/** The longest delay that a timer keeps: a longer one ends at once. */
+const MAX_TIMER_MS = 2_147_483_647;
 
 const DEFAULT_OPTIONS: Required<FilesystemSkillsSourceOptions> = {
   skillsDir: './skills',
@@ -224,18 +228,13 @@ export class FilesystemSkillsSource {
     } catch {
       exists = false;
     }
-    if (!exists) {
-      const prev = this.known.get(absDir);
-      if (prev) {
-        this.known.delete(absDir);
-        this.emit({ op: 'delete', skillId: prev.id, absPath: absDir });
-      }
-      return;
-    }
+    if (!exists) return this.forget(absDir);
 
     if (!(await this.staysInsideRoot(absDir)) || !(await this.staysInsideRoot(joinPath(absDir, 'SKILL.md')))) {
-      this.logger.warn(`[fs-skills] skipping ${absDir}: it or its SKILL.md resolves outside skillsDir`);
-      return;
+      this.logger.warn(
+        `[fs-skills] skipping ${absDir}: it or its SKILL.md resolves outside skillsDir or to a hidden folder`,
+      );
+      return this.forget(absDir);
     }
 
     let content: FilesystemSkillContent;
@@ -257,19 +256,27 @@ export class FilesystemSkillsSource {
     this.emit({ op: 'upsert', skill: content, absPath: absDir });
   }
 
+  /** Tells the end of a skill that was served. */
+  private forget(absDir: string): void {
+    const prev = this.known.get(absDir);
+    if (!prev) return;
+    this.known.delete(absDir);
+    this.emit({ op: 'delete', skillId: prev.id, absPath: absDir });
+  }
+
   /** The skill without the resource directories (scripts/, references/, ...) that resolve outside skillsDir. */
   private async withoutResourcesOutsideRoot(content: FilesystemSkillContent): Promise<FilesystemSkillContent> {
     if (!content.resources) return content;
     const resources: NonNullable<FilesystemSkillContent['resources']> = {};
     for (const [kind, dir] of Object.entries(content.resources) as Array<[keyof typeof resources, string]>) {
       if (await this.staysInsideRoot(dir)) resources[kind] = dir;
-      else this.logger.warn(`[fs-skills] skipping ${dir}: it resolves outside skillsDir`);
+      else this.logger.warn(`[fs-skills] skipping ${dir}: it resolves outside skillsDir or to a hidden folder`);
     }
     const { resources: _all, ...rest } = content;
     return Object.keys(resources).length > 0 ? { ...rest, resources } : rest;
   }
 
-  /** Whether `path` resolves, through any symlinks, inside skillsDir; a missing path is left to the read that follows. */
+  /** Whether `path` resolves, through any symlinks, inside skillsDir and not to a hidden file; a missing path is left to the read that follows. */
   private async staysInsideRoot(path: string): Promise<boolean> {
     let resolved: string;
     try {
@@ -277,6 +284,7 @@ export class FilesystemSkillsSource {
     } catch {
       return true;
     }
+    if (isHiddenBelow(this.rootResolved, resolved)) return false;
     return resolved === this.rootResolved || resolved.startsWith(this.rootResolved + sep);
   }
 
@@ -325,6 +333,7 @@ export class FilesystemSkillsSource {
   }
 
   private beginPolling(): void {
+    const interval = Math.min(this.options.pollIntervalMs, MAX_TIMER_MS);
     const tick = async (): Promise<void> => {
       if (this.stopped) return;
       try {
@@ -333,10 +342,10 @@ export class FilesystemSkillsSource {
         this.logger.warn(`[fs-skills] poll tick error: ${(e as Error).message}`);
       }
       if (this.stopped) return;
-      this.pollTimer = setTimeout(tick, this.options.pollIntervalMs);
+      this.pollTimer = setTimeout(tick, interval);
       this.pollTimer.unref?.();
     };
-    this.pollTimer = setTimeout(tick, this.options.pollIntervalMs);
+    this.pollTimer = setTimeout(tick, interval);
     this.pollTimer.unref?.();
   }
 

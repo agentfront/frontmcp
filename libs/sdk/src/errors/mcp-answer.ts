@@ -238,7 +238,7 @@ export type McpAnswer =
       outcome: 'protocol';
       error: McpError | AnswerableError | BuiltProtocolError;
       jsonRpc: JsonRpcErrorBody;
-      /** The HTTP status where the transport answers at HTTP level: 400 for a missing client capability, else 200. */
+      /** The HTTP status where the transport answers at HTTP level: see `httpStatusOf`. */
       httpStatus: number;
     }
   | { outcome: 'signal'; signal: InterimSignal };
@@ -342,9 +342,10 @@ function withProtocolCode(code: number, protocolVersion: string | undefined): nu
     : code;
 }
 
-/** HTTP 400 for a missing client capability (2026-07-28 MUST), 200 for every other JSON-RPC error. */
+/** HTTP 400 for a missing client capability and for headers that disagree with the body (2026-07-28), else 200. */
 function httpStatusOf(code: number): number {
-  return code === MCP_ERROR_CODES.MISSING_REQUIRED_CLIENT_CAPABILITY ? 400 : 200;
+  const { MISSING_REQUIRED_CLIENT_CAPABILITY, HEADER_MISMATCH } = MCP_ERROR_CODES;
+  return code === MISSING_REQUIRED_CLIENT_CAPABILITY || code === HEADER_MISMATCH ? 400 : 200;
 }
 
 /**

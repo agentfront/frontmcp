@@ -55,8 +55,27 @@ export const NAME_FROM_PARAMS_NAME = [
   'events/stream',
 ];
 
+/** Methods whose `arguments` a client repeats as `Mcp-Param-*` headers, where the schema of the tool or event asks for it. */
+export const ARGUMENTS_AS_HEADERS = [
+  'tools/call',
+  'events/subscribe',
+  'events/unsubscribe',
+  'events/poll',
+  'events/stream',
+];
+
 /** Methods whose `Mcp-Name` header is sourced from `params.uri`. */
 export const NAME_FROM_PARAMS_URI = ['resources/read'];
+
+/** Methods whose `Mcp-Name` header is sourced from `params.taskId`, so a proxy finds the instance that runs the task. */
+export const NAME_FROM_PARAMS_TASK_ID = ['tasks/get', 'tasks/update', 'tasks/cancel'];
+
+/** The parameter a method's `Mcp-Name` header repeats; `undefined` for a method that sends none. */
+export function nameParamOf(method: string): 'name' | 'uri' | 'taskId' | undefined {
+  if (NAME_FROM_PARAMS_NAME.includes(method)) return 'name';
+  if (NAME_FROM_PARAMS_URI.includes(method)) return 'uri';
+  return NAME_FROM_PARAMS_TASK_ID.includes(method) ? 'taskId' : undefined;
+}
 
 /**
  * Default `ttlMs` per cacheable method.

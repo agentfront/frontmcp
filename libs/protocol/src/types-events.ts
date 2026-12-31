@@ -94,6 +94,8 @@ export type EventError = z.infer<typeof EventErrorSchema>;
 
 export const EventDefinitionSchema = z.object({
   name: z.string(),
+  /** The name to display; `name` when it is absent. */
+  title: z.string().optional(),
   description: z.string().optional(),
   delivery: z.array(EventDeliveryModeSchema).min(1),
   inputSchema: jsonObjectSchema,
@@ -113,6 +115,7 @@ export const EventOccurrenceSchema = z.object({
 export type EventOccurrence = z.infer<typeof EventOccurrenceSchema>;
 
 export const EventDeliveryStatusSchema = z.object({
+  /** False when delivery was suspended until the refresh that tells it. */
   active: z.boolean(),
   lastDeliveryAt: z.string().nullable().optional(),
   lastError: EventDeliveryErrorCategorySchema.nullable().optional(),
@@ -206,6 +209,8 @@ export const StreamEventsRequestSchema = z.object({
     ...subscriptionShape,
     cursor: cursorSchema,
     maxAgeMs: maxAgeMsSchema,
+    /** The heartbeat interval the client would like; the one granted is in `notifications/events/active`. */
+    heartbeatMs: z.number().int().positive().optional(),
     _meta: metaSchema,
   }),
 });
@@ -222,7 +227,13 @@ export type EventsListChangedNotification = z.infer<typeof EventsListChangedNoti
 
 export const EventActiveNotificationSchema = z.object({
   method: z.literal(EVENTS_NOTIFICATIONS.active),
-  params: z.object({ cursor: cursorSchema, truncated: z.boolean().optional(), _meta: metaSchema }),
+  params: z.object({
+    cursor: cursorSchema,
+    truncated: z.boolean().optional(),
+    /** The heartbeat interval of the stream; a server of an earlier draft does not tell it. */
+    heartbeatMs: z.number().int().positive().optional(),
+    _meta: metaSchema,
+  }),
 });
 export type EventActiveNotification = z.infer<typeof EventActiveNotificationSchema>;
 

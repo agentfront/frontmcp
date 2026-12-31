@@ -27,15 +27,19 @@ import {
 import { JWT_BEARER_GRANT_TYPE } from '../assertion-grants/assertion-grants.constants';
 import type { JSONWebKeySet } from '../common/jwt.types';
 import { AuthInvalidInputError } from '../errors/auth-internal.errors';
+import { isSecureIdJagUrl } from '../id-jag/id-jag.config';
 import { REFRESH_TOKEN_TTL_MS } from '../session/authorization.store';
 import { namedRecord, ownRecord, type RecordServer } from '../session/record-server';
 import { isLoopbackRedirectUri } from '../utils/redirect-uri.utils';
+import { ClientKeySet, publicKeySetProblem } from './client-key-set';
 import { storedClientSchema } from './dcr-client.metadata';
 
 /** A registered OAuth client record held by the local AS. */
 export interface RegisteredClient {
   client_id: string;
   client_secret?: string;
+  /** The other secret of a pre-registered client whose secret is being replaced: it counts as much as the first. */
+  other_client_secret?: string;
   /** Base64url SHA-256 of the secret of a client read from the token storage, which never keeps the secret itself. */
   client_secret_sha256?: string;
   token_endpoint_auth_method:
@@ -47,6 +51,12 @@ export interface RegisteredClient {
   scope?: string;
   /** The public keys of a pre-registered `private_key_jwt` client. */
   jwks?: JSONWebKeySet;
+  /** Where such a client publishes them instead. */
+  jwks_uri?: string;
+  /** The life of the tokens a pre-registered client gets for itself; the server's own when it is not set. */
+  access_token_ttl_seconds?: number;
+  /** The apps such a client may use, on a server with `incrementalAuth`. */
+  apps?: readonly string[];
   /** Seconds since epoch when the client was registered/seeded. */
   created_at: number;
   /** True for clients minted by DCR (vs pre-registered trusted clients). */
@@ -55,14 +65,20 @@ export interface RegisteredClient {
   preRegistered?: boolean;
 }
 
+/** The secret a token request presents: one, or each reading of an HTTP Basic header that names the client. */
+export type PresentedClientSecret = string | readonly string[];
+
 /** Shape of a pre-registered client as declared in `dcr.clients`. */
 export interface PreRegisteredClientInput {
   clientId: string;
-  clientSecret?: string;
+  clientSecret?: string | readonly string[];
   redirectUris?: string[];
   clientName?: string;
   tokenEndpointAuthMethod?: 'none' | 'client_secret_basic' | 'client_secret_post' | 'private_key_jwt';
   jwks?: JSONWebKeySet;
+  jwksUri?: string;
+  accessTokenTtlSeconds?: number;
+  apps?: string[];
   grantTypes?: Array<'authorization_code' | 'refresh_token' | 'client_credentials' | typeof JWT_BEARER_GRANT_TYPE>;
   responseTypes?: Array<'code'>;
   scope?: string;
@@ -113,6 +129,9 @@ export interface DcrClientStoreOptions {
 
 /** What the token storage keeps of a client registered through DCR: its secret only as a SHA-256 digest. */
 type StoredClient = Omit<RegisteredClient, 'client_secret' | 'dev' | 'preRegistered'> & RecordServer;
+
+/** The life of the server's own access tokens, which no client may have longer ones than. */
+const MAX_CLIENT_TOKEN_TTL_SECONDS = 3600;
 
 /** Default cap on dynamically-registered clients when not configured. */
 const DEFAULT_MAX_DYNAMIC_CLIENTS = 1000;
@@ -263,10 +282,15 @@ function globMatchRedirectUri(pattern: string, input: string): boolean {
   );
 }
 
-/** The SHA-256 digest of a client's secret: of the secret it holds, or the one the token storage kept. */
-function secretDigest(client: RegisteredClient): Uint8Array | undefined {
-  if (client.client_secret) return sha256(client.client_secret);
-  return client.client_secret_sha256 ? base64urlDecode(client.client_secret_sha256) : undefined;
+/** The SHA-256 digests of a client's secrets: of those it holds, or the one the token storage kept. */
+function secretDigests(client: RegisteredClient): Uint8Array[] {
+  const secrets = [client.client_secret, client.other_client_secret].filter((secret) => !!secret);
+  if (secrets.length > 0) return secrets.map((secret) => sha256(secret as string));
+  return client.client_secret_sha256 ? [base64urlDecode(client.client_secret_sha256)] : [];
+}
+
+function isSameDigest(presented: Uint8Array, expected: Uint8Array): boolean {
+  return presented.length === expected.length && timingSafeEqual(presented, expected);
 }
 
 /**
@@ -284,11 +308,47 @@ function assertClientCredentialsClient(client: PreRegisteredClientInput): void {
   const assertionGrantsOnly =
     grantTypes.length > 0 &&
     grantTypes.every((grantType) => grantType === 'client_credentials' || grantType === JWT_BEARER_GRANT_TYPE);
-  if (method === 'private_key_jwt' && (!assertionGrantsOnly || !client.jwks?.keys.length)) {
+  const hasKeys = !!client.jwks?.keys.length || client.jwksUri !== undefined;
+  if (method === 'private_key_jwt' && (!assertionGrantsOnly || !hasKeys)) {
     throw new AuthInvalidInputError(
-      `dcr.clients "${client.clientId}": a private_key_jwt client needs jwks and only the client_credentials or jwt-bearer grants`,
+      `dcr.clients "${client.clientId}": a private_key_jwt client needs jwks or jwksUri, and only the client_credentials or jwt-bearer grants`,
     );
   }
+  const problem = secretsProblem(client) ?? keysProblem(client) ?? ownTokenProblem(client, grantTypes);
+  if (problem) throw new AuthInvalidInputError(`dcr.clients "${client.clientId}": ${problem}`);
+}
+
+/** Why the secrets of an entry cannot be used: one, or two while the first replaces the second. */
+function secretsProblem({ clientSecret }: PreRegisteredClientInput): string | undefined {
+  if (clientSecret === undefined) return undefined;
+  const secrets = [clientSecret].flat();
+  if (secrets.length === 0 || secrets.length > 2) return 'clientSecret takes one secret, or two while one is replaced';
+  if (secrets.some((secret) => secret.trim() === '')) return 'a clientSecret is blank';
+  return secrets[0] === secrets[1] ? 'the two values of clientSecret are the same' : undefined;
+}
+
+/** Why the keys of an entry cannot be used: public ones, from one place. */
+function keysProblem({ jwks, jwksUri }: PreRegisteredClientInput): string | undefined {
+  if (jwks && jwksUri !== undefined) return 'it takes jwks or jwksUri, not both';
+  if (jwksUri !== undefined && !isSecureIdJagUrl(jwksUri)) return 'jwksUri must be https, or http on a loopback host';
+  const problem = jwks && publicKeySetProblem(jwks);
+  return problem && `jwks cannot be used: ${problem}`;
+}
+
+/** Why what an entry says of the client's own tokens cannot be used; `accessTokenTtlSeconds` only shortens them. */
+function ownTokenProblem(
+  { accessTokenTtlSeconds: seconds, apps }: PreRegisteredClientInput,
+  grantTypes: readonly string[],
+): string | undefined {
+  const option = seconds === undefined ? apps && 'apps' : 'accessTokenTtlSeconds';
+  if (option && !grantTypes.includes('client_credentials')) {
+    return `${option} is for the client_credentials grant, which its grantTypes do not have`;
+  }
+  if (seconds === undefined) return undefined;
+  const isUsable = Number.isInteger(seconds) && seconds > 0 && seconds <= MAX_CLIENT_TOKEN_TTL_SECONDS;
+  return isUsable
+    ? undefined
+    : `accessTokenTtlSeconds must be a whole number from 1 to ${MAX_CLIENT_TOKEN_TTL_SECONDS}`;
 }
 
 /**
@@ -300,6 +360,8 @@ export class DcrClientRegistry {
   private readonly clients = new Map<string, RegisteredClient>();
   /** The dynamic clients in {@link clients} a token was issued to. */
   private readonly grantedClients = new Set<string>();
+  /** What the pre-registered clients with a `jwksUri` publish there, by client id. */
+  private readonly keySets = new Map<string, ClientKeySet>();
   /** Clients read from the token storage, oldest first, at most the dynamic-client cap. */
   private readonly storedClients = new Map<string, RegisteredClient>();
   private store?: {
@@ -323,9 +385,11 @@ export class DcrClientRegistry {
     const now = Math.floor(Date.now() / 1000);
     for (const c of clients) {
       assertClientCredentialsClient(c);
+      const [secret, otherSecret] = [c.clientSecret ?? []].flat();
       this.clients.set(c.clientId, {
         client_id: c.clientId,
-        client_secret: c.clientSecret,
+        client_secret: secret,
+        other_client_secret: otherSecret,
         token_endpoint_auth_method: c.tokenEndpointAuthMethod ?? 'none',
         grant_types: c.grantTypes ?? ['authorization_code', 'refresh_token'],
         response_types: c.responseTypes ?? ['code'],
@@ -333,6 +397,9 @@ export class DcrClientRegistry {
         client_name: c.clientName,
         scope: c.scope,
         jwks: c.jwks,
+        jwks_uri: c.jwksUri,
+        access_token_ttl_seconds: c.accessTokenTtlSeconds,
+        apps: c.apps,
         created_at: now,
         dev: false,
         preRegistered: true,
@@ -352,6 +419,23 @@ export class DcrClientRegistry {
       serverName: options.serverName,
       onError: options.onError,
     };
+  }
+
+  /**
+   * The public keys of a pre-registered `private_key_jwt` client; undefined for one without any. `refresh` asks for
+   * them again when an assertion names a key they lack.
+   * @throws when they cannot be read from its `jwksUri`
+   */
+  async keysOf({ client_id, jwks, jwks_uri }: RegisteredClient, refresh: boolean): Promise<JSONWebKeySet | undefined> {
+    if (jwks || !jwks_uri) return jwks;
+    const keySet = this.keySets.get(client_id) ?? new ClientKeySet(jwks_uri);
+    this.keySets.set(client_id, keySet);
+    return keySet.keys(refresh);
+  }
+
+  /** The clients `dcr.clients` declares. */
+  preRegisteredClients(): RegisteredClient[] {
+    return [...this.clients.values()].filter((client) => client.preRegistered);
   }
 
   /** Look up a client by id (pre-registered, registered by this process, or already read by {@link load}). */
@@ -492,7 +576,7 @@ export class DcrClientRegistry {
    *   public / CIMD clients are unregistered and treated as "no secret to
    *   verify").
    * - `'ok'`       — public client (`none`), or a confidential client whose
-   *   presented secret matched (constant-time).
+   *   presented secret matched (constant-time, every reading of it compared).
    * - `'invalid'`  — a confidential client with a missing or wrong secret. The
    *   caller MUST reject with `invalid_client`.
    *
@@ -503,7 +587,7 @@ export class DcrClientRegistry {
    */
   verifyClientSecret(
     clientId: string,
-    presentedSecret: string | undefined,
+    presentedSecret: PresentedClientSecret | undefined,
     // The registration a caller already read with {@link load}: a load for another client can drop it from memory.
     client: RegisteredClient | undefined = this.get(clientId),
   ): 'unknown' | 'ok' | 'invalid' {
@@ -513,12 +597,13 @@ export class DcrClientRegistry {
     if (!isConfidential) return 'ok';
     // A confidential client with no stored secret is a server misconfiguration;
     // fail closed rather than silently accept an empty secret.
-    const expected = secretDigest(client);
-    if (!expected) return 'invalid';
-    if (!presentedSecret) return 'invalid';
-    // Compare fixed-length SHA-256 digests to avoid leaking length/content via timing.
-    const presented = sha256(presentedSecret);
-    return expected.length === presented.length && timingSafeEqual(presented, expected) ? 'ok' : 'invalid';
+    const expected = secretDigests(client);
+    if (expected.length === 0) return 'invalid';
+    const secrets = typeof presentedSecret === 'string' ? [presentedSecret] : (presentedSecret ?? []);
+    // Compare fixed-length SHA-256 digests to avoid leaking length/content via timing, and all of them to not say which.
+    const presented = secrets.filter((secret) => secret !== '').map((secret) => sha256(secret));
+    const matching = presented.flatMap((digest) => expected.map((own) => isSameDigest(digest, own)));
+    return matching.includes(true) ? 'ok' : 'invalid';
   }
 
   /** Whether a client id is known to the registry (see {@link get}). */

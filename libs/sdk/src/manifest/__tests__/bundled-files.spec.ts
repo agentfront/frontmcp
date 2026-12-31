@@ -204,6 +204,27 @@ describe('the skill files of a bundle', () => {
     }
   });
 
+  it.each(['/', '/bundle', '/bundle/'])('holds files below the root %s', async (root) => {
+    const file = bundledPath(root, 'skills/a/SKILL.md');
+    registerBundledFiles({ root, widgets: {}, skillFiles: { [file]: { text: 'A', modifiedAt: 1 } }, skillLinks: {} });
+
+    expect(await skillFiles.readdir(root)).toEqual(['skills']);
+    expect(await skillFiles.readFile(file, 'utf-8')).toBe('A');
+    expect(await skillFiles.realpath('skills/a')).toBe(bundledPath(root, 'skills/a'));
+  });
+
+  it.each(['/elsewhere/a.md', '/bundle-2/a.md', '/bundle', 'skills/a.md', '/bundle/../a.md'])(
+    'refuses %s, which is not below the root',
+    (path) => {
+      const link = { root: '/bundle', widgets: {}, skillFiles: {}, skillLinks: { [path]: '/bundle/b.md' } };
+      const file = { ...link, skillFiles: { [path]: { text: 'A', modifiedAt: 1 } }, skillLinks: {} };
+
+      const refusal = `The bundled skill file "${path}" is not a path below the root of its bundle, "/bundle"`;
+      expect(() => registerBundledFiles(file)).toThrow(refusal);
+      expect(() => registerBundledFiles(link)).toThrow(refusal);
+    },
+  );
+
   it('names a file it does not hold, and where to look', async () => {
     registerBundledFiles(await bundleOf(project));
 

@@ -1,28 +1,34 @@
+import { internalZ as z } from '@frontmcp/lazy-zod';
+
 import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
 import {
+  SKILLS_LOAD_METHOD,
   SkillsLoadRequestSchema,
   SkillsLoadResultSchema,
   type SkillsLoadRequest,
   type SkillsLoadResult,
 } from './skills-mcp.types';
+import { warnOldSkillMethod } from './skills-old-methods';
 
 /**
- * MCP handler for skills/load custom method: runs the `skills:load` flow.
+ * MCP handler for frontmcp/skills/load custom method: runs the `skills:load` flow.
  *
  * Allows MCP clients to load skills by ID with full content.
  */
-export default function skillsLoadRequestHandler({
-  scope,
-}: McpHandlerOptions): McpHandler<SkillsLoadRequest, SkillsLoadResult> {
+export default function skillsLoadRequestHandler(
+  { scope }: McpHandlerOptions,
+  method: SkillsLoadRequest['method'] = SKILLS_LOAD_METHOD,
+): McpHandler<SkillsLoadRequest, SkillsLoadResult> {
   const logger = scope.logger.child('skills-load-request-handler');
 
   return {
-    requestSchema: SkillsLoadRequestSchema,
+    requestSchema: SkillsLoadRequestSchema.extend({ method: z.literal(method) }),
     responseSchema: SkillsLoadResultSchema,
     handler: async (request: SkillsLoadRequest, ctx) => {
-      logger.verbose(`skills/load: [${request.params.skillIds.join(', ')}]`);
+      if (method !== SKILLS_LOAD_METHOD) warnOldSkillMethod(logger, method);
+      logger.verbose(`frontmcp/skills/load: [${request.params.skillIds.join(', ')}]`);
       try {
         // A denied skill keeps its MCP code (AuthorityDeniedError: -32003), as a denied tools/call does
         return await scope.runFlowForOutput('skills:load', { request, ctx: withMcpSurface(scope, ctx) });

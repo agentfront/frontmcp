@@ -41,6 +41,7 @@ export { idJagEntryOf, type IdJagEntryRef } from '../assertion-grants/assertion-
 export {
   redeemIdJag,
   requestIdJag,
+  isTemporaryRefusal,
   TokenEndpointError,
   type IdJagRedemption,
   type IdJagRequest,

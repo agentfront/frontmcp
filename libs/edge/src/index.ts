@@ -45,8 +45,9 @@ import {
   assertExplicitAuth,
   assertStaticStartupConfig,
   createDeferredServerBuild,
-  createWebFetchHandler,
+  createServerFetchHandler,
   FrontMcpInstance,
+  reportEdgeStartup,
   ServerClock,
   startupFailureResponse,
   type FetchHandlerCtx,
@@ -63,7 +64,7 @@ import type { EdgeBundleCacheFactory, EdgeBundleCacheStore } from './kv-cache';
 import { buildManagedOpenApiPluginOptions, type ManagedEdgeOptions } from './managed';
 import { PushReplayDurableObject, resolvePushReplayStore, type EdgePushReplayStore } from './push-replay';
 import { createEdgeRunDurableObject, createEdgeRunHost, DEFAULT_RUNS_BINDING } from './run-host';
-import { createEdgeSessionDurableObject, createEdgeSessionRouter } from './session-host';
+import { createEdgeSessionDurableObject, createEdgeSessionRouter, warningWithoutSessionObjects } from './session-host';
 import { createEdgeSessionMessageSender, noticeWithoutNotifications } from './session-messages';
 import { kvSkillIndexCacheFromEnv, type EdgeSkillIndexCacheFactory } from './skill-index-cache';
 import { logStartFailure } from './start-failure';
@@ -184,12 +185,12 @@ function assertBundleSynced(outcome: BundleSyncOutcome): void {
 
 /**
  * Carries the KV cache, the push replay store and the `disablePolling` flag into
- * the skilled-openapi plugin and captures the plugin's scheduler so {@link
- * EdgeMcp.scheduled} can run it. A Worker has no background timers, so polling
+ * the skilled-openapi plugin and captures the scheduler of each endpoint's plugin
+ * so {@link EdgeMcp.scheduled} can run them. A Worker has no background timers, so polling
  * is disabled and a Cron Trigger / Durable Object alarm drives refresh instead.
  */
 class EdgeRefreshController {
-  private scheduler?: BundleScheduler;
+  private readonly schedulers: BundleScheduler[] = [];
   readonly disablePolling = true;
 
   constructor(
@@ -198,19 +199,19 @@ class EdgeRefreshController {
   ) {}
 
   attach(scheduler: BundleScheduler): void {
-    this.scheduler = scheduler;
+    this.schedulers.push(scheduler);
   }
 
-  start(): Promise<BundleSyncOutcome> {
-    return this.attached().start();
+  start(): Promise<BundleSyncOutcome[]> {
+    return Promise.all(this.attached().map((scheduler) => scheduler.start()));
   }
 
-  refresh(): Promise<BundleSyncOutcome> {
-    return this.attached().refresh();
+  refresh(): Promise<BundleSyncOutcome[]> {
+    return Promise.all(this.attached().map((scheduler) => scheduler.refresh()));
   }
 
-  private attached(): BundleScheduler {
-    if (!this.scheduler) {
+  private attached(): BundleScheduler[] {
+    if (this.schedulers.length === 0) {
       // The scope built but the skilled-openapi plugin never attached its scheduler
       // — its bundle source failed to construct (see earlier logs). Throw so the Cron run
       // surfaces as a FAILED scheduled invocation instead of silently
@@ -219,7 +220,7 @@ class EdgeRefreshController {
         'createEdgeMcp(managed): no bundle source attached — the skilled-openapi plugin failed to construct it; Cron refresh cannot run.',
       );
     }
-    return this.scheduler;
+    return this.schedulers;
   }
 }
 
@@ -318,9 +319,21 @@ export type EdgeMcpConfig = BaseConfig & {
   skillIndex?: { binding?: string; ttlSeconds?: number } | EdgeSkillIndexCacheFactory;
 };
 
-// The Scope shape `createWebFetchHandler` expects (not re-exported from the SDK
+// The Scope shape `createServerFetchHandler` expects (not re-exported from the SDK
 // root; derived to avoid widening the SDK's public surface).
-type Scope = Parameters<typeof createWebFetchHandler>[0];
+type Scope = Parameters<typeof createServerFetchHandler>[0];
+
+/** A built server, and the scope that sessions and the health probes belong to. */
+interface BuiltServer {
+  instance: FrontMcpInstance;
+  primaryScope: Scope;
+  controller?: EdgeRefreshController;
+}
+
+/** Runs the steps after an instance is built. When one fails, the instance is released: the next request builds another. */
+function finishStart<T>(instance: FrontMcpInstance, steps: () => Promise<T>): Promise<T> {
+  return steps().catch((error: unknown) => instance.releaseFailedStart(error));
+}
 
 /** Default DurableObject binding name when `sessions` is enabled without an explicit one. */
 const DEFAULT_SESSION_BINDING = 'FRONTMCP_SESSIONS';
@@ -457,12 +470,9 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
 
   // `env` from the first request (fetch or scheduled) is what buildServer() uses
   // to resolve the cache; the handler is built once (see `server` below), so it
-  // runs once. `buildServer` is ALSO called by the Durable Object (in its own
-  // isolate) to build a session-local scope.
-  const buildServer = async (
-    env: unknown,
-    host: GraphHostOptions,
-  ): Promise<{ scope: Scope; scopes: Scope[]; controller?: EdgeRefreshController }> => {
+  // runs once. `buildServer` is ALSO called by the Durable Objects (in their own
+  // isolates) to build local scopes.
+  const buildServer = async (env: unknown, host: GraphHostOptions): Promise<BuiltServer> => {
     assertExplicitAuth(config);
     const {
       managed,
@@ -511,19 +521,21 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
     }
 
     const instance = await FrontMcpInstance.createForGraph(frontmcpConfig, { ...host, backgroundRuns, changeHub });
-    const scope = instance.getPrimaryScope() as Scope | undefined;
-    if (!scope) {
-      throw new Error('createEdgeMcp: the config produced no scope — declare an app/tool or `managed`.');
-    }
-    // Fast cold start: restore (or build + persist) the skill search index from
-    // KV before the handler serves traffic. Runs for the worker isolate AND each
-    // session Durable Object isolate (both call buildServer), all sharing one KV.
-    await wireSkillIndexCache(scope, config, env);
-    await instance.emitProvidersReady();
-    return { scope, scopes: instance.getScopes() as Scope[], controller };
+    return finishStart(instance, async () => {
+      const primaryScope = instance.getPrimaryScope() as Scope | undefined;
+      if (!primaryScope) {
+        throw new Error('createEdgeMcp: the config produced no scope — declare an app/tool or `managed`.');
+      }
+      // Fast cold start: restore (or build + persist) the skill search index from
+      // KV before the handler serves traffic. Runs for the worker isolate AND each
+      // session Durable Object isolate (both call buildServer), all sharing one KV.
+      await wireSkillIndexCache(primaryScope, config, env);
+      await instance.emitProvidersReady();
+      return { instance, primaryScope, controller };
+    });
   };
   const buildScope = async (env: unknown, host: GraphHostOptions): Promise<Scope> =>
-    (await buildServer(env, host)).scope;
+    (await buildServer(env, host)).primaryScope;
 
   // Stateful sessions (Durable Object): when configured, MCP requests are routed
   // to a per-session DO so the GET notification stream + server push work. The
@@ -535,12 +547,22 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
   const notice = noticeWithoutNotifications(config);
 
   const build = async (env: unknown) => {
-    const { scope, controller } = await buildServer(env, { clock });
-    if (notice) scope.logger.info(notice);
-    // The web-fetch handler derives entryPath / cors / sse from the scope's
-    // `http` + `transport` config (same surface the decorator path uses). The
-    // sessionRouter (if any) routes MCP requests to the Durable Object.
-    return { handler: createWebFetchHandler(scope, sessionRouter ? { sessionRouter } : {}), controller };
+    const { instance, primaryScope, controller } = await buildServer(env, { clock });
+    return finishStart(instance, async () => {
+      if (notice) primaryScope.logger.info(notice);
+      const metricsService = await instance.createMetricsService();
+      const metricsConfig = instance.config.metrics;
+      const withoutSessions = warningWithoutSessionObjects(env, sessionsBinding);
+      if (withoutSessions) primaryScope.logger.warn(withoutSessions);
+      await reportEdgeStartup(instance, 'a Worker (createEdgeMcp)', !!sessionsBinding && !withoutSessions);
+      // Every scope is served at its own path, as `createFetchHandler()` serves it. The
+      // sessionRouter (if any) routes the primary scope's MCP requests to the Durable Object.
+      const handler = createServerFetchHandler(primaryScope, instance.getScopes() as Scope[], {
+        ...(metricsService && metricsConfig && { metrics: { service: metricsService, config: metricsConfig } }),
+        ...(sessionRouter && { sessionRouter }),
+      });
+      return { handler, controller };
+    });
   };
 
   // Build (once) on the first request, resolving the cache from that request's
@@ -591,7 +613,10 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
     ),
     RunDurableObject: createEdgeRunDurableObject(
       runsBinding,
-      async (env) => (await buildServer(env, { clock: newClock(), sessionMessages: newSessionMessages() })).scopes,
+      async (env) => {
+        const { instance } = await buildServer(env, { clock: newClock(), sessionMessages: newSessionMessages() });
+        return instance.getScopes() as Scope[];
+      },
       bridgeEnvToProcessEnv,
     ),
     PushReplayDurableObject,
@@ -612,10 +637,10 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
       // A run that builds it only starts the bundle sync: its first pull is this run's pull.
       const buildsServer = !serverBuilt;
       const { controller } = await ensureServer(env, ctx);
-      const outcome = await runCancellable(ctx as FetchHandlerCtx | undefined, () =>
+      const outcomes = await runCancellable(ctx as FetchHandlerCtx | undefined, () =>
         buildsServer ? controller?.start() : controller?.refresh(),
       );
-      if (outcome) assertBundleSynced(outcome);
+      outcomes?.forEach(assertBundleSynced);
     };
   }
 

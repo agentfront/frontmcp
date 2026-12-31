@@ -44,6 +44,7 @@ import { applyMachineIdHeader, applyNodeAffinity } from '../../ha/ha-headers';
 import { type Scope } from '../../scope';
 import { detectSkillsOnlyMode } from '../../skill/skill-mode.utils';
 import { toolCallRefusal } from '../../tool/tool-call-gate';
+import { WIDGET_CALL_META_KEY } from '../../tool/ui/ui-shared';
 import { mcpRequestSurface } from '../mcp-handlers/mcp-surface';
 import { mcpRefusal, requestIdOf } from '../mcp-refusal';
 import { sessionHolderOf } from '../persistent-session-owner';
@@ -905,10 +906,11 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
               ...(signal ? { signal } : {}),
             };
             // A tool the client cannot call is answered as an unknown one, as its own `tools/call` is
-            const refusal = await toolCallRefusal(this.scope as Scope, { name, args, ctx });
+            const requestMeta = { [WIDGET_CALL_META_KEY]: true };
+            const refusal = await toolCallRefusal(this.scope as Scope, { name, args, ctx, requestMeta });
             if (refusal) throw refusal;
             return this.scope.runFlow('tools:call-tool', {
-              request: { method: 'tools/call', params: { name, arguments: args } },
+              request: { method: 'tools/call', params: { name, arguments: args, _meta: requestMeta } },
               ctx,
             });
           };

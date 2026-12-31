@@ -147,6 +147,8 @@ describe('the carried values of a requestState', () => {
   });
 });
 
+const JWT_SECRET_OF_32_BYTES = 'jwt-pepper-that-is-long-enough-1';
+
 describe('getRequestStateKey', () => {
   const originalVault = process.env['VAULT_SECRET'];
   const originalJwt = process.env['JWT_SECRET'];
@@ -168,8 +170,8 @@ describe('getRequestStateKey', () => {
   it('falls back to JWT_SECRET', () => {
     resetRequestStateKey();
     delete process.env['VAULT_SECRET'];
-    process.env['JWT_SECRET'] = 'jwt-pepper';
-    expect(Buffer.from(getRequestStateKey()).toString('utf8')).toBe('jwt-pepper');
+    process.env['JWT_SECRET'] = JWT_SECRET_OF_32_BYTES;
+    expect(Buffer.from(getRequestStateKey()).toString('utf8')).toBe(JWT_SECRET_OF_32_BYTES);
   });
 
   it('falls back to a random per-process key', () => {
@@ -201,12 +203,12 @@ describe('getRequestStateKeySource', () => {
   });
 
   it('names VAULT_SECRET when it is set, even alongside JWT_SECRET', () => {
-    withSecrets('vault-pepper', 'jwt-pepper');
+    withSecrets('vault-pepper', JWT_SECRET_OF_32_BYTES);
     expect(getRequestStateKeySource()).toBe('VAULT_SECRET');
   });
 
   it('names JWT_SECRET when only it is set', () => {
-    withSecrets(undefined, 'jwt-pepper');
+    withSecrets(undefined, JWT_SECRET_OF_32_BYTES);
     expect(getRequestStateKeySource()).toBe('JWT_SECRET');
   });
 
@@ -216,9 +218,9 @@ describe('getRequestStateKeySource', () => {
   });
 
   it('treats a blank VAULT_SECRET as unset and uses JWT_SECRET', () => {
-    withSecrets('   ', 'jwt-pepper');
+    withSecrets('   ', JWT_SECRET_OF_32_BYTES);
     expect(getRequestStateKeySource()).toBe('JWT_SECRET');
-    expect(Buffer.from(getRequestStateKey()).toString('utf8')).toBe('jwt-pepper');
+    expect(Buffer.from(getRequestStateKey()).toString('utf8')).toBe(JWT_SECRET_OF_32_BYTES);
   });
 
   it('treats blank secrets as unset', () => {
@@ -292,6 +294,33 @@ describe('warnIfRequestStateKeyNotShared', () => {
     warnIfRequestStateKeyNotShared({ logger, metadata: REDIS });
 
     expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['production', 'development'])(
+    'tells once in %s that a JWT_SECRET under 32 bytes is not the key',
+    (nodeEnv) => {
+      const logger = setup({ nodeEnv });
+      process.env['JWT_SECRET'] = 'under-32-bytes';
+
+      warnIfRequestStateKeyNotShared({ logger, metadata: REDIS });
+      warnIfRequestStateKeyNotShared({ logger, metadata: {} });
+
+      expect(getRequestStateKeySource()).toBe('per-process');
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      const [message] = logger.warn.mock.calls[0] as [string];
+      expect(message).toContain('JWT_SECRET is under 32 bytes, so it is not used as a key');
+      expect(message).toContain('Set VAULT_SECRET, or a JWT_SECRET of 32 bytes or more');
+      expect(message).not.toContain('under-32-bytes');
+    },
+  );
+
+  it('tells nothing of a short JWT_SECRET beside a VAULT_SECRET', () => {
+    const logger = setup({ nodeEnv: 'production', vault: 'shared' });
+    process.env['JWT_SECRET'] = 'under-32-bytes';
+
+    warnIfRequestStateKeyNotShared({ logger, metadata: REDIS });
+
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('stays quiet when a shared secret is configured', () => {

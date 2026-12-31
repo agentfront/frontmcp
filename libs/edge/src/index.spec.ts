@@ -339,6 +339,55 @@ describe('a managed edge Cron run in an isolate that has served no request', () 
     },
   );
 
+  it('refreshes the bundle at the endpoint of a standalone app too', async () => {
+    @App({ id: 'console', name: 'Console', standalone: true, tools: [EchoTool] })
+    class ConsoleApp {}
+    publishedVersion = '1.0.0';
+    const managed = createEdgeMcp({
+      info: { name: 'managed-cron-endpoints', version: '1.0.0' },
+      apps: [ConsoleApp],
+      tasks: { enabled: false },
+      managed: {
+        loadPlugin: () => import('@frontmcp/plugin-skilled-openapi'),
+        endpoint: ENDPOINT,
+        authToken: pullToken,
+        expectedAudience: AUDIENCE,
+        jwksUrl: JWKS_URL,
+        expectedIssuer: ISSUER,
+        requireSignature: false,
+        cache: { read: async () => undefined, write: async () => undefined },
+      },
+    });
+    if (!managed.scheduled) throw new Error('expected a scheduled handler in managed mode');
+    const servedVersion = async (path: string): Promise<string | undefined> => {
+      const response = await managed.fetch(
+        new Request(`https://worker.example.com${path}`, {
+          method: 'POST',
+          headers: MCP_HEADERS,
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name: 'search_skill', arguments: { query: 'invoices' } },
+          }),
+        }),
+      );
+      const search = await readMcp<{ result?: { content?: Array<{ text?: string }> } }>(response);
+      const { skills } = JSON.parse(search.result?.content?.[0]?.text ?? '{}') as {
+        skills?: Array<{ bundleVersion?: string }>;
+      };
+      return skills?.[0]?.bundleVersion;
+    };
+
+    await managed.scheduled({}, {});
+    const versionsAtStart = [await servedVersion('/'), await servedVersion('/console')];
+    publishedVersion = '2.0.0';
+    await managed.scheduled({}, {});
+
+    expect(versionsAtStart).toEqual(['1.0.0', '1.0.0']);
+    expect([await servedVersion('/'), await servedVersion('/console')]).toEqual(['2.0.0', '2.0.0']);
+  });
+
   it('fails a run whose pulled bundle is refused, and one that serves the cached bundle: /readyz says it is stale', async () => {
     let keptBundle: unknown;
     let cacheWrites = 0;

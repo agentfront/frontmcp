@@ -46,6 +46,22 @@ const SESSION_ID_HEADER = 'x-frontmcp-session-id';
 /** Header the worker stamps on the request that opens a session: its own flow admitted it. */
 const SESSION_OPENED_HEADER = 'x-frontmcp-session-opened';
 
+/** The Durable Objects of the sessions; undefined when `env` has none under this name, and no session is kept. */
+export function sessionObjectsIn(env: unknown, bindingName: string): DurableObjectNamespaceLike | undefined {
+  const objects = (env as Record<string, unknown> | undefined)?.[bindingName] as DurableObjectNamespaceLike | undefined;
+  return typeof objects?.idFromName === 'function' && typeof objects.get === 'function' ? objects : undefined;
+}
+
+/** What a Worker says when it starts with `sessions` and no Durable Object bound for them; undefined when all is well. */
+export function warningWithoutSessionObjects(env: unknown, bindingName: string | undefined): string | undefined {
+  if (!bindingName || sessionObjectsIn(env, bindingName)) return undefined;
+  return (
+    `\`sessions\` is set, and the Worker has no Durable Object bound as "${bindingName}": it serves every request ` +
+    'without a session. Bind the exported session class under this name in wrangler.toml, or name its binding in ' +
+    '`sessions.binding`.'
+  );
+}
+
 /**
  * Build the {@link WebFetchSessionRouter} that forwards an MCP request to its
  * per-session Durable Object — addressed by `Mcp-Session-Id`. An object starts for
@@ -55,8 +71,8 @@ const SESSION_OPENED_HEADER = 'x-frontmcp-session-opened';
  */
 export function createEdgeSessionRouter(bindingName: string): WebFetchSessionRouter {
   return async (request, env) => {
-    const ns = (env as Record<string, unknown> | undefined)?.[bindingName] as DurableObjectNamespaceLike | undefined;
-    if (!ns || typeof ns.idFromName !== 'function' || typeof ns.get !== 'function') return undefined;
+    const ns = sessionObjectsIn(env, bindingName);
+    if (!ns) return undefined;
     if (request.method.toUpperCase() === 'OPTIONS') return undefined;
 
     // `idFromName(sessionId)` is deterministic, so every request for a session

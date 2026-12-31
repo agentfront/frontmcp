@@ -11,6 +11,7 @@ interface DaemonClient {
   callTool(name: string, args?: Record<string, unknown>): Promise<unknown>;
   listResources(): Promise<unknown>;
   loadSkills(ids: string[], options?: { format?: string }): Promise<unknown>;
+  searchSkills(query: string): Promise<unknown>;
   listJobs(): Promise<unknown>;
   listSkills(params?: { cursor?: string }): Promise<unknown>;
   readSkill(skill: Record<string, unknown>): Promise<{ text?: string; verified: boolean }>;
@@ -86,7 +87,10 @@ function replyJson(res: http.ServerResponse, message: unknown): void {
 }
 
 const replies: Record<string, Reply> = {
-  initialize: (res, message) => replyEventStream(res, { jsonrpc: '2.0', id: message.id, result: { capabilities: {} } }),
+  initialize: (res, message) => {
+    const capabilities = { extensions: { 'io.modelcontextprotocol/skills': {} } };
+    replyEventStream(res, { jsonrpc: '2.0', id: message.id, result: { capabilities } });
+  },
   'notifications/initialized': (res) => {
     res.writeHead(202);
     res.end();
@@ -118,7 +122,12 @@ const replies: Record<string, Reply> = {
     const result = cursor ? { resources: [{ uri: 'b://2' }] } : { resources: [{ uri: 'a://1' }], nextCursor: 'page-2' };
     replyJson(res, { jsonrpc: '2.0', id: message.id, result });
   },
-  'skills/load': (res, message) => replyJson(res, { jsonrpc: '2.0', id: message.id, result: { skills: [] } }),
+  'frontmcp/skills/load': (res, message) =>
+    replyJson(res, { jsonrpc: '2.0', id: message.id, result: { skills: [] } }),
+  // As a daemon of 1.x answers
+  'frontmcp/skills/search': (res, message) =>
+    replyJson(res, { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Method not found' } }),
+  'skills/search': (res, message) => replyJson(res, { jsonrpc: '2.0', id: message.id, result: { skills: [{}] } }),
   'skills/list': (res, message) => replyJson(res, { jsonrpc: '2.0', id: message.id, result: { skills: [] } }),
   'resources/read': (res, message) => {
     const contents = [{ uri: message.params?.['uri'], mimeType: 'text/markdown', text: NOTES_SKILL_MD }];
@@ -218,7 +227,15 @@ describe('generateDaemonClientSource', () => {
     await expect(client.listResources()).resolves.toEqual({ resources: [{ uri: 'a://1' }, { uri: 'b://2' }] });
   });
 
-  it('loads skills by skillIds, as skills/load expects', async () => {
+  it('searches a daemon of 1.x by the old name of the method', async () => {
+    const client = createDaemonClient(socketPath, { entryPath: '/mcp' });
+    await client.connect();
+
+    expect(await client.searchSkills('invoices')).toEqual({ skills: [{}] });
+    expect(received.slice(2).map(({ body }) => body?.method)).toEqual(['frontmcp/skills/search', 'skills/search']);
+  });
+
+  it('loads skills by skillIds, as frontmcp/skills/load expects', async () => {
     const client = createDaemonClient(socketPath, { entryPath: '/mcp' });
     await client.connect();
     await client.loadSkills(['invoices']);

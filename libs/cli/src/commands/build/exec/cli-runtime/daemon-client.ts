@@ -163,9 +163,18 @@ function createDaemonClient(socketPath, options) {
 
   // The MCP Skills extension (SEP-2640) over the socket, each skill file checked against its entry
   var skills;
+  var serverCapabilities;
   function skillsClient() {
-    skills = skills || new (require('@frontmcp/sdk').SkillsExtensionClient)({ request: call });
+    skills = skills || new (require('@frontmcp/sdk').SkillsExtensionClient)({ request: function(method, params) { return call(method, params); }, capabilities: function() { return serverCapabilities; } });
     return skills;
+  }
+
+  // A daemon started by a 1.x build knows FrontMCP's own skill methods without the prefix
+  function callSkills(method, params) {
+    return call('frontmcp/' + method, params).catch(function(err) {
+      if (err.code !== -32601) throw err;
+      return call(method, params);
+    });
   }
 
   function callToolJson(name, args) {
@@ -181,7 +190,10 @@ function createDaemonClient(socketPath, options) {
     connect: function() {
       var capabilities = onElicitation ? { elicitation: { form: {} } } : {};
       return call('initialize', { protocolVersion: PROTOCOL_VERSION, capabilities: capabilities, clientInfo: CLIENT_INFO })
-        .then(function() { return notify('notifications/initialized'); });
+        .then(function(result) {
+          serverCapabilities = result && result.capabilities;
+          return notify('notifications/initialized');
+        });
     },
     callTool: function(name, args) {
       return call('tools/call', { name: name, arguments: args || {} });
@@ -202,10 +214,10 @@ function createDaemonClient(socketPath, options) {
       return call('prompts/get', { name: name, arguments: args });
     },
     searchSkills: function(query) {
-      return call('skills/search', { query: query });
+      return callSkills('skills/search', { query: query });
     },
     loadSkills: function(ids, options) {
-      return call('skills/load', Object.assign({ skillIds: ids }, options));
+      return callSkills('skills/load', Object.assign({ skillIds: ids }, options));
     },
     listSkills: function(params) {
       return call('skills/list', params || {});

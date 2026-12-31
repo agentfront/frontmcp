@@ -57,9 +57,10 @@ describe('idJagTenantSetupProblem', () => {
   });
   const NAMED = { frontmcp_server: 'chat' };
 
-  it('finds none for entries that choose no tenant, whatever auth.tenant is', () => {
-    expect(idJagTenantSetupProblem(grants({}), undefined, NAMED)).toBeUndefined();
-    expect(idJagTenantSetupProblem(grants({ tenants: ['acme'] }), undefined, NAMED)).toBeUndefined();
+  it('finds none for entries without a tenant, whatever auth.tenant is', () => {
+    for (const tenant of [undefined, 'tenant', () => 'acme']) {
+      expect(idJagTenantSetupProblem(grants({}), tenant, NAMED)).toBeUndefined();
+    }
   });
 
   it('finds none for tenants the provider names and a function reads from any claim', () => {
@@ -79,6 +80,8 @@ describe('idJagTenantSetupProblem', () => {
 
   it.each<[string, AssertionGrantsOptions, Parameters<typeof idJagTenantSetupProblem>[1], string]>([
     ['no auth.tenant', grants({ tenant: 'acme' }), undefined, 'auth.tenant must name the claim'],
+    ['no auth.tenant, for one listed tenant', grants({ tenants: ['acme'] }), undefined, 'auth.tenant must name the'],
+    ['no auth.tenant, for several', grants({ tenants: ['acme', 'globex'] }), undefined, 'auth.tenant must name the'],
     ['a function and no tenantClaim', grants({ tenant: 'acme' }), () => 'acme', 'tenantClaim must name the claim'],
     ['a claim tokens use', grants({ tenant: 'acme' }), 'client_id', "'client_id', a claim with another meaning"],
     ['the claim of the entry', grants({ tenant: 'acme' }), 'id_jag', "'id_jag', a claim with another meaning"],
@@ -109,6 +112,24 @@ describe('idJagTenantSetupProblem', () => {
     },
   );
 
+  it.each(['act', 'act.sub', 'acr', 'amr', 'auth_time'])(
+    'lets `%s`, which the provider fills, say neither a tenant nor what a person may do',
+    (claim) => {
+      for (const entry of [{ tenant: 'acme' }, {}]) {
+        expect(idJagTenantSetupProblem(grants(entry), claim, NAMED)).toContain(
+          `cannot carry their tenant in '${claim}', a claim the identity provider fills`,
+        );
+      }
+      for (const name of ['roles', 'permissions', 'userId', 'tenantId']) {
+        const problem = `authorities.claimsMapping.${name} reads '${claim}'`;
+        expect(idJagTenantSetupProblem(grants({}), undefined, NAMED, { [name]: claim })).toContain(problem);
+        const answered = { issuers: [], resolveIssuer: () => undefined };
+        expect(idJagTenantSetupProblem(answered, undefined, NAMED, { [name]: claim })).toContain(problem);
+        expect(idJagTenantSetupProblem({ issuers: [] }, undefined, NAMED, { [name]: claim })).toBeUndefined();
+      }
+    },
+  );
+
   it('keeps a tenant out of a claim that roles, permissions or the user are read from', () => {
     const chosen = grants({ tenant: 'acme' });
     expect(idJagTenantSetupProblem(chosen, 'org', NAMED, { roles: 'org' })).toContain('claimsMapping.roles reads');
@@ -120,10 +141,9 @@ describe('idJagTenantSetupProblem', () => {
 
     // Without a setting that names the claim, a tenant the provider names is in `tenant`
     const named = grants({ tenants: ['acme'] });
-    for (const tenant of [undefined, () => 'acme']) {
-      expect(idJagTenantSetupProblem(named, tenant, NAMED, { roles: 'tenant' })).toContain("in 'tenant'");
-      expect(idJagTenantSetupProblem(named, tenant, NAMED, { roles: 'groups' })).toBeUndefined();
-    }
+    const tenant = () => 'acme';
+    expect(idJagTenantSetupProblem(named, tenant, NAMED, { roles: 'tenant' })).toContain("in 'tenant'");
+    expect(idJagTenantSetupProblem(named, tenant, NAMED, { roles: 'groups' })).toBeUndefined();
     expect(idJagTenantSetupProblem(grants({}), undefined, NAMED, { roles: 'tenant' })).toBeUndefined();
   });
 });

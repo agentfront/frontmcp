@@ -215,10 +215,10 @@ To keep bindings out of `process.env` entirely, add `nodejs_compat_do_not_popula
 
 `NODE_ENV = "production"` in `[vars]` makes this a production deployment, where FrontMCP refuses its development fallbacks:
 
-| Secret               | Required when                                                                                                                                                                                                                                         | Failure without it                                                                                                                                                                                                                |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MCP_SESSION_SECRET` | in production, with `sessions`, for clients on a protocol version before 2026-07-28: their session ids are encrypted with it (2026-07-28 requests need none). Also without `sessions`: with `notifications` in production, and with `runs` everywhere | their `initialize` answers `500 {"error":"server_misconfigured","code":"SESSION_SECRET_REQUIRED"}`; with `transport.defaultProtocolVersion: 'legacy'`, `notifications` or `runs` every request does (the server refuses to start) |
-| `JWT_SECRET`         | `auth.mode` is `local` or `remote` (these mint tokens)                                                                                                                                                                                                | the server refuses to start; requests answer `500 {"error":"server_misconfigured","code":"JWT_SECRET_REQUIRED"}`                                                                                                                  |
+| Secret               | Required when                                                                                                                                                                                                                                         | Failure without it                                                                                                                                                                                                                                                                                                           |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MCP_SESSION_SECRET` | in production, with `sessions`, for clients on a protocol version before 2026-07-28: their session ids are encrypted with it (2026-07-28 requests need none). Also without `sessions`: with `notifications` in production, and with `runs` everywhere | their `initialize` answers `500 {"error":"server_misconfigured","code":"SESSION_SECRET_REQUIRED"}`; with `transport.defaultProtocolVersion: 'legacy'`, `notifications` or `runs` every request does (the server refuses to start). A `createEdgeMcp()` Worker starts with `'legacy'` too, and refuses only the older clients |
+| `JWT_SECRET`         | `auth.mode` is `local` or `remote` (these mint tokens)                                                                                                                                                                                                | the server refuses to start; requests answer `500 {"error":"server_misconfigured","code":"JWT_SECRET_REQUIRED"}`                                                                                                                                                                                                             |
 
 ```bash
 npx wrangler secret put MCP_SESSION_SECRET   # openssl rand -hex 32
@@ -306,7 +306,7 @@ class GetExport extends ToolContext {
 
 ### Startup checks
 
-`createFetchHandler()` (and so a Worker) serves every scope at its own path, as the Express host does: each `splitByApp` app and each `standalone` app at `<entryPath>/<appId>`, the server's apps at the entry path. It also serves `http.routes` and channel webhook routes, behind the same `throttle.ipFilter` and `session:verify` checks as the Express host (route paths take literal and `:param` segments); up to 1.9.4 they answered 404.
+`createFetchHandler()` and `createEdgeMcp()` (and so every Worker) serve every scope at its own path, as the Node server does: each `splitByApp` app and each `standalone` app at `<entryPath>/<appId>`, the server's apps at the entry path. With `splitByApp`, the entry path answers `404` with the list of endpoints. An app without an `auth` of its own has the server's; before you deploy, check which apps are `standalone`, as each is reachable at its path. They also serve `http.routes` and channel webhook routes, behind the same `throttle.ipFilter` and `session:verify` checks as the Express host (route paths take literal and `:param` segments); up to 1.9.4 they answered 404.
 
 The server is built on its first request, but the checks the config's metadata settles run when the module evaluates, so `createEdgeMcp` throws and the worker fails to deploy: an `approval` or `featureFlag` field no plugin that reaches the entry enforces (`UnenforcedMetadataError`), `authorities` without the `authorities` option, or an `authorities` rule or profile that checks nothing or names a profile the `authorities` option does not define (`AuthConfigurationError`). A plugin installed on an app reaches only that app's entries, unless one of its hooks is `appliesTo: 'uncovered-apps'` as the built-in approval and feature-flag plugins' are. A tool declared inside an `@Agent` is reached by that agent's plugins, and with `execution.inheritPlugins: true` also by those that reach its app (none with `execution.useToolFlow: false`); an agent's plugins reach nothing else. The remaining checks run when the first request builds the server.
 
@@ -350,7 +350,7 @@ curl -X POST https://frontmcp-worker.your-subdomain.workers.dev/mcp \
 
 Two settings name this concept. `transport.http.path` in `frontmcp.config.*` configures the **CLI** (`frontmcp dev`, the inspector, the generated `clients[].url`); `@FrontMcp({ http: { entryPath } })` configures the **server**, and that is what the deployed worker reads. The cloudflare build reconciles them — `transport.http.path` becomes the server's default, an explicit decorator `entryPath` still wins, and the build warns on a mismatch and prints the resolved path (`Server will serve MCP at /mcp`).
 
-The worker's transport is driven by the standard `http` + `transport` config (the same fields the Express host reads), so behaviour is identical on both adapters. The worker serves MCP at **exactly one path** — `http.entryPath` (the worker root `/` when unset) — not a guessed `/` + `/mcp` set. Cloudflare never strips the path before it reaches the worker:
+The worker's transport is driven by the standard `http` + `transport` config (the same fields the Express host reads), so behaviour is identical on both adapters. The worker serves the server's own MCP endpoint at **exactly one path** — `http.entryPath` (the worker root `/` when unset) — not a guessed `/` + `/mcp` set. A `standalone` app, and each app of a `splitByApp` server, has its own endpoint at `<entryPath>/<appId>`. Cloudflare never strips the path before it reaches the worker:
 
 | Clients use                           | `http.entryPath` | `wrangler.toml` route                                                    | Worker serves |
 | ------------------------------------- | ---------------- | ------------------------------------------------------------------------ | ------------- |
@@ -361,14 +361,14 @@ The worker's transport is driven by the standard `http` + `transport` config (th
 createEdgeMcp({
   /* …info, apps… */
   http: {
-    entryPath: '/mcp', // the ONE path MCP is served at (omit → root '/')
+    entryPath: '/mcp', // the server's own endpoint (omit → root '/')
     cors: { origin: true }, // browser MCP clients (e.g. Inspector "Direct" mode); { origin, credentials, maxAge }
   },
   // transport: 'legacy'/'modern' → SSE streaming on POST; 'stateless-api' → buffered JSON.
 });
 ```
 
-- **CORS** ← `http.cors` (`false` disables; a function `origin` is unsupported on the worker — use `true` / string / `string[]`).
+- **CORS** ← `http.cors` (`false` disables). A function `origin` is called for each request, as on the Node server: `(origin, callback) => callback(null, allowed)`. An origin it refuses, or for which it throws, rejects or passes an error, gets no CORS headers, and the request is served without them.
 - **SSE** ← derived from the transport protocol (streaming under `legacy`/`modern`, buffered JSON under `stateless-api`). The server→client `GET` stream is served only with stateful sessions (below); a stateless worker answers `GET` with `405`.
 - A trailing slash is normalized (`/mcp/` matches `/mcp`). `/healthz` answers a liveness 200 whatever `entryPath` is. `/readyz` is off on a Worker and answers `404`, unless `health: { readyz: { enabled: true } }` turns it on.
 
@@ -392,6 +392,10 @@ createEdgeMcp({
 - **No native modules**: `better-sqlite3` and other native Node.js modules are not available. Use KV, D1, or Upstash Redis for storage, or FrontMCP's SQLite stores in a Durable Object, which run on the object's own SQLite database without `better-sqlite3` (see `setup-sqlite`, "In a Cloudflare Durable Object").
 - **Streaming**: Streamable HTTP works, including SSE responses (`POST` with `Accept: text/event-stream`) and, with stateful sessions, the server→client SSE `GET` stream. The worker uses the SDK's `WebStandardStreamableHTTPServerTransport` — which **is** the standard Streamable HTTP transport (the Node `StreamableHTTPServerTransport` is a thin `req`/`res` wrapper over it, so there's one engine). **Server→client notifications** on the standalone `GET` stream require **stateful sessions** — set `sessions: {}` and bind the `SessionDurableObject` (Durable Object) per `Mcp-Session-Id`. Without it the worker is stateless and answers `GET` with `405`, as the spec allows for a server that offers no `GET` stream. A stateless worker also returns no `Mcp-Session-Id` to a session-based (2025-06-18) client; each of its requests is served on its own.
 
+### Traces, logs and metrics
+
+With `observability` set, each request sends its traces to an OTLP collector when it ends, without its client waiting, and its log lines when `observability.logging.sinks` names an `otlp` sink. Set the collector with `OTEL_EXPORTER_OTLP_ENDPOINT`, and its key as a secret: `OTEL_EXPORTER_OTLP_HEADERS` for the traces, and a variable that the sink's `headers` read. Install `@frontmcp/observability` and `@opentelemetry/sdk-trace`: the build bundles them when the config names `observability`. `metrics: { enabled: true }` serves `/metrics`, with the numbers of the isolate that answers. The `frontmcp-observability` skill has the details (`tracing-setup`, `structured-logging`, `metrics-endpoint`), also for an entry of your own with `createEdgeMcp()`.
+
 ### Stateful sessions (Durable Object)
 
 ```ts
@@ -414,6 +418,8 @@ new_sqlite_classes = ["FrontMcpSession"]
 ```
 
 An `initialize` that the Worker's own `http:request` flow admits (its limits, IP filter and sign-in) opens a session and its DO, under an id the server issues, encrypted with `MCP_SESSION_SECRET`. A request with that id goes to the DO. Every other request is answered by the Worker, with no DO: `404` for an id the server did not issue, `400` without one, and a 2026-07-28 request, which has no session, is served there. The server in a DO has the same `throttle`, production defaults included, and counts for its own session. Since 2.0; a session opened before the upgrade, or under another `MCP_SESSION_SECRET`, gets `404`, on which an MCP client opens a new one.
+
+Sessions belong to one endpoint: the server's own, or the first app's when the server's own has no app (`splitByApp`, or every app `standalone`). The other endpoints are served without sessions, as on a Worker without `sessions`. So is the whole Worker when its `env` has no Durable Object under the name of the binding; a warning at startup names it.
 
 One DO per session holds a persistent transport so the `GET` notification stream stays open and `tools/call` notifications reach it. It runs the **same `http:request` flow** (auth/session:verify/router/audit/metrics + hooks) as the stateless path — so transparent auth returns `401` + `WWW-Authenticate` on the worker too.
 
@@ -586,7 +592,7 @@ A `wrangler.toml` that has triggers already is left as it is: the build stops an
 | `not available in browser`                                          | Custom bundle without `workerd`                   | Add `workerd` to the bundler's conditions (wrangler adds it)                                                                                   |
 | `is not in this bundle` or `no such file in this bundle` in the log | The build left out a widget, page or skill file   | Read the `not bundled` lines of the build output, which name the file and the reason                                                           |
 | Timeout errors                                                      | CPU time exceeds plan limit                       | Upgrade plan or offload heavy computation to Durable Objects                                                                                   |
-| CORS failures on MCP endpoint                                       | Missing CORS headers in Worker response           | Set `http: { cors: { origin: true } }` in `@FrontMcp({...})` or `createEdgeMcp({...})`                                                         |
+| CORS failures on MCP endpoint                                       | Missing CORS headers in Worker response           | Set `http: { cors: { origin: ['https://app.example.com'] } }` in `@FrontMcp({...})` or `createEdgeMcp({...})`                                  |
 
 ## Common Patterns
 

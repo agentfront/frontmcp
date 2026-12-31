@@ -118,6 +118,23 @@ describe('McpClientService — remote app fixes', () => {
     },
   );
 
+  it.each<[string, McpConnectRequest['client'], 'legacy' | 'auto', string[]]>([
+    ['input', { input: { onElicit: () => ({ action: 'decline' }) } }, 'legacy', ['client.input']],
+    ['tasks', { tasks: true }, 'auto', ['client.tasks']],
+    ['both', { tasks: false, input: {} }, 'legacy', ['client.input and client.tasks']],
+    ['maxWaitMs', { maxWaitMs: 1_000 }, 'auto', ['client.maxWaitMs']],
+    ['none', { ui: true }, 'auto', []],
+  ])('warns once that a session has no use for: %s', async (_name, client, protocolVersion, named) => {
+    fakeRemote();
+    await service.connect(connectRequest({ client, transportOptions: { protocolVersion } }));
+    await service.reconnect('upstream');
+
+    const warnings = jest.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+    expect(warnings.filter((message) => message.includes('is called over a session'))).toEqual(
+      named.map((options) => expect.stringContaining(`"upstream" is called over a session, where ${options} has`)),
+    );
+  });
+
   it('limits connecting to the timeout', async () => {
     fakeRemote({ hang: ['initialize'] });
 

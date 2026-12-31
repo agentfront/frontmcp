@@ -1,5 +1,5 @@
 /**
- * E2E: `skillsConfig.embeddings` ranks `skills/search` by meaning, so a query that shares no word with a skill finds
+ * E2E: `skillsConfig.embeddings` ranks `frontmcp/skills/search` by meaning, so a query that shares no word with a skill finds
  * it. A model that can't be loaded is logged once and search ranks with TF-IDF.
  */
 import { expect, test } from '@frontmcp/testing';

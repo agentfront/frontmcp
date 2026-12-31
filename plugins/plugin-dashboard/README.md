@@ -2,8 +2,8 @@
 
 A FrontMCP add-on that shows a server's apps, tools, resources and prompts in a browser, as a graph. Use it while
 you build a server, to see what it serves. It has two parts: `DashboardApp`, which you add to `apps` and which
-serves the dashboard, and `DashboardPlugin`, which sets its options. It runs on FrontMCP's Node HTTP server and in
-`FrontMcpInstance.createFetchHandler()`.
+serves the dashboard, and `DashboardPlugin`, which sets its options. It runs on FrontMCP's Node HTTP server, in
+`FrontMcpInstance.createFetchHandler()`, and on a Worker with `createEdgeMcp()`.
 
 [![npm](https://img.shields.io/npm/v/@frontmcp/plugin-dashboard.svg)](https://www.npmjs.com/package/@frontmcp/plugin-dashboard) [![License](https://img.shields.io/npm/l/@frontmcp/plugin-dashboard.svg)](https://github.com/agentfront/frontmcp/blob/main/LICENSE)
 
@@ -108,6 +108,8 @@ graph of a public server, with the token when `auth` is on.
 - The page needs the browser to reach the `cdn` URLs.
 - The page sends the dashboard's cookie, and no credential of the server's own sign-in. On a server with a sign-in, read
   the graph with an MCP client instead.
+- The page reads the graph once, with a `tools/call` of MCP 2026-07-28, which the Node server and a Worker both serve
+  whatever `transport` says. Reload the page to read it again.
 - It shows what the server has, not what it does: no calls, logs or metrics.
 
 ## Docs

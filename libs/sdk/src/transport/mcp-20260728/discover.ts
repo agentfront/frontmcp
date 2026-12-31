@@ -15,6 +15,7 @@ import {
   type ServerCapabilities20260728,
 } from '@frontmcp/protocol';
 
+import { authExtensionCapabilities } from '../../auth/auth-extensions';
 import { type Scope } from '../../scope';
 import { buildScopedServerOptions } from '../build-scoped-server-options';
 import { ADVERTISED_EXTENSIONS, FRONTMCP_SUPPORTED_PROTOCOL_VERSIONS } from './protocol-20260728.constants';
@@ -41,6 +42,7 @@ export function buildDiscoverCapabilities(scope: Scope, caller: DiscoverCaller =
     ...(scope.taskStore && ADVERTISED_EXTENSIONS),
     ...((source['extensions'] as Record<string, Record<string, unknown>> | undefined) ?? {}),
     ...(files && { [FILES_EXTENSION_ID]: files as Record<string, unknown> }),
+    ...authExtensionCapabilities(scope),
   };
 
   const result: ServerCapabilities20260728 = { extensions };

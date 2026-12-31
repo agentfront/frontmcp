@@ -34,6 +34,7 @@ import {
 } from '../../common';
 import type { ResourceContext } from '../../common/interfaces';
 import { ResourceKind } from '../../common/records/resource.record';
+import { markSkillResource } from '../../resource/resource-precedence';
 import type ResourceRegistry from '../../resource/resource.registry';
 import type { SkillRegistryInterface } from '../skill.registry';
 import { SKILL_MD_MIME_TYPE, SKILL_MD_PRIORITY } from './sep-2640.constants';
@@ -114,7 +115,7 @@ export function buildPerSkillResourceRecord(
 
   return {
     kind: ResourceKind.FUNCTION,
-    provide: handler,
+    provide: markSkillResource(handler),
     metadata,
   };
 }

@@ -2,8 +2,8 @@
  * E2E Tests for Plugin Skills
  *
  * Tests plugin-level skill functionality:
- * - Plugin skill discovery via skills/search
- * - Plugin skill loading via skills/load
+ * - Plugin skill discovery via frontmcp/skills/search
+ * - Plugin skill loading via frontmcp/skills/load
  * - Plugin tools execution
  * - Mixed app and plugin skills
  * - Hidden plugin skill handling

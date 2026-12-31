@@ -8,7 +8,7 @@ import {
   type SemaphoreTicket,
 } from '@frontmcp/guard';
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import { CallToolRequestSchema, CallToolResultSchema, type AuthInfo } from '@frontmcp/protocol';
+import { CallToolRequestSchema, CallToolResultSchema, frameworkMcpError, type AuthInfo } from '@frontmcp/protocol';
 import type { ToolResponseContent } from '@frontmcp/uipack/adapters';
 import {
   awaitOutsideRequest,
@@ -31,6 +31,7 @@ import {
   shapeToolAnswer,
 } from '../../answer';
 import { assertAppLoaded, loadAppOfPlaceholder } from '../../app/lazy/lazy-placeholders';
+import { callerOfInput, findPersonTool } from '../../app/person-entries.utils';
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
 import { appIdOfEntry, appNotGrantedError } from '../../auth/app-grant';
 import { getAuthorizedAppIds } from '../../auth/authorized-apps.utils';
@@ -73,7 +74,7 @@ import { resolveInputUndeclaredKeysPolicy } from '../../common/metadata/input-po
 import { normalizeToolAuthProviders, resolveToolVisibility } from '../../common/metadata/tool.metadata';
 import { countBuiltin, errorCodeLabel } from '../../common/utils/builtin-counters';
 import { lookupTool, toolAliasesOf, toolNameCandidates } from '../../common/utils/tool-lookup.utils';
-import { workloadEntryOf } from '../../common/utils/workload-owner.utils';
+import { machineClientRefOf, workloadEntryOf } from '../../common/utils/workload-owner.utils';
 import { runOnSurface } from '../../context/call-surface';
 import { getRunningTool, runAsTool, runningToolOf } from '../../context/running-tool';
 import { canDeliverNotifications, handleWaitingFallback, type FallbackHandlerDeps } from '../../elicitation/helpers';
@@ -124,6 +125,7 @@ import {
 } from '../../task/helpers/task-run-context';
 import { taskOwnerOf } from '../../task/task-owner';
 import { TASK_DEFAULTS, toWireShape, type TaskRecord } from '../../task/task.types';
+import type { LateHeaderCheck } from '../../transport/mcp-20260728/dispatcher';
 import { linkedAbortController } from '../../utils/abort.utils';
 import { hookOwnerIdOf } from '../../utils/lineage.utils';
 import { idempotencyOwner, resolveIdempotencyKey } from '../idempotency/idempotency-key';
@@ -144,9 +146,9 @@ import { hiddenToolReason, listedSurfaceOf } from '../tool-call-gate';
 import { takeRateLimits } from '../tool-limits.utils';
 import { resolveStructuredContentValidation, toolInputPolicies, toolOutputPolicies } from '../tool-output-policy';
 import { asElicitationFallback, isReturnedCallToolResultAsync } from '../tool.utils';
-import { isAppOnlyTool, knownPlatformOf, rendersAppPages } from '../ui/app-only-tools';
+import { isAppOnlyTool, isModelOnlyTool, knownPlatformOf, rendersAppPages } from '../ui/app-only-tools';
 import { toolServingMode } from '../ui/serving-mode-default';
-import { hasUIConfig, WIDGET_CALL_META_KEY, widgetToolOf } from '../ui/ui-shared';
+import { hasUIConfig, isWidgetCall, widgetToolOf } from '../ui/ui-shared';
 import {
   findUndeclaredArguments,
   formatKeyPath,
@@ -208,13 +210,6 @@ interface ElicitationFallbackResponse {
 function htmlResponsePrefixFor(ui: { htmlResponsePrefix?: string } | undefined, platformType: AIPlatformType) {
   const prefix = ui?.htmlResponsePrefix;
   return typeof prefix === 'string' && platformType === 'claude' ? prefix : undefined;
-}
-
-/** Whether a `tools/call`'s `_meta` marks it as a widget's own call (see `WIDGET_CALL_META_KEY`). */
-function isWidgetCall(requestMeta: unknown): boolean {
-  return (
-    typeof requestMeta === 'object' && requestMeta !== null && Reflect.get(requestMeta, WIDGET_CALL_META_KEY) === true
-  );
 }
 
 const inputSchema = z.object({
@@ -394,6 +389,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       await loadRemoteAppCapabilities(scope);
       tool = lookupTool(scope, toolName);
     }
+    // A failed sign-in at the remote is answered by `findTool`
+    tool ??= await findPersonTool(scope, toolName, callerOfInput(rawInput)).catch(() => undefined);
     if (tool && (await loadAppOfPlaceholder(scope, tool, 'tools'))) tool = lookupTool(scope, toolName);
     resolvedTools.remember(rawInput, toolName, tool);
     // A name no app has reaches the server's hooks only, never those of a plugin installed on an app (BC2-042)
@@ -628,6 +625,9 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         );
         throw error;
       }
+      // Throws when the tool is of a remote app this person could not be signed in at. One found only now is for the next
+      // call: this one began without the hooks for its app, and some of their stages are over
+      await findPersonTool(this.scope, name, this.state.authInfo);
       this.logger.warn(`findTool: tool "${escapeControlCharacters(name)}" not found`);
       throw new ToolNotFoundError(name);
     }
@@ -664,10 +664,28 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       throw new ToolNotFoundError(name);
     }
 
+    if (isModelOnlyTool(tool.metadata) && isWidgetCall(this.state.input?.['_meta'])) {
+      this.logger.warn(`findTool: rejecting tools/call of "${name}" by a page, a tool that is not for pages`);
+      throw new ToolNotFoundError(name);
+    }
+
+    await this.compareHeadersOf(tool);
     this.logger = this.logger.child(`CallToolFlow(${name})`);
     this.state.set('tool', tool);
     this.logger.verbose(`findTool: tool "${name}" found`);
     this.logger.verbose('findTool:done');
+  }
+
+  /** Refuses a call whose headers disagree with its arguments, when its tool was not known as the request arrived. */
+  private async compareHeadersOf(tool: ToolEntry): Promise<void> {
+    const { lateHeaderCheck } = this.input.ctx as { lateHeaderCheck?: LateHeaderCheck };
+    const mismatch = lateHeaderCheck?.(tool.getInputJsonSchema());
+    if (!mismatch) return;
+    // The error tells of an argument of the tool
+    const context = { ctx: this.input.ctx, args: this.toolInput };
+    const hidden = await hiddenToolReason(this.scope as Scope, tool, context);
+    if (hidden !== undefined) throw new ToolNotFoundError(this.state.required.input.name, hidden);
+    throw frameworkMcpError(mismatch.code, mismatch.message);
   }
 
   /** The settled tool's hooks run from here on, in place of the requested one's when a hook switched it. */
@@ -849,6 +867,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     }
     const workload = workloadEntryOf(authInfo as unknown as Partial<Record<string, unknown>>);
     if (workload) record.workload = workload;
+    const client = machineClientRefOf(authInfo as unknown as Partial<Record<string, unknown>>);
+    if (client) record.client = client;
     if (this.state.progressToken !== undefined) {
       record.progressToken = this.state.progressToken;
     }

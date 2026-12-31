@@ -24,7 +24,6 @@ import {
   MAX_CALLER_RECHECKS,
   type RegisteredServer,
 } from '../../notification/notification.service';
-import { eventWebhookIdOf } from '../delivery/event-webhook-id';
 import { channelSessionReader, eventChannelMessage, type EventChannelMessage } from '../event-channel';
 import { EVENT_DIALECTS } from '../event-dialect';
 import { ownerRequestOf, type EventOwnerRequest } from '../event-owner';
@@ -340,14 +339,15 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
    */
   @Stage('enqueue')
   async enqueue() {
-    const { outbox } = this.events;
+    const { outbox, webhookIdOf } = this.events;
     const { event, deliveries } = this.state.required;
-    if (!outbox) return;
+    if (!outbox || !webhookIdOf) return;
     const priority = this.input.priority ?? event.metadata.priority;
     const failures: unknown[] = [];
     await runEach(deliveries, async ({ subscription, occurrence, body }) => {
       const usesEventId = EVENT_DIALECTS[subscription.dialect].webhookId === 'eventId';
       try {
+        const webhookId = usesEventId ? occurrence.eventId : webhookIdOf(subscription, occurrence.eventId);
         await outbox.enqueue({
           kind: 'event',
           subscriptionId: subscription.id,
@@ -355,7 +355,7 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
           principalKey: subscription.principalKey,
           eventName: occurrence.name,
           body: body as string,
-          webhookId: usesEventId ? occurrence.eventId : eventWebhookIdOf(subscription.id, occurrence.eventId),
+          webhookId,
           priority,
         });
       } catch (error) {

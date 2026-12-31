@@ -132,10 +132,11 @@ export default class TasksUpdateFlow extends FlowBase<typeof name> {
   @Stage('checkOwnerLive')
   async checkOwnerLive() {
     const { authInfo, record } = this.state.required;
-    // A WAG principal's task continues only while its entry is live; the caller is the owner, the record names the entry
+    // A WAG principal's or a client's task continues only while its entry is live, which the record names
     const taskOwner = {
       sub: workloadOwnerOf({ ...authInfo }).sub,
       workload: record.workload,
+      client: record.client,
     };
     if (!(await isWorkloadOwnerLive(this.scope.auth, taskOwner))) {
       throw new WorkloadEntryDisabledError();

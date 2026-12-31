@@ -25,9 +25,8 @@ export interface DashboardAuthRequest {
 export const DASHBOARD_TOKEN_HEADER = 'x-frontmcp-dashboard-token';
 
 /**
- * Cookie the dashboard page gets once its token was checked, so the page's own MCP
- * client (an `EventSource`, which cannot send headers) reaches the MCP endpoint without
- * putting the token in a URL.
+ * Cookie the dashboard page gets once its token was checked, so the page's own request
+ * reaches the MCP endpoint without the token in the page or in a URL.
  */
 export const DASHBOARD_SESSION_COOKIE = 'frontmcp_dashboard';
 

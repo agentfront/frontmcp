@@ -1,4 +1,11 @@
-import { evaluatedCaller, mayIssuerNameTenant, type AuthOptions, type IdJagGrantEntry } from '@frontmcp/auth';
+import {
+  evaluatedCaller,
+  isOrchestratedMode,
+  isReservedPersonSubject,
+  mayIssuerNameTenant,
+  type AuthOptions,
+  type IdJagGrantEntry,
+} from '@frontmcp/auth';
 import { type AuthInfo } from '@frontmcp/protocol';
 import { isFrontMcpError } from '@frontmcp/utils';
 
@@ -70,7 +77,8 @@ export function namedSubscriber(
  * ID-JAG named that a version before `owner` stored, whether their token named the server's own user. An owner whose
  * token has no `iss` has the key that says so: one stored under the key of a user no issuer names is subscribed again.
  * A person an ID-JAG named keeps theirs while the identity provider that named them has an entry. That is asked first,
- * since the entry also says which tenants the provider names.
+ * since the entry also says which tenants the provider names. A client's or a workload's that does not name what
+ * admitted it, as a version before 2.0 stored one, has ended.
  * @throws when the host could not say whether it still has an entry
  */
 export async function mayKeepOwner(
@@ -78,12 +86,25 @@ export async function mayKeepOwner(
   subscription: OwnedSubscription,
 ): Promise<boolean> {
   const { owner, subscriber, principalKey } = subscription;
+  if (isOfUnnamedMachine(scope, subscription)) return false;
   const auth = (scope.auth ?? {}) as Partial<Pick<LocalPrimaryAuth, 'saysWhoseUser' | 'checkAssertedOwner'>>;
   const { mayStay = true, entry } = (await auth.checkAssertedOwner?.(subscriber)) ?? {};
   const isNamed =
     owner !== undefined || isWorkloadOwned(subscriber) || auth.saysWhoseUser?.(subscriber.claims) !== false;
   const hasOwnKey = principalKey?.startsWith(ISSUERLESS_PREFIX) || ownerIssuerOf(scope, subscription) !== '';
   return mayStay && isNamed && hasOwnKey && mayKeepTenant(scope, subscription, entry);
+}
+
+/** Whether the owner is a client or a workload by the subject of its token, whichever subject the rules see. */
+function isOfUnnamedMachine(
+  scope: Pick<ReauthorizeSubscriberArgs['scope'], 'auth'>,
+  subscription: OwnedSubscription,
+): boolean {
+  const { workload, client, claims } = subscription.subscriber;
+  const { options } = (scope.auth ?? {}) as { options?: AuthOptions };
+  if (workload || client || !options || !isOrchestratedMode(options)) return false;
+  const subject = storedOwnerOf(scope, subscription)?.sub ?? claims['sub'];
+  return typeof subject === 'string' && isReservedPersonSubject(subject);
 }
 
 /**

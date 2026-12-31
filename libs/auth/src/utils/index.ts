@@ -57,7 +57,27 @@ export type { IssuerSubjectIdentifier, OpaqueSubjectIdentifier } from './subject
 export { acceptsIssuingServer, ISSUING_SERVER_CLAIM, issuingServerClaim } from './issuing-server.utils';
 export type { IssuingServerCheck } from './issuing-server.utils';
 export { clientAssertionAudiences, clientAssertionIssuers } from './client-assertion-audience.utils';
-export type { ClientAssertionAddress, ClientAssertionEndpoint } from './client-assertion-audience.utils';
+export type {
+  ClientAssertionAddress,
+  ClientAssertionAudiences,
+  ClientAssertionEndpoint,
+} from './client-assertion-audience.utils';
+export { mayNameTokenEndpoint, TOKEN_ENDPOINT_AUDIENCE_CLIENTS } from './token-endpoint-audience-clients';
+export {
+  authorizationDetailsRefusal,
+  namesResource,
+  readTokenRequestClient,
+  requestedResources,
+  resolveBasicClient,
+} from './token-request.utils';
+export type {
+  BasicClient,
+  BasicClientCredentials,
+  BasicCredentialPair,
+  ClientParameters,
+  TokenRequestAuthentication,
+  TokenRequestRefusal,
+} from './token-request.utils';
 export { ambiguousAudienceHosts, requestChosenAudienceHosts } from './transparent-audience.utils';
 export type { TransparentAudienceConfig } from './transparent-audience.utils';
 export { secretFromEnv } from '@frontmcp/utils';
@@ -95,3 +115,4 @@ export {
   type IssuerTenants,
 } from './issuer-tenants';
 export { MAX_AUTHORIZE_PARAM_LENGTH } from './authorize-params';
+export { authChallengesOf, type AuthChallenge } from './auth-challenges';

@@ -37,6 +37,7 @@ export type { ParsedUriTemplate, PathParameterOptions } from './uri';
 export {
   trimSlashes,
   joinPath,
+  isHiddenBelow,
   pathResolve,
   pathJoin,
   basename,
