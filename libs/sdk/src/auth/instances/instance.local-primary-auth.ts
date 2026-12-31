@@ -2224,8 +2224,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     try {
       const copied = (await store.getProviderIds(copyId)).sort();
       const copyAgain = async () => {
-        const kept = await store.getProviderIds(sourceId);
         await store.copyTokens?.(sourceId, copyId);
+        // Read after the copy: a sign-in that ended before it left nothing to copy, and the first copy goes too
+        const kept = await store.getProviderIds(sourceId);
         const ended = copied.filter((providerId) => !kept.includes(providerId));
         await Promise.all(ended.map((providerId) => store.deleteTokens(copyId, providerId)));
         await this.discardProviderTokens(sourceId);
