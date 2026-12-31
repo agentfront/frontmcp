@@ -247,7 +247,7 @@ describe('the capabilities a gateway declares', () => {
       return meta?.[CAPABILITIES_META]?.extensions;
     });
     expect(seen.length).toBeGreaterThan(0);
-    expect(seen).toEqual(seen.map(() => ({ [MACHINES]: {} })));
+    expect(seen).toEqual(seen.map(() => ({ [MACHINES]: {}, 'io.modelcontextprotocol/tasks': {} })));
   });
 
   ruleTest('6.6', 'are in initialize before that', async () => {

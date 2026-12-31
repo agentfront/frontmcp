@@ -2446,6 +2446,14 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * that signs assertions counts only where an assertion for the issuer named to the request is accepted.
    */
   grantsRedeemedFor(request: ServerRequest): RedeemedGrants {
+    // Asked at each `initialize`: a server with neither grant answers without loading @frontmcp/auth
+    const { clientCredentials, assertionGrants } = this.options as {
+      clientCredentials?: boolean;
+      assertionGrants?: unknown;
+    };
+    if (!clientCredentials && !assertionGrants) {
+      return { clientCredentials: false, idJag: false, wag: false, keyClients: false };
+    }
     const takesAssertions = clientAssertionIssuers(this.clientAssertionAddress(request)).includes(
       this.issuerFor(request),
     );
@@ -2470,8 +2478,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /**
    * Issue a token to a client acting for itself (RFC 6749 §4.4): a `dcr.clients` entry that lists the grant and
    * authenticates with its secret or a `private_key_jwt` assertion. Its subject is `client:<client id>`, which no
-   * person's subject equals, and with `gty` it makes the caller a `machine` principal. It carries the requested scopes, or all the client's when none is requested, each within the
-   * client's `scope` and `allowedScopes`. No refresh token is issued (RFC 6749 §4.4.3).
+   * person's subject equals, and with `gty` it makes the caller a `machine` principal. It carries the requested scopes,
+   * or all the client's when none is requested, each within the client's `scope` and `allowedScopes`. No refresh token is issued (RFC 6749 §4.4.3).
    */
   async issueClientCredentialsToken(request: {
     clientId: string;
