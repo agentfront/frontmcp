@@ -31,12 +31,16 @@ export interface McpServer extends ServerAddresses {
   stop(): Promise<void>;
 }
 
-/** Start the server of this project with the test's part of the `auth` options. */
-export async function startMcpServer(auth: object, env: Record<string, string> = {}): Promise<McpServer> {
+/** Start the server of this project with the test's part of the `auth` options, on `port` or on a free one. */
+export async function startMcpServer(
+  auth: object,
+  env: Record<string, string> = {},
+  port?: number,
+): Promise<McpServer> {
   const server = await TestServer.start({
     command: `node --import tsx ${SERVER_ENTRY}`,
     // The ranges of the port registry are shared by every project on the machine
-    port: await freePort(),
+    port: port ?? (await freePort()),
     startupTimeout: 60000,
     env: { AUTH_OPTIONS: JSON.stringify(auth), ...env },
     debug: process.env['DEBUG'] === '1',

@@ -11,7 +11,7 @@ import type { JWK } from 'jose';
 import { IdentityProvider } from '../src/idp';
 import { assertionForm, clientAssertion, newClientKey, type ClientKey } from './support/client-keys';
 import { whoami } from './support/mcp-client';
-import { askForToken, claimsOf, startMcpServer, type McpServer } from './support/mcp-server';
+import { askForToken, claimsOf, freePort, startMcpServer, type McpServer } from './support/mcp-server';
 import { ruleTest } from './support/rules';
 import { signInThroughProvider } from './support/sign-in';
 
@@ -35,8 +35,8 @@ afterEach(async () => {
   running = idp = keySet = undefined;
 });
 
-async function serverWith(auth: object): Promise<McpServer> {
-  running = await startMcpServer(auth);
+async function serverWith(auth: object, env: Record<string, string> = {}, port?: number): Promise<McpServer> {
+  running = await startMcpServer(auth, env, port);
   return running;
 }
 
@@ -91,6 +91,43 @@ ruleTest('2.4', 'gives a client tokens that live as long as it says', async () =
   expect(answer.body['expires_in']).toBe(120);
   expect(exp - iat).toBe(120);
 });
+
+ruleTest(
+  '2.5',
+  "ends a client's tokens with the client, and not with a secret that was replaced",
+  async () => {
+    const [clientSecret, nextSecret] = [randomUUID(), randomUUID()];
+    const [env, port] = [{ JWT_SECRET: randomUUID() }, await freePort()];
+    const restartWith = async (...clients: object[]) => {
+      await running?.stop();
+      return serverWith({ dcr: { clients } }, env, port);
+    };
+    const first = await restartWith(machine({ clientSecret }));
+    const token = await askForToken(first.tokenEndpoint, { ...GRANT, client_id: 'robot', client_secret: clientSecret });
+    expect(await whoami(first.url, token)).toMatchObject({ principal: 'machine' });
+
+    const replaced = await restartWith(machine({ clientSecret: nextSecret }));
+    expect(await whoami(replaced.url, token)).toMatchObject({ principal: 'machine' });
+
+    const narrowed = await restartWith(machine({ clientSecret: nextSecret, scope: 'chat.write' }));
+    await expect(whoami(narrowed.url, token)).rejects.toThrow();
+
+    const removed = await restartWith(machine({ clientId: 'another', clientSecret: nextSecret }));
+    await expect(whoami(removed.url, token)).rejects.toThrow();
+    const answer = await fetch(removed.url, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${String(token.body['access_token'])}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+    expect(answer.status).toBe(401);
+    expect(answer.headers.get('www-authenticate')).toContain('The client of this token was changed or removed');
+  },
+  120_000,
+);
 
 ruleTest('2.1', 'signs machines in beside the people of a provider, who stay people whatever it says', async () => {
   const [providerSecret, clientSecret] = [randomUUID(), randomUUID()];
