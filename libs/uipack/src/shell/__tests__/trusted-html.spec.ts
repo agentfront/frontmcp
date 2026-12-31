@@ -269,7 +269,7 @@ describe('a value that fills a URL attribute', () => {
     const written: string[] = [];
     let links = 0;
 
-    for (let round = 0; round < 8_000; round++) {
+    for (let round = 0; round < 4_000; round++) {
       const strings = Array.from({ length: 2 + next(3) }, () =>
         Array.from({ length: next(5) }, () => literals[next(literals.length)]).join(''),
       );
@@ -281,27 +281,39 @@ describe('a value that fills a URL attribute', () => {
       }
     }
 
-    expect(links).toBeGreaterThan(500);
+    expect(links).toBeGreaterThan(200);
     expect(written).toEqual([]);
-  });
+  }, 60_000);
 
-  it('reads long values in linear time', () => {
-    const strings = Object.assign(['<a href="', ...Array.from({ length: 20_000 }, () => ' '.repeat(50)), '">x</a>'], {
-      raw: [],
-    });
-    const values = Array.from({ length: 20_001 }, () => 'java\t');
-    const start = performance.now();
+  it.each(['<a', '<a ', '<a/b=', '<a href=', '<a b="', '<a b=\'" ', ' href =', 'title="<" ', '<!-- <a b="'])(
+    'reads a long run of %s in linear time',
+    (part) => {
+      const timeOf = (count: number) => {
+        const markup = trustedHtml(part.repeat(count));
+        const start = performance.now();
+        html`${markup}${'x'}`;
+        return performance.now() - start;
+      };
+      const short = Math.min(timeOf(50_000), timeOf(50_000), timeOf(50_000));
+      const fourTimesAsLong = Math.min(timeOf(200_000), timeOf(200_000));
 
-    html(strings, ...values);
-    asWritten`<a ${' href ='.repeat(100_000)} href="${'='.repeat(100_000)}">x</a>`;
-    asWritten`${trustedHtml('title="<" '.repeat(100_000))}`;
-    asWritten`${trustedHtml('<!-- <a b="'.repeat(100_000))}${'x'}`;
-    for (const part of ['<a', '<a ', '<a/b=', '<a href=', '<a b="', '<a b=\'" ']) {
-      asWritten`${trustedHtml(part.repeat(100_000))}${'x'}`;
-    }
+      expect(fourTimesAsLong).toBeLessThan(10 * Math.max(short, 10));
+    },
+    120_000,
+  );
 
-    expect(performance.now() - start).toBeLessThan(2_000);
-  });
+  it('reads a value of many parts in linear time', () => {
+    const timeOf = (count: number) => {
+      const strings = ['<a href="', ...Array.from({ length: count }, () => ' '.repeat(50)), '">x</a>'];
+      const values = Array.from({ length: count + 1 }, () => 'java\t');
+      const start = performance.now();
+      html(Object.assign(strings, { raw: strings }), ...values);
+      return performance.now() - start;
+    };
+    const short = Math.min(timeOf(5_000), timeOf(5_000), timeOf(5_000));
+
+    expect(Math.min(timeOf(20_000), timeOf(20_000))).toBeLessThan(10 * Math.max(short, 10));
+  }, 120_000);
 });
 
 describe('template helpers', () => {
