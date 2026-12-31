@@ -331,7 +331,7 @@ export class McpClientService {
 
   /** Says once per app which of its `client` options a session has no use for. */
   private warnOfUnusedOptions({ appId, client = {} }: McpConnectRequest): void {
-    const unused = (['input', 'tasks'] as const).filter((option) => client[option] !== undefined);
+    const unused = (['input', 'tasks', 'maxWaitMs'] as const).filter((option) => client[option] !== undefined);
     if (unused.length === 0 || this.warnedOfOptions.has(appId)) return;
     this.warnedOfOptions.add(appId);
     this.logger.warn(
@@ -686,7 +686,12 @@ export class McpClientService {
   /**
    * Read a resource from a remote server
    */
-  async readResource(appId: string, uri: string, authContext?: McpRemoteAuthContext): Promise<ReadResourceResult> {
+  async readResource(
+    appId: string,
+    uri: string,
+    authContext?: McpRemoteAuthContext,
+    signal?: AbortSignal,
+  ): Promise<ReadResourceResult> {
     this.logger.debug(`Reading resource ${uri} from ${appId}`);
 
     this.getConnection(appId);
@@ -707,7 +712,7 @@ export class McpClientService {
             () =>
               callerConnection.client.readResource(
                 { uri },
-                this.waitingOptions(appId, callerConnection, authContext, allowMs),
+                { signal, ...this.waitingOptions(appId, callerConnection, authContext, allowMs) },
               ),
             authContext?.authInfo,
           ),
@@ -744,6 +749,7 @@ export class McpClientService {
     promptName: string,
     args: Record<string, string>,
     authContext?: McpRemoteAuthContext,
+    signal?: AbortSignal,
   ): Promise<GetPromptResult> {
     this.logger.debug(`Getting prompt ${promptName} from ${appId}`);
 
@@ -772,7 +778,7 @@ export class McpClientService {
             () =>
               callerConnection.client.getPrompt(
                 { name: promptName, arguments: args },
-                this.waitingOptions(appId, callerConnection, authContext, allowMs),
+                { signal, ...this.waitingOptions(appId, callerConnection, authContext, allowMs) },
               ),
             authContext?.authInfo,
           ),

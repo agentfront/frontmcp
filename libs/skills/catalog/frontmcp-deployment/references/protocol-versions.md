@@ -49,7 +49,7 @@ Everything else — including every `initialize` and every request carrying
 
 ## How a client cancels a request over HTTP
 
-- On `2026-07-28`, by closing the request before its answer: `this.signal` of its tool or resource aborts, on Node
+- On `2026-07-28`, by closing the request before its answer: `this.signal` of its tool, resource or prompt aborts, on Node
   and on web runtimes, for a JSON answer and a stream. A request closed after its answer cancels nothing. Work that must
   finish anyway doesn't use `this.signal`, or runs as a task.
 - In a session (`2024-11-05` … `2025-11-25`), with `notifications/cancelled`. A connection a session loses cancels

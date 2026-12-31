@@ -198,7 +198,7 @@ App.remote('https://crm.example.com/mcp', {
 });
 ```
 
-`maxWaitMs` is not a total: each question that the remote asks before it makes the task starts the time anew. `input` and `tasks` have no effect on a remote that is called over a session; the log says so once at the start.
+`maxWaitMs` is not a total: each question that the remote asks before it makes the task starts the time anew. `input`, `tasks` and `maxWaitMs` have no effect on a remote that is called over a session; the log says so once at the start. A caller that cancels a tool call, a resource read or a prompt ends the request at the remote too.
 
 A task that is not done after `maxWaitMs`, or whose caller gave up, is cancelled at the remote. Once a call became a task, or one of its questions was answered, no retry calls the tool again. The remote is told the same for all callers, since they share its connection.
 

@@ -158,7 +158,7 @@ export class McpStatelessClientAdapter implements RemoteClientLike {
   }
 
   async readResource(params: { uri: string }, options: McpRemoteCallOptions = {}): Promise<unknown> {
-    return this.client.readResource(params.uri, { handlers: this.handlersFor(options) });
+    return this.client.readResource(params.uri, { signal: options.signal, handlers: this.handlersFor(options) });
   }
 
   async listPrompts(params?: ListPageParams): Promise<{ prompts: unknown[]; nextCursor?: string }> {
@@ -173,7 +173,10 @@ export class McpStatelessClientAdapter implements RemoteClientLike {
     params: { name: string; arguments?: Record<string, string> },
     options: McpRemoteCallOptions = {},
   ): Promise<unknown> {
-    return this.client.getPrompt(params.name, params.arguments ?? {}, { handlers: this.handlersFor(options) });
+    return this.client.getPrompt(params.name, params.arguments ?? {}, {
+      signal: options.signal,
+      handlers: this.handlersFor(options),
+    });
   }
 
   async close(): Promise<void> {
