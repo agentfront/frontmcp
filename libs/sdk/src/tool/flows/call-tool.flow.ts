@@ -582,7 +582,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const { name } = this.state.required.input;
     // Agent invocations (use-agent:*) are routed to agents:call-agent flow
     // by the call-tool-request handler, so they won't reach here
-    let tool = resolvedTools.find(this.rawInput, name, () => lookupTool(this.scope, name));
+    const tool = resolvedTools.find(this.rawInput, name, () => lookupTool(this.scope, name));
 
     // When the resolution came through the alias rather than the original
     // request name, log a one-time deprecation hint so callers can migrate
@@ -625,12 +625,11 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         );
         throw error;
       }
-      // Throws when the tool is of a remote app this person could not be signed in at
-      tool = await findPersonTool(this.scope, name, this.state.authInfo);
-      if (!tool) {
-        this.logger.warn(`findTool: tool "${escapeControlCharacters(name)}" not found`);
-        throw new ToolNotFoundError(name);
-      }
+      // Throws when the tool is of a remote app this person could not be signed in at. One found only now is for the next
+      // call: this one began without the hooks for its app, and some of their stages are over
+      await findPersonTool(this.scope, name, this.state.authInfo);
+      this.logger.warn(`findTool: tool "${escapeControlCharacters(name)}" not found`);
+      throw new ToolNotFoundError(name);
     }
 
     // `availableWhen.surface` is per call: a tool offered only to agents or the CLI answers an MCP
