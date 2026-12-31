@@ -247,6 +247,21 @@ describe('the wait for a task', () => {
     expect(Date.now() - start).toBeGreaterThan(400_000);
   });
 
+  it('counts the silence of a server from its last answer, also from one that is not valid', async () => {
+    const start = Date.now();
+    let invalid = [{ ...COMPLETED, taskId: 'another' }];
+    const { client } = peer(({ method, at }) => {
+      if (method === 'tools/call') return { ...HANDLE, ttlMs: null };
+      const minute = (at - start) / 60_000;
+      if (minute > 7) return COMPLETED;
+      const answer = minute > 4 ? invalid[0] : undefined;
+      if (answer) invalid = [];
+      return answer ?? new TypeError('fetch failed');
+    });
+
+    expect(await settled(client().callTool('report'), 600_000)).toEqual(RESULT);
+  });
+
   it('ends with the reference of the task when the server stays away', async () => {
     const outcome = await settled(taskPeer(new TypeError('fetch failed')).client().callTool('report'));
 

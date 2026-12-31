@@ -286,6 +286,8 @@ export class RemoteTask {
           silence = { since: silence?.since ?? Date.now(), polls: (silence?.polls ?? 0) + 1, error };
         } else if (!(error instanceof RemoteTaskProtocolError) || ++invalidAnswers === MAX_INVALID_ANSWERS) {
           throw error;
+        } else {
+          silence = undefined;
         }
       }
 
