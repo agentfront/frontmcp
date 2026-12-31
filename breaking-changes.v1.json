@@ -1926,5 +1926,16 @@
     "old": "// FRONTMCP_DEPLOYMENT_MODE=serverless\nauth: { mode: 'local', clientCredentials: true, dcr: { clients: [signingAgent] } },",
     "new": "auth: {\n  mode: 'local',\n  clientCredentials: true,\n  dcr: { clients: [signingAgent] },\n  tokenStorage: { redis: { host: 'redis.internal', port: 6379 } },\n},",
     "migration": "For a server with `auth.clientCredentials: true` and a `private_key_jwt` entry in `dcr.clients`. Such a client gets one token for each client assertion, and the server records which ones were used in `auth.tokenStorage`. A serverless or distributed server without a persistent `tokenStorage` keeps that record in the memory of each instance. It starts as before, and one warning says so: `Used client assertions (private_key_jwt) are recorded once per instance`. With `future: { strictClientAssertionStorage: true }`, it does not start, as in 2.0. With the option, it does not start on a storage without a conditional write (Cloudflare KV) either.\n\nTo change: set `auth.tokenStorage` to a storage that all instances share, such as Redis."
+  },
+  {
+    "id": "BC-178",
+    "title": "1.15.14: a server names a `JWT_SECRET` under 32 bytes that stands in for a `VAULT_SECRET`",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "1.15.14",
+    "old": "JWT_SECRET=\"<fewer than 32 bytes>\"",
+    "new": "JWT_SECRET=\"<fewer than 32 bytes>\"\nVAULT_SECRET=\"<openssl rand -hex 32>\"\nVAULT_SECRET_PREVIOUS=\"<the value of JWT_SECRET>\"   # only for stored credentials",
+    "migration": "Without a `VAULT_SECRET`, a server signs `requestState` (`elicit()` and `sample()` for clients on MCP 2026-07-28) and connect links with `JWT_SECRET`, and encrypts what `authProvidersVault` keeps in a shared store with it. This stays so for a `JWT_SECRET` of any length. In `transparent` mode, a server whose `JWT_SECRET` has fewer than 32 bytes now says so in one warning at startup, with what it uses it for. The other modes check that length already. 2.0 does not use such a `JWT_SECRET` for `requestState` and connect links, and never uses `JWT_SECRET` for stored credentials.\n\nTo change: set `VAULT_SECRET` to a long value, the same on every instance. If `authProvidersVault` keeps credentials in a shared store, set `VAULT_SECRET_PREVIOUS` to the value of `JWT_SECRET` at the same time. Without that, the stored credentials cannot be read any more, and their users connect again. For a `JWT_SECRET` that contains a comma, use `authProvidersVault.keys` in place of both variables."
   }
 ]

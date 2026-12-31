@@ -116,6 +116,7 @@ import WellKnownPrmFlow from '../flows/well-known.prm.flow';
 import { ISSUING_SERVER_NOT_CHECKED_WARNING, strictRequestHost } from '../request-host-checks';
 import { createSecureStoreProviders } from '../secure-store';
 import { secureStoreContextExtension } from '../secure-store/secure-store.context-extension';
+import { MIN_HS256_SECRET_BYTES } from '../short-jwt-secret';
 import { checkedAllowedHosts } from '../transparent-audience';
 import { userStoreIssuerOf, type ServerAuthLayout } from '../user-store-issuer';
 
@@ -142,9 +143,6 @@ export type LocalPrimaryAuthOptions = PublicAuthOptions | StaticAuthOptions | Lo
 // V8-isolate runtimes (Cloudflare Workers) forbid generating random values in
 // global/module-eval scope. The constructor (which runs while a Scope is built,
 // inside a request handler on Workers) calls this, where random is allowed.
-/** RFC 7518 §3.2 — HS256 requires a key at least as long as the SHA-256 output. */
-const MIN_HS256_SECRET_BYTES = 32;
-
 let defaultNoAuthSecret: Uint8Array | undefined;
 function getDefaultNoAuthSecret(): Uint8Array {
   if (!defaultNoAuthSecret) {

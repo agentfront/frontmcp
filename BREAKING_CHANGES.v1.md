@@ -4654,3 +4654,27 @@ auth: {
 ```
 
 **Automatic fix:** no
+
+## BC-178: 1.15.14: a server names a `JWT_SECRET` under 32 bytes that stands in for a `VAULT_SECRET`
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Without a `VAULT_SECRET`, a server signs `requestState` (`elicit()` and `sample()` for clients on MCP 2026-07-28) and connect links with `JWT_SECRET`, and encrypts what `authProvidersVault` keeps in a shared store with it. This stays so for a `JWT_SECRET` of any length. In `transparent` mode, a server whose `JWT_SECRET` has fewer than 32 bytes now says so in one warning at startup, with what it uses it for. The other modes check that length already. 2.0 does not use such a `JWT_SECRET` for `requestState` and connect links, and never uses `JWT_SECRET` for stored credentials.
+
+To change: set `VAULT_SECRET` to a long value, the same on every instance. If `authProvidersVault` keeps credentials in a shared store, set `VAULT_SECRET_PREVIOUS` to the value of `JWT_SECRET` at the same time. Without that, the stored credentials cannot be read any more, and their users connect again. For a `JWT_SECRET` that contains a comma, use `authProvidersVault.keys` in place of both variables.
+
+**Before:**
+
+```bash
+JWT_SECRET="<fewer than 32 bytes>"
+```
+
+**After:**
+
+```bash
+JWT_SECRET="<fewer than 32 bytes>"
+VAULT_SECRET="<openssl rand -hex 32>"
+VAULT_SECRET_PREVIOUS="<the value of JWT_SECRET>"   # only for stored credentials
+```
+
+**Automatic fix:** no

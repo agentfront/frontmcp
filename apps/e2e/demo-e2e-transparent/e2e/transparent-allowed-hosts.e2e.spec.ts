@@ -12,6 +12,8 @@ import { expect, MockOAuthServer, TestServer, TestTokenFactory } from '@frontmcp
 const DESK = 'desk.example.com';
 const BILLING = 'billing.example.com';
 const NOTE = 'the allowed hosts (security.dnsRebindingProtection.allowedHosts or FRONTMCP_ALLOWED_HOSTS) name';
+const SHORT_SECRET = 'under-32-bytes';
+const SHORT_SECRET_NOTE = 'JWT_SECRET is under 32 bytes';
 const STRICT_NOTE = 'Transparent auth with future.strictRequestHost takes no token audience from the allowed hosts';
 
 /** The status of an MCP initialize sent to `server` with `token`, naming `host` in the Host header. */
@@ -76,8 +78,12 @@ describe('transparent auth: allowed hosts that name two hosts', () => {
     await mockOAuth.start();
 
     const results = await Promise.allSettled([
-      startServer({}),
-      startServer({ STRICT_REQUEST_HOST: '1' }),
+      startServer({ JWT_SECRET: SHORT_SECRET }),
+      startServer({
+        STRICT_REQUEST_HOST: '1',
+        JWT_SECRET: SHORT_SECRET,
+        VAULT_SECRET: 'a-made-up-vault-secret-of-32-bytes',
+      }),
       startServer({ STRICT_REQUEST_HOST: '1', EXPECTED_AUDIENCE: `http://${DESK}` }),
     ]);
     const started = results.map((result) => (result.status === 'fulfilled' ? result.value : undefined));
@@ -98,6 +104,15 @@ describe('transparent auth: allowed hosts that name two hosts', () => {
     expect(notes[0]).toContain(`${DESK}, ${BILLING}`);
     expect(notes[0]).toContain('future: { strictRequestHost: true }');
     expect(strict.getLogs().filter((line) => line.includes(NOTE))).toEqual([]);
+  });
+
+  it('says once at startup that JWT_SECRET is short, and nothing of it with a VAULT_SECRET', () => {
+    const notes = lenient.getLogs().filter((line) => line.includes(SHORT_SECRET_NOTE));
+
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('signs requestState (elicit/sample) with it. 2.0 does not use it for that');
+    expect(lenient.getLogs().join('\n')).not.toContain(SHORT_SECRET);
+    expect(strict.getLogs().filter((line) => line.includes(SHORT_SECRET_NOTE))).toEqual([]);
   });
 
   it('by default, serves a token for either host under that host', async () => {

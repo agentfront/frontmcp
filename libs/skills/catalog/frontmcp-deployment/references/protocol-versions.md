@@ -197,7 +197,8 @@ and the tool asks its first question again. Set `VAULT_SECRET` (or `JWT_SECRET`)
 to the same value on every instance. In production, `redis` or
 `transport.persistence` without either secret logs a startup warning; each
 rejection logs `mcp-20260728: rejected requestState` with `reason: 'bad-signature'`
-and a `hint` naming `VAULT_SECRET`.
+and a `hint` naming `VAULT_SECRET`. Prefer `VAULT_SECRET`: 2.0 does not sign with a
+`JWT_SECRET` under 32 bytes, which a `transparent` server says at startup.
 
 The client MUST declare the matching capability, or the server answers `-32021`. (An unversioned call the server only defaulted to 2026-07-28 comes from a client that never declared it; `elicit()` answers that one with `ElicitationNotSupportedError`, as for a legacy client without a session.)
 

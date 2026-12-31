@@ -46,6 +46,7 @@ import { oauthBasePath } from '../../flows/flow.http-path';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { credentialUserOf } from '../credential-principal.utils';
 import { sessionScopeIdentity } from '../session-scope-identity';
+import { standsInWithShortJwtSecret } from '../short-jwt-secret';
 import { AUTH_PROVIDERS_CONNECT, AuthProvidersConnect, principalOf } from './auth-providers.connect';
 import { CREDENTIAL_CACHE } from './credential-cache';
 import type { CredentialChanges } from './credential-changes';
@@ -385,9 +386,12 @@ function sharedStoreSecrets(options: AuthProvidersVaultOptions, store: string, l
     );
   } else if (!vaultSecret && !jwtSecretFallbackNoted) {
     jwtSecretFallbackNoted = true;
+    const newSecret = standsInWithShortJwtSecret()
+      ? 'a long value, and VAULT_SECRET_PREVIOUS to the value of JWT_SECRET,'
+      : 'the value of JWT_SECRET';
     logger.warn(
       `authProvidersVault encrypts the credentials in ${store} with a key derived from JWT_SECRET, since VAULT_SECRET ` +
-        'is not set. 2.0 requires VAULT_SECRET: set it to the value of JWT_SECRET to keep reading them.',
+        `is not set. 2.0 requires VAULT_SECRET: set it to ${newSecret} to keep reading them.`,
     );
   }
   return { pepper, previousPeppers };
