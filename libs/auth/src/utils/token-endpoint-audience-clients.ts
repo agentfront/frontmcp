@@ -17,7 +17,7 @@ export const TOKEN_ENDPOINT_AUDIENCE_CLIENTS: readonly string[] = [
  */
 export function mayNameTokenEndpoint(clientId: string, clients: readonly string[], isRegistered: boolean): boolean {
   return clients.some((listed) =>
-    listed.endsWith('/') ? !isRegistered && isBelow(clientId, listed) : listed === clientId,
+    isRegistered || !listed.endsWith('/') ? listed === clientId : isBelow(clientId, listed),
   );
 }
 
