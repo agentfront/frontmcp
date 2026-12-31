@@ -419,7 +419,7 @@ new_sqlite_classes = ["FrontMcpSession"]
 
 An `initialize` that the Worker's own `http:request` flow admits (its limits, IP filter and sign-in) opens a session and its DO, under an id the server issues, encrypted with `MCP_SESSION_SECRET`. A request with that id goes to the DO. Every other request is answered by the Worker, with no DO: `404` for an id the server did not issue, `400` without one, and a 2026-07-28 request, which has no session, is served there. The server in a DO has the same `throttle`, production defaults included, and counts for its own session. Since 2.0; a session opened before the upgrade, or under another `MCP_SESSION_SECRET`, gets `404`, on which an MCP client opens a new one.
 
-Sessions belong to one endpoint: the server's own, or the first app's when the server's own has no app (`splitByApp`, or every app `standalone`). The other endpoints are served without sessions, as on a Worker without `sessions`.
+Sessions belong to one endpoint: the server's own, or the first app's when the server's own has no app (`splitByApp`, or every app `standalone`). The other endpoints are served without sessions, as on a Worker without `sessions`. So is the whole Worker when its `env` has no Durable Object under the name of the binding; a warning at startup names it.
 
 One DO per session holds a persistent transport so the `GET` notification stream stays open and `tools/call` notifications reach it. It runs the **same `http:request` flow** (auth/session:verify/router/audit/metrics + hooks) as the stateless path — so transparent auth returns `401` + `WWW-Authenticate` on the worker too.
 

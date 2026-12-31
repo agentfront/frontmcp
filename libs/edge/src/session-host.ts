@@ -52,6 +52,16 @@ export function sessionObjectsIn(env: unknown, bindingName: string): DurableObje
   return typeof objects?.idFromName === 'function' && typeof objects.get === 'function' ? objects : undefined;
 }
 
+/** What a Worker says when it starts with `sessions` and no Durable Object bound for them; undefined when all is well. */
+export function warningWithoutSessionObjects(env: unknown, bindingName: string | undefined): string | undefined {
+  if (!bindingName || sessionObjectsIn(env, bindingName)) return undefined;
+  return (
+    `\`sessions\` is set, and the Worker has no Durable Object bound as "${bindingName}": it serves every request ` +
+    'without a session. Bind the exported session class under this name in wrangler.toml, or name its binding in ' +
+    '`sessions.binding`.'
+  );
+}
+
 /**
  * Build the {@link WebFetchSessionRouter} that forwards an MCP request to its
  * per-session Durable Object — addressed by `Mcp-Session-Id`. An object starts for

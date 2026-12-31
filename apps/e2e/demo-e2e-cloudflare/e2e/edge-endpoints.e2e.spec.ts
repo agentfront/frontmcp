@@ -38,6 +38,7 @@ beforeAll(async () => {
     'signed-in': workerWith('mixed', 'local'),
     split: workerWith('split', 'public'),
     'no-secret': { bindings: { ...WITHOUT_SECRET, SESSIONS: 'on' }, durableObjects: SESSIONS },
+    'no-secret-no-binding': { bindings: { ...WITHOUT_SECRET, SESSIONS: 'on' } },
     'no-secret-no-sessions': { bindings: { ...WITHOUT_SECRET, SESSIONS: 'off' } },
   });
 }, 170_000);
@@ -171,6 +172,9 @@ describe('createEdgeMcp() with several endpoints (workerd)', () => {
     };
 
     await expect(answersOf('no-secret-no-sessions')).resolves.toEqual([200, undefined, 200]);
+    expect(workers.log).not.toContain('no Durable Object bound');
+    await expect(answersOf('no-secret-no-binding')).resolves.toEqual([200, undefined, 200]);
+    expect(workers.log).toContain('no Durable Object bound as "FRONTMCP_SESSIONS"');
     expect(workers.log).not.toContain('MCP_SESSION_SECRET is not set');
     await expect(answersOf('no-secret')).resolves.toEqual([200, 'degraded', 500]);
     expect(workers.log).toContain('MCP_SESSION_SECRET is not set');

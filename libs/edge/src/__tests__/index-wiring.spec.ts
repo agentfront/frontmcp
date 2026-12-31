@@ -69,7 +69,7 @@ const createEdgeSessionDurableObject = jest.fn<unknown, unknown[]>(() => class F
 jest.mock('../session-host', () => ({
   createEdgeSessionRouter: (...args: unknown[]) => createEdgeSessionRouter(...args),
   createEdgeSessionDurableObject: (...args: unknown[]) => createEdgeSessionDurableObject(...args),
-  sessionObjectsIn: () => undefined,
+  warningWithoutSessionObjects: () => undefined,
 }));
 
 // ---- helpers ---------------------------------------------------------------

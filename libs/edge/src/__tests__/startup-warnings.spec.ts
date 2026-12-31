@@ -96,6 +96,7 @@ describe('the startup warnings of createEdgeMcp()', () => {
 
     expect(initialized).toBe(200);
     expect(warningsAbout('MCP_SESSION_SECRET')).toEqual([]);
+    expect(warningsAbout('no Durable Object bound')).toHaveLength('sessions' in config ? 1 : 0);
     expect(JSON.stringify(body)).not.toContain('session-secret');
   });
 
@@ -116,6 +117,24 @@ describe('the startup warnings of createEdgeMcp()', () => {
     await start({ http: { userContent: { port: 0, root: '/srv/files' } } } as never);
 
     expect(warningsAbout('http.userContent is ignored: a Worker (createEdgeMcp)')).toHaveLength(1);
+  });
+
+  it.each([
+    ['FRONTMCP_SESSIONS', {}, { DESK_SESSIONS: sessionObjects }],
+    ['DESK_SESSIONS', { binding: 'DESK_SESSIONS' }, { FRONTMCP_SESSIONS: sessionObjects }],
+    ['FRONTMCP_SESSIONS', {}, { FRONTMCP_SESSIONS: 'no Durable Object' }],
+  ])('names the binding %s that `sessions` misses, also in development', async (binding, sessions, env) => {
+    process.env['NODE_ENV'] = 'development';
+
+    await start({ sessions }, env);
+
+    expect(warningsAbout('no Durable Object bound')).toEqual([expect.stringContaining(`bound as "${binding}"`)]);
+  });
+
+  it('says nothing of a binding that is there', async () => {
+    await start({ sessions: {} }, { FRONTMCP_SESSIONS: sessionObjects });
+
+    expect(warningsAbout('no Durable Object bound')).toEqual([]);
   });
 
   it('says nothing about memory that is acknowledged', async () => {

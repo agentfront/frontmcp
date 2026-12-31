@@ -98,7 +98,7 @@ new_sqlite_classes = ["FrontMcpSession"]
 
 Sessions belong to the server's own endpoint, or to the first app's when the server's own has no app (`splitByApp`, or every app `standalone`). The other endpoints are served without them.
 
-If the binding isn't in `wrangler.toml`, the Worker serves requests without sessions. With `sessions`, a deployed Worker needs the secret `MCP_SESSION_SECRET` for clients on a protocol version before 2026-07-28, in every auth mode: `npx wrangler secret put MCP_SESSION_SECRET`. Without it, their `initialize` answers `500` `SESSION_SECRET_REQUIRED`.
+If the binding isn't in `wrangler.toml`, the Worker serves requests without sessions, and a warning at startup names the binding. With `sessions`, a deployed Worker needs the secret `MCP_SESSION_SECRET` for clients on a protocol version before 2026-07-28, in every auth mode: `npx wrangler secret put MCP_SESSION_SECRET`. Without it, their `initialize` answers `500` `SESSION_SECRET_REQUIRED`.
 
 The client's open stream hears of what happens in its own session. With `notifications: {}` it also hears that a resource changed in another session or isolate, and what the background tasks it started do, and `events/stream` carries the events that any isolate publishes. Export `mcp.HubDurableObject` as `FrontMcpHub` and bind it as `FRONTMCP_HUB`, with a migration, as above; without the binding the server does not start.
 

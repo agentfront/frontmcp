@@ -164,13 +164,17 @@ describe('createDecoratedWorker', () => {
     expect(namespace.idFromName).toHaveBeenCalledWith('session-1');
   });
 
-  it('offers no session host without its binding, so the server asks for no secret for session ids', async () => {
+  it('offers no session host without its binding, which one warning names', async () => {
     createFetchHandler.mockResolvedValue(async () => new Response('served'));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const worker = createDecoratedWorker({ sessions: {} });
 
     await worker.fetch(new Request('https://w.example.com/mcp'), {});
+    await worker.fetch(new Request('https://w.example.com/mcp'), {});
 
     expect(createFetchHandler.mock.calls[0][1].sessionRouter).toBeUndefined();
+    expect(warn.mock.calls).toEqual([[expect.stringContaining('bound as "FRONTMCP_SESSIONS"')]]);
+    warn.mockRestore();
   });
 
   it('answers, without throwing, when the session Durable Object cannot build a scope from the config', async () => {
