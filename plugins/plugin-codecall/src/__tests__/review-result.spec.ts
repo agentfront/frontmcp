@@ -3,6 +3,7 @@ import {
   callsStillRunning,
   unpausedResultOf,
   withCallsNow,
+  withNextStep,
   withNote,
   withUnfinishedCalls,
 } from '../review/review-result';
@@ -154,5 +155,68 @@ describe('withNote', () => {
       findings: [finding('destructive. It is over')],
     });
     expect(withNote(asked, undefined)).toBe(asked);
+  });
+});
+
+describe('withNextStep', () => {
+  const runId = 'run-1';
+  const paused = { call: { position: 3, tool: 'orders.refund' }, expiresAt: '2026-11-25T15:30:00.000Z' };
+  const pausedBefore = 'The run is paused before call 3, "orders.refund", which did not run. ';
+  const repeats = 'Do not send the script again: that would repeat the calls that ran';
+  const corrected =
+    `${pausedBefore}To make it with other arguments, call codecall.resume with "runId": "run-1", "position": 3 and ` +
+    `"arguments"; to make it as it was, once what stopped it is fixed, send the "runId" alone. ${repeats}`;
+
+  it('says which call a run paused for an approval did not make, and how to resume it', () => {
+    expect(withNextStep({ status: 'needs_approval', reason: 'destructive.' }, { runId, paused })).toEqual({
+      status: 'needs_approval',
+      reason: `destructive. ${pausedBefore}After the approval, call codecall.resume with "runId": "run-1". ${repeats}`,
+    });
+  });
+
+  it('says how to correct the call a run paused before for another reason, where the agent reads why', () => {
+    const bad = { rule: 'input-schema', message: 'must be a string', suggestion: 'id: "1"' };
+    const other = { rule: 'input-schema', message: 'must be a number' };
+    const failed = { source: 'tool' as const, toolName: 'orders.refund', message: 'Invalid input', code: 'VALIDATION' };
+
+    expect(withNextStep({ status: 'needs_changes', findings: [bad, other] }, { runId, paused })).toEqual({
+      status: 'needs_changes',
+      findings: [{ ...bad, message: `must be a string. ${corrected}` }, other],
+    });
+    expect(withNextStep({ status: 'denied', reason: 'not now' }, { runId, paused })).toEqual({
+      status: 'denied',
+      reason: `not now. ${corrected}`,
+    });
+    expect(withNextStep({ status: 'tool_error', error: failed }, { runId, paused })).toEqual({
+      status: 'tool_error',
+      error: { ...failed, message: `Invalid input. ${corrected}` },
+    });
+  });
+
+  it('says to send the script again after an approval, or once fixed, when that repeats nothing', () => {
+    const findings = [{ rule: 'input-schema', message: 'must be a string' }];
+
+    expect(withNextStep({ status: 'needs_approval', reason: 'destructive' }, { runId })).toEqual({
+      status: 'needs_approval',
+      reason: 'destructive. After the approval, send the same script again',
+    });
+    expect(withNextStep({ status: 'needs_changes', findings }, { runId, madeNoCall: true })).toEqual({
+      status: 'needs_changes',
+      findings: [
+        {
+          rule: 'input-schema',
+          message: 'must be a string. Nothing ran: fix each finding and send the whole script again',
+        },
+      ],
+    });
+  });
+
+  it.each([
+    ['a run that made calls before it was refused', { status: 'needs_changes' as const, findings: [] }, {}],
+    ['a failed tool call', { status: 'timeout' as const, error: { message: 'timed out' } }, { madeNoCall: true }],
+    ['a failed review', { status: 'review_failed' as const, error: { message: 'resume it' } }, { runId, paused }],
+    ['a result', { status: 'ok' as const, result: 1 }, { runId }],
+  ])('leaves %s as it is', (_what, result, run) => {
+    expect(withNextStep(result, run)).toBe(result);
   });
 });

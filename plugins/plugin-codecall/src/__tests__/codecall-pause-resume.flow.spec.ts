@@ -725,7 +725,8 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
       const { client, runId, declined } = await declinedOnResume('declined');
 
       expect(declined).toMatchObject({ status: 'denied', runId, paused: { call: { tool: 'orders.refund' } } });
-      expect(declined.reason).toMatch(/the person did not approve it$/);
+      expect(declined.reason).toMatch(/the person did not approve it\. The run is paused before call 3, /);
+      expect(declined.reason).toContain(`codecall.resume with "runId": "${runId}", "position": 3`);
       expect(await call(client, 'codecall.resume', { runId, arguments: { id: 'o1', cents: 1 } })).toMatchObject({
         status: 'ok',
       });

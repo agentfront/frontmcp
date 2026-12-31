@@ -2,95 +2,70 @@
 import { z } from '@frontmcp/lazy-zod';
 
 import type { ResolvedCodeCallVmOptions } from '../codecall.symbol';
-import {
-  MAX_ITERATIONS_PER_LOOP,
-  maxToolCallsOf,
-  rapidEnumerationThresholdOf,
-  resolveVmOptions,
-} from '../providers/code-call.config';
+import { rapidEnumerationThresholdOf, resolveVmOptions } from '../providers/code-call.config';
 import { unavailableGlobals } from '../security/script-policy';
 
 /** Minimum script length - at least a simple callTool invocation */
 const MIN_EXECUTE_SCRIPT_LENGTH = 'return callTool("a",{})'.length;
 
-/** Names the AgentScript sandbox refuses in every preset, shown in the description. */
-const ALWAYS_BLOCKED_NAMES = ['eval', 'require', 'fetch', 'setTimeout', 'process', 'globalThis'];
+/** Names every script is refused, whatever the disabled lists hold, that a first script may reach for. */
+const ALWAYS_BLOCKED_NAMES = ['require', 'fetch', 'setTimeout'];
 
-/** The globals a model would reach for that the sandbox lacks, with what to use instead; empty when it has them all. */
-function unavailableGlobalsLine(): string {
-  const names = unavailableGlobals().map(({ name }) => name);
-  if (names.length === 0) return '';
-  const listed = names.includes('RegExp') ? [...names, 'regex literals'] : names;
-  const instead = ['Map, Set, plain objects and arrays'];
-  if (names.includes('Promise')) instead.push('parallel(items, fn) for Promise.all');
-  return `\nNOT AVAILABLE: ${listed.join(', ')}. Use ${instead.join(', ')}.`;
+/** Refused names a first script rarely uses: the refusal of a script that does names them. */
+const RARELY_USED_NAMES = new Set([
+  'eval',
+  'Function',
+  'AsyncFunction',
+  'process',
+  'global',
+  'globalThis',
+  'setInterval',
+  'setImmediate',
+]);
+
+/** What a script may not use, with what to use instead. */
+function blockedLineOf(vmOptions: ResolvedCodeCallVmOptions): string {
+  const lacking = new Set(unavailableGlobals().map(({ name }) => name));
+  const refused = new Set([...ALWAYS_BLOCKED_NAMES, ...vmOptions.disabledBuiltins, ...vmOptions.disabledGlobals]);
+  const blocked = [
+    ...(vmOptions.allowLoops ? [] : ['for (;;)']),
+    'while',
+    'function (use arrow functions)',
+    ...(lacking.has('RegExp') ? ['regex (use string methods)'] : []),
+    ...(lacking.has('Promise') ? ['Promise (use parallel(items, fn))'] : []),
+    ...(vmOptions.allowConsole ? [] : ['console (use mcpLog(level, message))']),
+    ...[...refused].filter((name) => !RARELY_USED_NAMES.has(name)),
+  ];
+  return `BLOCKED: ${blocked.join(', ')}`;
 }
 
-const REVIEW_STATUSES = ' | needs_changes | needs_approval | denied | review_failed';
-const BUDGET_STATUSES = ' | needs_changes | needs_approval | denied';
-
+/** What the description adds with `review` on. */
 const REVIEW_LINE =
-  '\nREVIEW: the server checks each script and call first. ' +
-  'needs_changes: fix what the findings say and send again. ' +
-  'needs_approval: a person approves, then codecall.resume the run if the result has "paused", else send the same script again. ' +
-  'denied: do not retry; with "paused", its reason says what to do. review_failed: its message says whether anything ran.';
-
-/** How a script keeps values for the caller's later scripts, for `keep.ttlSeconds`. */
-function keepLineOf(ttlSeconds: number): string {
-  return (
-    `\nKEEP: await keep(name, value) keeps a value for your later scripts (${ttlSeconds}s); ` +
-    'await recall(name) returns it, or undefined. The result lists the names kept, never their values.'
-  );
-}
-
-const BUDGET_LINE =
-  '\nBUDGETS: per-caller limits per time window, checked before each call; the calls before a stopped one already ' +
-  'ran. budget-exceeded: used up until the window resets (the finding says when); with needs_approval a person may ' +
-  'approve that one call, then send the same script again; with denied, after the reset send the stopped call and the ' +
-  'others that did not run in a new script. approval-after-effects (needs_changes): a tool with effects ran or ' +
-  'started in this script; send the stopped call and the others that did not run in a new script. budget-unavailable: the ' +
-  'budget store failed; once it answers, send only the calls that did not run, in a new script. A call stopped as it ' +
-  'starts fails with RATE_LIMITED and the same advice.';
-
-const BUDGET_PAUSED_LINE = ' With "paused", codecall.resume the run instead, once approved, reset or answered.';
-
-const PAUSED_LINE =
-  '\nPAUSED: a result with "paused" stopped before that call, which did not run. Calls before or beside it in a ' +
-  'parallel() that completed ran once, and resume answers them from the record; other refused calls are asked again. ' +
-  'Fix the cause (approval, or corrected arguments), then codecall.resume { runId, arguments?, position? } instead of ' +
-  'sending the script again, with paused.call.position as the position of corrected arguments; codecall.cancel drops ' +
-  'the run.';
+  '\nREVIEW: the server checks each script and call first. needs_changes: fix what the findings say and send again';
 
 /**
- * The `codecall.execute` description for the server's resolved `vm` options, whether its `review` is on, how long
- * kept values last while `keep` is on, whether `budgets` are on, and whether runs pause (`runs.resume`).
+ * The `codecall.execute` description for the server's resolved `vm` options, for how long kept values last while `keep`
+ * is on, and for whether its `review` is on: what a model needs for its first script. A result explains the rest: a
+ * limit, a refusal, a pause.
  */
 export function buildExecuteToolDescription(
   vmOptions: ResolvedCodeCallVmOptions,
-  reviewed = false,
-  keepTtlSeconds?: number,
-  budgeted = false,
-  pausing = false,
+  { keepTtlSeconds, reviewed = false }: { keepTtlSeconds?: number; reviewed?: boolean } = {},
 ): string {
   const loops = vmOptions.allowLoops ? 'for, for-of' : 'for-of';
-  const blockedLoops = vmOptions.allowLoops ? 'while, do-while' : 'while, do-while, for';
-  const blockedNames = new Set([...ALWAYS_BLOCKED_NAMES, ...vmOptions.disabledBuiltins, ...vmOptions.disabledGlobals]);
-  const namespaces = ['Math', 'JSON'].filter((name) => !blockedNames.has(name)).map((name) => `${name}.*, `);
-  const timeoutSeconds = vmOptions.timeoutMs / 1000;
-  const maxToolCalls = maxToolCallsOf(vmOptions);
-  const callsPerTool = rapidEnumerationThresholdOf(vmOptions);
-  const blockedConsole = vmOptions.allowConsole ? '' : 'console (use mcpLog), ';
-  const decisionStatuses = reviewed ? REVIEW_STATUSES : budgeted ? BUDGET_STATUSES : '';
-  const budgetLines = budgeted ? `${BUDGET_LINE}${pausing ? BUDGET_PAUSED_LINE : ''}` : '';
-  const decisionLines = `${reviewed ? REVIEW_LINE : ''}${budgetLines}`;
+  const disabled = new Set([...vmOptions.disabledBuiltins, ...vmOptions.disabledGlobals]);
+  const globals = ['Map', 'Set', 'Math', 'JSON', 'Date'].filter((name) => !disabled.has(name));
   const consoleLine = vmOptions.allowConsole
     ? '\nLOGGING: console.log/info/warn/error/debug or mcpLog(level, message)'
     : '';
-  return `Execute AgentScript (safe JS subset) for multi-tool orchestration.
+  const keepLine =
+    keepTtlSeconds === undefined
+      ? ''
+      : `\nKEEP: await keep(name, value) keeps a value for your later scripts (${keepTtlSeconds}s); await recall(name) returns it`;
+  return `Run a script in AgentScript, a safe JS subset, that calls several tools and returns one value.
 
-API: await callTool(name, args, opts?)
-- Default: throws on error
-- Safe mode: { throwOnError: false } → returns { success, data?, error? }
+API: await callTool('name', args) returns the tool's result, and throws if the tool fails
+- With { throwOnError: false } as third argument it returns { success, data?, error?: { code, message } }
 
 EXAMPLE:
 const users = await callTool('users.list', { active: true });
@@ -101,12 +76,9 @@ for (const u of users.items) {
 }
 return results;
 
-ALLOWED: ${loops}, arrow fn, map/filter/reduce/find, ${namespaces.join('')}if/else, destructuring, spread, template literals
-BLOCKED: ${blockedLoops}, ${blockedConsole}function decl, ${[...blockedNames].join(', ')}${unavailableGlobalsLine()}${consoleLine}${keepTtlSeconds === undefined ? '' : keepLineOf(keepTtlSeconds)}
-
-ERRORS: NOT_FOUND | VALIDATION | EXECUTION | TIMEOUT | ACCESS_DENIED | RATE_LIMITED | RESULT_TOO_LARGE
-STATUS: ok | syntax_error | illegal_access | runtime_error | tool_error | timeout${decisionStatuses}
-LIMITS: ${MAX_ITERATIONS_PER_LOOP} iterations per loop, ${timeoutSeconds}s timeout, ${maxToolCalls} tool calls, ${callsPerTool} calls to one tool per 2s (parallel() included), ${vmOptions.maxSanitizeProperties} values (array items and object keys, at every depth) in each tool result and in the return value${decisionLines}${pausing ? PAUSED_LINE : ''}`;
+ALLOWED: ${[loops, 'arrow functions', 'array and string methods', ...globals, 'try/catch'].join(', ')}
+${blockedLineOf(vmOptions)}${consoleLine}${keepLine}
+LIMITS: ${vmOptions.timeoutMs / 1000}s, ${rapidEnumerationThresholdOf(vmOptions)} calls to one tool per 2s${reviewed ? REVIEW_LINE : ''}`;
 }
 
 export const executeToolDescription = buildExecuteToolDescription(resolveVmOptions());
@@ -275,7 +247,7 @@ export const codeCallReviewFailedResultSchema = z.object({
   ...runFields,
 });
 
-/** An object whose keys the description and the README give: listed loosely, so tools/list stays small. */
+/** An object whose keys the README gives: listed loosely, so tools/list stays small. */
 export const looseObjectSchema = z.looseObject({});
 
 const listedRunFields = {
