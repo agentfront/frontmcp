@@ -2349,7 +2349,7 @@
     "since": "2.0.0",
     "old": "// 1.x: http://collector.example.com answers 308 to https://, and the logs arrive there\nobservability: { logging: { sinks: [{ type: 'otlp', endpoint: 'http://collector.example.com' }] } }",
     "new": "// 2.0: name the endpoint that takes the logs\nobservability: { logging: { sinks: [{ type: 'otlp', endpoint: 'https://collector.example.com' }] } }",
-    "migration": "In 1.x the `otlp` log sink follows a redirect of the collector's endpoint. In 2.0 it sends its headers and log lines to the configured `endpoint` alone: a 3xx answer is a failed export, reported on the console with the endpoint to change, and the sink keeps the lines for its next export, up to `maxQueueSize`. Unchanged: every other answer, and the export of traces. To change: set `endpoint` (or `OTEL_EXPORTER_OTLP_ENDPOINT`) to the final URL of the collector, such as the `https://` one."
+    "migration": "In 1.x the `otlp` log sink follows a redirect of the collector's endpoint. In 2.0 it sends its headers and log lines to the configured `endpoint` alone: a 3xx answer is a failed export, reported on the console with the endpoint to change, and the sink keeps the lines for its next export, up to `maxQueueSize` entries and 8 million characters. Unchanged: every other answer, and the export of traces. To change: set `endpoint` (or `OTEL_EXPORTER_OTLP_ENDPOINT`) to the final URL of the collector, such as the `https://` one."
   },
   {
     "id": "BC2-313",

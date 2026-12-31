@@ -19,7 +19,19 @@ const MAX_TEXT_CHARACTERS = 32_768;
 
 /** A text as an export holds it: limited, and without half characters, for which a collector can refuse the export. */
 export function otlpText(text: string): string {
-  return text.slice(0, MAX_TEXT_CHARACTERS).replace(/\p{Surrogate}/gu, '\ufffd');
+  return String(text)
+    .slice(0, MAX_TEXT_CHARACTERS)
+    .replace(/\p{Surrogate}/gu, '\ufffd');
+}
+
+/** Any other value as JSON. */
+export function otlpJson(value: unknown): string {
+  if (typeof value === 'bigint') return String(value);
+  try {
+    return otlpText(JSON.stringify(value) ?? '');
+  } catch {
+    return '[not JSON]';
+  }
 }
 
 /** A number as an integer, unless `String()` can write an exponent for it, which is no 64-bit integer. */

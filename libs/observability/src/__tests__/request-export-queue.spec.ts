@@ -19,11 +19,13 @@ describe('RequestExportQueue', () => {
   let running: TestRequest | undefined;
   let exports: Array<{ request: string | undefined; records: string[] }>;
   let answer: (records: string[]) => Promise<SendResult>;
+  let consoleErrSpy: jest.SpyInstance;
 
   const requestNamed = (name: string): TestRequest => ({ name, keptAlive: [] });
 
   function queueWith(options: Partial<RequestExportQueueOptions> = {}): RequestExportQueue {
     return new RequestExportQueue({
+      name: 'OtlpSink',
       request: { current: () => running, keepAlive: (work) => running?.keptAlive.push(work) },
       send: (records) => {
         exports.push({ request: running?.name, records });
@@ -47,9 +49,13 @@ describe('RequestExportQueue', () => {
     running = undefined;
     exports = [];
     answer = takeAll;
+    consoleErrSpy = jest.spyOn(console, 'error').mockImplementation();
   });
 
-  afterEach(() => jest.useRealTimers());
+  afterEach(() => {
+    consoleErrSpy.mockRestore();
+    jest.useRealTimers();
+  });
 
   it('sends the records of a request in one export, once it records nothing more', async () => {
     const queue = queueWith();
@@ -242,6 +248,23 @@ describe('RequestExportQueue', () => {
       ['1', '2', '3'],
       ['6', '7'],
     ]);
+    expect(consoleErrSpy.mock.calls).toEqual([
+      ['[OtlpSink] More than 5 entries or 8000000 characters waited for the collector: 2 entries dropped'],
+    ]);
+  });
+
+  it('leaves out only the record that has no room beside those under way', async () => {
+    const queue = queueWith();
+    answer = () => new Promise(() => undefined);
+    recordIn(requestNamed('a'), queue, 'x'.repeat(7_900_000));
+    await jest.advanceTimersByTimeAsync(2 * QUIET_MS);
+
+    recordIn(undefined, queue, '1', '2', 'x'.repeat(200_000), '3');
+    answer = takeAll;
+    await queue.flush();
+
+    expect(exports[1].records).toEqual(['1', '2', '3']);
+    expect(consoleErrSpy).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the newest records when they are larger than all it may keep', async () => {
@@ -252,6 +275,15 @@ describe('RequestExportQueue', () => {
     await queue.flush();
 
     expect(exports[0].records.map(({ length }) => length)).toEqual([large.length, 4]);
+  });
+
+  it('leaves out only the record that is larger than all it may keep', async () => {
+    const queue = queueWith();
+
+    recordIn(undefined, queue, 'first', 'x'.repeat(8_000_001), 'last');
+    await queue.flush();
+
+    expect(exports[0].records).toEqual(['first', 'last']);
   });
 
   it('counts an export whose request was cut off for no longer than it may take', async () => {

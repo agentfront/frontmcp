@@ -92,14 +92,13 @@ function parseTraceparent(value: string): TraceContext | null {
   // Validate parent-id (16 hex chars, not all zeros)
   if (!isValidParentId(parentId)) return null;
 
-  // Parse trace-flags
-  const traceFlags = parseInt(flags, 16);
-  if (isNaN(traceFlags)) return null;
+  // Validate trace-flags (2 hex chars)
+  if (!/^[a-f0-9]{2}$/i.test(flags)) return null;
 
   return {
     traceId: traceId.toLowerCase(),
     parentId: parentId.toLowerCase(),
-    traceFlags,
+    traceFlags: parseInt(flags, 16),
     raw: value,
   };
 }
