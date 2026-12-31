@@ -70,18 +70,21 @@ describe.each([
     expect(frame.bridge.getHostContext()).toMatchObject({ timezone: 'Asia/Tokyo', safeArea: insets });
   });
 
-  /** Opens the bridge and lets the time for the answer to the handshake pass. */
+  /** Opens the bridge and lets the time for the answer to the handshake pass. Later waits are as long as they are. */
   async function openWithoutAnswer(beforeBridge?: (win: FrameWindow) => void) {
+    let restoreTimers: () => void = () => undefined;
     frame = createBridgeFrame({
       minify,
       beforeBridge(win) {
         beforeBridge?.(win);
         const { setTimeout: realTimeout } = win;
+        restoreTimers = () => (win.setTimeout = realTimeout);
         // The bridge waits 10 s, or 1 s beside window.openai; here both are short
         win.setTimeout = ((run: () => void, ms = 0) => realTimeout.call(win, run, ms >= 1000 ? 5 : ms)) as never;
       },
     });
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    while (!frame.bridge.initialized) await new Promise((resolve) => setTimeout(resolve, 5));
+    restoreTimers();
     await frame.settle();
   }
 
