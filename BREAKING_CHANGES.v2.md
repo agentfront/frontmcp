@@ -7400,6 +7400,36 @@ fetch(tokenEndpoint, {
 
 **Automatic fix:** no
 
+## BC2-392: A machine token ends when its client changes
+
+**Package:** `@frontmcp/auth, @frontmcp/sdk` | **Category:** change | **Severity:** low
+
+For a server with `auth.clientCredentials: true`. Each request with a token of the `client_credentials` grant checks the `dcr.clients` entry of its client. The token answers 401 once the entry is gone, does not list the grant, may not have a scope of the token, or authenticates with a key instead of a secret, or the other way round. The work the client started ends too: webhook subscriptions, job and workflow runs that did not start yet, tasks that wait for an answer, and open streams. Another secret or key does not end a token. The token says in its new claim `client_auth` what the client authenticated with (`secret` or `key`). One of a version before 2.0 does not have it and answers 401, and work such a client started before the update has ended. The client asks for a new token, as after an expiry, and subscribes again. To change: nothing for a client that asks for a new token on 401, as the MCP SDK does. Let such a client of your own do so, and start its subscriptions again after the update.
+
+**Before:**
+
+```typescript
+// 1.x: a token of this client counts until it expires, whatever the entry says after a restart
+auth: {
+  mode: 'local',
+  clientCredentials: true,
+  dcr: { clients: [{ clientId: 'reporting-agent', scope: 'reports:read reports:write', ...credentials }] },
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: this change ends the tokens that have reports:write
+auth: {
+  mode: 'local',
+  clientCredentials: true,
+  dcr: { clients: [{ clientId: 'reporting-agent', scope: 'reports:read', ...credentials }] },
+}
+```
+
+**Automatic fix:** no
+
 ## BC2-393: A token request asks for this server and for scopes only
 
 **Package:** `@frontmcp/auth, @frontmcp/sdk` | **Category:** change | **Severity:** low
@@ -7459,7 +7489,7 @@ auth: {
 
 **Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-For a server that a release candidate of 2.0 runs with an `id-jag` entry in `auth.assertionGrants`; 1.x has no such grant. The token of an ID-JAG now has its `acr`, `amr` and `auth_time`, so rules can ask how the provider signed the person in, and its `act`, who acts for them. The provider writes them: a rule that asks for one asks for the provider too, in `claims.id_jag.iss`. For a user that `resolvePerson` names, `acr`, `amr` and `auth_time` are left out unless it answers `keepSignIn: true`. Rules see the current actor only. Each claim that reaches the token or `resolvePerson` has a type and a size: `sub` and `aud_sub` 255 characters, `email` 320, `name` and `acr` 256, `scope` 4096, `amr` a list of at most 16 texts of 128, `auth_time` a number of seconds that is not in the future, `act` at most 4 nested actors with a `sub`, none of them of this server's own issuer. A claim of another type or size, `null` included, answers `invalid_grant`, with `invalid_claim` and its name in the log. So does a non-empty `authorization_details`, which this server cannot grant. The server does not start when `authorities.claimsMapping` reads `roles`, `permissions`, `userId` or `tenantId` from `act`, `acr`, `amr` or `auth_time`, or when `auth.tenant` or `assertionGrants.tenantClaim` names one of them. New: the answer of the token endpoint names this server in `resource`; `resolvePerson` gets `audSub`, and `samlSubject` for an entry with `samlIssuer`.
+For a server that a release candidate of 2.0 runs with an `id-jag` entry in `auth.assertionGrants`; 1.x has no such grant. The token of an ID-JAG now has its `acr`, `amr` and `auth_time`, so rules can ask how the provider signed the person in, and its `act`, who acts for them. The provider writes them: a rule that asks for one asks for the provider too, in `claims.id_jag.iss`. For a user that `resolvePerson` names, `acr`, `amr` and `auth_time` are left out unless it answers `keepSignIn: true`. Rules see the current actor only. Each claim that reaches the token or `resolvePerson` has a type and a size: `sub` and `aud_sub` 255 characters, `email` 320, `name` and `acr` 256, `scope` 4096, `amr` a list of at most 16 texts of 128, `auth_time` a number of seconds that is not in the future, `act` at most 4 nested actors with a `sub`, none of them of this server's own issuer. A claim of another type or size, `null` included, answers `invalid_grant`, with `invalid_claim` and its name in the log. So does a non-empty `authorization_details`, which this server cannot grant. The keys at an entry's `jwksUri` are fetched as those `discovery` finds: from a public address, or a loopback host over http, without a redirect, in 5 seconds and 64 KiB at most. For a provider at a private address, set `jwks`. The server does not start when `authorities.claimsMapping` reads `roles`, `permissions`, `userId` or `tenantId` from `act`, `acr`, `amr` or `auth_time`, or when `auth.tenant` or `assertionGrants.tenantClaim` names one of them. New: the answer of the token endpoint names this server in `resource`; `resolvePerson` gets `audSub`, and `samlSubject` for an entry with `samlIssuer`.
 
 **Before:**
 
@@ -7484,6 +7514,28 @@ authorities: {
     ],
   },
 }
+```
+
+**Automatic fix:** no
+
+## BC2-396: A machine that requests more scopes than it may have gets those it may have
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+For a server with `auth.clientCredentials: true`. In 1.x a `client_credentials` request with one scope the client may not have answers `400 invalid_scope`. The official MCP clients request every scope the server publishes, so a client that may have only some of them could not sign in. In 2.0 the token has the requested scopes that the client may have, and `scope` in the answer names them, as RFC 6749 asks. A request with none of them still answers `400 invalid_scope`. No client gets more than before. To change: nothing for the server. A client of your own that needs all scopes it requests compares `scope` in the answer with them.
+
+**Before:**
+
+```typescript
+// 1.x: scope=reports:read admin, for a client that may have reports:read
+// 400 { error: 'invalid_scope' }
+```
+
+**After:**
+
+```typescript
+// 2.0: the answer says what was granted
+// 200 { access_token, token_type: 'Bearer', expires_in: 3600, scope: 'reports:read' }
 ```
 
 **Automatic fix:** no
