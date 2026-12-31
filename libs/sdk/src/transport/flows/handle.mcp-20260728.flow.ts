@@ -26,6 +26,7 @@ import {
 } from '@frontmcp/protocol';
 import { captureRequest, runEach } from '@frontmcp/utils';
 
+import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
 import {
   authInfoFromAuthorization,
   buildPartitionContext,
@@ -303,6 +304,9 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       headers: request.headers as Record<string, unknown> | undefined,
       body,
     });
+
+    // A remote app's tools and their schemas are known once it is loaded, which their first call does
+    if (body['method'] === 'tools/call') await loadRemoteAppCapabilities(scope);
 
     // Strict only when the CLIENT declared this revision over HTTP. When the SERVER
     // defaulted to it (`transport.defaultProtocolVersion`, the Worker default),

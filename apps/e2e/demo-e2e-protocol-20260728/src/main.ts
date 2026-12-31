@@ -23,6 +23,9 @@ const port = parseInt(process.env['PORT'] ?? '3160', 10);
   // `full` turns on every legacy transport (legacy SSE, streamable, stateful
   // and stateless JSON) so the backward-compatibility suite exercises the
   // widest possible surface alongside the new 2026-07-28 path.
-  transport: { protocol: 'full' },
+  transport: {
+    protocol: 'full',
+    ...(process.env['DEFAULT_PROTOCOL_2026'] === '1' && { defaultProtocolVersion: '2026-07-28' as const }),
+  },
 })
 export default class Server {}

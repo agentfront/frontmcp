@@ -268,11 +268,10 @@ export function validate20260728Request(options: Validate20260728Options): Valid
     const bodyValue = params[sourceKey];
     const rawHeader = readHeader(headers, MCP_HEADERS.name);
 
-    if (bodyValue !== undefined) {
-      if (rawHeader === undefined) {
-        if (!strictHeaders) return { ok: true, version: declaredVersion ?? IMPLEMENTED_PROTOCOL_VERSION };
-        return headerMismatch(`the ${MCP_HEADERS.name} header is required for ${method}`);
-      }
+    if (bodyValue !== undefined && rawHeader === undefined && strictHeaders) {
+      return headerMismatch(`the ${MCP_HEADERS.name} header is required for ${method}`);
+    }
+    if (bodyValue !== undefined && rawHeader !== undefined) {
       if (hasInvalidHeaderChars(rawHeader)) {
         return headerMismatch(`${MCP_HEADERS.name} header contains invalid characters`);
       }
