@@ -1,9 +1,9 @@
 /// <reference types="jest" />
 /** The JSON Schema of the MCP Events extension (ext-events, commit 537c03d), as `schema/beta/schema.json` has it. */
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { AjvJsonSchemaValidator } from '@frontmcp/protocol';
+import { readFileSync } from '@frontmcp/utils';
 
 const SCHEMA_FILE = join(__dirname, '../../event/__tests__/fixtures/ext-events-beta.schema.json');
 const { $defs } = JSON.parse(readFileSync(SCHEMA_FILE, 'utf8')) as { $defs: Record<string, object> };
