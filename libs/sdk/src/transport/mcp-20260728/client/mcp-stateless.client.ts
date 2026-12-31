@@ -105,7 +105,7 @@ export function retryAfterMsOf(header: string | null): number | undefined {
 export interface McpStatelessCallOptions extends RemoteTaskWaitOptions {
   /** Who answers the server's questions during this call, in place of the client's `handlers`. */
   handlers?: McpStatelessInputHandlers;
-  /** The most bytes read for this call's answer, in place of the client's `maxResponseBytes`. */
+  /** The most bytes read for one answer to this call or about its task, in place of the client's `maxResponseBytes`. */
   maxResponseBytes?: number;
   /** Called with the task the server started for this call. Its `reference` is what `resumeTask()` takes. */
   onTask?: (task: RemoteTask) => void;
@@ -330,7 +330,7 @@ export class McpStatelessClient {
 
       const resultType = result['resultType'];
       if (resultType === 'task' && this.mayAnswerWithTask(method)) {
-        const transport = this.taskTransport(options.handlers);
+        const transport = this.taskTransport(options.handlers, options.maxResponseBytes);
         return { kind: 'task', task: new RemoteTask(transport, readTaskHandle(result), this.options.maxTaskWaitMs) };
       }
       if (resultType !== 'input_required') {
@@ -364,10 +364,10 @@ export class McpStatelessClient {
   }
 
   /** What a task of this server needs of this client. */
-  private taskTransport(handlers = this.options.handlers): TaskTransport {
+  private taskTransport(handlers = this.options.handlers, maxResponseBytes?: number): TaskTransport {
     return {
       server: new URL(this.options.url).origin,
-      send: (method, params, signal) => this.send(method, params, signal),
+      send: (method, params, signal) => this.send(method, params, signal, maxResponseBytes),
       answer: (request) => this.answerOf(request, handlers),
       listen: async (taskId, onState, signal) => {
         const { acknowledged, closed, close } = await this.listen(
@@ -375,7 +375,7 @@ export class McpStatelessClient {
           ({ method, params }) => {
             if (method === 'notifications/tasks' && params) onState(params);
           },
-          { signal },
+          { signal, maxResponseBytes },
         );
         const granted = acknowledged['taskIds'];
         if (Array.isArray(granted) && granted.includes(taskId)) return { closed };
@@ -430,7 +430,7 @@ export class McpStatelessClient {
   async listen(
     notifications: Record<string, unknown>,
     onNotification: (notification: { method: string; params?: Record<string, unknown> }) => void,
-    options: { signal?: AbortSignal } = {},
+    options: Pick<McpStatelessCallOptions, 'signal' | 'maxResponseBytes'> = {},
   ): Promise<{ acknowledged: Record<string, unknown>; close: () => void; closed: Promise<void> }> {
     const id = this.nextId++;
     const { body, headers } = this.buildRequest('subscriptions/listen', { notifications }, id);
@@ -457,14 +457,18 @@ export class McpStatelessClient {
         throw new McpStatelessError(-32603, `subscriptions/listen failed with HTTP ${response.status}`);
       }
 
-      const pumped = this.pumpSse(response.body, (message) => {
-        if (message['method'] === SUBSCRIPTIONS_ACKNOWLEDGED_METHOD) {
-          const params = message['params'] as Record<string, unknown> | undefined;
-          acknowledge((params?.['notifications'] as Record<string, unknown>) ?? {});
-          return;
-        }
-        if (message['method']) onNotification(message as { method: string; params?: Record<string, unknown> });
-      });
+      const pumped = this.pumpSse(
+        response.body,
+        (message) => {
+          if (message['method'] === SUBSCRIPTIONS_ACKNOWLEDGED_METHOD) {
+            const params = message['params'] as Record<string, unknown> | undefined;
+            acknowledge((params?.['notifications'] as Record<string, unknown>) ?? {});
+            return;
+          }
+          if (message['method']) onNotification(message as { method: string; params?: Record<string, unknown> });
+        },
+        options.maxResponseBytes,
+      );
       const closed = pumped.catch(() => undefined).finally(forget);
       const endedEarly = pumped.then(
         () => {

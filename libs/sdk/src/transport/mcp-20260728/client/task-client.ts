@@ -113,6 +113,8 @@ const MAX_TIMER_MS = 2_147_483_647;
 const MAX_INVALID_ANSWERS = 5;
 /** The longest pause that grows while the server gives no answer. */
 const MAX_BACKOFF_MS = 15_000;
+/** The time kept for the last poll of a wait, so that a result that is there by then is taken. */
+const LAST_POLL_MS = 1_000;
 /** How long a server may give no answer when nothing else limits the wait. */
 const MAX_SILENCE_MS = 5 * 60_000;
 
@@ -207,11 +209,17 @@ async function answered<T>(request: Promise<T>): Promise<T> {
   }
 }
 
+interface AnswerToQuestion {
+  question: string;
+  answer: Promise<Record<string, unknown>>;
+  sent: boolean;
+}
+
 /** A task that a server runs for this client. */
 export class RemoteTask {
   readonly reference: RemoteTaskReference;
-  /** The questions of the task by key, with the answer each got: a key is asked and answered once. */
-  private readonly answered = new Map<string, { question: string; answer: Record<string, unknown>; sent: boolean }>();
+  /** The questions of the task by key, with the answer each gets: a key is asked once, also over several waits. */
+  private readonly answered = new Map<string, AnswerToQuestion>();
   /** The state the server told last, with what belongs to it. */
   private latest: (Record<string, unknown> & RemoteTaskState) | undefined;
   /** When this client heard of the task, moved back by the age it had at its server. */
@@ -268,16 +276,45 @@ export class RemoteTask {
     const lastMoment = startedAt + (options.maxWaitMs ?? this.defaultMaxWaitMs ?? Number.POSITIVE_INFINITY);
     let state = this.latest && hasDetails(this.latest.status, this.latest) ? this.latest : undefined;
     let invalidAnswers = 0;
+    let isLastPollMade = false;
     let silence: { since: number; polls: number; error: UnansweredRequest } | undefined;
+
+    const endOfWait = () =>
+      silence ? this.lostTouch(silence.error) : this.waitedTooLong(this.deadline(lastMoment) - startedAt);
+    const timeLeft = () => {
+      const deadline = this.deadline(lastMoment);
+      const left = Math.min(deadline, silence ? silence.since + this.silenceAllowed(deadline) : deadline) - Date.now();
+      if (left <= 0) throw endOfWait();
+      return left;
+    };
+    /** Sends a request about the task, which the end of the wait ends too. */
+    const ask = async <T>(request: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+      const ending = new AbortController();
+      const left = timeLeft();
+      const timer = left <= MAX_TIMER_MS ? setTimeout(() => ending.abort(), left) : undefined;
+      try {
+        const answer = await answered(request(signal ? AbortSignal.any([signal, ending.signal]) : ending.signal));
+        if (!ending.signal.aborted) return answer;
+      } catch (error) {
+        if (!ending.signal.aborted) throw error;
+      } finally {
+        clearTimeout(timer);
+      }
+      throw endOfWait();
+    };
 
     for (;;) {
       this.throwIfAborted(signal);
       try {
-        state ??= await answered(this.get(signal));
+        state ??= await ask((ending) => this.get(ending));
         onState?.(state);
         const result = this.outcomeOf(state);
         if (result) return result;
-        if (state.status === 'input_required') await this.answerQuestions(state, this.deadline(lastMoment), signal);
+        if (state.status === 'input_required') {
+          await this.answerQuestions(state, this.deadline(lastMoment), signal, (answers) =>
+            ask((ending) => this.update(answers, ending)),
+          );
+        }
         invalidAnswers = 0;
         silence = undefined;
       } catch (error) {
@@ -291,16 +328,20 @@ export class RemoteTask {
         }
       }
 
-      const deadline = this.deadline(lastMoment);
-      const left = Math.min(deadline, silence ? silence.since + this.silenceAllowed(deadline) : deadline) - Date.now();
-      if (left <= 0) throw silence ? this.lostTouch(silence.error) : this.waitedTooLong(deadline - startedAt);
+      const left = timeLeft();
       const interval = Math.max(MIN_POLL_INTERVAL_MS, this.latest?.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS);
       let pause = news.isLive && invalidAnswers === 0 ? Math.max(interval, LISTENING_POLL_INTERVAL_MS) : interval;
       if (silence) {
         const backoff = Math.min(interval * 2 ** silence.polls, MAX_BACKOFF_MS);
         pause = Math.max(interval, backoff, silence.error.retryAfterMs);
       }
-      const told = await news.next(Math.min(pause, left, MAX_TIMER_MS), signal);
+      if (pause < left) {
+        isLastPollMade = false;
+      } else {
+        pause = isLastPollMade ? left : Math.max(left - LAST_POLL_MS, left / 2);
+        isLastPollMade = true;
+      }
+      const told = await news.next(Math.min(pause, MAX_TIMER_MS), signal);
       state = told && this.readNews(told);
     }
   }
@@ -350,31 +391,30 @@ export class RemoteTask {
     state: Record<string, unknown>,
     deadline: number,
     signal: AbortSignal | undefined,
+    send: (answers: Record<string, Record<string, unknown>>) => Promise<void>,
   ): Promise<void> {
     const inputRequests = state['inputRequests'] as Record<string, unknown>;
     const unanswerable: string[] = [];
+    const open: Array<{ key: string; entry: AnswerToQuestion; answer: Record<string, unknown> }> = [];
     for (const [key, request] of Object.entries(inputRequests)) {
       if (!isRecord(request) || typeof request['method'] !== 'string') {
         throw new RemoteTaskProtocolError('The server asks for input without saying what for');
       }
       const question = canonicalJson(request);
-      const known = this.answered.get(key);
-      if (known) {
-        if (known.question === question) continue;
-        throw new RemoteTaskProtocolError('The server asks another question under a key it used before');
-      }
-      const answer = this.transport.answer(request as unknown as InputRequest);
-      if (!answer) {
+      const entry = this.answered.get(key) ?? this.ask(key, question, request as unknown as InputRequest);
+      if (!entry) {
         unanswerable.push(request['method']);
         continue;
       }
-      this.answered.set(key, { question, answer: await this.within(answer, deadline, signal), sent: false });
+      if (entry.question !== question) {
+        throw new RemoteTaskProtocolError('The server asks another question under a key it used before');
+      }
+      if (!entry.sent) open.push({ key, entry, answer: await this.within(entry.answer, deadline, signal) });
     }
 
-    const open = [...this.answered].filter(([key, { sent }]) => !sent && key in inputRequests);
     if (open.length > 0) {
-      await answered(this.update(Object.fromEntries(open.map(([key, { answer }]) => [key, answer])), signal));
-      for (const [, entry] of open) entry.sent = true;
+      await send(Object.fromEntries(open.map(({ key, answer }) => [key, answer])));
+      for (const { entry } of open) entry.sent = true;
     }
     if (unanswerable.length > 0) {
       const { taskId } = this.reference;
@@ -384,6 +424,16 @@ export class RemoteTask {
         `Task ${taskId} asks for input (${asked}) that nobody here handles`,
       );
     }
+  }
+
+  /** Asks a handler, and keeps its answer for later waits before it is there. One that fails is asked again then. */
+  private ask(key: string, question: string, request: InputRequest): AnswerToQuestion | undefined {
+    const answer = this.transport.answer(request);
+    if (!answer) return undefined;
+    const entry = { question, answer, sent: false };
+    this.answered.set(key, entry);
+    answer.catch(() => this.answered.delete(key));
+    return entry;
   }
 
   /** `answer`, given up at `deadline` or once the caller gives up; a person may take longer than the wait. */

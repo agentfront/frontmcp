@@ -130,6 +130,23 @@ describe('McpStatelessClient with the tasks of the official server', () => {
     expect(runs).toEqual({ export: 1 });
   });
 
+  it('asks a question once over several waits, and sends the late answer', async () => {
+    const asked: unknown[] = [];
+    const onElicit = async ({ message }: Record<string, unknown>) => {
+      asked.push(message);
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      return { action: 'accept', content: { ok: true } };
+    };
+    const capabilities = { ...TASKS_CLIENT_CAPABILITY, elicitation: { form: {} } };
+    const url = `${official.info.baseUrl}/mcp`;
+    const started = await new McpStatelessClient({ url, capabilities, handlers: { onElicit } }).startTool('confirm');
+    if (started.kind !== 'task') throw new Error('No task');
+
+    await expect(started.task.wait({ maxWaitMs: 400 })).rejects.toBeInstanceOf(RemoteTaskWaitError);
+    await started.task.wait();
+    expect(asked).toEqual(['Export?', 'Really?']);
+  });
+
   it('cancels a task', async () => {
     const started = await connect().startTool('export', { ms: 20_000 });
     if (started.kind !== 'task') throw new Error('No task');

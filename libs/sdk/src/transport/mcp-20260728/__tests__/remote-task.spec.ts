@@ -269,6 +269,52 @@ describe('the wait for a task', () => {
     expect(outcome).toMatchObject({ task: REFERENCE, cause: expect.objectContaining({ message: 'fetch failed' }) });
   });
 
+  it.each([
+    ['ends the poll that runs at its end', {}, 'did not settle within 1000ms'],
+    ['ends the poll at the end of the task', { ttlMs: 1_000 }, 'did not settle within 1000ms'],
+  ])('%s, and asks no more after it', async (_name, handle, message) => {
+    const signals: Array<AbortSignal | null | undefined> = [];
+    const fetchImpl = (async (_url: unknown, init?: RequestInit) => {
+      if (String(init?.body).includes('"tools/call"')) {
+        return Response.json({ jsonrpc: '2.0', id: 1, result: { ...HANDLE, ...handle } });
+      }
+      signals.push(init?.signal);
+      return new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason)));
+    }) as typeof fetch;
+    const client = new McpStatelessClient({
+      url: 'http://peer.test',
+      fetchImpl,
+      capabilities: TASKS_CLIENT_CAPABILITY,
+    });
+    const options = 'ttlMs' in handle ? {} : { maxWaitMs: 1_000 };
+
+    const outcome = (await settled(client.callTool('report', {}, options), 1_100)) as Error;
+    expect([outcome.message, outcome.cause]).toEqual([`Task report-17 ${message}`, undefined]);
+    expect(signals.map((signal) => signal?.aborted)).toEqual([true]);
+  });
+
+  it('asks once more shortly before its end when the server wants few polls', async () => {
+    const { client, sent } = taskPeer({ ...WORKING, pollIntervalMs: 60_000 });
+    const start = Date.now();
+    const call = client().startTool('report');
+    const started = await call;
+    if (started.kind !== 'task') throw new Error('No task');
+    await settled(started.task.wait({ maxWaitMs: 10_000 }));
+
+    const polls = sent.filter(({ method }) => method === 'tasks/get').map(({ at }) => at - start);
+    expect(polls).toEqual([250, 9_000]);
+    expect(Date.now() - start).toBeLessThan(10_100);
+  });
+
+  it('keeps to the size limit of its call, in each answer about the task', async () => {
+    const large = { ...COMPLETED, result: { content: [{ type: 'text', text: 'x'.repeat(4_096) }] } };
+    const { client } = taskPeer(large);
+
+    expect(await settled(client().callTool('report'))).toEqual(large.result);
+    const limited = await settled(client().callTool('report', {}, { maxResponseBytes: 1_024 }));
+    expect(limited).toMatchObject({ message: expect.stringContaining('1024') });
+  });
+
   it('ends at once when the server does not know the task', async () => {
     const { client, methods } = taskPeer({ error: { code: -32602, message: 'Task not found' } });
 
@@ -385,6 +431,40 @@ describe('the questions of a task', () => {
 
     const call = client({ handlers: { onElicit } }).callTool('report', {}, { maxWaitMs: 5_000 });
     expect(await settled(call, 5_100)).toBeInstanceOf(RemoteTaskWaitError);
+  });
+
+  it('are asked once over several waits, and an answer that comes late is sent by the next one', async () => {
+    let answer: (value: Json) => void = () => undefined;
+    const onElicit = jest.fn(() => new Promise<Json>((resolve) => (answer = resolve)));
+    const { client, sent } = peer(({ method }) => {
+      if (method === 'tools/call') return HANDLE;
+      if (method === 'tasks/update') return { resultType: 'complete' };
+      return updatesOf(sent).length > 0 ? COMPLETED : asking({ a: question('A?') });
+    });
+    const started = await client({ handlers: { onElicit } }).startTool('report');
+    if (started.kind !== 'task') throw new Error('No task');
+
+    for (let wait = 0; wait < 2; wait++) {
+      expect(await settled(started.task.wait({ maxWaitMs: 1_000 }), 1_100)).toBeInstanceOf(RemoteTaskWaitError);
+    }
+    expect(onElicit).toHaveBeenCalledTimes(1);
+
+    answer({ action: 'decline' });
+    expect(await settled(started.task.wait())).toEqual(RESULT);
+    expect(onElicit).toHaveBeenCalledTimes(1);
+    expect(updatesOf(sent)).toEqual([{ a: { action: 'decline' } }]);
+  });
+
+  it('are asked again by the next wait when the handler failed', async () => {
+    const onElicit = jest.fn(async (): Promise<Json> => ({ action: 'decline' }));
+    onElicit.mockRejectedValueOnce(new Error('no window to ask in'));
+    const { client, sent } = taskPeer(asking({ a: question('A?') }), asking({ a: question('A?') }), COMPLETED);
+    const started = await client({ handlers: { onElicit } }).startTool('report');
+    if (started.kind !== 'task') throw new Error('No task');
+
+    expect(await settled(started.task.wait())).toMatchObject({ message: 'no window to ask in' });
+    expect(await settled(started.task.wait())).toEqual(RESULT);
+    expect(updatesOf(sent)).toEqual([{ a: { action: 'decline' } }]);
   });
 
   it('go to the handlers of the call before those of the client', async () => {

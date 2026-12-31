@@ -7809,7 +7809,7 @@ App.remote(url, {
 
 In 1.x `McpStatelessClient` waits for whatever task a server answers with, for any method. In 2.0 a task is accepted only as the answer to `tools/call`, from a client that declared the Tasks extension in `capabilities`. A handle without a valid id, status or times is refused, and so is any other kind of result the client did not ask for. The error is a `RemoteTaskProtocolError`.
 
-The wait is stricter too. A completed task without a result is an error, where 1.x returns `{}`. Each question of a task is asked and answered once. A poll that gets no answer is repeated, with longer and longer pauses, until `maxWaitMs` is over, or without that limit until the server was silent for 5 minutes.
+The wait is stricter too. A completed task without a result is an error, where 1.x returns `{}`. Each question of a task is asked and answered once, also over several waits for it. A poll that gets no answer is repeated, with longer and longer pauses, until `maxWaitMs` is over, or without that limit until the server was silent for 5 minutes. The end of the wait also ends a request that still runs. `maxResponseBytes` of a call counts for each answer about its task as well.
 
 The errors have classes of their own, all of them `McpStatelessError`: `RemoteTaskFailedError` (with the code and data of the server), `RemoteTaskCancelledError`, and `RemoteTaskWaitError` when the wait ends before the task does. The last one has `task`, a reference without credentials: save it, and `client.resumeTask(task).wait()` goes on without a second run. A remote app's errors keep their classes.
 
