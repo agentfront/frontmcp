@@ -52,6 +52,19 @@ describe('copySkillAssets', () => {
     expect(fs.readdirSync(path.join(tmpDir, '_skills', 'alpha--references'))).toEqual(['guide.md']);
   });
 
+  it.each(['.', 'src/..'])('copies a folder below a hidden one when its path goes through %s', (detour) => {
+    const references = path.join(srcDir, '.claude', 'references');
+    fs.mkdirSync(references, { recursive: true });
+    fs.mkdirSync(path.join(srcDir, 'src'));
+    fs.writeFileSync(path.join(references, 'guide.md'), 'guide');
+    fs.writeFileSync(path.join(references, '.notes.md'), 'notes');
+
+    const resourceDirs = { references: `${srcDir}/${detour}/.claude/references` };
+    copySkillAssets(tmpDir, [{ skillName: 'alpha', resourceDirs }]);
+
+    expect(fs.readdirSync(path.join(tmpDir, '_skills', 'alpha--references'))).toEqual(['guide.md']);
+  });
+
   it('copies resource directories recursively and emits manifest', () => {
     const refDir = path.join(srcDir, 'references');
     fs.mkdirSync(refDir, { recursive: true });
