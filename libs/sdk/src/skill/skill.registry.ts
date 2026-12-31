@@ -558,6 +558,7 @@ export default class SkillRegistry
 
       // Load skill content and add to storage provider for search (queued per id, like every write)
       try {
+        await instance.ready;
         await this.syncProvider(instance.metadata.id ?? instance.metadata.name, async () => {
           const content = await instance.load();
           await ((await this.storage()) as MemorySkillProvider).add(content);

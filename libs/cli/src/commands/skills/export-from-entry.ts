@@ -7,6 +7,7 @@ import {
   copyFile,
   ensureDir,
   fileExists,
+  isHiddenBelow,
   readdir,
   readFile,
   readFileBuffer,
@@ -53,7 +54,7 @@ interface SkillCopy {
   sources: string[];
   /** Each resource file by its path in the copy (`references/tone.md`), with the real path it is read from. */
   files: Map<string, string>;
-  /** Resource paths left out: links that lead outside their folder, or nowhere. */
+  /** Resource paths left out: hidden files, and links that lead to one, outside their folder, or nowhere. */
   leftOut: string[];
   /** The folders beside its SKILL.md that only `--all-folders` copies. */
   unlisted: string[];
@@ -73,7 +74,7 @@ function readMarker(skillMd: string): { source: string; hash: string } | undefin
 
 const withLf = (text: string) => text.replace(/\r\n/g, '\n');
 
-/** Files under `root` with their real paths, following links that stay inside it; the others are in `outside`. */
+/** Files under `root` with their real paths, following links that stay inside it; the others and hidden files are in `outside`. */
 async function filesUnder(root: string): Promise<{ files: Array<{ name: string; real: string }>; outside: string[] }> {
   const realRoot = await realpath(root);
   const files: Array<{ name: string; real: string }> = [];
@@ -83,8 +84,9 @@ async function filesUnder(root: string): Promise<{ files: Array<{ name: string; 
     for (const name of (await readdir(dir)).sort()) {
       const full = path.join(dir, name);
       const real = await realpath(full).catch(() => undefined);
-      if (!real || !isWithin(real, realRoot)) outside.push(`${prefix}${name}`);
-      else if (!(await stat(real)).isDirectory()) files.push({ name: `${prefix}${name}`, real });
+      if (!real || !isWithin(real, realRoot) || name.startsWith('.') || isHiddenBelow(realRoot, real)) {
+        outside.push(`${prefix}${name}`);
+      } else if (!(await stat(real)).isDirectory()) files.push({ name: `${prefix}${name}`, real });
       else if (!within.has(real)) await walk(full, real, `${prefix}${name}/`, within);
     }
   };
@@ -129,7 +131,7 @@ async function otherFoldersOf(skillDir: string, declared: string[]): Promise<{ f
   for (const name of (await readdir(skillDir)).sort()) {
     if (name.startsWith('.') || (RESOURCE_KINDS as readonly string[]).includes(name)) continue;
     const real = await realpath(path.join(skillDir, name)).catch(() => undefined);
-    if (!real || !isWithin(real, realSkillDir)) outside.push(`${name}/`);
+    if (!real || !isWithin(real, realSkillDir) || isHiddenBelow(realSkillDir, real)) outside.push(`${name}/`);
     else if ((await stat(real)).isDirectory() && !declared.includes(real)) folders.push(name);
   }
   return { folders, outside };
@@ -315,7 +317,12 @@ export async function exportSkillsFromEntry(options: ExportFromEntryOptions): Pr
     }
     if (!options.check) {
       for (const file of copy.leftOut) {
-        console.log(c('yellow', `  left out ${file} of ${copy.name}: it links outside the skill, or to nothing`));
+        console.log(
+          c(
+            'yellow',
+            `  left out ${file} of ${copy.name}: it links outside the skill, or to nothing, or a name in its path begins with a dot`,
+          ),
+        );
       }
       if (copy.unlisted.length > 0) {
         console.log(

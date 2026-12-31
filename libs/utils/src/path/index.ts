@@ -1,4 +1,4 @@
-export { trimSlashes, joinPath } from './path';
+export { trimSlashes, joinPath, isHiddenBelow } from './path';
 export {
   resolve as pathResolve,
   join as pathJoin,

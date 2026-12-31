@@ -4,7 +4,7 @@ import { type ReadResourceResult } from '@frontmcp/protocol';
 
 import { ResourceTemplate } from '../../../common';
 import { ResourceContext, type ResourceCompletionResult } from '../../../common/interfaces';
-import { serveOnly } from '../../../resource/resource-precedence';
+import { markSkillResource, serveOnly } from '../../../resource/resource-precedence';
 import { SkillResourceNotFoundError } from '../../errors/skill-resource-not-found.error';
 import { filterSkillsByAuthorities } from '../../skill-authorities.helper';
 import { filterServableSkills, isSkillServable } from '../../skill-filter.helper';
@@ -91,6 +91,7 @@ export class Sep2640SkillMdResource extends ResourceContext<Params> {
   }
 }
 
+markSkillResource(Sep2640SkillMdResource);
 serveOnly(Sep2640SkillMdResource, {
   serves: (scope, _uri, { skillPath }) => findSkillByPath(scope, skillPath) !== undefined,
   lookUp: async (scope, _uri, { skillPath }) => (await loadExternalProviderSkill(scope, skillPath)) !== undefined,

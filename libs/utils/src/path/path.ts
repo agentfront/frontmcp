@@ -41,3 +41,14 @@ export function joinPath(...parts: string[]): string {
   const cleaned = parts.map((p) => trimSlashes(p)).filter(Boolean);
   return cleaned.length ? `/${cleaned.join('/')}` : '';
 }
+
+/**
+ * Whether `path` is hidden as seen from the folder `root`: a segment below the folders both share begins with a dot.
+ * Folders above `root` do not count, so a file in `~/.config/app` is not hidden from `~/.config/app` itself.
+ */
+export function isHiddenBelow(root: string, path: string): boolean {
+  const rootSegments = root.split(/[\\/]/);
+  const segments = path.split(/[\\/]/);
+  const shared = segments.findIndex((segment, position) => segment !== rootSegments[position]);
+  return shared !== -1 && segments.slice(shared).some((segment) => segment.startsWith('.'));
+}

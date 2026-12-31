@@ -1,4 +1,4 @@
-import { joinPath, trimSlashes } from './path';
+import { isHiddenBelow, joinPath, trimSlashes } from './path';
 
 describe('Path Utils', () => {
   describe('trimSlashes', () => {
@@ -64,6 +64,29 @@ describe('Path Utils', () => {
     it('should preserve internal slashes in segments', () => {
       // Note: trimSlashes on each part means internal structure is preserved
       expect(joinPath('a/b', 'c/d')).toBe('/a/b/c/d');
+    });
+  });
+
+  describe('isHiddenBelow', () => {
+    it.each([
+      ['/app/skill', '/app/skill/.cache'],
+      ['/app/skill', '/app/skill/docs/.cache/a.md'],
+      ['/app/skill/', '/app/skill/..two'],
+      ['/app/skill/docs', '/app/skill/.cache/a.md'],
+      ['C:\\app\\skill', 'C:\\app\\skill\\.cache\\a.md'],
+      ['', 'docs/.cache'],
+    ])('from %s, %s is hidden', (root, path) => {
+      expect(isHiddenBelow(root, path)).toBe(true);
+    });
+
+    it.each([
+      ['/app/skill', '/app/skill/docs/a.b.md'],
+      ['/home/.config/skill', '/home/.config/skill/docs/a.md'],
+      ['/home/.config/skill', '/home/.config/shared/a.md'],
+      ['/app/skill', '/app/skill'],
+      ['', 'docs/a.md'],
+    ])('from %s, %s is not hidden', (root, path) => {
+      expect(isHiddenBelow(root, path)).toBe(false);
     });
   });
 });

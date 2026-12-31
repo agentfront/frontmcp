@@ -106,6 +106,22 @@ function skillRootOf(uri: string): string | undefined {
   return root.endsWith('/') || root.endsWith(':') ? undefined : root;
 }
 
+/** Whether a canonical URI names a file below `root`, also once each segment is decoded. */
+function isInsideSkill(root: string, uri: string): boolean {
+  if (!uri.startsWith(`${root}/`)) return false;
+  return uri
+    .slice(root.length + 1)
+    .split('/')
+    .every((segment) => {
+      try {
+        const name = decodeURIComponent(segment);
+        return name !== '' && name !== '.' && name !== '..' && !/[/\\\0]/.test(name);
+      } catch {
+        return false;
+      }
+    });
+}
+
 function lastSegmentOf(root: string): string {
   const segment = root.slice(root.lastIndexOf('/') + 1);
   try {
@@ -184,7 +200,7 @@ export function skillEntryProblems(value: unknown): string[] {
     }
     if (seen.has(canonical)) problems.push(`resource "${resource.uri}" is listed more than once`);
     seen.add(canonical);
-    if (canonical !== canonicalUri(uri) && !canonical.startsWith(`${root}/`)) {
+    if (!isInsideSkill(root, canonical)) {
       problems.push(`resource "${resource.uri}" is outside the skill directory ${root}`);
     }
   }
@@ -289,15 +305,26 @@ export class SkillsExtensionClient {
 
   /**
    * Read one file of `skill` and check it: `ref` is a path relative to the skill's directory or an absolute URI, the
-   * skill's own `SKILL.md` by default. The file must be listed in the entry, its size and digest must match, and the
-   * frontmatter of the skill's `SKILL.md` must equal the entry's. A `"dynamic"` skill skips the listing, size and
-   * digest checks, not the frontmatter one.
+   * skill's own `SKILL.md` by default. The entry must be valid, the file must be inside the skill and listed in the
+   * entry, its size and digest must match, and the frontmatter of the skill's `SKILL.md` must equal the entry's. A
+   * `"dynamic"` skill skips the listing, size and digest checks, not the others.
    */
   async read(skill: SkillsExtensionEntry, ref = 'SKILL.md'): Promise<SkillFile> {
-    const root = skillRootOf(skill.uri);
-    if (root === undefined) throw new SkillVerificationError('entry', skill.uri, `${skill.uri} is not a SKILL.md URI`);
+    const problems = skillEntryProblems(skill);
+    if (problems.length > 0) {
+      throw new SkillVerificationError(
+        'entry',
+        skill.uri,
+        `the entry of ${skill.uri} is invalid, so none of its files is read: ${problems.join('; ')}`,
+        problems,
+      );
+    }
+    const root = skillRootOf(skill.uri) as string;
     const resolved = new URL(ref, `${root}/`);
     resolved.hash = '';
+    if (!isInsideSkill(root, resolved.href)) {
+      throw new SkillVerificationError('unlisted', resolved.href, `${resolved.href} is outside the skill ${skill.uri}`);
+    }
     const listed =
       skill.resources === 'dynamic'
         ? undefined

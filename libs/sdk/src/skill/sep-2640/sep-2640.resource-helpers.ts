@@ -8,7 +8,7 @@
  * display name only.
  */
 
-import { isAbsolute, joinPath, pathResolve } from '@frontmcp/utils';
+import { isAbsolute, isHiddenBelow, joinPath, pathResolve } from '@frontmcp/utils';
 
 import type { ScopeEntry, SkillEntry } from '../../common';
 import type { SkillLoadResult } from '../../common/entries/skill.entry';
@@ -267,6 +267,8 @@ function isTextMimeType(mimeType: string): boolean {
  *      folder of its module. Path-traversal is blocked via prefix check + explicit
  *      `.` / `..` segment rejection.
  *
+ * A hidden file (a segment that begins with a dot, or a link that leads to one) is not found.
+ *
  * Returns either a text or blob result depending on the MIME type, so
  * binary assets (images, archives) are not corrupted by UTF-8 decoding.
  */
@@ -299,6 +301,9 @@ export async function readSkillFileByPath(instance: SkillInstance, filePath: str
     }
     if (decoded === '..' || decoded === '.') {
       throw new PublicMcpError(`Invalid file path "${filePath}".`, 'INVALID_PARAMS', 400);
+    }
+    if (decoded.startsWith('.')) {
+      throw new SkillResourceNotFoundError(`skill://${instance.getSkillPath()}/${filePath}`);
     }
     if (decoded.toLowerCase() === 'skill.md') {
       // Hard block: SKILL.md is reserved for the dedicated SKILL.md route.
@@ -460,6 +465,7 @@ async function tryResolvedSubFile(
 
   for (const entry of entries) {
     const filename = (entry as { filename?: string }).filename;
+    if (filename !== undefined && isHiddenBelow('', filename)) continue;
     const name = (entry as { name?: string }).name;
     const matches =
       (filename !== undefined && (filename === tail || filename === tailNoExt)) ||
@@ -540,12 +546,14 @@ function resolveEntryPath(
 }
 
 /**
- * Read `filePath` when its real location, links followed, is inside the real location of `root`;
- * undefined when a link leads outside it.
+ * Read `filePath` when its real location, links followed, is inside the real location of `root` and not hidden there;
+ * undefined when a link leads outside it or to a hidden file.
  */
 async function readFileInside(filePath: string, root: string): Promise<Buffer | undefined> {
   const [realFile, realRoot] = await Promise.all([skillFiles.realpath(filePath), skillFiles.realpath(root)]);
-  return isInside(realFile, realRoot) ? skillFiles.readFileBuffer(realFile) : undefined;
+  return isInside(realFile, realRoot) && !isHiddenBelow(realRoot, realFile)
+    ? skillFiles.readFileBuffer(realFile)
+    : undefined;
 }
 
 /**

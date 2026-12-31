@@ -23,6 +23,7 @@ import { isExternalEntryRecord, unsupportedExternalEntry } from '../common/utils
 import { InvalidInstructionSourceError, InvalidSkillError } from '../errors';
 import { refuseClassHooks } from '../hooks/entry-class-hooks';
 import { skillFiles } from './skill-files';
+import { isHiddenFile } from './skill-hidden-files';
 
 /**
  * Collect skill metadata from a decorated class.
@@ -267,6 +268,13 @@ function buildExamplesTable(examples: SkillExampleInfo[]): string {
   return lines.join('\n');
 }
 
+/** The names in `dir`, in order, without the files and folders hidden in `root`. */
+async function publishedNames(dir: string, root = dir): Promise<string[]> {
+  const names = (await skillFiles.readdir(dir)).sort();
+  const hidden = await Promise.all(names.map((name) => isHiddenFile(root, pathJoin(dir, name))));
+  return names.filter((_name, position) => !hidden[position]);
+}
+
 /**
  * Scan an examples/ directory for .md files organized by reference subdirectories.
  * Parses YAML frontmatter for name, description, reference, and level.
@@ -279,7 +287,7 @@ export async function resolveExamples(examplesDir: string): Promise<SkillExample
 
   let refDirs: string[];
   try {
-    refDirs = (await skillFiles.readdir(examplesDir)).sort();
+    refDirs = await publishedNames(examplesDir);
   } catch {
     return undefined;
   }
@@ -297,7 +305,7 @@ export async function resolveExamples(examplesDir: string): Promise<SkillExample
 
     let files: string[];
     try {
-      files = (await skillFiles.readdir(refPath)).filter((f: string) => f.endsWith('.md')).sort();
+      files = (await publishedNames(refPath, examplesDir)).filter((f) => f.endsWith('.md'));
     } catch {
       continue;
     }
@@ -355,7 +363,7 @@ export async function resolveReferences(refsDir: string): Promise<SkillReference
 
   let files: string[];
   try {
-    files = (await skillFiles.readdir(refsDir)).filter((f: string) => f.endsWith('.md')).sort();
+    files = (await publishedNames(refsDir)).filter((f) => f.endsWith('.md'));
   } catch {
     return undefined;
   }
