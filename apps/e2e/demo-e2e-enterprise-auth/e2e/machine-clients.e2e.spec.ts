@@ -121,7 +121,12 @@ ruleTest(
         'content-type': 'application/json',
         accept: 'application/json, text/event-stream',
       },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'robot', version: '1.0.0' } },
+      }),
     });
     expect(answer.status).toBe(401);
     expect(answer.headers.get('www-authenticate')).toContain('The client of this token was changed or removed');
