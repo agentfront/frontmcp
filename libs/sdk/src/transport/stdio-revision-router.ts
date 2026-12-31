@@ -188,6 +188,8 @@ export class StdioRevisionRouter implements Transport {
   /** Answers `-32022` with the revisions `initialize` negotiates: Claude Code delivers channels only to a session. */
   private async declineModern(request: JSONRPCRequest): Promise<void> {
     const error = unsupportedProtocolVersionError(requestedRevision(request), INITIALIZE_PROTOCOL_VERSIONS);
+    // Also for a stream, which is not awaited while it is served
+    this.awaitingReply.add(request.id);
     try {
       await this.send({ jsonrpc: '2.0', id: request.id, error });
     } catch (cause) {

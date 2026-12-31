@@ -788,6 +788,23 @@ describe('StdioRevisionRouter', () => {
       await expect(router.whenIdle(60_000)).resolves.toBeUndefined();
     });
 
+    it.each(['events/stream', 'subscriptions/listen'])('is idle once its refusal of %s is written', async (method) => {
+      const { stdio, router } = await connect(channelScope);
+      let written: () => void = () => undefined;
+      const write = jest.spyOn(stdio, 'send').mockReturnValue(new Promise((resolve) => (written = resolve)));
+      const idle = jest.fn();
+
+      stdio.receive(modernRequest(method, { name: 'note.edited' }));
+      const waiting = router.whenIdle(60_000).then(idle);
+      await settle();
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(idle).not.toHaveBeenCalled();
+
+      written();
+      await waiting;
+      expect(idle).toHaveBeenCalledTimes(1);
+    });
+
     it('ignores a 2026-07-28 notification, which leaves the connection open to session broadcasts', async () => {
       const { stdio, router, legacy } = await connect(channelScope);
       const meta = { [MCP_20260728_META.protocolVersion]: PROTOCOL_2026_07_28 };
