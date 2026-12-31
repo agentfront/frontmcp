@@ -2,7 +2,7 @@
  * The same skill folders served by FrontMCP and by the official MCP server package, each in a process of its own, and
  * read by FrontMCP's skills client and by the official one, which are independent of each other.
  */
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -133,6 +133,45 @@ itUnlessRoot('a skill with a file that FrontMCP cannot read is not listed, and s
   }
   expect(await uris()).toEqual([uri, 'skill://deploy/SKILL.md']);
 });
+
+it('a skill is served without a hidden folder behind a link, and without files that another skill has', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'skill-folders-'));
+  const files = {
+    'deploy/SKILL.md': '---\nname: deploy\ndescription: Deploy the app\n---\n\nDeploy it.\n',
+    'deploy/.private/notes.sh': 'not published',
+    'deploy/references/refunds/old.md': 'Another skill is served here',
+    'deploy/references/rules.md': 'Rules',
+    'acme/billing/refunds/SKILL.md':
+      '---\nname: refunds\ndescription: Refunds\nskillPath: [deploy, references, refunds]\n---\n\nRefund.\n',
+  };
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), content);
+  }
+  await symlink(join(root, 'deploy/.private'), join(root, 'deploy/scripts'));
+  const server = await TestServer.start({
+    command: 'npx tsx apps/e2e/demo-e2e-skills/src/main-skill-folders.ts',
+    project: 'demo-e2e-skills',
+    port: 0,
+    startupTimeout: 20_000,
+    env: { SKILL_FOLDERS: root },
+  });
+  try {
+    const { skills } = await (await frontMcpClient(server.info.baseUrl)).list();
+    const listed = skills.flatMap(({ resources }) => (resources === 'dynamic' ? [] : resources));
+
+    expect(decoded(listed.map(({ uri }) => uri))).toEqual([
+      'skill://deploy/SKILL.md',
+      'skill://deploy/references/refunds/SKILL.md',
+      'skill://deploy/references/rules.md',
+    ]);
+    const client = new McpStatelessClient({ url: `${server.info.baseUrl}/` });
+    await expect(client.readResource('skill://deploy/scripts/notes.sh')).rejects.toMatchObject({ code: -32602 });
+  } finally {
+    await server.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 40_000);
 
 it('a bundle whose root is / serves its skill files', async () => {
   const server = await TestServer.start({
