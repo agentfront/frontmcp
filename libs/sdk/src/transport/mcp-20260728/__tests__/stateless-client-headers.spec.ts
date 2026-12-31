@@ -1,6 +1,11 @@
 /** What the 2026-07-28 client writes into the headers and `_meta` of its requests. */
 import { negotiateRemoteProtocol } from '../../../remote-mcp/mcp-stateless-client.adapter';
-import { McpStatelessClient, McpStatelessError, type McpStatelessClientOptions } from '../client/mcp-stateless.client';
+import {
+  McpStatelessClient,
+  McpStatelessError,
+  TASKS_CLIENT_CAPABILITY,
+  type McpStatelessClientOptions,
+} from '../client/mcp-stateless.client';
 
 interface SentRequest {
   method: string;
@@ -42,7 +47,10 @@ describe('McpStatelessClient: headers', () => {
         if (method === 'tools/call') return { result: { resultType: 'task', ...task } };
         return { result: method === 'tasks/get' ? (states.shift() ?? {}) : {} };
       },
-      { handlers: { onElicit: () => ({ action: 'accept', content: {} }) } },
+      {
+        capabilities: TASKS_CLIENT_CAPABILITY,
+        handlers: { onElicit: () => ({ action: 'accept', content: {} }) },
+      },
     );
 
     await client.callTool('report');
