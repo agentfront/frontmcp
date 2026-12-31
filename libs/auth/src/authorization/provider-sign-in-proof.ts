@@ -5,6 +5,7 @@
 import { TokenNotAvailableError } from '../errors/auth-internal.errors';
 import type { IdJagSubjectTokenType } from '../id-jag/id-jag.client';
 import { decodeJwtPayloadSafe } from '../jwks/jwks.utils';
+import { DEFAULT_LOCK_TTL_MS, withStoreLock } from '../utils/store-lock';
 import type { TokenRefreshCallback, TokenStore } from './orchestrated.authorization';
 
 /** A token that proves a person's sign-in at an identity provider, and whom it names there. */
@@ -37,9 +38,10 @@ export function readIdToken(
 }
 
 /**
- * What proves the sign-in to `issuer` (compared as an exact string): its ID token, a renewed one once it is about to expire, or the refresh token
- * when the provider renews without an ID token. Undefined when the person has to sign in again: nothing is kept for
- * the sign-in, it was at another issuer, or `renew` is undefined or fails.
+ * What proves the sign-in to `issuer` (compared as an exact string): its ID token, a renewed one once it is about to
+ * expire, or the refresh token when the provider renews without an ID token. Undefined when the person has to sign in
+ * again: nothing is kept for the sign-in, it was at another issuer, or it cannot be renewed any more. One renewal runs
+ * at a time, also with those of `OrchestratedAuthorization`: a provider may take each refresh token only once.
  */
 export async function providerSignInProof(
   store: TokenStore,
@@ -47,25 +49,69 @@ export async function providerSignInProof(
   issuer: string,
   renew: TokenRefreshCallback | undefined,
 ): Promise<ProviderSignInProof | undefined> {
-  const { authorizationId, providerId } = signIn;
-  const idToken = await store.getIdToken?.(authorizationId, providerId);
-  const named = idToken ? readIdToken(idToken) : undefined;
-  if (!idToken || !named || named.issuer !== issuer) return undefined;
-  const person = { subject: named.subject, tenant: named.tenant };
-  if (isLive(named)) return { token: idToken, type: 'id_token', ...person };
+  const kept = await keptSignIn(store, signIn, issuer);
+  if (!kept || kept.isLive || !renew) return kept?.isLive ? kept.proof : undefined;
 
-  const refreshToken = await store.getRefreshToken(authorizationId, providerId);
-  if (!refreshToken || !renew) return undefined;
-  const renewed = await renewProviderTokens(store, renew, { ...signIn, refreshToken }).catch((error: unknown) => {
-    if (error instanceof TokenNotAvailableError) return undefined;
-    throw error;
-  });
-  if (!renewed) return undefined;
-  const renewedToken = renewed.idToken && readIdToken(renewed.idToken);
-  if (renewed.idToken && renewedToken && isLive(renewedToken)) {
-    return { token: renewed.idToken, type: 'id_token', ...person };
-  }
-  return { token: renewed.refreshToken, type: 'refresh_token', ...person };
+  const renewedMeanwhile = async () => {
+    const now = await keptSignIn(store, signIn, issuer);
+    return now?.isLive ? now.proof : null;
+  };
+  const renewNow = async () => {
+    const meanwhile = await renewedMeanwhile();
+    if (meanwhile) return meanwhile;
+    try {
+      return await renewedProof(store, signIn, kept.proof, renew);
+    } catch (error) {
+      // Refused when another instance spent the refresh token first: it may have stored the new tokens by now
+      const proof = await renewedMeanwhile();
+      if (proof) return proof;
+      if (error instanceof TokenNotAvailableError) return undefined;
+      throw error;
+    }
+  };
+  return withRenewalLock(store, signIn, renewNow, renewedMeanwhile);
+}
+
+/** The ID token kept for the sign-in at `issuer`, and whether it still lives. */
+async function keptSignIn(
+  store: TokenStore,
+  { authorizationId, providerId }: ProviderSignIn,
+  issuer: string,
+): Promise<{ proof: ProviderSignInProof; isLive: boolean } | undefined> {
+  const token = await store.getIdToken?.(authorizationId, providerId);
+  const named = token ? readIdToken(token) : undefined;
+  if (!token || named?.issuer !== issuer) return undefined;
+  const { subject, tenant } = named;
+  return { proof: { token, type: 'id_token', subject, tenant }, isLive: isLive(named) };
+}
+
+/** The proof a renewal gives for the person the kept one names; undefined when there is no refresh token. */
+async function renewedProof(
+  store: TokenStore,
+  signIn: ProviderSignIn,
+  { subject, tenant }: ProviderSignInProof,
+  renew: TokenRefreshCallback,
+): Promise<ProviderSignInProof | undefined> {
+  const refreshToken = await store.getRefreshToken(signIn.authorizationId, signIn.providerId);
+  if (!refreshToken) return undefined;
+  const renewed = await renewProviderTokens(store, renew, { ...signIn, refreshToken });
+  const named = renewed.idToken ? readIdToken(renewed.idToken) : undefined;
+  if (renewed.idToken && named && isLive(named)) return { token: renewed.idToken, type: 'id_token', subject, tenant };
+  return { token: renewed.refreshToken, type: 'refresh_token', subject, tenant };
+}
+
+/**
+ * Run `work` on the tokens of one sign-in while nobody else renews them, on any instance that shares the store.
+ * `meanwhile` may answer instead after each wait.
+ */
+export function withRenewalLock<R>(
+  store: TokenStore,
+  { authorizationId, providerId }: ProviderSignIn,
+  work: () => Promise<R>,
+  meanwhile?: () => Promise<R | null>,
+): Promise<R> {
+  const take = async () => store.lockRenewal?.(authorizationId, providerId);
+  return withStoreLock(take, DEFAULT_LOCK_TTL_MS, work, meanwhile);
 }
 
 /**
@@ -82,22 +128,33 @@ export async function renewProviderTokens(
 ): Promise<Awaited<ReturnType<TokenRefreshCallback>> & { refreshToken: string }> {
   const keptIdToken = (await store.getIdToken?.(authorizationId, providerId)) ?? undefined;
   const answer = await renew(providerId, refreshToken);
-  if (!(await store.hasTokens(authorizationId, providerId))) {
-    throw new TokenNotAvailableError(`The sign-in at provider "${providerId}" ended while it was renewed`);
-  }
   const idToken = keptIdToken && (answer.idToken ?? keptIdToken);
   if (keptIdToken && idToken && !namesSamePerson(keptIdToken, idToken)) {
     throw new TokenNotAvailableError(`Provider "${providerId}" renewed the sign-in with the ID token of somebody else`);
   }
   const renewed = { ...answer, refreshToken: answer.refreshToken ?? refreshToken, idToken };
-  await store.storeTokens(authorizationId, providerId, {
+  const tokens = {
     accessToken: renewed.accessToken,
     refreshToken: renewed.refreshToken,
     expiresAt: renewed.expiresIn ? Date.now() + renewed.expiresIn * 1000 : undefined,
     issuer: renewed.issuer,
     ...(idToken && { idToken }),
-  });
+  };
+  if (!(await replaceTokens(store, { authorizationId, providerId }, tokens))) {
+    throw new TokenNotAvailableError(`The sign-in at provider "${providerId}" ended while it was renewed`);
+  }
   return renewed;
+}
+
+async function replaceTokens(
+  store: TokenStore,
+  { authorizationId, providerId }: ProviderSignIn,
+  tokens: Parameters<TokenStore['storeTokens']>[2],
+): Promise<boolean> {
+  if (store.replaceTokens) return store.replaceTokens(authorizationId, providerId, tokens);
+  if (!(await store.hasTokens(authorizationId, providerId))) return false;
+  await store.storeTokens(authorizationId, providerId, tokens);
+  return true;
 }
 
 function isLive({ expiresAt }: { expiresAt: number }): boolean {

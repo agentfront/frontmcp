@@ -278,6 +278,47 @@ describe('StorageOrchestratedTokenStore', () => {
     });
   });
 
+  describe('replaceTokens', () => {
+    it.each([
+      ['plaintext', undefined],
+      ['encrypted', encKey()],
+    ])('stores renewed %s tokens only while there are some to replace', async (_mode, encryptionKey) => {
+      const store = new StorageOrchestratedTokenStore(adapter, { encryptionKey });
+      const renewed = { accessToken: 'new', refreshToken: 'refresh-2' };
+
+      expect(await store.replaceTokens('auth-1', 'github', renewed)).toBe(false);
+      expect(await store.hasTokens('auth-1', 'github')).toBe(false);
+
+      await store.storeTokens('auth-1', 'github', { accessToken: 'old', refreshToken: 'refresh-1' });
+      expect(await store.replaceTokens('auth-1', 'github', renewed)).toBe(true);
+      expect(await store.getAccessToken('auth-1', 'github')).toBe('new');
+      expect(await store.getRefreshToken('auth-1', 'github')).toBe('refresh-2');
+    });
+
+    it('stores nothing for a sign-in that ends at the moment they are stored', async () => {
+      const store = new StorageOrchestratedTokenStore(adapter);
+      await store.storeTokens('auth-1', 'github', { accessToken: 'old' });
+      const get = adapter.get.bind(adapter);
+      jest.spyOn(adapter, 'get').mockImplementationOnce(async (key) => {
+        const stored = await get(key);
+        await adapter.delete(key);
+        return stored;
+      });
+
+      expect(await store.replaceTokens('auth-1', 'github', { accessToken: 'new' })).toBe(false);
+      expect(await store.hasTokens('auth-1', 'github')).toBe(false);
+    });
+
+    it('stores them in a store that cannot compare', async () => {
+      jest.spyOn(adapter, 'setIfEquals').mockRejectedValue(new StorageNotSupportedError('setIfEquals', 'this one'));
+      const store = new StorageOrchestratedTokenStore(adapter);
+      await store.storeTokens('auth-1', 'github', { accessToken: 'old' });
+
+      expect(await store.replaceTokens('auth-1', 'github', { accessToken: 'new' })).toBe(true);
+      expect(await store.getAccessToken('auth-1', 'github')).toBe('new');
+    });
+  });
+
   describe('copyTokens', () => {
     it.each([
       ['plaintext', undefined],

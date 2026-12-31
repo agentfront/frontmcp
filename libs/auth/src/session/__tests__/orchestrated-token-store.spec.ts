@@ -629,6 +629,43 @@ describe('InMemoryOrchestratedTokenStore', () => {
   // -----------------------------------------------------------------------
   // copyTokens
   // -----------------------------------------------------------------------
+  describe('replaceTokens', () => {
+    it.each([
+      ['plaintext', undefined],
+      ['encrypted', makeEncryptionKey()],
+    ])('stores renewed %s tokens only while there are some to replace', async (_mode, encryptionKey) => {
+      const store = createStore({ encryptionKey });
+      const renewed = { accessToken: 'new', refreshToken: 'refresh-2' };
+
+      expect(await store.replaceTokens('auth-1', 'github', renewed)).toBe(false);
+      expect(await store.hasTokens('auth-1', 'github')).toBe(false);
+
+      await store.storeTokens('auth-1', 'github', { accessToken: 'old', refreshToken: 'refresh-1' });
+      expect(await store.replaceTokens('auth-1', 'github', renewed)).toBe(true);
+      expect(await store.getAccessToken('auth-1', 'github')).toBe('new');
+      expect(await store.getRefreshToken('auth-1', 'github')).toBe('refresh-2');
+
+      store.dispose();
+    });
+  });
+
+  it('gives the lock on a renewal to one at a time, and again once it is released or has lapsed', async () => {
+    const store = createStore();
+    const start = Date.now();
+    const first = await store.lockRenewal('auth-1', 'github');
+    expect(await store.lockRenewal('auth-1', 'github')).toBeNull();
+    expect(await store.lockRenewal('auth-1', 'slack')).not.toBeNull();
+
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(start + 60_000);
+    const second = await store.lockRenewal('auth-1', 'github');
+    await first?.release();
+    expect(await store.lockRenewal('auth-1', 'github')).toBeNull();
+    await second?.release();
+    expect(await store.lockRenewal('auth-1', 'github')).not.toBeNull();
+    clock.mockRestore();
+    store.dispose();
+  });
+
   describe('copyTokens', () => {
     it.each([
       ['plaintext', undefined],

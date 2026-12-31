@@ -5,10 +5,10 @@ import type { EncryptedBlob } from '@frontmcp/utils';
 import { NoProviderIdError, TokenNotAvailableError, TokenStoreRequiredError } from '../errors/auth-internal.errors';
 import type { ProviderSnapshot } from '../session/session.types';
 import { deriveAuthorizationId } from '../utils/authorization-id.utils';
-import { DEFAULT_LOCK_TTL_MS, withStoreLock, type StoreLock } from '../utils/store-lock';
+import { type StoreLock } from '../utils/store-lock';
 import { AuthorizationBase } from './authorization.class';
 import type { AuthMode, AuthorizationCreateCtx, AuthUser } from './authorization.types';
-import { renewProviderTokens } from './provider-sign-in-proof';
+import { renewProviderTokens, withRenewalLock } from './provider-sign-in-proof';
 
 /**
  * Token store interface for orchestrated mode
@@ -81,6 +81,18 @@ export interface TokenStore {
    * @param toAuthId - Target authorization ID
    */
   copyTokens?(fromAuthId: string, toAuthId: string): Promise<void>;
+
+  /**
+   * Store a provider's renewed tokens, only while it still has some here: a sign-in that ended meanwhile stays ended.
+   * Optional: without it, a renewal checks that first and then stores them, which is two steps.
+   *
+   * @returns false when the provider has no tokens any more, and nothing was stored
+   */
+  replaceTokens?(
+    authorizationId: string,
+    providerId: string,
+    tokens: Parameters<TokenStore['storeTokens']>[2],
+  ): Promise<boolean>;
 
   /**
    * Take the lock on renewing a provider's tokens, held on every instance that shares the store until it is released
@@ -393,12 +405,7 @@ export class OrchestratedAuthorization extends AuthorizationBase {
         throw error;
       }
     };
-    return withStoreLock(
-      async () => tokenStore.lockRenewal?.(this.id, providerId),
-      DEFAULT_LOCK_TTL_MS,
-      renew,
-      renewedElsewhere,
-    );
+    return withRenewalLock(tokenStore, { authorizationId: this.id, providerId }, renew, renewedElsewhere);
   }
 
   private async renewToken(

@@ -84,6 +84,7 @@ import {
   verifyPkce,
   WagRegistry,
   wagRegistryMacKey,
+  withRenewalLock,
   type AssertionGrantsOptions,
   type AuthoritiesClaimsMapping,
   type AuthorizationStore,
@@ -2214,6 +2215,33 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     }
   }
 
+  /**
+   * Remove the provider tokens a refresh copied from `sourceId` to `copyId`. They are copied once more while nobody
+   * renews them: a renewal may have replaced the first copy's refresh token, and a sign-in that ended meanwhile ends.
+   */
+  private async replaceProviderTokens(sourceId: string, copyId: string): Promise<void> {
+    const store = this.orchestratedTokenStore;
+    try {
+      const copied = (await store.getProviderIds(copyId)).sort();
+      const copyAgain = async () => {
+        const kept = await store.getProviderIds(sourceId);
+        await store.copyTokens?.(sourceId, copyId);
+        const ended = copied.filter((providerId) => !kept.includes(providerId));
+        await Promise.all(ended.map((providerId) => store.deleteTokens(copyId, providerId)));
+        await this.discardProviderTokens(sourceId);
+      };
+      // In one order everywhere, so two refreshes never wait for each other
+      const whileNobodyRenews = copied.reduceRight(
+        (work, providerId) => () => withRenewalLock(store, { authorizationId: sourceId, providerId }, work),
+        copyAgain,
+      );
+      await whileNobodyRenews();
+    } catch (err) {
+      this.logger.warn(`Failed to copy renewed provider tokens: ${err}`);
+      await this.discardProviderTokens(sourceId);
+    }
+  }
+
   /** Remove the upstream provider tokens stored under `authorizationId`; a failure leaves them to expire. */
   private async discardProviderTokens(authorizationId: string): Promise<void> {
     const store = this.orchestratedTokenStore;
@@ -2381,7 +2409,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       this.logger.warn('Refresh token was redeemed by a concurrent request');
       return { error: 'invalid_grant', error_description: 'Refresh token is invalid or expired' };
     }
-    if (sourceId && copiedTo) await this.discardProviderTokens(sourceId);
+    if (sourceId && copiedTo) await this.replaceProviderTokens(sourceId, copiedTo);
     // A store that cannot copy moves them now; the rotated record names their new place once the move succeeded.
     if (sourceId && !this.orchestratedTokenStore.copyTokens) {
       const movedTo = await this.moveProviderTokens(sourceId, accessToken);

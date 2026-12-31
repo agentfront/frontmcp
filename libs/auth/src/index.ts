@@ -523,6 +523,7 @@ export {
   type OrchestratedTokenStore,
   type TokenRefreshCallback,
   providerSignInProof,
+  withRenewalLock,
   readIdToken,
   type ProviderSignIn,
   type ProviderSignInProof,

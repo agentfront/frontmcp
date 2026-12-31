@@ -170,6 +170,7 @@ export class EnterpriseWorld {
 
   private async identityProvider(path: string, request: Request): Promise<Response> {
     if (path === '/.well-known/openid-configuration') return json({ issuer: IDP, token_endpoint: `${IDP}/token` });
+    if (path === '/jwks') return json(await this.publicKeys());
     if (path !== '/token') return json({}, 404);
     const form = new URLSearchParams(await request.text());
     if (form.get('grant_type') !== 'urn:ietf:params:oauth:grant-type:token-exchange') return this.browserSignIn(form);

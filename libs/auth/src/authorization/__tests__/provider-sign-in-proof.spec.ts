@@ -1,6 +1,10 @@
 /** What proves a person's sign-in at an upstream provider comes from the record of that one sign-in. */
+import { MemoryStorageAdapter } from '@frontmcp/utils';
+
 import { InMemoryOrchestratedTokenStore } from '../../session/orchestrated-token.store';
-import type { TokenRefreshCallback } from '../orchestrated.authorization';
+import { StorageOrchestratedTokenStore } from '../../session/storage-orchestrated-token.store';
+import { deriveAuthorizationId } from '../../utils/authorization-id.utils';
+import { OrchestratedAuthorization, type TokenRefreshCallback, type TokenStore } from '../orchestrated.authorization';
 import { providerSignInProof } from '../provider-sign-in-proof';
 
 const IDP = 'https://idp.example';
@@ -110,6 +114,65 @@ describe('what proves a sign-in at the provider', () => {
     await expect(providerSignInProof(store, signIn, IDP, renew)).resolves.toBeUndefined();
     await expect(store.getIdToken('sign-in-1', 'idp')).resolves.toBe(endedId);
     await expect(store.getRefreshToken('sign-in-1', 'idp')).resolves.toBe('rt-1');
+  });
+
+  describe('from a provider that takes each refresh token once', () => {
+    const token = 'header.payload.signature';
+    const signedIn = { authorizationId: deriveAuthorizationId(token), providerId: 'idp' };
+    const adapter = new MemoryStorageAdapter();
+    let spent: string[];
+
+    const rotating: TokenRefreshCallback = async (_providerId, refreshToken) => {
+      const isRefused = spent.includes(refreshToken);
+      spent.push(refreshToken);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      if (isRefused) throw new Error('invalid_grant');
+      return { accessToken: 'at-2', refreshToken: `${refreshToken}+`, idToken: keptId, issuer: IDP, expiresIn: 300 };
+    };
+
+    beforeEach(() => adapter.connect());
+    afterEach(() => adapter.disconnect());
+
+    const inMemory = () => {
+      const store = vault();
+      return [store, store];
+    };
+    const shared = () => [new StorageOrchestratedTokenStore(adapter), new StorageOrchestratedTokenStore(adapter)];
+
+    it.each<[string, () => TokenStore[]]>([
+      ['calls of one instance', inMemory],
+      ['two instances that share a store', shared],
+    ])('is renewed once for %s, also beside a call for the access token', async (_case, storesOf) => {
+      spent = [];
+      const [one, other] = storesOf();
+      const ended = { accessToken: 'at', refreshToken: 'rt-1', idToken: endedId, expiresAt: Date.now() - 1000 };
+      await one.storeTokens(signedIn.authorizationId, signedIn.providerId, ended);
+      const options = { token, user: { sub: 'ada' }, tokenStore: other, onTokenRefresh: rotating };
+
+      const answers = await Promise.all([
+        providerSignInProof(one, signedIn, IDP, rotating),
+        providerSignInProof(other, signedIn, IDP, rotating),
+        OrchestratedAuthorization.create(options).getToken('idp'),
+      ]);
+
+      expect(answers).toEqual([
+        expect.objectContaining({ token: keptId, type: 'id_token' }),
+        expect.objectContaining({ token: keptId, type: 'id_token' }),
+        'at-2',
+      ]);
+      expect(spent).toEqual(['rt-1']);
+      expect(await one.getRefreshToken(signedIn.authorizationId, 'idp')).toBe('rt-1+');
+    });
+  });
+
+  it('is what another instance stored while its own renewal was refused', async () => {
+    const store = vault();
+    await keep(store, endedId, 'rt-1');
+    const renew: TokenRefreshCallback = async () => {
+      await keep(store, keptId, 'rt-2');
+      throw new Error('invalid_grant');
+    };
+    await expect(providerSignInProof(store, signIn, IDP, renew)).resolves.toMatchObject({ token: keptId });
   });
 
   it('never keeps an ID token for a sign-in that kept none', async () => {
