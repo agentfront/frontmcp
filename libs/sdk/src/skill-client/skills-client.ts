@@ -136,14 +136,18 @@ function canonicalUri(uri: string): string | undefined {
   }
 }
 
-/** A URI that names the same file as another one has the same key, however either percent-encodes it. */
+/**
+ * A URI that names the same file as another one has the same key, however either percent-encodes its path. A query or
+ * fragment stays as it is, so `a?b` is another file than `a%3Fb`.
+ */
 function fileKeyOf(uri: string): string | undefined {
   const canonical = canonicalUri(uri);
+  if (canonical === undefined) return undefined;
+  const pathEnd = canonical.search(/[?#]/);
+  const path = pathEnd === -1 ? canonical : canonical.slice(0, pathEnd);
   try {
-    return canonical
-      ?.split('/')
-      .map((segment) => encodeURIComponent(decodeURIComponent(segment)))
-      .join('/');
+    const segments = path.split('/').map((segment) => encodeURIComponent(decodeURIComponent(segment)));
+    return segments.join('/') + canonical.slice(path.length);
   } catch {
     return canonical;
   }

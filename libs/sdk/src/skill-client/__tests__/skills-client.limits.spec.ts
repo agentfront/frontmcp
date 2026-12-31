@@ -102,6 +102,20 @@ describe('SkillsExtensionClient files', () => {
     await expect(client.read(twoSpellings)).rejects.toMatchObject({ reason: 'entry' });
   });
 
+  it('takes a query for no part of a name', async () => {
+    const encoded = `${ROOT}/notes%3Fdraft`;
+    const { client } = clientOf(() => ({ contents: [{ uri: `${ROOT}/notes?draft`, text: 'q' }] }));
+
+    await expect(client.read(entryWith(fileOf(encoded, 'q')), 'notes?draft')).rejects.toMatchObject({
+      reason: 'unlisted',
+    });
+    // Nor is an answer for one address the file at the other
+    await expect(client.read(entryWith(fileOf(encoded, 'q')), 'notes%3Fdraft')).rejects.toThrow('returned no contents');
+    await expect(client.read(entryWith(fileOf(`${ROOT}/notes`, 'q')), '%6Eotes?x')).rejects.toMatchObject({
+      reason: 'unlisted',
+    });
+  });
+
   it.each([
     ['two contents for the file', [{ text: 'x' }, { text: 'y' }]],
     ['text and a blob', [{ text: 'x', blob: 'eA==' }]],
