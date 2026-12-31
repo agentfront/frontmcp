@@ -3,6 +3,7 @@
  * the token's claims, and how a server says so itself where its identity provider marks machines another way.
  */
 import { WAG_GRANT_PROFILE } from '../../assertion-grants/wag/wag.constants';
+import { machineClientOf } from '../../authorization/machine-client';
 
 /**
  * `'person'`: a person signed in. `'machine'`: a client acting for itself. `'anonymous'`: no one signed in, or the
@@ -46,7 +47,10 @@ export interface WorkloadPrincipal {
  * @experimental
  */
 export interface PrincipalDetectionOptions {
-  /** The token was issued by this server (its own `iss`, local or remote mode); only then is a WAG `gty` a workload. */
+  /**
+   * The token was issued by this server (its own `iss`, local or remote mode); only then is a WAG `gty` a workload. A
+   * machine is then a client whose subject this server wrote (`client:...`), and nobody else.
+   */
   issuedHere?: boolean;
 }
 
@@ -202,8 +206,13 @@ export function detectPrincipal(
   };
   if (sub === '' || sub.startsWith('anon:')) return { kind: 'anonymous', ...details };
   const subjectIsClient = ['client_id', 'azp', 'cid', 'appid'].some((key) => stringClaim(claims, key) === sub);
-  const machine = namesClientToken(claims) || subjectIsClient;
-  return { kind: machine ? 'machine' : 'person', ...details };
+  // This server names its clients in a namespace no person signs in under, whatever else a provider says of one
+  const machine =
+    options.issuedHere === true ? machineClientOf(claims) !== undefined : namesClientToken(claims) || subjectIsClient;
+  if (machine) return { kind: 'machine', ...details };
+  const { grantType: named, ...person } = details;
+  const isOwnWord = options.issuedHere !== true || named !== 'client_credentials';
+  return { kind: 'person', ...person, ...(named !== undefined && isOwnWord && { grantType: named }) };
 }
 
 /** The grant a token's `gty` names; a WAG `gty` names one only on a token this server issued. */

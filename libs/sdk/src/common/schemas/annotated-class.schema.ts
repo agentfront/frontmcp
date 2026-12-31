@@ -86,7 +86,7 @@ export const annotatedFrontMcpAppSchema = z.custom<AnnotatedClass | RemoteAppMet
   },
   {
     error: (issue) =>
-      staticCredentialRefusal(issue.input) ??
+      remoteAuthRefusal(issue.input) ??
       'apps items must be annotated with @App() | @FrontMcpApp(), or be a valid remote app or lazy app ({ name, lazy }) configuration.',
   },
 );
@@ -97,13 +97,17 @@ function isRemoteAppConfig(item: unknown): item is RemoteAppMetadata {
   return typeof app?.urlType === 'string' && typeof app.url === 'string' && typeof app.name === 'string';
 }
 
-/** The message for a remote app without a static credential: it names the app and the field, never the value. */
-function staticCredentialRefusal(item: unknown): string | undefined {
+/** What is wrong with the `remoteAuth` of a remote app: it names the app and the field, never a value. */
+function remoteAuthRefusal(item: unknown): string | undefined {
   if (!isRemoteAppConfig(item)) return undefined;
-  const field = 'remoteAuth.credentials.value';
   const { error } = frontMcpRemoteAppMetadataSchema.safeParse(item);
-  if (!error?.issues.some(({ path }) => path.join('.') === field)) return undefined;
-  return `Remote app "${item.name}": ${field} must be a string that is not empty or blank.`;
+  const issue = error?.issues.find(({ path }) => path[0] === 'remoteAuth');
+  if (!issue) return undefined;
+  const field = issue.path.join('.');
+  if (field === 'remoteAuth.credentials.value') {
+    return `Remote app "${item.name}": ${field} must be a string that is not empty or blank.`;
+  }
+  return `Remote app "${item.name}": ${field}: ${issue.message}`;
 }
 
 export const annotatedFrontMcpProvidersSchema = z.custom<ProviderType>(

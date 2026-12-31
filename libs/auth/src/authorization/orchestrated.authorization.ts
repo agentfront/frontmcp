@@ -5,9 +5,10 @@ import type { EncryptedBlob } from '@frontmcp/utils';
 import { NoProviderIdError, TokenNotAvailableError, TokenStoreRequiredError } from '../errors/auth-internal.errors';
 import type { ProviderSnapshot } from '../session/session.types';
 import { deriveAuthorizationId } from '../utils/authorization-id.utils';
-import { DEFAULT_LOCK_TTL_MS, withStoreLock, type StoreLock } from '../utils/store-lock';
+import { type StoreLock } from '../utils/store-lock';
 import { AuthorizationBase } from './authorization.class';
 import type { AuthMode, AuthorizationCreateCtx, AuthUser } from './authorization.types';
+import { renewProviderTokens, withRenewalLocks } from './provider-sign-in-proof';
 
 /**
  * Token store interface for orchestrated mode
@@ -25,6 +26,12 @@ export interface TokenStore {
   getRefreshToken(authorizationId: string, providerId: string): Promise<string | null>;
 
   /**
+   * Retrieve the decrypted ID token of the sign-in at a provider. Optional: without it no remote app can exchange a
+   * sign-in kept here (`remoteAuth: { mode: 'enterprise' }`).
+   */
+  getIdToken?(authorizationId: string, providerId: string): Promise<string | null>;
+
+  /**
    * Store tokens for a provider (encrypted)
    */
   storeTokens(
@@ -36,6 +43,8 @@ export interface TokenStore {
       expiresAt?: number;
       /** The authorization server the tokens came from; the provider's current one when omitted. */
       issuer?: string;
+      /** The ID token of the sign-in, given only when a remote app needs it. */
+      idToken?: string;
     },
   ): Promise<void>;
 
@@ -74,6 +83,18 @@ export interface TokenStore {
   copyTokens?(fromAuthId: string, toAuthId: string): Promise<void>;
 
   /**
+   * Store a provider's renewed tokens, only while it still has some here: a sign-in that ended meanwhile stays ended.
+   * Optional: without it, a renewal checks that first and then stores them, which is two steps.
+   *
+   * @returns false when the provider has no tokens any more, and nothing was stored
+   */
+  replaceTokens?(
+    authorizationId: string,
+    providerId: string,
+    tokens: Parameters<TokenStore['storeTokens']>[2],
+  ): Promise<boolean>;
+
+  /**
    * Take the lock on renewing a provider's tokens, held on every instance that shares the store until it is released
    * or lapses. Optional: without it, two instances may send the provider the same refresh token.
    *
@@ -94,6 +115,8 @@ export type TokenRefreshCallback = (
   expiresIn?: number;
   /** The authorization server that renewed the tokens. */
   issuer?: string;
+  /** The ID token the provider answered with, if any. */
+  idToken?: string;
 }>;
 
 /**
@@ -382,12 +405,7 @@ export class OrchestratedAuthorization extends AuthorizationBase {
         throw error;
       }
     };
-    return withStoreLock(
-      async () => tokenStore.lockRenewal?.(this.id, providerId),
-      DEFAULT_LOCK_TTL_MS,
-      renew,
-      renewedElsewhere,
-    );
+    return withRenewalLocks(tokenStore, this.id, [providerId], renew, renewedElsewhere);
   }
 
   private async renewToken(
@@ -402,15 +420,10 @@ export class OrchestratedAuthorization extends AuthorizationBase {
       );
     }
 
-    // Perform refresh
-    const result = await onTokenRefresh(providerId, refreshToken);
-
-    // Store new tokens; a provider that doesn't rotate refresh tokens leaves the current one valid
-    await tokenStore.storeTokens(this.id, providerId, {
-      accessToken: result.accessToken,
-      refreshToken: result.refreshToken ?? refreshToken,
-      expiresAt: result.expiresIn ? Date.now() + result.expiresIn * 1000 : undefined,
-      issuer: result.issuer,
+    const result = await renewProviderTokens(tokenStore, onTokenRefresh, {
+      authorizationId: this.id,
+      providerId,
+      refreshToken,
     });
 
     // Update provider state

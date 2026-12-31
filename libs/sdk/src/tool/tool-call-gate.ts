@@ -13,8 +13,10 @@
  */
 
 import { resolveRequiredScopes, type AuthoritiesMetadata } from '@frontmcp/auth';
+import type { AuthInfo } from '@frontmcp/protocol';
 import { escapeControlCharacters } from '@frontmcp/utils';
 
+import { findPersonTool } from '../app/person-entries.utils';
 import { loadRemoteAppCapabilities } from '../app/remote-capabilities.utils';
 import { argumentsAsParsed } from '../builtin/authorities/authorities-input';
 import { type ScopeEntry, type ToolEntry } from '../common';
@@ -194,7 +196,9 @@ export async function toolCallRefusal(scope: Scope, input: ToolCallGateInput): P
     await loadRemoteAppCapabilities(scope, (appId, error) =>
       scope.logger.warn(`Failed to load capabilities for remote app ${appId}: ${error.message}`),
     );
-    tool = lookupTool(scope, input.name);
+    tool =
+      lookupTool(scope, input.name) ??
+      (await findPersonTool(scope, input.name, authInfoOf(input.ctx) as Partial<AuthInfo>));
     reason = await hiddenToolReason(scope, tool, input);
   } catch (error) {
     // The flow checks the same again, and answers what failed here

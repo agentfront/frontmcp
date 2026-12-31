@@ -494,20 +494,41 @@ export interface UpstreamProviderOptions {
 export interface LocalDcrClient {
   /** Stable, pre-assigned client identifier. */
   clientId: string;
-  /** Confidential-client secret. Omit for public (PKCE) clients. */
-  clientSecret?: string;
+  /**
+   * Confidential-client secret. Omit for public (PKCE) clients. To replace a secret without a pause, set
+   * `[newSecret, oldSecret]`: both work until the old one is removed. That ends none of the client's tokens.
+   */
+  clientSecret?: string | [string] | [string, string];
   /** Exact redirect URIs this client may use: at least one for the `authorization_code` grant. */
   redirectUris?: string[];
   /** Human-readable client name for consent/login screens. */
   clientName?: string;
   /**
-   * Token-endpoint auth method. `private_key_jwt` needs {@link jwks} and is for a client of the `client_credentials`
-   * and jwt-bearer grants only.
+   * Token-endpoint auth method. `private_key_jwt` needs {@link jwks} or {@link jwksUri}, and is for a client of the
+   * `client_credentials` and jwt-bearer grants only.
    * @default 'none'
    */
   tokenEndpointAuthMethod?: 'none' | 'client_secret_basic' | 'client_secret_post' | 'private_key_jwt';
   /** The public keys a `private_key_jwt` client signs its client assertions with (RFC 7523). */
   jwks?: JSONWebKeySet;
+  /**
+   * Where the client publishes those keys, instead of `jwks`: https at a public address, or http on a loopback host,
+   * without a redirect. They are kept for ten minutes, and read again for a key the set lacks, at most every 30 seconds.
+   * While the address does not answer, or answers 5xx, 408 or 429, the last set counts for an hour at most; an empty set
+   * ends it.
+   */
+  jwksUri?: string;
+  /**
+   * The life of the tokens the client gets for itself (`client_credentials`), in seconds. At most 3600.
+   * @default 3600
+   */
+  accessTokenTtlSeconds?: number;
+  /**
+   * The ids of the apps the client may use for itself (`client_credentials`), on a server with `incrementalAuth`.
+   * Unset, an app is allowed when its entries declare scopes (`authProviders`) and the token has all of them; an app
+   * that declares none is not. The whole app is open then, also its entries that declare none.
+   */
+  apps?: string[];
   /**
    * Allowed grant types, enforced at the token endpoint: without `refresh_token`, the client gets no refresh token.
    * `client_credentials` (RFC 6749 §4.4) also needs {@link LocalAuthOptionsInterface.clientCredentials}, and a client
@@ -582,6 +603,28 @@ export interface LocalDcrConfig {
    * server has one, else in this process.
    */
   rateLimit?: { maxRequests: number; windowMs?: number };
+}
+
+/** How `private_key_jwt` clients sign the assertions they authenticate with at `/oauth/token` (RFC 7523, RFC 10070). */
+export interface ClientAssertionsConfig {
+  /**
+   * The clients whose assertions may name this server's token endpoint instead of its issuer. RFC 10070 allows the
+   * issuer alone, so every other client is held to it. An entry is a client id, or an http(s) URL ending in `/` for
+   * every client known by a URL below it. The endpoint must be the one the server's metadata publishes, and the only
+   * audience. A `dcr.clients` entry counts only when its own id is listed.
+   *
+   * The list replaces the default one: `[...TOKEN_ENDPOINT_AUDIENCE_CLIENTS, 'my-client']` adds to it, and `[]` holds
+   * every client to the issuer.
+   * @default TOKEN_ENDPOINT_AUDIENCE_CLIENTS: ChatGPT, which signs for the token endpoint, and Claude, which does not say
+   */
+  tokenEndpointAudienceClients?: string[];
+  /**
+   * Accept a token storage that records the used assertions of `dcr.clients` in this instance only (no conditional
+   * write, or memory in a distributed or serverless deployment), so each instance accepts an assertion once. Such a
+   * storage fails startup otherwise. `assertionGrants.allowPerInstanceReplay` counts for them too.
+   * @default false
+   */
+  allowPerInstanceReplay?: boolean;
 }
 
 /**
@@ -1400,7 +1443,10 @@ export interface LocalAuthOptionsInterface {
    * Accept the `client_credentials` grant (RFC 6749 §4.4) at `/oauth/token`, for an agent acting for itself with no
    * user. Only a `dcr.clients` entry that lists `client_credentials` in its `grantTypes` and authenticates (a client
    * secret, or `private_key_jwt`) may use it. The token's subject is `client:<client id>`, which no
-   * person signs in under, so it never shares a person's per-user state; it is a `machine` principal, carries the client's `scope` at most, and comes without a refresh token.
+   * person signs in under, so it never shares a person's per-user state; it is a `machine` principal, carries the
+   * client's `scope` at most, and comes without a refresh token. The token, and the work the client started, end once
+   * the entry is gone, lacks the grant or a scope of the token, or authenticates with a key instead of a secret (or the
+   * other way round).
    * @default false
    */
   clientCredentials?: boolean;
@@ -1441,6 +1487,8 @@ export interface LocalAuthOptionsInterface {
   stdio?: StdioIdentityOptions;
   /** JWT authorization grants `/oauth/token` redeems (RFC 7523), one entry per issuer and profile; unset, none. */
   assertionGrants?: AssertionGrantsOptions;
+  /** How `private_key_jwt` clients sign their client assertions. See {@link ClientAssertionsConfig}. */
+  clientAssertions?: ClientAssertionsConfig;
   /** Replaced by {@link LocalAuthOptionsInterface.assertionGrants}, with `profile: 'id-jag'` on each issuer. */
   idJag?: never;
   /**
@@ -1518,6 +1566,8 @@ export interface RemoteAuthOptionsInterface {
   stdio?: StdioIdentityOptions;
   /** JWT authorization grants redeemed at `/oauth/token`. See {@link LocalAuthOptionsInterface.assertionGrants}. */
   assertionGrants?: AssertionGrantsOptions;
+  /** How `private_key_jwt` clients sign their client assertions. See {@link ClientAssertionsConfig}. */
+  clientAssertions?: ClientAssertionsConfig;
   /** Replaced by {@link LocalAuthOptionsInterface.assertionGrants}, with `profile: 'id-jag'` on each issuer. */
   idJag?: never;
   /**
@@ -1532,6 +1582,12 @@ export interface RemoteAuthOptionsInterface {
    * development only, for loopback redirect URIs. See {@link LocalDcrConfig}.
    */
   dcr?: LocalDcrConfig;
+  /**
+   * Accept the `client_credentials` grant beside the people of the provider. See
+   * {@link LocalAuthOptionsInterface.clientCredentials}. Nothing the provider says makes one of them a machine.
+   * @default false
+   */
+  clientCredentials?: boolean;
 }
 
 // ============================================

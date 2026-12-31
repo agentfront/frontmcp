@@ -4,6 +4,7 @@ import {
   deriveAuthorizationId,
   grantTimesOfToken,
   isAssertionGrantToken,
+  machineClientOf,
   namesGrantToExpand,
   signInClaimsOf,
   signIncrementalAuthTicket,
@@ -13,6 +14,7 @@ import {
 import type { AuthInfo } from '@frontmcp/protocol';
 
 import type { EntryLineage, EntryOwnerRef, ScopeEntry } from '../common';
+import { normalizeToolAuthProviders } from '../common/metadata/tool.metadata';
 import { AuthorizationRequiredError } from '../errors/authorization-required.error';
 import type ProviderRegistry from '../provider/provider.registry';
 import { appOwnerIdOf } from '../utils/lineage.utils';
@@ -67,6 +69,32 @@ export function grantedRegistration<Entry extends { owner: EntryOwnerRef; provid
   return isGranted(found) ? found : (registry.registrationsOf(found).find(isGranted) ?? found);
 }
 
+/**
+ * The apps a client may use with `scopes` when its entry lists none: those whose entries declare scopes
+ * (`authProviders`), all of which it has.
+ */
+export function appsForScopes(
+  scope: Pick<ScopeEntry, 'apps' | 'providers' | 'tools' | 'resources' | 'prompts' | 'agents'>,
+  scopes: readonly string[],
+): string[] {
+  const declared = new Map<string, Set<string>>();
+  const note = (entry: Parameters<typeof appIdOfEntry>[1] & { metadata: object }, lineage?: EntryLineage) => {
+    const { authProviders } = entry.metadata as { authProviders?: unknown };
+    const needed = normalizeToolAuthProviders(authProviders).flatMap((provider) => provider.scopes ?? []);
+    const appId = needed.length > 0 ? appIdOfEntry(scope, entry, lineage) : undefined;
+    if (appId !== undefined) declared.set(appId, new Set([...(declared.get(appId) ?? []), ...needed]));
+  };
+  for (const tool of scope.tools.getTools(true)) note(tool, scope.tools.lineageOf(tool));
+  for (const resource of [...scope.resources.getResources(true), ...scope.resources.getResourceTemplates()]) {
+    note(resource, scope.resources.lineageOf(resource));
+  }
+  for (const prompt of scope.prompts.getPrompts(true)) note(prompt, scope.prompts.lineageOf(prompt));
+  for (const agent of scope.agents.getAgents(true)) note(agent);
+  return [...declared]
+    .filter(([, needed]) => [...needed].every((name) => scopes.includes(name)))
+    .map(([appId]) => appId);
+}
+
 /** Refuse a caller whose token was not granted the entry's app, with the page to authorize it, as a tool call does. */
 export function assertAppGranted(
   scope: AppGrantScope & Pick<ScopeEntry, 'fullPath'>,
@@ -90,14 +118,22 @@ interface AppRefusal {
 
 /**
  * The refusal of a caller whose token was not granted an app: with the page to authorize it, or for the token of an
- * assertion grant (an ID-JAG or a WAG) without one. Its entry's `apps` say what it reaches, and no page adds to them.
+ * assertion grant (an ID-JAG or a WAG) or of a client itself without one. Its entry's `apps` say what it reaches, and
+ * no page adds to them.
  */
 export function appNotGrantedError(
   scope: Pick<ScopeEntry, 'auth' | 'fullPath'>,
   { appId, entryName, toolId = entryName, requiredScopes }: AppRefusal,
   authInfo: Partial<AuthInfo> | undefined,
 ): AuthorizationRequiredError {
-  if (holdsAssertionGrantToken(scope, authInfo)) {
+  const issued = claimsIssuedHere(scope, authInfo);
+  if (issued && machineClientOf(issued)) {
+    const message =
+      `${toolId} can't be used: the app ${appId} is not granted to this client. ` +
+      'The administrator of this server decides which apps it can use.';
+    return new AuthorizationRequiredError({ appId, toolId, message });
+  }
+  if (issued && isAssertionGrantToken(issued)) {
     const message =
       `${toolId} can't be used: the app ${appId} is not granted to this account. ` +
       "Your organization's administrator decides which apps it can use.";
@@ -113,11 +149,13 @@ function tokenUserOf(authInfo: Partial<AuthInfo> | undefined): AuthInfo['user'] 
   return extraUser?.sub ? extraUser : authInfo?.user;
 }
 
-/** Whether this server issued the caller's token for an assertion grant: only one with a signing secret issues tokens. */
-function holdsAssertionGrantToken(scope: Pick<ScopeEntry, 'auth'>, authInfo: Partial<AuthInfo> | undefined): boolean {
+/** The claims of a token this server issued: only one with a signing secret issues tokens. */
+function claimsIssuedHere(
+  scope: Pick<ScopeEntry, 'auth'>,
+  authInfo: Partial<AuthInfo> | undefined,
+): Record<string, unknown> | undefined {
   const { signingSecret } = (scope.auth ?? {}) as { signingSecret?: string };
-  const user = tokenUserOf(authInfo);
-  return !!signingSecret && user !== undefined && isAssertionGrantToken(user as Record<string, unknown>);
+  return signingSecret ? (tokenUserOf(authInfo) as Record<string, unknown> | undefined) : undefined;
 }
 
 /**

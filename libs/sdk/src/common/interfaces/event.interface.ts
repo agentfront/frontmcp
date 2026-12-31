@@ -1,3 +1,4 @@
+import { type MachineClientRef } from '@frontmcp/auth';
 import { type FuncType, type Type } from '@frontmcp/di';
 import type { EventDeliveryMode, EventOccurrence } from '@frontmcp/protocol';
 
@@ -27,6 +28,8 @@ export interface EventSubscriber {
    * @experimental
    */
   workload?: { entry: string; issuer: string };
+  /** The client that subscribed for itself (`client_credentials`): what it authenticated with, and its scopes. */
+  client?: MachineClientRef;
   /** The `auth.assertionGrants` entry of a person an ID-JAG named, as their token names it, whatever `claims` hold. */
   idJagEntry?: { entry: string; issuer: string };
 }
@@ -86,7 +89,10 @@ export type EventReference<Payload = Record<string, unknown>> =
 
 /** Narrows a published event to the subscriptions of some owners, before `match()` runs. */
 export interface EventAudience {
-  /** The owner's subject, or one of several: `qualifiedSubject(sub, { issuer })` for a user of another issuer. */
+  /**
+   * The owner's subject, or one of several: `qualifiedSubject(sub, { issuer })` for a user of another issuer. An issuer
+   * with several tenants may give one subject to a person in each: name `tenantId` beside it.
+   */
   sub?: string | string[];
   /** The owner's tenant, or one of several. */
   tenantId?: string | string[];

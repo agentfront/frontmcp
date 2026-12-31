@@ -10,7 +10,11 @@ import type { JSONWebKeySet } from 'jose';
 import { isRedirectResponse, ReceivedBytes, trimTrailing } from '@frontmcp/utils';
 
 import { JWT_BEARER_GRANT_TYPE } from '../assertion-grants/assertion-grants.constants';
-import { verifyClientAssertion, type ClientAssertionCheck } from './cimd-client-assertion';
+import {
+  verifyClientAssertion,
+  type ClientAssertionCheck,
+  type VerifiedClientAssertion,
+} from './cimd-client-assertion';
 import {
   conditionalHeadersOf,
   createCimdCache,
@@ -276,11 +280,15 @@ export class CimdService {
    *
    * @param metadata - The client's metadata document, which declares `private_key_jwt`
    * @param check - The token request's assertion, the audiences it may name, and the `jti` store
+   * @returns the audience the assertion names
    * @throws CimdClientAssertionError when the assertion is missing or refused
    * @throws CimdFetchError, CimdResponseTooLargeError or CimdSecurityError when `jwks_uri` can't be fetched
    */
-  async verifyClientAssertion(metadata: ClientMetadataDocument, check: ClientAssertionCheck): Promise<void> {
-    await verifyClientAssertion({
+  async verifyClientAssertion(
+    metadata: ClientMetadataDocument,
+    check: ClientAssertionCheck,
+  ): Promise<VerifiedClientAssertion> {
+    return verifyClientAssertion({
       ...check,
       clientId: metadata.client_id,
       keys: (refresh) => this.clientKeys(metadata, refresh),

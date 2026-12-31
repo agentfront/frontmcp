@@ -67,7 +67,8 @@ class WarningCapture extends LogTransportInterface {
 
 const HOST = 'desk.example.org';
 const OTHER_DOMAIN = 'www.example.org';
-const CIMD_CLIENT = 'https://client.example.com/oauth/metadata.json';
+// ChatGPT may name the token endpoint as well as the issuer
+const CIMD_CLIENT = 'https://chatgpt.com/oauth/client.json';
 const REDIRECT = 'http://127.0.0.1:5555/cb';
 const LOCAL_AUTH = { mode: 'local', dpop: {} } as AuthConfig;
 const ENV_KEYS = [

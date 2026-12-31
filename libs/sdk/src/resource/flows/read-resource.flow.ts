@@ -7,6 +7,7 @@ import { escapeControlCharacters, randomBytes } from '@frontmcp/utils';
 
 import { fitResourceAnswer } from '../../answer';
 import { assertAppLoaded, loadAppOfPlaceholder } from '../../app/lazy/lazy-placeholders';
+import { callerOfInput, findPersonResource } from '../../app/person-entries.utils';
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
 import { appIdOfEntry, assertAppGranted, grantedRegistration } from '../../auth/app-grant';
 import { argumentsOf, settledParse, type SettledParse } from '../../builtin/authorities/authorities-input';
@@ -141,6 +142,8 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
     const uri = (rawInput as { request?: { params?: { uri?: unknown } } } | undefined)?.request?.params?.uri;
     if (typeof uri !== 'string') return undefined;
     let match = await resolveResourceForUri(scope.resources, uri, () => loadRemoteAppCapabilities(scope));
+    // A failed sign-in at the remote is answered by `findResource`
+    match ??= await findPersonResource(scope, uri, callerOfInput(rawInput)).catch(() => undefined);
     if (match && (await loadAppOfPlaceholder(scope, match.instance, 'resources')))
       match = await resolveResourceForUri(scope.resources, uri);
     resolvedResources.remember(rawInput, uri, match);
@@ -270,6 +273,8 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
     );
 
     if (!match) {
+      // Throws when the resource may be of a remote app this person could not be signed in at
+      await findPersonResource(this.scope, uri, this.state.authInfo);
       this.logger.warn(`findResource: resource for URI "${loggedUri}" not found`);
       throw resourceNotFound(this.scope, uri);
     }

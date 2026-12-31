@@ -21,6 +21,7 @@ import {
   type ExternalEntryCandidate,
 } from '../common/utils/external-entry.utils';
 import { ExternalEntryLoadError, type ExternalEntryKind } from '../errors/external-entry.errors';
+import { RemoteAuthError } from '../errors/remote.errors';
 import {
   buildRemotePromptRecord,
   buildRemoteResourceRecord,
@@ -35,6 +36,7 @@ import type {
   McpRemoteCapabilities,
   McpTransportType,
 } from './mcp-client.types';
+import type { SignInProofs } from './provider-sign-in-proofs';
 
 interface ScopeWithMcpClient {
   logger: FrontMcpLogger;
@@ -60,6 +62,7 @@ export function buildRemoteConnectRequest(target: {
   client?: RemoteClientOptions;
   namespace?: string;
   refreshInterval?: number;
+  signInProofs?: SignInProofs;
 }): McpConnectRequest {
   const { transportOptions } = target;
   return {
@@ -79,6 +82,7 @@ export function buildRemoteConnectRequest(target: {
     client: target.client && remoteClientOptionsSchema.parse(target.client),
     namespace: target.namespace,
     refreshInterval: target.refreshInterval,
+    signInProofs: target.signInProofs,
   };
 }
 
@@ -120,6 +124,13 @@ async function connectRemoteEntryServer(
   source: RemoteEntrySource,
   appId: string,
 ): Promise<RemoteEntryServer> {
+  if (source.remoteAuth?.mode === 'enterprise') {
+    throw new RemoteAuthError(
+      source.url,
+      'remoteAuth enterprise signs in the person who calls, and a .remote() entry is loaded at startup, without one; ' +
+        'add the server as a remote app (App.remote())',
+    );
+  }
   const client = mcpClientServiceOf(scope);
   await client.connect(
     buildRemoteConnectRequest({

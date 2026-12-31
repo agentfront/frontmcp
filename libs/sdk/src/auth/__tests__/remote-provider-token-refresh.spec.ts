@@ -55,10 +55,13 @@ let tokenRequests: Record<string, string>[];
 let providerExpiresIn: number;
 /** With `rotatesRefreshTokens`, the provider accepts each refresh token once and takes a while to answer. */
 let rotatesRefreshTokens: boolean;
+let renewalTakesMs: number;
+/** Answers a renewal in place of the provider. */
+let renewalAnswer: (() => Response) | undefined;
 
 async function rotatedTokens(refreshToken: string): Promise<Response> {
   const isSpent = tokenRequests.filter((form) => form['refresh_token'] === refreshToken).length > 1;
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await new Promise((resolve) => setTimeout(resolve, renewalTakesMs));
   if (isSpent) return Response.json({ error: 'invalid_grant' }, { status: 400 });
   const tokens = { access_token: `renewed-with-${refreshToken}`, refresh_token: `${refreshToken}+` };
   return Response.json({ ...tokens, token_type: 'Bearer', expires_in: 3600 });
@@ -73,6 +76,7 @@ beforeAll(() => {
     if (url.pathname === '/token') {
       const form = Object.fromEntries(new URLSearchParams(String(init?.body)));
       tokenRequests.push(form);
+      if (renewalAnswer && form['refresh_token']) return renewalAnswer();
       if (rotatesRefreshTokens && form['refresh_token']) return rotatedTokens(form['refresh_token']);
       return form['grant_type'] === 'refresh_token'
         ? Response.json({ access_token: 'provider-access-2', token_type: 'Bearer', expires_in: 3600 })
@@ -92,6 +96,8 @@ beforeEach(() => {
   tokenRequests = [];
   providerExpiresIn = 3600;
   rotatesRefreshTokens = false;
+  renewalTakesMs = 100;
+  renewalAnswer = undefined;
 });
 
 const servers: TestFetchServer[] = [];
@@ -263,6 +269,125 @@ describe('remote mode keeps the provider token available', () => {
     expect(await providerToken(server, accessToken)).toBeNull();
   });
 
+  /** Runs `meanwhile` once the first copy of a client refresh is made, before that refresh goes on. */
+  function afterFirstCopy(
+    meanwhile: (sourceId: string, store: InMemoryOrchestratedTokenStore) => Promise<void> | void,
+  ) {
+    const copyTokens = InMemoryOrchestratedTokenStore.prototype.copyTokens;
+    jest.spyOn(InMemoryOrchestratedTokenStore.prototype, 'copyTokens').mockImplementationOnce(async function (
+      this: InMemoryOrchestratedTokenStore,
+      fromAuthId,
+      toAuthId,
+    ) {
+      await copyTokens.call(this, fromAuthId, toAuthId);
+      await meanwhile(fromAuthId, this);
+    });
+  }
+
+  it('gives the new token what a renewal stores while the client refreshes', async () => {
+    providerExpiresIn = 30;
+    rotatesRefreshTokens = true;
+    const server = await remoteServer();
+    const { clientId, accessToken, refreshToken } = await signIn(server);
+    const renewal = providerToken(server, accessToken);
+    while (tokenRequests.length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+
+    const refreshed = (await (await refreshWith(server, refreshToken, clientId)).json()) as Record<string, unknown>;
+
+    expect(await renewal).toBe('renewed-with-provider-refresh-1');
+    expect(await providerToken(server, String(refreshed['access_token']))).toBe('renewed-with-provider-refresh-1');
+    expect(tokenRequests.map((form) => form['refresh_token'])).toEqual([undefined, 'provider-refresh-1']);
+    expect(await providerToken(server, accessToken)).toBeNull();
+  });
+
+  it.each<[string, () => Response, boolean]>([
+    ['invalid_grant', () => Response.json({ error: 'invalid_grant' }, { status: 400 }), false],
+    ['no token', () => Response.json({ token_type: 'Bearer' }), false],
+    ['503', () => new Response('', { status: 503 }), true],
+    ['429', () => new Response('', { status: 429 }), true],
+    ['server_error', () => Response.json({ error: 'server_error' }, { status: 400 }), true],
+    [
+      'nothing',
+      () => {
+        throw new TypeError('fetch failed');
+      },
+      true,
+    ],
+  ])('says whether a renewal may work later when the provider answers %s', async (_answer, answer, isTemporary) => {
+    const server = await remoteServer();
+    renewalAnswer = answer;
+    const auth = (server.instance.getScopes()[0] as Scope).auth as LocalPrimaryAuth;
+    await expect(auth.providerTokenRefresher()?.('idp', 'provider-refresh-1')).rejects.toMatchObject({ isTemporary });
+  });
+
+  it('is not rotated while a renewal runs, so a client that asks again meanwhile stays signed in', async () => {
+    providerExpiresIn = 30;
+    rotatesRefreshTokens = true;
+    renewalTakesMs = 500;
+    const server = await remoteServer();
+    const { clientId, accessToken, refreshToken } = await signIn(server);
+    const renewal = providerToken(server, accessToken);
+    while (tokenRequests.length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+
+    const first = refreshWith(server, refreshToken, clientId);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const answers = await Promise.all([first, refreshWith(server, refreshToken, clientId)]);
+
+    expect(await renewal).toBe('renewed-with-provider-refresh-1');
+    expect(answers.map(({ status }) => status).sort()).toEqual([200, 400]);
+    const refreshed = await answers.find(({ status }) => status === 200)?.json();
+    const { access_token, refresh_token } = refreshed as Record<string, string>;
+    expect(await providerToken(server, access_token)).toBe('renewed-with-provider-refresh-1');
+    expect((await refreshWith(server, refresh_token, clientId)).status).toBe(200);
+  });
+
+  it('waits for a provider that takes nearly as long as it may, and loses no renewed token', async () => {
+    providerExpiresIn = 30;
+    rotatesRefreshTokens = true;
+    const server = await remoteServer();
+    const { clientId, accessToken, refreshToken } = await signIn(server);
+    const renewal = providerToken(server, accessToken);
+    while (tokenRequests.length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+    const now = Date.now.bind(Date);
+    jest.spyOn(Date, 'now').mockImplementation(() => now() + 29_000);
+
+    const refreshed = (await (await refreshWith(server, refreshToken, clientId)).json()) as Record<string, unknown>;
+
+    expect(await renewal).toBe('renewed-with-provider-refresh-1');
+    expect(await providerToken(server, String(refreshed['access_token']))).toBe('renewed-with-provider-refresh-1');
+    expect(tokenRequests.map((form) => form['refresh_token'])).toEqual([undefined, 'provider-refresh-1']);
+  });
+
+  it('gives the new token nothing of a sign-in at the provider that ends while the client refreshes', async () => {
+    const server = await remoteServer();
+    const { clientId, refreshToken } = await signIn(server);
+    afterFirstCopy((sourceId, store) => store.deleteTokens(sourceId, 'idp'));
+
+    const refreshed = (await (await refreshWith(server, refreshToken, clientId)).json()) as Record<string, unknown>;
+
+    expect(await providerToken(server, String(refreshed['access_token']))).toBeNull();
+  });
+
+  it('gives the new token nothing of a sign-in at the provider that ends as its tokens are copied again', async () => {
+    const server = await remoteServer();
+    const { clientId, refreshToken } = await signIn(server);
+    const copyTokens = InMemoryOrchestratedTokenStore.prototype.copyTokens;
+    let copies = 0;
+    jest.spyOn(InMemoryOrchestratedTokenStore.prototype, 'copyTokens').mockImplementation(async function (
+      this: InMemoryOrchestratedTokenStore,
+      fromAuthId,
+      toAuthId,
+    ) {
+      if (++copies === 2) await this.deleteTokens(fromAuthId, 'idp');
+      return copyTokens.call(this, fromAuthId, toAuthId);
+    });
+
+    const refreshed = (await (await refreshWith(server, refreshToken, clientId)).json()) as Record<string, unknown>;
+
+    expect(copies).toBe(2);
+    expect(await providerToken(server, String(refreshed['access_token']))).toBeNull();
+  });
+
   it('gives the provider tokens to the next client refresh when copying them fails', async () => {
     const server = await remoteServer();
     const { clientId, refreshToken } = await signIn(server);
@@ -321,10 +446,11 @@ describe('remote mode keeps the provider token available', () => {
     }
   });
 
-  it('refuses a redemption that copies the provider tokens after a concurrent one rotated the refresh token', async () => {
+  it('refuses a redemption that copies the provider tokens after a concurrent one rotated the refresh token, on a store without locks', async () => {
     const server = await remoteServer();
     const { clientId, refreshToken } = await signIn(server);
     const auth = (server.instance.getScopes()[0] as Scope).auth as LocalPrimaryAuth;
+    Object.assign(auth.orchestratedTokenStore, { lockRenewal: undefined });
     const copyTokens = InMemoryOrchestratedTokenStore.prototype.copyTokens;
     let copyStarted = (): void => undefined;
     let releaseCopy = (): void => undefined;

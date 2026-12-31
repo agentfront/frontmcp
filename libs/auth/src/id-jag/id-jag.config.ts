@@ -14,7 +14,39 @@ export function isSecureIdJagUrl(url: string): boolean {
 
 /** Every reason an `id-jag` entry cannot be used, beyond its field types; empty when it can. */
 export function idJagEntryProblems(entry: IdJagGrantEntry): string[] {
-  return [...keySourceProblems(entry), ...tenantProblems(entry)];
+  // SAML people have another subject here than at the provider, which 'server' says is the same
+  const samlProblems =
+    entry.samlIssuer !== undefined && entry.subjects === 'server'
+      ? ["samlIssuer and subjects: 'server' contradict each other"]
+      : [];
+  return [...keySourceProblems(entry), ...tenantProblems(entry), ...samlProblems];
+}
+
+/** The tenants that more than one `aud_tenant` value of an entry stands for. */
+function sharedAudTenants({ audTenants = {} }: Pick<IdJagGrantEntry, 'audTenants'>): string[] {
+  const tenants = Object.values(audTenants);
+  return tenants.filter((tenant, index) => tenants.indexOf(tenant) !== index);
+}
+
+/**
+ * Whether several `aud_tenant` values of an entry stand for `tenant`: one `sub` may then be a person in each of them, so
+ * only `assertionGrants.resolvePerson` can say who somebody is.
+ */
+export function isSharedAudTenant(entry: Pick<IdJagGrantEntry, 'audTenants'>, tenant: string | undefined): boolean {
+  return tenant !== undefined && sharedAudTenants(entry).includes(tenant);
+}
+
+/** Why an entry cannot be used without `assertionGrants.resolvePerson`; undefined when it can. */
+export function idJagPersonProblem(entry: IdJagGrantEntry): string | undefined {
+  if (entry.samlIssuer !== undefined) {
+    return 'samlIssuer needs auth.assertionGrants.resolvePerson, which says who the person of a SAML NameID is';
+  }
+  const [shared] = sharedAudTenants(entry);
+  if (shared === undefined) return undefined;
+  return (
+    `audTenants gives tenant '${shared}' to several aud_tenant values, where one subject may be several people; ` +
+    'map each to a tenant of its own, or set auth.assertionGrants.resolvePerson'
+  );
 }
 
 function keySourceProblems(entry: IdJagGrantEntry): string[] {

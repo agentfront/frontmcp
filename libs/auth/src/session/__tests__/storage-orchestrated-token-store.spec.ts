@@ -11,6 +11,7 @@
 import { createNamespacedStorage, MemoryStorageAdapter, randomBytes, StorageNotSupportedError } from '@frontmcp/utils';
 
 import { EncryptionKeyNotConfiguredError } from '../../errors/auth-internal.errors';
+import { PROVIDER_RENEWAL_TIMEOUT_MS } from '../../utils/store-lock';
 import { REFRESH_TOKEN_TTL_MS } from '../authorization.store';
 import { StorageOrchestratedTokenStore } from '../storage-orchestrated-token.store';
 
@@ -276,6 +277,59 @@ describe('StorageOrchestratedTokenStore', () => {
       expect(await store.getAccessToken('real-auth', 'github')).toBe('good');
       expect(await adapter.get('otok:pending:abc:google')).toBe('garbage-not-an-envelope');
     });
+  });
+
+  describe('replaceTokens', () => {
+    it.each([
+      ['plaintext', undefined],
+      ['encrypted', encKey()],
+    ])('stores renewed %s tokens only while there are some to replace', async (_mode, encryptionKey) => {
+      const store = new StorageOrchestratedTokenStore(adapter, { encryptionKey });
+      const renewed = { accessToken: 'new', refreshToken: 'refresh-2' };
+
+      expect(await store.replaceTokens('auth-1', 'github', renewed)).toBe(false);
+      expect(await store.hasTokens('auth-1', 'github')).toBe(false);
+
+      await store.storeTokens('auth-1', 'github', { accessToken: 'old', refreshToken: 'refresh-1' });
+      expect(await store.replaceTokens('auth-1', 'github', renewed)).toBe(true);
+      expect(await store.getAccessToken('auth-1', 'github')).toBe('new');
+      expect(await store.getRefreshToken('auth-1', 'github')).toBe('refresh-2');
+    });
+
+    it('stores nothing for a sign-in that ends at the moment they are stored', async () => {
+      const store = new StorageOrchestratedTokenStore(adapter);
+      await store.storeTokens('auth-1', 'github', { accessToken: 'old' });
+      const get = adapter.get.bind(adapter);
+      jest.spyOn(adapter, 'get').mockImplementationOnce(async (key) => {
+        const stored = await get(key);
+        await adapter.delete(key);
+        return stored;
+      });
+
+      expect(await store.replaceTokens('auth-1', 'github', { accessToken: 'new' })).toBe(false);
+      expect(await store.hasTokens('auth-1', 'github')).toBe(false);
+    });
+
+    it('stores them in a store that cannot compare', async () => {
+      jest.spyOn(adapter, 'setIfEquals').mockRejectedValue(new StorageNotSupportedError('setIfEquals', 'this one'));
+      const store = new StorageOrchestratedTokenStore(adapter);
+      await store.storeTokens('auth-1', 'github', { accessToken: 'old' });
+
+      expect(await store.replaceTokens('auth-1', 'github', { accessToken: 'new' })).toBe(true);
+      expect(await store.getAccessToken('auth-1', 'github')).toBe('new');
+    });
+  });
+
+  it('holds the lock on a renewal longer than a provider may take to answer', async () => {
+    const store = new StorageOrchestratedTokenStore(adapter);
+    const start = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(start);
+    await store.lockRenewal('auth-1', 'github');
+    clock.mockReturnValue(start + PROVIDER_RENEWAL_TIMEOUT_MS + 5_000);
+    expect(await store.lockRenewal('auth-1', 'github')).toBeNull();
+    clock.mockReturnValue(start + 60_000);
+    expect(await store.lockRenewal('auth-1', 'github')).not.toBeNull();
+    clock.mockRestore();
   });
 
   describe('copyTokens', () => {

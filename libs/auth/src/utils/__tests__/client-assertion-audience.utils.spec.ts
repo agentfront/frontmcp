@@ -1,7 +1,6 @@
 import { clientAssertionAudiences, clientAssertionIssuers } from '../client-assertion-audience.utils';
 
 const unconfigured = { issuerPinned: false, allowedHostsChecked: false, audienceIssuers: [] };
-const endpoint = (host: string) => ({ tokenPath: '/oauth/token', requestEndpoint: `https://${host}/oauth/token` });
 
 describe('clientAssertionIssuers', () => {
   it.each([
@@ -37,46 +36,71 @@ describe('clientAssertionIssuers', () => {
 
     expect(clientAssertionIssuers(address)).toEqual(['https://desk.example.com', 'https://help.example.com']);
   });
-});
 
-describe('clientAssertionAudiences', () => {
-  it('names the issuer, the token endpoint on its origin, and the request endpoint on its host', () => {
-    const audiences = clientAssertionAudiences(
-      { ...unconfigured, issuerPinned: true, requestIssuer: 'https://desk.example.com/mcp' },
-      { tokenPath: '/oauth/token', requestEndpoint: 'http://desk.example.com/oauth/token' },
-    );
+  it('takes the published issuer too when its host is one expectedAudience names, as behind a proxy that ends TLS', () => {
+    const address = {
+      ...unconfigured,
+      requestIssuer: 'http://help.example.com/mcp',
+      audienceIssuers: ['https://desk.example.com/mcp', 'https://help.example.com/mcp'],
+    };
 
-    expect(audiences).toEqual([
-      'https://desk.example.com/oauth/token',
+    expect(clientAssertionIssuers(address)).toEqual([
+      'http://help.example.com/mcp',
       'https://desk.example.com/mcp',
-      'http://desk.example.com/oauth/token',
+      'https://help.example.com/mcp',
     ]);
   });
 
-  it('leaves out a request endpoint on another host', () => {
-    const audiences = clientAssertionAudiences(
-      { ...unconfigured, issuerPinned: true, requestIssuer: 'https://desk.example.com' },
-      endpoint('billing.example.com'),
-    );
+  it('takes the published issuer as it is written, a Host in capitals included', () => {
+    const address = {
+      ...unconfigured,
+      requestIssuer: 'https://Desk.example.com',
+      audienceIssuers: ['https://desk.example.com'],
+    };
 
-    expect(audiences).toEqual(['https://desk.example.com/oauth/token', 'https://desk.example.com']);
+    expect(clientAssertionIssuers(address)).toContain('https://Desk.example.com');
   });
 
-  it('names none while nothing configures the address', () => {
-    const audiences = clientAssertionAudiences(
-      { ...unconfigured, requestIssuer: 'https://billing.example.com' },
-      endpoint('billing.example.com'),
-    );
+  it('does not take the published issuer of another port of a listed host', () => {
+    const address = {
+      ...unconfigured,
+      requestIssuer: 'https://desk.example.com:8443',
+      audienceIssuers: ['https://desk.example.com'],
+    };
 
-    expect(audiences).toEqual([]);
+    expect(clientAssertionIssuers(address)).toEqual(['https://desk.example.com']);
+  });
+});
+
+describe('clientAssertionAudiences', () => {
+  const at = (requestEndpoint: string) => ({ tokenPath: '/oauth/token', requestEndpoint });
+  const desk = 'https://desk.example.com/oauth/token';
+  const pinned = { ...unconfigured, issuerPinned: true, requestIssuer: 'https://desk.example.com/mcp' };
+
+  it('gives the issuer, and the token endpoint published beside it', () => {
+    expect(clientAssertionAudiences(pinned, at(desk))).toEqual({
+      audiences: ['https://desk.example.com/mcp'],
+      publishedTokenEndpoint: desk,
+      tokenEndpoints: [desk],
+    });
   });
 
-  it('names no endpoint on the Host when the Host is not an expectedAudience origin', () => {
-    const audiences = clientAssertionAudiences(
-      { ...unconfigured, requestIssuer: 'https://billing.example.com', audienceIssuers: ['https://desk.example.com'] },
-      endpoint('billing.example.com'),
-    );
+  it.each(['https://billing.example.com/oauth/token', 'http://desk.example.com/oauth/token'])(
+    'gives no published token endpoint on another origin than the issuer: %s',
+    (endpoint) => {
+      expect(clientAssertionAudiences(pinned, at(endpoint))).toEqual({
+        audiences: ['https://desk.example.com/mcp'],
+        tokenEndpoints: [desk, endpoint],
+      });
+    },
+  );
 
-    expect(audiences).toEqual(['https://desk.example.com/oauth/token', 'https://desk.example.com']);
+  it('gives none for a published issuer that no configuration vouches for', () => {
+    const address = { ...unconfigured, requestIssuer: 'https://billing.example.com', audienceIssuers: [] };
+
+    expect(clientAssertionAudiences(address, at('https://billing.example.com/oauth/token'))).toEqual({
+      audiences: [],
+      tokenEndpoints: ['https://billing.example.com/oauth/token'],
+    });
   });
 });

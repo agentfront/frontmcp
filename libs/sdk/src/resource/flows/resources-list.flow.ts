@@ -19,6 +19,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import { ListResourcesRequestSchema, ListResourcesResultSchema, type Resource } from '@frontmcp/protocol';
 
 import { annotationsForClient, callerClientProfile, type ClientNameSources } from '../../answer';
+import { callerOfInput, personEntriesOf } from '../../app/person-entries.utils';
 import { callSurfaceOf, isOfferedOnSurface } from '../../common/availability';
 import { InvalidInputError, InvalidMethodError } from '../../errors';
 import { listHookSlicesOf } from '../../hooks/own-app-slices';
@@ -207,6 +208,13 @@ export default class ResourcesListFlow extends FlowBase<typeof name> {
           seenResourceIds.add(resourceId);
           resources.push({ ownerName: resource.owner.id, resource });
         }
+      }
+
+      // A URI this server serves itself is read from here
+      const { resources: personResources } = await personEntriesOf(this.scope, callerOfInput(this.rawInput));
+      for (const resource of personResources.filter(({ isTemplate }) => !isTemplate)) {
+        const isServedHere = resource.uri && (await resolveResourceForUri(this.scope.resources, resource.uri));
+        if (!isServedHere) resources.push({ ownerName: resource.owner.id, resource });
       }
 
       this.logger.verbose(

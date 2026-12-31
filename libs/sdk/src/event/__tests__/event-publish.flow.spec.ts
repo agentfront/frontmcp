@@ -761,7 +761,10 @@ describe('events:publish', () => {
         expect(vaultSeenBy).toHaveBeenCalledWith(
           expect.objectContaining({
             clientId: 'ada',
-            extra: { user: { team: 'ops', sub: 'ada', iss: 'https://auth.example.com' } },
+            extra: {
+              user: { team: 'ops', sub: 'ada', iss: 'https://auth.example.com' },
+              principal: { kind: 'person', sub: 'ada' },
+            },
           }),
         );
         await deliveries(1);

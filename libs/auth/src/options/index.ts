@@ -22,6 +22,7 @@ export type {
   FederatedAuthConfig,
   IncrementalAuthConfig,
   ConnectLinkConfig,
+  ClientAssertionsConfig,
   UpstreamProviderOptions,
   // Local-AS Dynamic Client Registration config (#462)
   LocalDcrConfig,
@@ -87,6 +88,7 @@ export {
   localDcrConfigSchema,
   stdioIdentitySchema,
   assertionGrantsConfigSchema,
+  clientAssertionsConfigSchema,
   dpopConfigSchema,
 } from './shared.schemas';
 

@@ -32,7 +32,7 @@ class WhoAmITool extends ToolContext {
 class DeskApp {}
 
 const HOST = 'desk.example.com';
-const TOKEN_ENDPOINT = `http://${HOST}/oauth/token`;
+const ORIGIN = `http://${HOST}`;
 const CIMD_CLIENT = 'https://client.example.com/oauth/metadata.json';
 const REDIRECT = 'http://127.0.0.1:5555/cb';
 
@@ -82,7 +82,7 @@ async function localServer(issuer?: string): Promise<TestFetchServer> {
   return server;
 }
 
-function clientAssertion(audience = TOKEN_ENDPOINT, jti = `jti-${Math.random()}`): Promise<string> {
+function clientAssertion(audience = ORIGIN, jti = `jti-${Math.random()}`): Promise<string> {
   return new SignJWT({ jti })
     .setProtectedHeader({ alg: 'ES256', kid: 'desk-1' })
     .setIssuer(CIMD_CLIENT)
@@ -132,7 +132,7 @@ describe('CIMD clients authenticate with private_key_jwt', () => {
     else process.env['FRONTMCP_ALLOWED_HOSTS'] = previousAllowedHosts;
   });
 
-  it('serves the sign-in page to the client and exchanges its code for an assertion naming the token endpoint', async () => {
+  it('serves the sign-in page to the client and exchanges its code for an assertion for the issuer', async () => {
     const server = await localServer();
     const code = await authorizationCode(server);
 
@@ -257,7 +257,7 @@ describe('CIMD clients authenticate with private_key_jwt', () => {
 describe('private_key_jwt on a server with a configured issuer', () => {
   const ISSUER = `https://${HOST}`;
 
-  it('refuses an assertion for the token endpoint of the Host the request names', async () => {
+  it('refuses an assertion for the Host the request names', async () => {
     const server = await localServer(ISSUER);
     const code = await authorizationCode(server);
 
@@ -266,7 +266,7 @@ describe('private_key_jwt on a server with a configured issuer', () => {
       codeExchange(code, {
         client_id: CIMD_CLIENT,
         client_assertion_type: CLIENT_ASSERTION_TYPE_JWT_BEARER,
-        client_assertion: await clientAssertion('http://other.example.com/oauth/token'),
+        client_assertion: await clientAssertion('http://other.example.com'),
       }),
       'other.example.com',
     );
@@ -274,7 +274,7 @@ describe('private_key_jwt on a server with a configured issuer', () => {
     expect(refused.body['error']).toBe('invalid_client');
   });
 
-  it("accepts an assertion for the token endpoint on the issuer's origin", async () => {
+  it('accepts an assertion for the issuer, under any Host', async () => {
     const server = await localServer(ISSUER);
     const code = await authorizationCode(server);
 
@@ -283,7 +283,7 @@ describe('private_key_jwt on a server with a configured issuer', () => {
       codeExchange(code, {
         client_id: CIMD_CLIENT,
         client_assertion_type: CLIENT_ASSERTION_TYPE_JWT_BEARER,
-        client_assertion: await clientAssertion(`${ISSUER}/oauth/token`),
+        client_assertion: await clientAssertion(ISSUER),
       }),
       'other.example.com',
     );
@@ -318,19 +318,19 @@ describe('private_key_jwt on Vercel, with no configured address', () => {
     return token(server, exchange, host);
   }
 
-  it.each(['/oauth/token', ''])('accepts an assertion for the production address, aud ending in "%s"', async (path) => {
-    expect((await exchangeUnder(PRODUCTION, `https://${PRODUCTION}${path}`)).status).toBe(200);
+  it('accepts an assertion for the issuer at the production address', async () => {
+    expect((await exchangeUnder(PRODUCTION, `https://${PRODUCTION}`)).status).toBe(200);
   });
 
   it('refuses an assertion for another host the request names', async () => {
-    const refused = await exchangeUnder('other.example.com', 'http://other.example.com/oauth/token');
+    const refused = await exchangeUnder('other.example.com', 'http://other.example.com');
 
     expect(refused.body['error']).toBe('invalid_client');
   });
 
   it('refuses it on a preview deployment, which has another address', async () => {
     process.env['VERCEL_ENV'] = 'preview';
-    const refused = await exchangeUnder(PRODUCTION, `https://${PRODUCTION}/oauth/token`);
+    const refused = await exchangeUnder(PRODUCTION, `https://${PRODUCTION}`);
 
     expect(refused.body['error']).toBe('invalid_client');
   });

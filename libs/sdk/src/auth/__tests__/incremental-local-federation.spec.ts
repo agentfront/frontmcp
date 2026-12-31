@@ -6,8 +6,17 @@
  */
 import 'reflect-metadata';
 
+import * as dns from 'node:dns';
+
 import { credentialUserOwner, signIncrementalAuthTicket } from '@frontmcp/auth';
 
+import {
+  codeOf,
+  enterpriseAuth,
+  EnterpriseWorld,
+  IDP,
+  REMOTE,
+} from '../../__test-utils__/helpers/enterprise-remote.helpers';
 import {
   createTestFetchServer,
   rpc20260728,
@@ -27,6 +36,12 @@ import {
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { type Scope } from '../../scope/scope.instance';
 import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
+
+jest.mock('node:dns', () => ({ promises: { lookup: jest.fn() } }));
+jest.mock('@frontmcp/utils', () => ({
+  ...jest.requireActual('@frontmcp/utils'),
+  pinnedFetch: () => (input: string | URL, init?: RequestInit) => fetch(input, init),
+}));
 
 @Tool({ name: 'list_notes', inputSchema: {} })
 class ListNotesTool extends ToolContext {
@@ -100,10 +115,11 @@ afterAll(async () => {
 
 async function federatedServer(
   overrides: Record<string, unknown> = {},
+  apps: FrontMcpConfigInput['apps'] = [NotesApp, TasksApp],
 ): Promise<{ server: TestFetchServer; scope: Scope }> {
   const server = await createTestFetchServer({
     info: { name: 'desk', version: '1.0.0' },
-    apps: [NotesApp, TasksApp],
+    apps,
     auth: {
       mode: 'local',
       dcr: { clients: [{ clientId: CLIENT_ID, redirectUris: [REDIRECT_URI] }] },
@@ -282,6 +298,52 @@ describe('the provider tokens of a grant an "authorize this app" link expands', 
       github: 'token-for-gh-code',
       slack: null,
     });
+  });
+
+  it('sign the person in at an enterprise remote with the new token, after its refresh too, and with the old one', async () => {
+    const world = new EnterpriseWorld();
+    const providers = [
+      {
+        id: 'idp',
+        issuer: IDP,
+        authorizeUrl: `${IDP}/authorize`,
+        tokenUrl: `${IDP}/token`,
+        jwksUri: `${IDP}/jwks`,
+        clientId: 'gateway',
+      },
+    ];
+    const mail = App.remote(REMOTE, { name: 'mail', remoteAuth: enterpriseAuth() });
+    jest.mocked(dns.promises.lookup).mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as never);
+    const outside = jest.spyOn(globalThis, 'fetch').mockImplementation(world.fetch);
+    try {
+      const { server } = await federatedServer({ providers }, [NotesApp, TasksApp, mail]);
+      const browser = new CookieJar();
+      const idp = { id: 'idp', origin: IDP, code: codeOf({ sub: 'ada' }) };
+      const first = await tokensOf(
+        server,
+        await signInThrough(idp, server, 'ada-key', browser, { apps: 'notes,mail' }),
+      );
+      const whoami = async (token: string) => {
+        const headers = { host: HOST, authorization: `Bearer ${token}` };
+        const params = { name: 'mail.whoami', arguments: {} };
+        return JSON.stringify((await rpc20260728(server.handler, 'tools/call', params, { headers })).message);
+      };
+      expect(await whoami(first.access)).toContain('ada reads whoami');
+
+      const ticket = await ticketFromCall(server, first.access);
+      const expanded = await tokensOf(server, await answerAuthorizePage(server, browser, {}, { ticket }));
+      const refresh = { grant_type: 'refresh_token', refresh_token: expanded.refresh, client_id: CLIENT_ID };
+
+      expect(await whoami(expanded.access)).toContain('ada reads whoami');
+      const refreshed = await (await postForm(server.handler, '/oauth/token', refresh, HOST)).json();
+      expect(await whoami(String((refreshed as Record<string, unknown>)['access_token']))).toContain(
+        'ada reads whoami',
+      );
+      expect(await whoami(first.access)).toContain('ada reads whoami');
+      expect(world.mixUps).toEqual([]);
+    } finally {
+      outside.mockRestore();
+    }
   });
 
   it('are readable beside those of a provider linked at the link', async () => {

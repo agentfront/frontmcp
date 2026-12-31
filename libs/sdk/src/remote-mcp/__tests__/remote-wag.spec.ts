@@ -110,6 +110,8 @@ function fakeNetwork(options: FakeOptions = {}) {
       return answer;
     }
     if (sent.url === REMOTE) {
+      // The one request without a token, which gets the remote's challenge
+      if (!sent.headers.has('authorization') && String(init?.body).includes('"ping"')) return json({}, 401);
       mcpRequests.push(sent);
       const [scheme, token] = (sent.headers.get('authorization') ?? '').split(' ');
       if (options.remoteAsksNonce && scheme === 'DPoP' && !noncesAsked.has(token ?? '')) {

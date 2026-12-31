@@ -103,6 +103,7 @@ import { serverProvidersOn } from '../provider/borrow-providers';
 import ProviderRegistry from '../provider/provider.registry';
 import { splitServerProviders } from '../provider/server-providers';
 import { ServerReadinessProbes } from '../provider/server-readiness-probes';
+import type { McpClientService } from '../remote-mcp';
 import { MaterializedResources } from '../resource/materialized/materialized-resources';
 import ResourceRegistry from '../resource/resource.registry';
 import type { HttpRouteRegistrar, RegisteredHttpRoute } from '../server/custom-routes.helper';
@@ -275,6 +276,8 @@ export class Scope extends ScopeEntry {
 
   /** Optional skill session manager for tool authorization enforcement */
   private _skillSession?: SkillSessionManager;
+  /** The client of the scope's remote apps, made by the first one (see `mcpClientServiceOf`). */
+  mcpClientService?: McpClientService;
   /** Set once the `agents:call-agent` flow is registered, or being registered. */
   private agentCallsServed?: Promise<void>;
   /** Set once the scope serves skills: from startup, or since an app added the first one. */
@@ -811,6 +814,14 @@ export class Scope extends ScopeEntry {
     if (tasksPromise) batch1.push(tasksPromise);
     if (rateLimitPromise) batch1.push(rateLimitPromise);
     await Promise.all([...batch1, handedOverTasksPromise]);
+    if (
+      this.scopeApps
+        .getApps()
+        .some(({ metadata }) => 'remoteAuth' in metadata && metadata.remoteAuth?.mode === 'enterprise')
+    ) {
+      const { assertEnterpriseRemotes } = await import('../remote-mcp/provider-sign-in-proofs.js');
+      assertEnterpriseRemotes(this);
+    }
     if (this.metadata.authProvidersVault) {
       const { registerAuthProvidersVault } = await import('../auth/vault/auth-providers.providers.js');
       const closeVaultStorage = await registerAuthProvidersVault(

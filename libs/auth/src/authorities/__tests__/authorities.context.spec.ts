@@ -237,6 +237,26 @@ describe('AuthoritiesContextBuilder', () => {
     });
   });
 
+  describe('the actor of a token', () => {
+    const act = {
+      sub: 'agent-1',
+      iss: 'https://agents.example',
+      act: { sub: 'agent-0', iss: 'https://agents.example' },
+    };
+    const claimsOf = (claims: Record<string, unknown>) =>
+      new AuthoritiesContextBuilder().build({ user: { sub: 'u1' }, extra: { authorization: { claims } } }).user.claims;
+
+    it('is the current one alone for the rules of an ID-JAG', () => {
+      const claims = claimsOf({ act, id_jag: { iss: 'https://acme.idp.example', entry: 'key' } });
+      expect(claims['act']).toEqual({ sub: 'agent-1', iss: 'https://agents.example' });
+    });
+
+    it('is as the token has it for any other token', () => {
+      expect(claimsOf({ act })['act']).toEqual(act);
+      expect(claimsOf({ act: 'agent-1', id_jag: {} })['act']).toBe('agent-1');
+    });
+  });
+
   describe('a user another issuer named', () => {
     const PARTNER = 'https://partner.example.com';
     const caller = { user: { sub: '1042', org: 'globex' }, extra: { principalIssuer: PARTNER } };

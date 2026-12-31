@@ -7,6 +7,7 @@
  */
 
 import { type Token } from '@frontmcp/di';
+import type { AuthInfo } from '@frontmcp/protocol';
 import { SharedRun, shownAddress } from '@frontmcp/utils';
 
 import {
@@ -22,6 +23,7 @@ import {
 } from '../../common';
 import { isPrimitiveIncluded } from '../../common/utils/primitive-filter';
 import { ToolAliasConflictError, ToolNameCollisionError } from '../../errors';
+import type { PromptInstance } from '../../prompt/prompt.instance';
 import PromptRegistry from '../../prompt/prompt.registry';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { type McpClientService } from '../../remote-mcp';
@@ -32,14 +34,24 @@ import {
   createRemoteResourceTemplateInstance,
   createRemoteToolInstance,
 } from '../../remote-mcp/factories';
-import type { McpTransportType } from '../../remote-mcp/mcp-client.types';
+import type { McpRemoteCapabilities, McpTransportType } from '../../remote-mcp/mcp-client.types';
+import { providerSignInProofs } from '../../remote-mcp/provider-sign-in-proofs';
 import { buildRemoteConnectRequest, mcpClientServiceOf } from '../../remote-mcp/remote-entries';
 import { unlistedPagesOf } from '../../remote-mcp/unlisted-pages';
+import type { ResourceInstance } from '../../resource/resource.instance';
 import ResourceRegistry from '../../resource/resource.registry';
 import type { SkillRegistryInterface } from '../../skill/skill.registry';
+import type { ToolInstance } from '../../tool/tool.instance';
 import ToolRegistry from '../../tool/tool.registry';
 import { appIdOf } from '../app.utils';
 import { EmptyAdapterRegistry, EmptyPluginRegistry, EmptySkillRegistry } from './empty-app-registries';
+
+/** The proxies of what a remote lists. */
+export interface RemoteEntries {
+  tools: ToolInstance[];
+  resources: ResourceInstance[];
+  prompts: PromptInstance[];
+}
 
 // ═══════════════════════════════════════════════════════════════════
 // APP REMOTE INSTANCE
@@ -89,6 +101,9 @@ export class AppRemoteInstance extends AppEntry<RemoteAppMetadata> {
   // Lazy loading state
   private capabilitiesLoaded = false;
   private readonly loading = new SharedRun<void>();
+
+  /** The proxies of each person's lists, kept as long as the lists are. */
+  private readonly personEntries = new WeakMap<McpRemoteCapabilities, RemoteEntries>();
 
   // Capability change subscription cleanup
   private _unsubscribeCapability?: () => void;
@@ -150,6 +165,7 @@ export class AppRemoteInstance extends AppEntry<RemoteAppMetadata> {
           client: this.metadata.client,
           namespace: this.metadata.namespace,
           refreshInterval: this.metadata.refreshInterval ?? 0,
+          signInProofs: providerSignInProofs(this.scopeProviders.getActiveScope()),
         }),
       );
       this.isConnected = true;
@@ -181,6 +197,8 @@ export class AppRemoteInstance extends AppEntry<RemoteAppMetadata> {
    * outside the request that needs it first.
    */
   async ensureCapabilitiesLoaded(): Promise<void> {
+    // Its lists are each person's own (`entriesFor`)
+    if (this.signsInPeople) return;
     // Check if already loaded and cache is valid
     if (this.capabilitiesLoaded && !this.capabilityCache.isExpired(this.id)) {
       return;
@@ -190,6 +208,19 @@ export class AppRemoteInstance extends AppEntry<RemoteAppMetadata> {
       await this.discoverAndRegisterCapabilities();
       this.capabilitiesLoaded = true;
     });
+  }
+
+  /** Whether people sign in at the remote as themselves (`remoteAuth: { mode: 'enterprise' }`), so it lists per person. */
+  get signsInPeople(): boolean {
+    return this.metadata.remoteAuth?.mode === 'enterprise';
+  }
+
+  /** What such a remote lists for the person who calls. They hold no token: each call of one signs in its own caller. */
+  async entriesFor(authInfo: Partial<AuthInfo> | undefined): Promise<RemoteEntries> {
+    const capabilities = await this.mcpClient.capabilitiesFor(this.id, authInfo, this.metadata.cacheTTL ?? 60000);
+    const built = this.personEntries.get(capabilities) ?? (await this.buildEntries(capabilities));
+    this.personEntries.set(capabilities, built);
+    return built;
   }
 
   /**
@@ -321,36 +352,13 @@ export class AppRemoteInstance extends AppEntry<RemoteAppMetadata> {
     }
   }
 
-  /**
-   * Discover remote capabilities and register them in standard registries.
-   */
-  private async discoverAndRegisterCapabilities(): Promise<void> {
-    const logger = this.scopeProviders.getActiveScope().logger;
+  /** The proxies of everything a remote lists that the app's `filter` includes. They are in no registry yet. */
+  private async buildEntries(capabilities: McpRemoteCapabilities): Promise<RemoteEntries> {
     const namespace = this.metadata.namespace || this.metadata.name;
-
-    // Try to use cached capabilities
-    let capabilities = this.capabilityCache.get(this.id);
-
-    if (!capabilities) {
-      // Fetch from remote server
-      logger.debug(`Fetching capabilities for remote app ${this.id}`);
-      capabilities = await this.mcpClient.discoverCapabilities(this.id);
-
-      // Cache the capabilities
-      const cacheTTL = this.metadata.cacheTTL ?? 60000;
-      this.capabilityCache.set(this.id, capabilities, cacheTTL);
-    } else {
-      logger.debug(`Using cached capabilities for remote app ${this.id}`);
-    }
-
     const filter = this.metadata.filter;
     const included = (kind: 'tools' | 'resources' | 'prompts') => (entry: { name: string }) =>
       isPrimitiveIncluded(entry.name, kind, filter);
 
-    // Build every proxy first, then swap them in synchronously: each discovery
-    // creates fresh context classes (fresh registry tokens), so registering
-    // without dropping the previous discovery's proxies listed every entry
-    // once more each time the capability cache expired.
     const tools = await Promise.all(
       capabilities.tools.filter(included('tools')).map(async (remoteTool) => {
         const instance = createRemoteToolInstance(
@@ -410,6 +418,35 @@ export class AppRemoteInstance extends AppEntry<RemoteAppMetadata> {
         return instance;
       }),
     );
+    return { tools, resources, prompts };
+  }
+
+  /**
+   * Discover remote capabilities and register them in standard registries.
+   */
+  private async discoverAndRegisterCapabilities(): Promise<void> {
+    const logger = this.scopeProviders.getActiveScope().logger;
+
+    // Try to use cached capabilities
+    let capabilities = this.capabilityCache.get(this.id);
+
+    if (!capabilities) {
+      // Fetch from remote server
+      logger.debug(`Fetching capabilities for remote app ${this.id}`);
+      capabilities = await this.mcpClient.discoverCapabilities(this.id);
+
+      // Cache the capabilities
+      const cacheTTL = this.metadata.cacheTTL ?? 60000;
+      this.capabilityCache.set(this.id, capabilities, cacheTTL);
+    } else {
+      logger.debug(`Using cached capabilities for remote app ${this.id}`);
+    }
+
+    // Build every proxy first, then swap them in synchronously: each discovery
+    // creates fresh context classes (fresh registry tokens), so registering
+    // without dropping the previous discovery's proxies listed every entry
+    // once more each time the capability cache expired.
+    const { tools, resources, prompts } = await this.buildEntries(capabilities);
 
     const previous = this.registeredProxies;
     for (const token of previous.tools) this._tools.unregisterToolInstance(token);

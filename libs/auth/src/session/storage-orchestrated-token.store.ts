@@ -19,7 +19,7 @@ import { StorageNotSupportedError, type NamespacedStorage, type StorageAdapter }
 
 import type { TokenStore } from '../authorization/orchestrated.authorization';
 import { EncryptionKeyNotConfiguredError } from '../errors/auth-internal.errors';
-import { DEFAULT_LOCK_TTL_MS, takeStoreLock, type StoreLock } from '../utils/store-lock';
+import { RENEWAL_LOCK_TTL_MS, takeStoreLock, type StoreLock } from '../utils/store-lock';
 import { REFRESH_TOKEN_TTL_MS } from './authorization.store';
 import {
   decryptRecord,
@@ -30,6 +30,11 @@ import {
   recordDropAt,
   type ProviderTokenRecord,
 } from './orchestrated-token.crypto';
+
+type StoredTokens = Parameters<TokenStore['storeTokens']>[2];
+
+/** How often a record that another instance writes at the same moment is read again. */
+const MAX_REPLACE_ATTEMPTS = 5;
 
 export interface StorageOrchestratedTokenStoreOptions {
   /**
@@ -102,12 +107,39 @@ export class StorageOrchestratedTokenStore implements TokenStore {
     return record?.refreshToken ?? null;
   }
 
-  async storeTokens(
-    authorizationId: string,
-    providerId: string,
-    tokens: { accessToken: string; refreshToken?: string; expiresAt?: number; issuer?: string },
-  ): Promise<void> {
+  async getIdToken(authorizationId: string, providerId: string): Promise<string | null> {
+    const record = await this.getRecord(authorizationId, providerId);
+    return record?.idToken ?? null;
+  }
+
+  async storeTokens(authorizationId: string, providerId: string, tokens: StoredTokens): Promise<void> {
     const compositeKey = this.compositeKey(authorizationId, providerId);
+    const { value, ttl } = this.recordOf(compositeKey, providerId, tokens);
+    await this.storage.set(this.storageKey(compositeKey), value, ttl);
+  }
+
+  async replaceTokens(authorizationId: string, providerId: string, tokens: StoredTokens): Promise<boolean> {
+    const compositeKey = this.compositeKey(authorizationId, providerId);
+    const key = this.storageKey(compositeKey);
+    const { value, ttl } = this.recordOf(compositeKey, providerId, tokens);
+    for (let attempt = 0; attempt < MAX_REPLACE_ATTEMPTS; attempt++) {
+      const stored = await this.storage.get(key);
+      if (stored === null) return false;
+      try {
+        if (await this.storage.setIfEquals?.(key, stored, value, ttl)) return true;
+        if (this.storage.setIfEquals) continue;
+      } catch (error) {
+        if (!(error instanceof StorageNotSupportedError)) throw error;
+      }
+      // A store that cannot compare: the record was there a moment ago
+      await this.storage.set(key, value, ttl);
+      return true;
+    }
+    return false;
+  }
+
+  /** The record of `tokens` as it is stored, and for how long. */
+  private recordOf(compositeKey: string, providerId: string, tokens: StoredTokens) {
     const now = Date.now();
     const record: ProviderTokenRecord = {
       accessToken: tokens.accessToken,
@@ -116,11 +148,11 @@ export class StorageOrchestratedTokenStore implements TokenStore {
       createdAt: now,
       updatedAt: now,
       issuer: tokens.issuer ?? this.providerIssuer?.(providerId),
+      idToken: tokens.idToken,
     };
 
     const value = this.encryptionKey ? encryptRecord(this.keyFor(compositeKey), record) : JSON.stringify(record);
-
-    await this.storage.set(this.storageKey(compositeKey), value, this.ttlOptions(recordDropAt(record)));
+    return { value, ttl: this.ttlOptions(recordDropAt(record)) };
   }
 
   async deleteTokens(authorizationId: string, providerId: string): Promise<void> {
@@ -167,7 +199,7 @@ export class StorageOrchestratedTokenStore implements TokenStore {
     // Outside the `<authorization id>:*` pattern its providers are listed by
     const key = this.storageKey(`${authorizationId}#renewing:${providerId}`);
     try {
-      return await takeStoreLock(this.storage, key, DEFAULT_LOCK_TTL_MS);
+      return await takeStoreLock(this.storage, key, RENEWAL_LOCK_TTL_MS);
     } catch {
       return undefined;
     }

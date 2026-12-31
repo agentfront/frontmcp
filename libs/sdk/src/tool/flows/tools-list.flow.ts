@@ -24,10 +24,12 @@ import type { AdapterPlatformType as AIPlatformType } from '@frontmcp/uipack/ada
 import { isUIType, type UIType } from '@frontmcp/uipack/types';
 
 import { callerClientProfile } from '../../answer';
+import { personEntriesOf } from '../../app/person-entries.utils';
 import { publiclyListedTools } from '../../auth/public-access.utils';
 import { callSurfaceOf, isOfferedOnSurface } from '../../common/availability';
 import { DEFAULT_TOOL_PAGINATION, type ToolPaginationOptions } from '../../common/types/options/pagination';
 import { encodeOffsetCursor, parseOffsetCursor } from '../../common/utils/offset-cursor.utils';
+import { lookupTool } from '../../common/utils/tool-lookup.utils';
 import { InternalMcpError, InvalidInputError, InvalidMethodError } from '../../errors';
 import { listHookSlicesOf } from '../../hooks/own-app-slices';
 import { type Scope } from '../../scope/scope.instance';
@@ -324,6 +326,12 @@ export default class ToolsListFlow extends FlowBase<typeof name> {
           seenToolIds.add(toolId);
           tools.push({ appName: tool.owner.id, tool });
         }
+      }
+
+      // A name of this server's own stays the one a call by it reaches
+      const { tools: personTools } = await personEntriesOf(this.scope, authInfo);
+      for (const tool of personTools) {
+        if (!lookupTool(this.scope, tool.fullName)) tools.push({ appName: tool.owner.id, tool });
       }
 
       this.logger.verbose(`findTools: total tools collected=${tools.length}`);

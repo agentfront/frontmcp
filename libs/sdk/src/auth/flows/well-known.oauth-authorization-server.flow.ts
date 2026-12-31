@@ -8,10 +8,13 @@ import {
   ID_JAG_PROFILE,
   JWT_BEARER_GRANT_TYPE,
   WAG_PROFILE,
-  type AssertionGrantProfile,
 } from '@frontmcp/auth';
 import { trimSlash } from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
+import {
+  ENTERPRISE_MANAGED_AUTHORIZATION_EXTENSION_ID,
+  OAUTH_CLIENT_CREDENTIALS_EXTENSION_ID,
+} from '@frontmcp/protocol';
 import { isProduction } from '@frontmcp/utils';
 
 import {
@@ -37,7 +40,9 @@ import {
 } from '../../common';
 import { FlowInputMissingError } from '../../errors/sdk.errors';
 import { addressPathEndsWith, oauthBasePath } from '../../flows/flow.http-path';
+import { announcedAuthExtensions } from '../auth-extensions';
 import { dpopAlgorithmsOf, dpopOptionsOf } from '../dpop-binding';
+import type { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 import { asksForAuthorizationServer } from './well-known-flows';
 
 /**
@@ -55,18 +60,6 @@ function resolveDcrEnabled(auth: unknown): boolean {
     }
   }
   return !isProduction();
-}
-
-/** Whether the token endpoint takes the `client_credentials` grant, and whether a client of it signs assertions. */
-function resolveClientCredentials(auth: unknown): { enabled: boolean; keyClients: boolean } {
-  if (!auth || !isLocalMode(auth as never)) return { enabled: false, keyClients: false };
-  const local = auth as {
-    clientCredentials?: boolean;
-    dcr?: { clients?: Array<{ tokenEndpointAuthMethod?: string }> };
-  };
-  const enabled = local.clientCredentials === true;
-  const keyClients = (local.dcr?.clients ?? []).some((client) => client.tokenEndpointAuthMethod === 'private_key_jwt');
-  return { enabled, keyClients: enabled && keyClients };
 }
 
 const grantTypeSchema = z.enum(['authorization_code', 'refresh_token', 'client_credentials', JWT_BEARER_GRANT_TYPE]);
@@ -103,9 +96,6 @@ const AuthServerMetadataSchema = z.object({
 });
 
 export const outputSchema = z.union([AuthServerMetadataSchema, HttpRedirectSchema, HttpTextSchema]);
-
-// The grant profiles the token endpoint redeems
-const REDEEMED_GRANT_PROFILES: ReadonlySet<AssertionGrantProfile> = new Set<AssertionGrantProfile>(['id-jag', 'wag']);
 
 export const wellKnownAsStateSchema = z.object({
   baseUrl: z.string().min(1), // baseUrl + entryPrefix (unsuffixed)
@@ -201,21 +191,15 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
       cimdEnabled = metadata.auth.cimd?.enabled ?? true;
     }
 
-    const clientCredentials = resolveClientCredentials(metadata.auth);
-    const assertionGrants =
-      metadata.auth && isOrchestratedMode(metadata.auth) ? metadata.auth.assertionGrants : undefined;
-    // Advertised only where the token endpoint redeems them: the address rule of the token request
-    const grantAuth = this.scope.auth as
-      { assertionGrantAudienceFor?: (request: ServerRequest) => string | undefined } | undefined;
-    const redeemsHere = grantAuth?.assertionGrantAudienceFor?.(request) !== undefined;
-    const redeemedEntries = assertionGrants?.issuers.filter((entry) => REDEEMED_GRANT_PROFILES.has(entry.profile));
-    // The registry enables WAG with no static wag entry
-    const registryProfile = assertionGrants?.registry ? [{ profile: WAG_PROFILE, issuer: '' }] : [];
-    // `resolveIssuer` enables ID-JAGs with no configured entry
-    const resolvedProfile = assertionGrants?.resolveIssuer ? [{ profile: ID_JAG_PROFILE, issuer: '' }] : [];
-    const grantProfiles = redeemsHere
-      ? assertionGrantProfileUrns([...(redeemedEntries ?? []), ...registryProfile, ...resolvedProfile])
-      : [];
+    // Listed where the token endpoint redeems them, as `server/discover` and `initialize` announce them
+    const announced = announcedAuthExtensions(this.scope.auth, request);
+    const redeemed = (this.scope.auth as Partial<LocalPrimaryAuth> | undefined)?.grantsRedeemedFor?.(request);
+    const grantProfiles = assertionGrantProfileUrns([
+      ...(announced.includes(ENTERPRISE_MANAGED_AUTHORIZATION_EXTENSION_ID)
+        ? [{ profile: ID_JAG_PROFILE, issuer: '' }]
+        : []),
+      ...(redeemed?.wag ? [{ profile: WAG_PROFILE, issuer: '' }] : []),
+    ]);
 
     this.state.set(
       wellKnownAsStateSchema.parse({
@@ -227,13 +211,13 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
         scopesSupported:
           metadata.auth && isOrchestratedMode(metadata.auth) ? advertisedScopes(metadata.auth.allowedScopes) : [],
         tokenEndpointAuthMethods:
-          cimdEnabled || clientCredentials.keyClients
+          cimdEnabled || redeemed?.keyClients
             ? ['none', 'client_secret_basic', 'client_secret_post', 'private_key_jwt']
             : ['none', 'client_secret_basic', 'client_secret_post'],
         grantTypes: [
           'authorization_code',
           'refresh_token',
-          ...(clientCredentials.enabled ? (['client_credentials'] as const) : []),
+          ...(announced.includes(OAUTH_CLIENT_CREDENTIALS_EXTENSION_ID) ? (['client_credentials'] as const) : []),
           ...(grantProfiles.length > 0 ? [JWT_BEARER_GRANT_TYPE] : []),
         ],
         grantProfiles,

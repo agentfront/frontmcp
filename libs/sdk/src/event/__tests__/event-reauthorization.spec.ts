@@ -193,6 +193,42 @@ describe('the tenant of a stored owner', () => {
   });
 });
 
+describe('the subscription of a client that acts for itself', () => {
+  const claims = { iss: IDP, sub: 'client:robot', client_id: 'robot', gty: 'client_credentials' };
+  const auth = { options: { mode: 'local' }, issuer: IDP };
+  const byClientId = new AuthoritiesContextBuilder({ claimsMapping: { userId: 'client_id' } });
+  const byResolver = new AuthoritiesContextBuilder({
+    claimsResolver: () => ({ roles: [], permissions: [], claims: { sub: 'robot' } }),
+  });
+
+  it.each([
+    ['the subject of its token', undefined],
+    ['a claim claimsMapping names', byClientId],
+    ['a claimsResolver', byResolver],
+  ])(
+    'is kept when it names the client, and has ended without, with the user of rules from %s',
+    async (_label, builder) => {
+      const record = recordOf(callerOf(claims), builder);
+      const { client, ...subscriber } = record.subscriber;
+      const { owner: _owner, ...withoutOwner } = record;
+
+      expect(client).toMatchObject({ clientId: 'robot' });
+      expect(await mayKeepOwner({ auth }, record)).toBe(true);
+      expect(await mayKeepOwner({ auth }, { ...record, subscriber })).toBe(false);
+      expect(await mayKeepOwner({ auth }, { ...withoutOwner, subscriber })).toBe(false);
+    },
+  );
+
+  it('is a matter of the server that issued the token only', async () => {
+    const { client: _client, ...subscriber } = recordOf(callerOf(claims)).subscriber;
+    const transparent = { options: { mode: 'transparent', provider: IDP }, issuer: IDP };
+    const record = { ...recordOf(callerOf(claims)), subscriber };
+
+    expect(await mayKeepOwner({ auth: transparent }, record)).toBe(true);
+    expect(await mayKeepOwner({ auth }, recordOf(callerOf({ iss: IDP, sub: 'ada' })))).toBe(true);
+  });
+});
+
 describe('the check of an open stream before it sends more', () => {
   const claims = { iss: IDP, sub: 'ada', id_jag: { iss: PARTNER, entry: 'entry-1' } };
   const checkOf = (caller: Partial<AuthInfo>, auth: Record<string, unknown>) =>

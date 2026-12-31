@@ -662,6 +662,7 @@
   "TasksListFlow": "class",
   "TasksResultFlow": "class",
   "TasksUpdateFlow": "class",
+  "TOKEN_ENDPOINT_AUDIENCE_CLIENTS": "array",
   "TokenLeakDetectedError": "class",
   "TokenNotAvailableError": "class",
   "TokenStoreRequiredError": "class",

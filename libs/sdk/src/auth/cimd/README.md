@@ -383,7 +383,8 @@ key from the document's `jwks` or `jwks_uri` (exactly one of them), and is accep
 - its `alg` is asymmetric: `RS256/384/512`, `PS256/384/512`, `ES256/384/512` or `EdDSA` (never `none` or `HS*`);
 - its `kid`, when given, names a key in the set;
 - `iss` and `sub` both equal the `client_id`;
-- `aud` names the token endpoint (`token_endpoint` in the authorization server metadata) or the issuer;
+- its `typ`, when given, is `JWT` or `client-authentication+jwt`, so no other token of the same key counts as one;
+- `aud` is the `issuer` of the authorization server metadata, character for character and as the only value (RFC 10070);
 - `exp` is present and at most 10 minutes ahead, and `nbf` and `iat`, when present, aren't in the future (30 seconds
   of clock skew allowed);
 - `jti` is present and hasn't been used before. Each `jti` is kept, in the server's token storage, until the
@@ -397,7 +398,25 @@ fetches the set again, at most once every 30 seconds, so a rotated key works rig
 
 The authorization server metadata lists `private_key_jwt` in `token_endpoint_auth_methods_supported`, and the
 algorithms in `token_endpoint_auth_signing_alg_values_supported`. Pin `FRONTMCP_PUBLIC_URL` (or `local.issuer`) in
-production, so the token endpoint and issuer an assertion must name don't follow the request's `Host`.
+production, so the issuer an assertion must name doesn't follow the request's `Host`.
+
+Some clients name the token endpoint instead of the issuer. `clientAssertions.tokenEndpointAudienceClients` lists the
+ones that may, with the `token_endpoint` of the metadata as the only value of `aud`. By default these are ChatGPT
+(`https://chatgpt.com/oauth/`), whose documentation says that it signs for the token endpoint, and Claude
+(`https://claude.ai/oauth/mcp-oauth-client-metadata/`), whose documentation doesn't name an audience. An entry is a
+client id, or a URL ending in `/` for every client known by a URL below it. The list replaces the default one, and `[]`
+holds every client to the issuer. The log names each client that uses the exception once.
+
+```typescript
+import { TOKEN_ENDPOINT_AUDIENCE_CLIENTS } from '@frontmcp/sdk';
+
+auth: {
+  mode: 'local',
+  clientAssertions: {
+    tokenEndpointAudienceClients: [...TOKEN_ENDPOINT_AUDIENCE_CLIENTS, 'https://client.example.com/oauth/client.json'],
+  },
+}
+```
 
 ## Security Features
 

@@ -1,0 +1,15 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./out-tsc/app",
+    "declaration": true,
+    "types": ["node", "jest"],
+    "tsBuildInfoFile": "dist/tsconfig.app.tsbuildinfo",
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "strictFunctionTypes": true,
+    "jsx": "react-jsx"
+  },
+  "include": ["src/**/*.ts", "e2e/**/*.ts"],
+  "exclude": ["out-tsc", "dist", "jest.e2e.config.ts"]
+}

@@ -15,7 +15,8 @@ export class AnsweredEntries<Found extends Kept> {
   private readonly byIssuer = new Map<string, Found>();
   /** Sorted by `subjectPrefix`. None starts with the prefix of another, since such an entry is never kept. */
   private readonly byPrefix: Found[] = [];
-  private readonly byTenant = new Map<string, Set<Found>>();
+  /** By each name of {@link organizationNamesOf}. */
+  private readonly byName = new Map<string, Set<Found>>();
   /** No two have one `id`, since such an entry is never kept. */
   private readonly byId = new Map<string, Found>();
 
@@ -35,8 +36,8 @@ export class AnsweredEntries<Found extends Kept> {
     this.delete(entry.issuer);
     this.byIssuer.set(entry.issuer, found);
     this.byPrefix.splice(this.placeOf(prefixOf(entry)), 0, found);
-    for (const tenant of assertionGrantTenantsOf(entry) ?? []) {
-      this.byTenant.set(tenant, (this.byTenant.get(tenant) ?? new Set()).add(found));
+    for (const name of organizationNamesOf(entry)) {
+      this.byName.set(name, (this.byName.get(name) ?? new Set()).add(found));
     }
     if (entry.id !== undefined) this.byId.set(entry.id, found);
     const [oldest] = this.byIssuer.keys();
@@ -49,24 +50,24 @@ export class AnsweredEntries<Found extends Kept> {
     this.byIssuer.delete(issuer);
     if (found.entry.id !== undefined) this.byId.delete(found.entry.id);
     this.byPrefix.splice(this.placeOf(prefixOf(found.entry)), 1);
-    for (const tenant of assertionGrantTenantsOf(found.entry) ?? []) {
-      const sharing = this.byTenant.get(tenant);
+    for (const name of organizationNamesOf(found.entry)) {
+      const sharing = this.byName.get(name);
       sharing?.delete(found);
-      if (sharing?.size === 0) this.byTenant.delete(tenant);
+      if (sharing?.size === 0) this.byName.delete(name);
     }
   }
 
   /**
    * The kept entries `entry` may overlap, the one of its own issuer included: those whose prefix starts with its own,
-   * the one before them, which is the only one its prefix can start with, and those that name a tenant of it or have its
-   * `id`.
+   * the one before them, which is the only one its prefix can start with, and those that name a tenant or the SAML issuer
+   * of it or have its `id`.
    */
   near(entry: IdJagGrantEntry): Found[] {
     const prefix = prefixOf(entry);
     const place = this.placeOf(prefix);
     let end = place;
     while (end < this.byPrefix.length && prefixOf(this.byPrefix[end].entry).startsWith(prefix)) end++;
-    const sharing = (assertionGrantTenantsOf(entry) ?? []).flatMap((tenant) => [...(this.byTenant.get(tenant) ?? [])]);
+    const sharing = organizationNamesOf(entry).flatMap((name) => [...(this.byName.get(name) ?? [])]);
     const named = entry.id === undefined ? undefined : this.byId.get(entry.id);
     return [...new Set([...this.byPrefix.slice(Math.max(place - 1, 0), end), ...sharing, ...(named ? [named] : [])])];
   }
@@ -81,6 +82,12 @@ export class AnsweredEntries<Found extends Kept> {
     }
     return low;
   }
+}
+
+/** What belongs to one organization, so two entries that name it may overlap: tenants, and the SAML issuer. */
+function organizationNamesOf(entry: IdJagGrantEntry): string[] {
+  const tenants = (assertionGrantTenantsOf(entry) ?? []).map((tenant) => `tenant ${tenant}`);
+  return entry.samlIssuer === undefined ? tenants : [...tenants, `saml ${entry.samlIssuer}`];
 }
 
 function prefixOf({ subjectPrefix = '' }: IdJagGrantEntry): string {

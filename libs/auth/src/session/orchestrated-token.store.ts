@@ -15,6 +15,7 @@ import { decryptAesGcm, encryptAesGcm, hkdfSha256, randomBytes } from '@frontmcp
 
 import type { TokenStore } from '../authorization/orchestrated.authorization';
 import { EncryptionKeyNotConfiguredError } from '../errors/auth-internal.errors';
+import { RENEWAL_LOCK_TTL_MS, type StoreLock } from '../utils/store-lock';
 import { REFRESH_TOKEN_TTL_MS } from './authorization.store';
 import {
   hasLiveAccessToken,
@@ -22,6 +23,8 @@ import {
   recordDropAt,
   type ProviderTokenRecord,
 } from './orchestrated-token.crypto';
+
+type StoredTokens = Parameters<TokenStore['storeTokens']>[2];
 
 /** When a record is dropped; one without an expiry and a refresh token, 30 days after it was last written. */
 function dropAtOf(record: ProviderTokenRecord): number {
@@ -103,6 +106,9 @@ export interface InMemoryOrchestratedTokenStoreOptions {
 export class InMemoryOrchestratedTokenStore implements TokenStore {
   /** Token storage: Map<compositeKey, ProviderTokenRecord> */
   private readonly tokens = new Map<string, ProviderTokenRecord | string>();
+
+  /** Who renews a provider's tokens now, by composite key */
+  private readonly renewals = new Map<string, { lapsesAt: number }>();
 
   /** Encryption key for secure storage */
   private readonly encryptionKey?: Uint8Array;
@@ -267,19 +273,49 @@ export class InMemoryOrchestratedTokenStore implements TokenStore {
   }
 
   /**
+   * Retrieve the decrypted ID token of the sign-in at a provider, when it was kept
+   */
+  async getIdToken(authorizationId: string, providerId: string): Promise<string | null> {
+    const record = await this.getRecord(authorizationId, providerId);
+    return record?.idToken ?? null;
+  }
+
+  /**
    * Store tokens for a provider
    */
-  async storeTokens(
-    authorizationId: string,
-    providerId: string,
-    tokens: {
-      accessToken: string;
-      refreshToken?: string;
-      expiresAt?: number;
-      issuer?: string;
-    },
-  ): Promise<void> {
+  async storeTokens(authorizationId: string, providerId: string, tokens: StoredTokens): Promise<void> {
     const key = this.buildKey(authorizationId, providerId);
+    this.tokens.set(key, await this.recordOf(key, providerId, tokens));
+  }
+
+  /**
+   * Store a provider's renewed tokens, only while it still has some here
+   */
+  async replaceTokens(authorizationId: string, providerId: string, tokens: StoredTokens): Promise<boolean> {
+    const key = this.buildKey(authorizationId, providerId);
+    const record = await this.recordOf(key, providerId, tokens);
+    if (!this.tokens.has(key)) return false;
+    this.tokens.set(key, record);
+    return true;
+  }
+
+  /**
+   * Take the lock on renewing a provider's tokens; null while another renewal holds it
+   */
+  async lockRenewal(authorizationId: string, providerId: string): Promise<StoreLock | null> {
+    const key = this.buildKey(authorizationId, providerId);
+    if ((this.renewals.get(key)?.lapsesAt ?? 0) > Date.now()) return null;
+    const renewal = { lapsesAt: Date.now() + RENEWAL_LOCK_TTL_MS };
+    this.renewals.set(key, renewal);
+    return {
+      release: async () => {
+        if (this.renewals.get(key) === renewal) this.renewals.delete(key);
+      },
+    };
+  }
+
+  /** The record of `tokens` as it is stored: encrypted, or plain text without a key (dev only). */
+  private async recordOf(key: string, providerId: string, tokens: StoredTokens): Promise<ProviderTokenRecord | string> {
     const now = Date.now();
 
     const record: ProviderTokenRecord = {
@@ -289,16 +325,10 @@ export class InMemoryOrchestratedTokenStore implements TokenStore {
       createdAt: now,
       updatedAt: now,
       issuer: tokens.issuer ?? this.providerIssuer?.(providerId),
+      idToken: tokens.idToken,
     };
 
-    if (this.encryptionKey) {
-      // Encrypt and store
-      const encrypted = await this.encryptRecord(key, record);
-      this.tokens.set(key, encrypted);
-    } else {
-      // Store plaintext (dev only)
-      this.tokens.set(key, record);
-    }
+    return this.encryptionKey ? this.encryptRecord(key, record) : record;
   }
 
   /**

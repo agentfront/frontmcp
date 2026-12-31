@@ -113,8 +113,11 @@ const grantIssuers = assertionGrantIssuers();
     tenantRequired: false,
     dpop: { required: process.env['DPOP_REQUIRED'] === '1' },
     ...(grantIssuers && { assertionGrants: { issuers: grantIssuers } }),
-    // The assistants' documents are on this machine
-    ...(assistants && { cimd: { security: { blockPrivateIPs: false, allowInsecureForTesting: true } } }),
+    // The assistants' documents are on this machine, and one of them signs for the token endpoint, as ChatGPT does
+    ...(assistants && {
+      cimd: { security: { blockPrivateIPs: false, allowInsecureForTesting: true } },
+      clientAssertions: { tokenEndpointAudienceClients: [`${assistants}/chat/`] },
+    }),
     secureStore: { scope: 'user' },
     login: { fields: { username: { type: 'text', label: 'Username', required: true } } },
     authenticate: async (input) => ({ ok: true, sub: input.fields['username'] }),

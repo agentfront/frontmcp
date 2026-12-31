@@ -954,6 +954,7 @@ that ends TLS, set `FRONTMCP_PUBLIC_URL` to `https://mcp.example.com`, so that t
 | `tenant`                       | -            | The tenant of every person of this entry                                                                   |
 | `audTenants`                   | -            | The tenant for each `aud_tenant` value; an unknown value, or none, is refused                              |
 | `tenants`                      | -            | The tenants the provider may name itself, in `tenant` or where a function `auth.tenant` reads them         |
+| `samlIssuer`                   | -            | The SAML issuer by whose NameIDs you know its people: each ID-JAG must name one in `sub_id`                |
 | `organization`                 | -            | The customer the entry belongs to; entries that name one tenant need the same value                        |
 | `apps`                         | none         | The apps its people reach with `incrementalAuth` on, besides public ones: a refused call adds none         |
 | `accessTokenTtlSeconds`        | 3600         | Lifetime of the access token, at most 3600                                                                 |
@@ -977,15 +978,15 @@ after a restart.
 **Errors.** The client gets the OAuth error, the server log has the reason (`Identity assertion refused at token endpoint:
 <reason>`), without the assertion, the subject or the email.
 
-| Error                 | When                                                                                                        |
-| --------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `invalid_request`     | The request names no `client_id`, or authenticates the client in two ways                                   |
-| `invalid_target`      | The request's `resource` names another server                                                               |
-| `invalid_scope`       | The request asks for scopes, and none is in the ID-JAG, `allowedScopes` and what `resolvePerson` leaves     |
-| `invalid_client`      | The client is unknown, did not authenticate, or its document cannot be used                                 |
-| `access_denied`       | [`resolvePerson`](#the-same-person-as-your-own-user) has no account for the person                          |
-| `unauthorized_client` | The client did not declare the jwt-bearer grant                                                             |
-| `invalid_grant`       | Any other refusal, also a used ID-JAG (`already_used` in the log) and a storage outage (`use_not_recorded`) |
+| Error                 | When                                                                                                                                                           |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid_request`     | The request names no `client_id`, or authenticates the client in two ways                                                                                      |
+| `invalid_target`      | The request's `resource` names another server                                                                                                                  |
+| `invalid_scope`       | The request asks for scopes, and none is in the ID-JAG, `allowedScopes` and what `resolvePerson` leaves                                                        |
+| `invalid_client`      | The client is unknown, did not authenticate, or its document cannot be used                                                                                    |
+| `access_denied`       | [`resolvePerson`](#the-same-person-as-your-own-user) has no account for the person                                                                             |
+| `unauthorized_client` | The client did not declare the jwt-bearer grant                                                                                                                |
+| `invalid_grant`       | Any other refusal, also a claim of a wrong type or size (`invalid_claim`), a used ID-JAG (`already_used` in the log) and a storage outage (`use_not_recorded`) |
 
 `invalid_client` answers with 401, the others with 400. A client that proves nothing gets `invalid_client` for every
 issuer, with an entry or without one, so the answer does not say which organizations have an entry; an entry with
@@ -1005,10 +1006,16 @@ both have the same subjects. A subject equal to the client's id is refused, sinc
 - `tenant`: everybody of this provider is in this tenant. An ID-JAG that names another one, in `aud_tenant` or `tenant`, is
   refused.
 - `audTenants`: a provider that serves several tenants names one in `aud_tenant`, the ID you gave that customer. The map
-  says which tenant each value stands for.
+  says which tenant each value stands for. Give each value a tenant of its own: where two have the same one, one subject
+  may be a person in each, so the server starts only with `resolvePerson`, which must say who somebody is (it gets the
+  value as `audTenant`), and refuses when it answers `undefined`.
 - `tenants`: the provider names the tenant itself, and may name these: in `tenant`, or in a claim the token keeps
   (`email`, `name`, `sub`) that a function `auth.tenant` reads. The provider of remote mode names any in such a claim
   unless its entry has a list. The list limits a user that `resolvePerson` names in the same way.
+
+Each of them needs `auth.tenant`, which reads the tenant of a caller; without it the server does not start. A subject is
+unique only within a tenant of its provider, so issuer, tenant and subject together say who a caller is. A function
+`auth.tenant` therefore has to answer a tenant of its own for each tenant of the provider.
 
 With none of them, the entry's people have no tenant, and an ID-JAG that names one is refused. The token carries the
 tenant in the claim a string `auth.tenant` names, and no other claim of the ID-JAG is copied there: where `auth.tenant` is
@@ -1028,6 +1035,52 @@ tenant, and a tenant copied into another customer's entry by mistake stops the s
 **Email.** The token carries the `email` of the ID-JAG, and `email_verified: false` beside it unless the provider said
 `email_verified: true`, as after any sign-in with a provider. The addresses in Claude's example have no `email_verified`, so
 they are marked. FrontMCP never finds a person by email.
+
+**What the provider says of a person.** The identity provider writes every claim of an ID-JAG, so a claim holds for its
+own people only, and says no more than the word of whoever administers that provider. Each claim has a type and a size; one
+of another kind refuses the ID-JAG (`invalid_claim` in the log, with the claim's name) and is never left out.
+
+| Claim                             | Type and limit                                                         | Where it goes                                        |
+| --------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------- |
+| `sub`                             | Text of 1 to 255 characters                                            | The token's `sub`, after `subjectPrefix`             |
+| `email`, `email_verified`, `name` | Text of at most 320 and 256 characters                                 | The token, and `resolvePerson`                       |
+| `scope`                           | Text of at most 4096 characters                                        | The token, within `allowedScopes`                    |
+| `acr`                             | Text of 1 to 256 characters                                            | The token                                            |
+| `amr`                             | At most 16 texts of 1 to 128 characters                                | The token                                            |
+| `auth_time`                       | Seconds since 1970, not in the future                                  | The token, and `this.auth.principal`                 |
+| `act`                             | At most 4 nested actors: `sub`, and `iss` of at most 512 characters    | The token, without other members                     |
+| `aud_sub`                         | Text of 1 to 255 characters                                            | `resolvePerson` only, as `audSub`                    |
+| `aud_tenant`, `tenant`            | The tenants of the entry                                               | The token's tenant; `aud_tenant` as `audTenant` too  |
+| `sub_id`                          | With `samlIssuer`: a `saml-nameid`, members of at most 1024 characters | `resolvePerson` only, as `samlSubject`; else ignored |
+| `authorization_details`           | None, or an empty list                                                 | Refused: a token without them would allow more       |
+
+- **How they signed in.** A rule may ask for `claims.acr`, `claims.amr` or `claims.auth_time`. What `mfa` or a level means is
+  for each provider to say, so ask for the provider beside it: `claims.id_jag.iss` is the issuer of the ID-JAG in every such
+  token, also when `resolvePerson` named the person.
+- **Who acts for them.** `act` names the current actor, and in it those before (RFC 8693). An actor without `iss` gets the
+  provider's, and one of this server's own issuer is refused. A rule sees the current actor only; a tool finds all of them
+  in `this.auth.claims`. The provider may write any other `iss`, so ask for `claims.id_jag.iss` here too. An actor never
+  changes who the token names.
+- **Not a role.** The server does not start when `authorities.claimsMapping` reads `roles`, `permissions`, `userId` or
+  `tenantId`, or `auth.tenant` the tenant, from `act`, `acr`, `amr` or `auth_time`.
+- **Where they stay.** A session, a stored webhook subscription and a run in the background keep these claims, so a rule that
+  is checked there again gets the same answer. The record of a job keeps only who owns it.
+
+```typescript
+@Tool({
+  name: 'approve_payment',
+  authorities: {
+    attributes: {
+      conditions: [
+        { path: 'claims.id_jag.iss', op: 'eq', value: 'https://acme.okta.example' },
+        { path: 'claims.amr', op: 'contains', value: 'mfa' },
+      ],
+    },
+  },
+})
+```
+
+The answer of the token endpoint names in `resource` this server, which the token is for.
 
 **Apps.** With `incrementalAuth` on, the entry's `apps` are all that its tokens reach, those of a `wag` entry too. A call
 into another app is refused without a page to authorize it: the text says that the organization's administrator decides
@@ -1097,7 +1150,7 @@ assertionGrants: {
   server and the client and has not expired. Compare it with what you stored, and never build a URL or an entry out of
   it. No key is fetched for an issuer it does not answer.
 - **What it answers.** The entry, checked like a configured one, or `undefined` or `null`. The entry needs a
-  `subjectPrefix`, and an `organization` when it names a tenant; `subjects: 'server'` is for configured entries (the type
+  `subjectPrefix`, and an `organization` when it names a tenant or a `samlIssuer`; `subjects: 'server'` is for configured entries (the type
   `IdJagResolvedEntry` says all three). An entry that cannot be used is refused, and the log says why, once until the
   reason changes. It does not say that the customer is gone: until the next good answer their tokens get 401, their
   webhook subscriptions stay, without the events published meanwhile, and the prefix and tenants of the entry before it
@@ -1135,9 +1188,9 @@ it is the same person. `resolvePerson` says which of your users someone is:
 ```typescript
 assertionGrants: {
   issuers: [/* … */],
-  resolvePerson: async ({ issuer, subject, email, emailVerified, organization }) => {
+  resolvePerson: async ({ issuer, tenant, subject, email, emailVerified, organization }) => {
     // 1. The link you stored: the only thing that says who somebody is
-    const link = await db.links.findOne({ issuer, subject });
+    const link = await db.links.findOne({ issuer, tenant, subject });
     if (link) return { sub: link.userId, tenant: link.tenantId };
 
     // 2. The first time: an email their provider verified, in a domain that this very customer proved to own
@@ -1147,18 +1200,21 @@ assertionGrants: {
     const user = await db.users.findOne({ tenantId: customer.id, email });
     if (!user) return false;
     // An upsert: the callback may run twice at once for the same person
-    await db.links.upsert({ issuer, subject }, { userId: user.id, tenantId: customer.id });
+    await db.links.upsert({ issuer, tenant, subject }, { userId: user.id, tenantId: customer.id });
     return { sub: user.id, tenant: customer.id };
   },
 },
 ```
 
-| Answer                                                  | What happens                                                                              |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `{ sub, issuer?, tenant?, scopes?, email?, name? }`     | The token names your user, as the token of their own sign-in does                         |
-| `false`                                                 | `access_denied` ("Access to this server was denied"): you have no account for this person |
-| `undefined`                                             | As without the callback: a user of the provider, or yours with `subjects: 'server'`       |
-| An error, 5 seconds without an answer, or anything else | `invalid_grant`, with `person_not_resolved` in the log                                    |
+| Answer                                                           | What happens                                                                              |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `{ sub, issuer?, tenant?, scopes?, email?, name?, keepSignIn? }` | The token names your user, as the token of their own sign-in does                         |
+| `false`                                                          | `access_denied` ("Access to this server was denied"): you have no account for this person |
+| `undefined`                                                      | As without the callback: a user of the provider, or yours with `subjects: 'server'`       |
+| An error, 5 seconds without an answer, or anything else          | `invalid_grant`, with `person_not_resolved` in the log                                    |
+
+**Look a person up by `issuer`, `tenant` and `subject`.** A provider with several tenants may give the same subject to a
+person in each. Where several values of the entry's `audTenants` stand for one tenant, use `audTenant` too.
 
 **The same caller everywhere.** `sub` is the subject your own sign-in gives that user: what `authenticate()` returns, or
 the provider's subject in remote mode. `tenant` is the tenant they have when they sign in. Then sessions, credentials and
@@ -1181,6 +1237,8 @@ their own sign-in. When that provider issued the ID-JAG itself, the token may al
 `wrong_tenant` and the reason in the log.
 
 The email and name of the ID-JAG are left out of the token; what you answer is in it, and an unverified email stays marked.
+How the provider signed them in (`acr`, `amr`, `auth_time`) is left out too, so a rule that asks your user for `mfa`
+refuses; answer `keepSignIn: true` where you take this provider's word for that user. Who acts for them (`act`) stays.
 **Answer the email of your own user record, never the one you were asked with:** a rule may tell your users apart by it
 (`authorities.claimsMapping.userId: 'email'`), and `auth.tenant` may read their tenant from it. Custom claims and roles are
 not in the token: read them where your rules look them up.
@@ -1190,6 +1248,28 @@ get a new owner. So the recipe asks for both `emailVerified` and a domain that b
 looks the user up inside that customer; from then on only the stored link counts. For a provider that does not say
 `email_verified` (Claude's example does not), store the links another way, such as from a list of the customer's
 administrator, and answer `false` until then.
+
+**`audSub` is a hint.** A provider may know your identifier of a person and send it as `aud_sub`. It may write anybody's:
+look it up only among the people of this `issuer` or `organization`, and never answer it as `sub` by itself.
+
+**People you know by SAML.** When this customer signs in to your product with SAML, set the entry's `samlIssuer` to the
+entity ID of that SAML issuer. Each ID-JAG must then carry a `sub_id` of the format `saml-nameid` with exactly that issuer,
+and you get it as `samlSubject: { issuer, nameId, nameIdFormat?, nameQualifier?, spNameQualifier?, spProvidedId? }`. A
+`nameId` alone names nobody: compare every qualifier that your SAML sign-in stored, and look only among the people of that
+SAML connection. The server does not start with `samlIssuer` and no `resolvePerson`, nor with one `samlIssuer` in the
+entries of two organizations.
+
+```typescript
+resolvePerson: async ({ organization, samlSubject }) => {
+  if (!samlSubject) return undefined;
+  const { issuer, nameId, nameIdFormat = null, spNameQualifier = null } = samlSubject;
+  const connection = await db.samlConnections.findOne({ customerId: organization, entityId: issuer });
+  if (!connection) return false;
+  // null, never undefined: many database clients ignore an undefined condition
+  const user = await db.samlUsers.findOne({ connectionId: connection.id, nameId, nameIdFormat, spNameQualifier });
+  return user ? { sub: user.id, tenant: organization } : false;
+},
+```
 
 **When it runs.** After every other check, before the use is recorded: it may be asked more than once for one ID-JAG, which
 is redeemed once whatever it answers, and a person it turned away can use the same ID-JAG once you added them. An answer

@@ -56,7 +56,7 @@ export class LocalTokenKeys {
   static fromConfig(config: LocalSigningKeyConfig, fallbackSecret: Uint8Array, optionPath: string): LocalTokenKeys {
     const { signKey, jwks } = config;
     if (signKey !== undefined && !(signKey instanceof Uint8Array) && signKey.kty !== 'oct') {
-      return LocalTokenKeys.asymmetric(signKey, jwks?.keys ?? [], optionPath);
+      return LocalTokenKeys.asymmetric(signKey, jwks?.keys ?? [], `${optionPath}.signKey`, `${optionPath}.jwks`);
     }
     if (jwks?.keys?.length) {
       const hmacSource = signKey ? `${optionPath}.signKey` : 'JWT_SECRET';
@@ -67,6 +67,11 @@ export class LocalTokenKeys {
     }
     const hmac = LocalTokenKeys.hmacKeyOf(signKey, fallbackSecret, `${optionPath}.signKey`);
     return new LocalTokenKeys(hmac.alg, hmac.kid, { keys: [] }, [hmac.alg], hmac.key, undefined);
+  }
+
+  /** The keys of one private RSA, EC or Ed25519 JWK that the option `path` holds; throws {@link SigningKeyInvalidError}. */
+  static fromPrivateJwk(key: JWK, path: string): LocalTokenKeys {
+    return LocalTokenKeys.asymmetric(key, [], path, path);
   }
 
   protectedHeader(): { alg: string; typ: 'JWT'; kid?: string } {
@@ -81,7 +86,7 @@ export class LocalTokenKeys {
       .catch((error: unknown) => {
         this.importedKey = undefined;
         const reason = error instanceof Error ? error.message : String(error);
-        throw new SigningKeyInvalidError(`The configured signKey can't be imported: ${reason}`);
+        throw new SigningKeyInvalidError(`The configured signing key can't be imported: ${reason}`);
       });
     return this.importedKey;
   }
@@ -98,11 +103,11 @@ export class LocalTokenKeys {
     return jwtVerify(token, this.publicKeySet, verifyOptions);
   }
 
-  private static asymmetric(signKey: JWK, jwksKeys: JWK[], optionPath: string): LocalTokenKeys {
-    const signing = LocalTokenKeys.publicKeyOf(signKey, `${optionPath}.signKey`, 'private');
+  private static asymmetric(signKey: JWK, jwksKeys: JWK[], keyPath: string, jwksPath: string): LocalTokenKeys {
+    const signing = LocalTokenKeys.publicKeyOf(signKey, keyPath, 'private');
     const published = [signing];
     jwksKeys.forEach((key, index) => {
-      const publicKey = LocalTokenKeys.publicKeyOf(key, `${optionPath}.jwks.keys[${index}]`, 'public');
+      const publicKey = LocalTokenKeys.publicKeyOf(key, `${jwksPath}.keys[${index}]`, 'public');
       if (!published.some((existing) => existing.kid === publicKey.kid)) published.push(publicKey);
     });
     const algorithms = [...new Set(published.map((key) => key.alg))];

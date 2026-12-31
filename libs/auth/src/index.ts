@@ -522,6 +522,12 @@ export {
   type OrchestratedProviderState,
   type OrchestratedTokenStore,
   type TokenRefreshCallback,
+  providerSignInProof,
+  withRenewalLocks,
+  PROVIDER_RENEWAL_TIMEOUT_MS,
+  readIdToken,
+  type ProviderSignIn,
+  type ProviderSignInProof,
   // Orchestrated auth accessor
   type OrchestratedAuthAccessor,
   OrchestratedAuthAccessorAdapter,
@@ -529,6 +535,12 @@ export {
   ORCHESTRATED_AUTH_ACCESSOR,
   // Local-AS Dynamic Client Registration registry (#462)
   DcrClientRegistry,
+  CLIENT_PROOF_CLAIM,
+  clientProofOf,
+  clientSubjectOf,
+  machineClientOf,
+  type ClientProof,
+  type MachineClientRef,
   clientRegistrationSchema,
   storedClientSchema,
   CLIENT_METADATA_LIMITS,
@@ -536,6 +548,7 @@ export {
   type PreRegisteredClientInput,
   type DcrRegistryConfig,
   type DcrClientStoreOptions,
+  type PresentedClientSecret,
   clientAuthMethodToRecord,
   meetsRecordedClientAuth,
 } from './authorization';
@@ -598,6 +611,8 @@ export {
 export * from './options';
 export * from './assertion-grants';
 export * from './id-jag';
+export type { IdJagSubjectTokenType } from './id-jag/id-jag.client';
+export * from './token-request';
 export * from './dpop';
 
 // ============================================
@@ -642,6 +657,8 @@ export {
   buildInsufficientScopeHeader,
   buildInvalidRequestHeader,
   parseWwwAuthenticate,
+  authChallengesOf,
+  type AuthChallenge,
   // Audience Validation
   validateAudience,
   createAudienceValidator,
@@ -655,8 +672,23 @@ export {
   // Client assertion audiences (RFC 7523)
   clientAssertionAudiences,
   clientAssertionIssuers,
+  mayNameTokenEndpoint,
+  TOKEN_ENDPOINT_AUDIENCE_CLIENTS,
   type ClientAssertionAddress,
+  type ClientAssertionAudiences,
   type ClientAssertionEndpoint,
+  // Token requests
+  authorizationDetailsRefusal,
+  namesResource,
+  readTokenRequestClient,
+  requestedResources,
+  resolveBasicClient,
+  type BasicClient,
+  type BasicClientCredentials,
+  type BasicCredentialPair,
+  type ClientParameters,
+  type TokenRequestAuthentication,
+  type TokenRequestRefusal,
   // Transparent token audiences
   ambiguousAudienceHosts,
   requestChosenAudienceHosts,
@@ -876,6 +908,7 @@ export {
   verifyClientAssertion,
   type ClientAssertionInput,
   type ClientAssertionCheck,
+  type VerifiedClientAssertion,
   // Validator
   isCimdClientId,
   validateClientIdUrl,

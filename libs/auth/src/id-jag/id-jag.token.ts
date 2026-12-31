@@ -22,6 +22,7 @@ import {
   type IssuerSubjectIdentifier,
   type OpaqueSubjectIdentifier,
 } from '../utils/subject-identifier';
+import type { AssertedActor, AssertedSignIn } from './id-jag.claims';
 import { ID_JAG_ENTRY_CLAIM } from './id-jag.constants';
 
 type Claims = Readonly<Record<string, unknown>>;
@@ -92,7 +93,12 @@ export interface IdJagTokenPerson {
 }
 
 /** The person of an ID-JAG as a user of the provider: `subject` is theirs after the entry's prefix. */
-export function providersPerson(entry: IdJagGrantEntry, subject: string, asserted: Claims): IdJagTokenPerson {
+export function providersPerson(
+  entry: IdJagGrantEntry,
+  subject: string,
+  asserted: Claims,
+  signIn: AssertedSignIn = {},
+): IdJagTokenPerson {
   const { email, name, tenant } = asserted;
   return {
     sub: subject,
@@ -104,6 +110,7 @@ export function providersPerson(entry: IdJagGrantEntry, subject: string, asserte
       ...(email !== undefined && isUnverifiedEmail(asserted) && { email_verified: false }),
       ...(name !== undefined && { name }),
       ...(tenant !== undefined && { tenant }),
+      ...signIn,
     },
   };
 }
@@ -112,9 +119,15 @@ export function providersPerson(entry: IdJagGrantEntry, subject: string, asserte
  * The person of an ID-JAG as the user of this server the host named, spelled as the token of their sign-in spells them:
  * by the issuer of their provider (`ownIssuer` is remote mode's), or as a subject this server named. What the ID-JAG
  * says of them is left out, since a rule may tell users apart by it; an email the host took over from it stays marked.
+ * So is how they signed in, unless the host keeps it: a rule would take the provider's word for the host's own user.
  */
-export function hostsPerson(person: ResolvedPerson, ownIssuer: string | undefined, asserted: Claims): IdJagTokenPerson {
-  const { sub, issuer = ownIssuer, email, name } = person;
+export function hostsPerson(
+  person: ResolvedPerson,
+  ownIssuer: string | undefined,
+  asserted: Claims,
+  signIn: AssertedSignIn = {},
+): IdJagTokenPerson {
+  const { sub, issuer = ownIssuer, email, name, keepSignIn } = person;
   const isAsserted = email !== undefined && String(asserted['email']).toLowerCase() === email.toLowerCase();
   return {
     sub,
@@ -123,6 +136,7 @@ export function hostsPerson(person: ResolvedPerson, ownIssuer: string | undefine
       ...(email !== undefined && { email }),
       ...(isAsserted && isUnverifiedEmail(asserted) && { email_verified: false }),
       ...(name !== undefined && { name }),
+      ...(keepSignIn === true && signIn),
     },
   };
 }
@@ -135,6 +149,8 @@ export interface IdJagTokenInput {
   person: IdJagTokenPerson;
   clientId: string;
   scopes: readonly string[];
+  /** Who acts for the person. It never says who the token names, whoever named the person. */
+  actor?: AssertedActor;
   /** The tenant the entry chose, and the claim it is written to. */
   tenant?: { claim: string; value: string };
   dpopJkt?: string;
@@ -156,6 +172,7 @@ export function idJagAccessTokenClaims(input: IdJagTokenInput): Record<string, u
     [ID_JAG_ENTRY_CLAIM]: { iss: entry.issuer, entry: entryKey },
     scope: input.scopes.join(' '),
     ...profile,
+    ...(input.actor && { act: input.actor }),
     // An entry that chose the tenant writes it itself, so what the ID-JAG named is not copied beside it
     ...(tenant ? { [tenant.claim]: tenant.value } : namedTenant !== undefined && { tenant: namedTenant }),
     ...(input.authorizedApps && { authorized_apps: [...input.authorizedApps] }),
@@ -164,10 +181,35 @@ export function idJagAccessTokenClaims(input: IdJagTokenInput): Record<string, u
   };
 }
 
+/** The claims of a token that the identity provider fills with its own words, besides who the person is. */
+const PROVIDER_CLAIMS = ['act', 'acr', 'amr', 'auth_time'];
+
+function isProviderClaim(path: string): boolean {
+  return PROVIDER_CLAIMS.some((claim) => path === claim || path.startsWith(`${claim}.`));
+}
+
+/** What `authorities.claimsMapping` must not read from a claim the identity provider fills. */
+const MAPPED_BY_THE_SERVER = ['roles', 'permissions', 'userId', 'tenantId'] as const;
+
+/** Why a tenant, or what `authorities.claimsMapping` reads, would be the word of an identity provider. */
+function providerClaimProblem(tenantClaim = '', mapping?: AuthoritiesClaimsMapping): string | undefined {
+  if (isProviderClaim(tenantClaim)) {
+    return `Tokens issued for an ID-JAG cannot carry their tenant in '${tenantClaim}', a claim the identity provider fills`;
+  }
+  const mapped = MAPPED_BY_THE_SERVER.find((name) => isProviderClaim(mapping?.[name] ?? ''));
+  if (mapped === undefined) return undefined;
+  return (
+    `authorities.claimsMapping.${mapped} reads '${mapping?.[mapped]}', which the identity providers of ` +
+    'auth.assertionGrants fill: they would say what a person may do, or who they are'
+  );
+}
+
 /**
  * Why the token of an `id-jag` entry could not carry its tenant (its `tenant`, one of its `audTenants`, or the one of its
- * `tenants` the provider names), naming the setting to change; undefined when it can. The claim must have no other
- * meaning, and `auth.tenant` must read the tenant back from it.
+ * `tenants` the provider names), naming the setting to change; undefined when it can. An entry with one of them needs
+ * `auth.tenant`: without it nothing reads the tenant, which is part of who a person is. The claim must have no other
+ * meaning, and `auth.tenant` must read the tenant back from it. Nor may `authorities.claimsMapping` (`mapping`) read a
+ * role, a permission, the user or the tenant from what the identity provider says of a sign-in or an actor.
  */
 export function idJagTenantSetupProblem(
   grants: AssertionGrantsOptions,
@@ -175,13 +217,16 @@ export function idJagTenantSetupProblem(
   issuingServer: Claims,
   mapping?: AuthoritiesClaimsMapping,
 ): string | undefined {
-  const claim = tenant === undefined ? undefined : wagTenantClaimFor(grants, tenant);
+  const claim = wagTenantClaimFor(grants, tenant);
+  const redeemsIdJags = grants.resolveIssuer !== undefined || grants.issuers.some(isIdJagEntry);
+  const providersWord = redeemsIdJags ? providerClaimProblem(claim, mapping) : undefined;
+  if (providersWord !== undefined) return providersWord;
   for (const entry of grants.issuers.filter(isIdJagEntry)) {
     const label = `auth.assertionGrants entry '${entry.id ?? entry.issuer}'`;
     const chosen = entry.tenant === undefined ? Object.values(entry.audTenants ?? {}) : [entry.tenant];
     const named = entry.tenants ?? [];
     if (chosen.length + named.length === 0) continue;
-    if (chosen.length > 0 && tenant === undefined) {
+    if (tenant === undefined) {
       return `${label} names a tenant, so auth.tenant must name the claim that carries it`;
     }
     if (chosen.length > 0 && claim === undefined) {
@@ -192,7 +237,7 @@ export function idJagTenantSetupProblem(
     if (otherMeaning !== undefined) {
       return `Tokens issued for an ID-JAG cannot carry their tenant in '${claim ?? 'tenant'}', ${otherMeaning}`;
     }
-    if (tenant === undefined || claim === undefined) continue;
+    if (claim === undefined) continue;
     // A function may read the tenants a provider names from another claim, such as the domain of `email`
     const values = typeof tenant === 'string' ? [...chosen, ...named] : chosen;
     const unread = values.find((value) => !readsBack(entry, { claim, value }, tenant, issuingServer));

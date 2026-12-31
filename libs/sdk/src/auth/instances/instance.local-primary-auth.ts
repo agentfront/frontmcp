@@ -6,7 +6,11 @@ import {
   AssertionGrantStartupError,
   AuthoritiesContextBuilder,
   CimdClientAssertionError,
+  CLIENT_PROOF_CLAIM,
+  clientAssertionIssuers,
   clientAuthMethodToRecord,
+  clientProofOf,
+  clientSubjectOf,
   createSecureStore,
   createTokenStorageAdapter,
   DcrClientRegistry,
@@ -44,13 +48,16 @@ import {
   isReservedPersonSubject,
   isSqliteTokenStorage,
   issuerSubjectIdentifier,
-  isWorkloadSubject,
+  isTemporaryRefusal,
   JwksService,
   JWT_BEARER_GRANT_TYPE,
   LocalTokenKeys,
+  machineClientOf,
   mayIssuerNameTenant,
+  mayNameTokenEndpoint,
   meetsRecordedClientAuth,
   prepareAssertionReplayStore,
+  PROVIDER_RENEWAL_TIMEOUT_MS,
   providerAddressProblem,
   providerNamesOtherIssuers,
   redeemsIdJags,
@@ -68,6 +75,7 @@ import {
   StorageOrchestratedTokenStore,
   SUBJECT_ID_CLAIM,
   subjectIdIssuerOf,
+  TOKEN_ENDPOINT_AUDIENCE_CLIENTS,
   tokenStorageKeyHashSecret,
   tokenVerifyFailureOf,
   unforwardedTenantClaim,
@@ -78,11 +86,14 @@ import {
   verifyPkce,
   WagRegistry,
   wagRegistryMacKey,
+  withRenewalLocks,
   type AssertionGrantsOptions,
   type AuthoritiesClaimsMapping,
   type AuthorizationStore,
   type ClientAssertionAddress,
+  type ClientAssertionCheck,
   type ClientAssertionInput,
+  type ClientAssertionsConfig,
   type ConsentStore,
   type DcrRegistryConfig,
   type DpopOptions,
@@ -99,6 +110,8 @@ import {
   type IdJagTokenState,
   type JSONWebKeySet,
   type LocalSigningKeyConfig,
+  type MachineClientRef,
+  type PresentedClientSecret,
   type RegisteredClient,
   type SecureStoreBackend,
   type SecureStoreConfig,
@@ -109,6 +122,7 @@ import {
   type TokenStorageConfig,
   type OrchestratedTokenStore as TokenStore,
   type UnverifiedSignInOptions,
+  type VerifiedClientAssertion,
   type VerifyResult,
   type WagStore,
 } from '@frontmcp/auth';
@@ -222,6 +236,9 @@ export type LocalPrimaryAuthOptions = PublicAuthOptions | StaticAuthOptions | Lo
 /** RFC 7518 §3.2 — HS256 requires a key at least as long as the SHA-256 output. */
 const MIN_HS256_SECRET_BYTES = 32;
 
+/** How many clients the log names for signing for the token endpoint, once each. */
+const MAX_NOTED_CLIENTS = 1000;
+
 let defaultNoAuthSecret: Uint8Array | undefined;
 function getDefaultNoAuthSecret(): Uint8Array {
   if (!defaultNoAuthSecret) {
@@ -255,6 +272,8 @@ export interface TokenResponse {
   expires_in: number;
   refresh_token?: string;
   scope?: string;
+  /** The resource the token is for, where the answer names it: for an ID-JAG (draft §4.4.1). */
+  resource?: string;
 }
 
 /**
@@ -293,6 +312,15 @@ export interface UpstreamTokenResponse {
   refresh_token?: string;
   scope?: string;
   id_token?: string;
+}
+
+/** What {@link LocalPrimaryAuth.grantsRedeemedFor} answers. */
+export interface RedeemedGrants {
+  clientCredentials: boolean;
+  idJag: boolean;
+  wag: boolean;
+  /** Whether a registered client of one of these grants authenticates with `private_key_jwt`. */
+  keyClients: boolean;
 }
 
 /**
@@ -596,6 +624,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   private readonly storageClosers: Array<() => Promise<void>> = [];
   /** Whether the empty `VAULT_SECRET` warning was logged. */
   private emptyVaultSecretNoted = false;
+  private readonly tokenEndpointAudienceNoted = new Set<string>();
 
   /**
    * Replay guard for incremental-authorization tickets (GHSA-2c4g-9c8x-6m8g).
@@ -1419,7 +1448,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       } else {
         // No persistent token storage configured. The guard is then per-process
         // — but so are the pending authorizations and codes this flow depends
-        // on, so such a deployment is single-instance by construction.
+        // on, so such a deployment is single-instance by construction. Clients
+        // that need no code are held to a shared store: initializeClientAssertions.
         this.logger.debug(
           'Replay guard is in-memory (no persistent tokenStorage configured); ' +
             'single use holds within this instance only.',
@@ -1841,7 +1871,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     clientId: string,
     redirectUri: string,
     codeVerifier: string,
-    clientSecret?: string,
+    clientSecret?: PresentedClientSecret,
     /** The protected resource the token is for when the grant recorded none (#269). */
     defaultAudience?: string,
     /** The issuer the access token names: {@link issuerFor} the token request. */
@@ -2108,11 +2138,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         const { metadata } = await cimd.resolveClientMetadata(clientId);
         if (metadata) cimd.assertSupportedClient(metadata, grantType);
         if (metadata?.token_endpoint_auth_method === 'private_key_jwt') {
-          await cimd.verifyClientAssertion(metadata, {
-            audiences: [],
-            ...clientAssertion,
-            claimOnce: (key, ttlMs) => this.claimOnce(key, ttlMs),
-          });
+          const check = this.clientAssertionCheck(clientId, clientAssertion, registered !== undefined);
+          this.noteTokenEndpointAudience(clientId, await cimd.verifyClientAssertion(metadata, check), check);
         }
         grantTypes = metadata?.grant_types;
         authMethod = metadata?.token_endpoint_auth_method ?? 'none';
@@ -2190,6 +2217,33 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     }
   }
 
+  /** Run `work` while nobody renews the provider tokens stored under `authorizationId`. */
+  private async whileNobodyRenews<T>(authorizationId: string | undefined, work: () => Promise<T>): Promise<T> {
+    if (authorizationId === undefined) return work();
+    const store = this.orchestratedTokenStore;
+    const providerIds = await store.getProviderIds(authorizationId).catch(() => []);
+    return withRenewalLocks(store, authorizationId, providerIds, work);
+  }
+
+  /**
+   * Remove the provider tokens a refresh copied from `sourceId` to `copyId`. They are copied once more, for a store
+   * without locks: a renewal may have replaced the first copy's refresh token. A sign-in that ended meanwhile ends.
+   */
+  private async replaceProviderTokens(sourceId: string, copyId: string): Promise<void> {
+    const store = this.orchestratedTokenStore;
+    try {
+      const copied = await store.getProviderIds(copyId);
+      await store.copyTokens?.(sourceId, copyId);
+      // Read after the copy: a sign-in that ended before it left nothing to copy, and the first copy goes too
+      const kept = await store.getProviderIds(sourceId);
+      const ended = copied.filter((providerId) => !kept.includes(providerId));
+      await Promise.all(ended.map((providerId) => store.deleteTokens(copyId, providerId)));
+    } catch (err) {
+      this.logger.warn(`Failed to copy renewed provider tokens: ${err}`);
+    }
+    await this.discardProviderTokens(sourceId);
+  }
+
   /** Remove the upstream provider tokens stored under `authorizationId`; a failure leaves them to expire. */
   private async discardProviderTokens(authorizationId: string): Promise<void> {
     const store = this.orchestratedTokenStore;
@@ -2207,7 +2261,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   async refreshAccessToken(
     refreshToken: string,
     clientId: string,
-    clientSecret?: string,
+    clientSecret?: PresentedClientSecret,
     /** The protected resource the token is for when the grant recorded none (#269). */
     defaultAudience?: string,
     /** The issuer the access token names: {@link issuerFor} the token request. */
@@ -2319,52 +2373,57 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     );
     // Provider tokens are copied to the new access token, and leave the old one only once the rotation succeeded.
     const sourceId = tokenRecord.providerTokensId;
-    const copiedTo = sourceId ? await this.copyProviderTokens(sourceId, accessToken) : undefined;
-    // A concurrent redemption may have rotated this refresh token, and removed the copied source, since it was read.
-    if (sourceId && !(await this.authorizationStore.getRefreshToken(refreshToken))) {
-      if (copiedTo) await this.discardProviderTokens(copiedTo);
-      this.logger.warn('Refresh token was redeemed by a concurrent request');
-      return { error: 'invalid_grant', error_description: 'Refresh token is invalid or expired' };
-    }
-
-    // Rotate refresh token — forward the same grant metadata to the new record.
-    const newRefreshRecord = this.authorizationStore.createRefreshTokenRecord({
-      clientId,
-      userSub: tokenRecord.userSub,
-      subjectIssuer: user.subjectIssuer,
-      subjectOrigin: user.subjectOrigin,
-      scopes: tokenRecord.scopes,
-      resource,
-      userEmail: tokenRecord.userEmail,
-      userName: tokenRecord.userName,
-      consentEnabled: tokenRecord.consentEnabled,
-      selectedToolIds: tokenRecord.selectedToolIds,
-      authorizedAppIds: tokenRecord.authorizedAppIds,
-      customClaims: tokenRecord.customClaims,
-      federatedLoginUsed: tokenRecord.federatedLoginUsed,
-      selectedProviderIds: tokenRecord.selectedProviderIds,
-      skippedProviderIds: tokenRecord.skippedProviderIds,
-      providerTokensId: copiedTo ?? sourceId,
-      clientAuthMethod: clientAuthMethodToRecord(tokenRecord.clientAuthMethod, declared.authMethod),
-      dpopJkt: tokenRecord.dpopJkt,
-      grantTimes: grantTimesOf(tokenRecord),
-    });
-    try {
-      await this.authorizationStore.rotateRefreshToken(refreshToken, newRefreshRecord);
-    } catch (err) {
-      if (copiedTo) await this.discardProviderTokens(copiedTo);
-      if (!isGrantRedeemedError(err)) throw err;
-      this.logger.warn('Refresh token was redeemed by a concurrent request');
-      return { error: 'invalid_grant', error_description: 'Refresh token is invalid or expired' };
-    }
-    if (sourceId && copiedTo) await this.discardProviderTokens(sourceId);
-    // A store that cannot copy moves them now; the rotated record names their new place once the move succeeded.
-    if (sourceId && !this.orchestratedTokenStore.copyTokens) {
-      const movedTo = await this.moveProviderTokens(sourceId, accessToken);
-      if (movedTo !== sourceId) {
-        await this.authorizationStore.storeRefreshToken({ ...newRefreshRecord, providerTokensId: movedTo });
+    // Waits for a renewal before the rotation: a client that asks again meanwhile still holds a live refresh token
+    const rotated = await this.whileNobodyRenews(sourceId, async () => {
+      const copiedTo = sourceId ? await this.copyProviderTokens(sourceId, accessToken) : undefined;
+      // A concurrent redemption may have rotated this refresh token, and removed the copied source, since it was read.
+      if (sourceId && !(await this.authorizationStore.getRefreshToken(refreshToken))) {
+        if (copiedTo) await this.discardProviderTokens(copiedTo);
+        this.logger.warn('Refresh token was redeemed by a concurrent request');
+        return { error: 'invalid_grant', error_description: 'Refresh token is invalid or expired' };
       }
-    }
+
+      // Rotate refresh token — forward the same grant metadata to the new record.
+      const newRefreshRecord = this.authorizationStore.createRefreshTokenRecord({
+        clientId,
+        userSub: tokenRecord.userSub,
+        subjectIssuer: user.subjectIssuer,
+        subjectOrigin: user.subjectOrigin,
+        scopes: tokenRecord.scopes,
+        resource,
+        userEmail: tokenRecord.userEmail,
+        userName: tokenRecord.userName,
+        consentEnabled: tokenRecord.consentEnabled,
+        selectedToolIds: tokenRecord.selectedToolIds,
+        authorizedAppIds: tokenRecord.authorizedAppIds,
+        customClaims: tokenRecord.customClaims,
+        federatedLoginUsed: tokenRecord.federatedLoginUsed,
+        selectedProviderIds: tokenRecord.selectedProviderIds,
+        skippedProviderIds: tokenRecord.skippedProviderIds,
+        providerTokensId: copiedTo ?? sourceId,
+        clientAuthMethod: clientAuthMethodToRecord(tokenRecord.clientAuthMethod, declared.authMethod),
+        dpopJkt: tokenRecord.dpopJkt,
+        grantTimes: grantTimesOf(tokenRecord),
+      });
+      try {
+        await this.authorizationStore.rotateRefreshToken(refreshToken, newRefreshRecord);
+      } catch (err) {
+        if (copiedTo) await this.discardProviderTokens(copiedTo);
+        if (!isGrantRedeemedError(err)) throw err;
+        this.logger.warn('Refresh token was redeemed by a concurrent request');
+        return { error: 'invalid_grant', error_description: 'Refresh token is invalid or expired' };
+      }
+      if (sourceId && copiedTo) await this.replaceProviderTokens(sourceId, copiedTo);
+      // A store that cannot copy moves them now; the rotated record names their new place once the move succeeded.
+      if (sourceId && !this.orchestratedTokenStore.copyTokens) {
+        const movedTo = await this.moveProviderTokens(sourceId, accessToken);
+        if (movedTo !== sourceId) {
+          await this.authorizationStore.storeRefreshToken({ ...newRefreshRecord, providerTokensId: movedTo });
+        }
+      }
+      return newRefreshRecord;
+    });
+    if ('error' in rotated) return rotated;
 
     await this.dcrClientRegistry.touch(clientId);
     this.logger.info(`Tokens refreshed for user: ${user.sub}`);
@@ -2373,7 +2432,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       access_token: accessToken,
       token_type: dpopJkt === undefined ? 'Bearer' : 'DPoP',
       expires_in: this.accessTokenTtlSeconds,
-      refresh_token: newRefreshRecord.token,
+      refresh_token: rotated.token,
       scope: tokenRecord.scopes.join(' '),
     };
   }
@@ -2383,25 +2442,62 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return isReservedPersonSubject(sub);
   }
 
-  /** Whether `/oauth/token` accepts the `client_credentials` grant: `auth.clientCredentials` in local mode. */
+  /** Whether `/oauth/token` accepts the `client_credentials` grant: `auth.clientCredentials`. */
   isClientCredentialsEnabled(): boolean {
-    return isLocalMode(this.options) && this.options.clientCredentials === true;
+    return isOrchestratedMode(this.options) && this.options.clientCredentials === true;
+  }
+
+  /**
+   * Which grants beside codes and refresh tokens `/oauth/token` redeems at the address `request` came to, and whether a
+   * `dcr.clients` entry with one of them signs assertions. The metadata and the announced extensions follow it. A client
+   * that signs assertions counts only where an assertion for the issuer named to the request is accepted.
+   */
+  grantsRedeemedFor(request: ServerRequest): RedeemedGrants {
+    // Asked at each `initialize`: a server with neither grant answers without loading @frontmcp/auth
+    const { clientCredentials, assertionGrants } = this.options as {
+      clientCredentials?: boolean;
+      assertionGrants?: unknown;
+    };
+    if (!clientCredentials && !assertionGrants) {
+      return { clientCredentials: false, idJag: false, wag: false, keyClients: false };
+    }
+    const takesAssertions = clientAssertionIssuers(this.clientAssertionAddress(request)).includes(
+      this.issuerFor(request),
+    );
+    const redeemsAssertionGrants = this.assertionGrantAudienceFor(request) !== undefined;
+    const signsAssertions = (client: RegisteredClient) => client.token_endpoint_auth_method === 'private_key_jwt';
+    const clientsWith = (grantType: string) =>
+      this.dcrClientRegistry
+        .preRegisteredClients()
+        .filter((client) => client.grant_types.includes(grantType) && (takesAssertions || !signsAssertions(client)));
+    const machines = this.isClientCredentialsEnabled() ? clientsWith('client_credentials') : [];
+    const idJag = redeemsAssertionGrants && this.hasIdJagEntries();
+    const wag = redeemsAssertionGrants && this.hasWagEntries();
+    const redeemers = idJag || wag ? clientsWith(JWT_BEARER_GRANT_TYPE) : [];
+    return {
+      clientCredentials: machines.length > 0,
+      idJag,
+      wag,
+      keyClients: [...machines, ...redeemers].some(signsAssertions),
+    };
   }
 
   /**
    * Issue a token to a client acting for itself (RFC 6749 §4.4): a `dcr.clients` entry that lists the grant and
    * authenticates with its secret or a `private_key_jwt` assertion. Its subject is `client:<client id>`, which no
-   * person's subject equals, and with `gty` it makes the caller a `machine` principal. It carries the requested scopes, or all the client's when none is requested, each within the
-   * client's `scope` and `allowedScopes`. No refresh token is issued (RFC 6749 §4.4.3).
+   * person's subject equals, and with `gty` it makes the caller a `machine` principal. It carries the requested scopes,
+   * or all the client's when none is requested, each within the client's `scope` and `allowedScopes`. No refresh token is issued (RFC 6749 §4.4.3).
    */
   async issueClientCredentialsToken(request: {
     clientId: string;
-    clientSecret?: string;
+    clientSecret?: PresentedClientSecret;
     clientAssertion: ClientAssertionInput;
     requestedScopes: string[];
     audience: string;
     issuer: string;
     dpopJkt?: string;
+    /** The apps a client without an `apps` list may use with these scopes. */
+    appsForScopes: (scopes: readonly string[]) => string[];
   }): Promise<TokenResponse | { error: string; error_description: string }> {
     const invalidClient = { error: 'invalid_client', error_description: 'Client authentication failed' };
     const client = this.dcrClientRegistry.get(request.clientId);
@@ -2429,15 +2525,20 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     }
     const scopes = this.clientCredentialsScopes(client, request.requestedScopes);
     if (!scopes) {
-      return { error: 'invalid_scope', error_description: 'A requested scope is not allowed for this client' };
+      return { error: 'invalid_scope', error_description: 'None of the requested scopes is allowed for this client' };
     }
 
     const { SignJWT } = await loadJose();
+    const ttlSeconds = Math.min(client.access_token_ttl_seconds ?? Infinity, this.accessTokenTtlSeconds);
     const accessToken = await new SignJWT({
-      sub: `client:${client.client_id}`,
+      sub: clientSubjectOf(client.client_id),
       client_id: client.client_id,
       gty: 'client_credentials',
+      [CLIENT_PROOF_CLAIM]: clientProofOf(client.token_endpoint_auth_method),
       scope: scopes.join(' '),
+      ...(isIncrementalAuthEnabled(this.options) && {
+        authorized_apps: client.apps ?? request.appsForScopes(scopes),
+      }),
       ...(request.dpopJkt !== undefined && { cnf: { jkt: request.dpopJkt } }),
       ...issuingServerClaim(this.serverName),
     })
@@ -2445,14 +2546,14 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       .setIssuedAt()
       .setIssuer(request.issuer)
       .setAudience(request.audience)
-      .setExpirationTime(`${this.accessTokenTtlSeconds}s`)
+      .setExpirationTime(`${ttlSeconds}s`)
       .setJti(randomUUID())
       .sign(await this.tokenKeys.signingKey());
     this.logger.info(`Machine token issued to client: ${client.client_id}`);
     return {
       access_token: accessToken,
       token_type: request.dpopJkt === undefined ? 'Bearer' : 'DPoP',
-      expires_in: this.accessTokenTtlSeconds,
+      expires_in: ttlSeconds,
       ...(scopes.length > 0 ? { scope: scopes.join(' ') } : {}),
     };
   }
@@ -2543,10 +2644,31 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return this.scope.metadata.authorities?.claimsMapping;
   }
 
+  /** With a `dcr.clients` entry that signs assertions: record each used one where every instance sees it. */
+  private async initializeClientAssertions(): Promise<void> {
+    if (!this.isClientCredentialsEnabled() && !this.assertionGrantsOptions) return;
+    const clients = this.getDcrConfig()?.clients ?? [];
+    if (!clients.some(({ tokenEndpointAuthMethod }) => tokenEndpointAuthMethod === 'private_key_jwt')) return;
+    const { clientAssertions } = this.options as { clientAssertions?: ClientAssertionsConfig };
+    const isAllowed =
+      clientAssertions?.allowPerInstanceReplay ?? this.assertionGrantsOptions?.allowPerInstanceReplay ?? false;
+    const store = await this.chooseAssertionStore(isAllowed, 'auth.clientAssertions.allowPerInstanceReplay');
+    this.ticketReplayStorage = Promise.resolve(store);
+  }
+
   private prepareAssertionStore(grants: AssertionGrantsOptions): Promise<StorageAdapter> {
+    const isAllowed = grants.allowPerInstanceReplay === true;
+    return this.chooseAssertionStore(isAllowed, 'auth.assertionGrants.allowPerInstanceReplay');
+  }
+
+  private chooseAssertionStore(
+    allowPerInstanceReplay: boolean,
+    option: Parameters<typeof prepareAssertionReplayStore>[0]['option'],
+  ): Promise<StorageAdapter> {
     return prepareAssertionReplayStore({
       persistent: this.storageAdapter,
-      allowPerInstanceReplay: grants.allowPerInstanceReplay === true,
+      allowPerInstanceReplay,
+      option,
       deployment: getRuntimeContext().deployment,
       logger: this.logger,
       createMemory: () => this.createAssertionMemoryStore(),
@@ -2673,7 +2795,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /**
-   * Whether a token this server issued may still be used: one of an assertion grant only while its entry is live. An
+   * Whether a token this server issued may still be used: one of a client acting for itself only while the client is
+   * registered as it was ({@link isMachineClientLive}), one of an assertion grant only while its entry is live. An
    * ID-JAG's token ends once its entry is removed or changed. Both fail closed when the entry cannot be read.
    */
   async isIssuedTokenLive(claims: Record<string, unknown>): Promise<boolean> {
@@ -2682,6 +2805,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
   /** What {@link isIssuedTokenLive} answers, with why not: `'unchecked'` for an ID-JAG's entry that cannot be read. */
   async issuedTokenState(claims: Record<string, unknown>): Promise<IdJagTokenState> {
+    const client = machineClientOf(claims);
+    if (client) return this.isMachineClientLive(client) ? 'live' : 'ended';
     if (isIdJagToken(claims)) return (await this.checkAssertedToken(claims)).state;
     const { workload } = detectPrincipal(claims, { issuedHere: true });
     return workload === undefined || (await this.isWorkloadEntryLive(workload)) ? 'live' : 'ended';
@@ -2698,14 +2823,34 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /**
-   * Whether work a WAG principal owns (a subscription, run or task) may go on: its entry is live. A record without an
-   * entry whose subject is in the `wag:` namespace is owned by a removed entry. Throws when the registry cannot be read.
+   * Whether a client may still have a token of its own with these scopes: its `dcr.clients` entry is there, has the
+   * grant, the scopes and the apps, and authenticates with a key or a secret as it did. A replaced secret or key ends nothing.
+   */
+  isMachineClientLive({ clientId, proof, scopes, apps = [] }: MachineClientRef): boolean {
+    if (!isOrchestratedMode(this.options)) return true;
+    const client = this.dcrClientRegistry.get(clientId);
+    if (!client?.preRegistered || !this.isClientCredentialsEnabled()) return false;
+    if (!client.grant_types.includes('client_credentials')) return false;
+    if (proof === undefined || proof !== clientProofOf(client.token_endpoint_auth_method)) return false;
+    const allowed = this.scopesOfClient(client);
+    const mayUse = (app: string) => !client.apps || client.apps.includes(app);
+    return scopes.every((scope) => allowed.includes(scope)) && apps.every(mayUse);
+  }
+
+  /**
+   * Whether work a WAG principal or a client acting for itself owns (a subscription, run or task) may go on: its entry
+   * is live. A record that names none, whose subject is in one of their namespaces, is owned by a removed one. Throws
+   * when the registry cannot be read.
    * @experimental
    */
-  async isWorkloadOwnerLive(owner: { sub?: string; workload?: { entry: string; issuer: string } }): Promise<boolean> {
+  async isWorkloadOwnerLive(owner: {
+    sub?: string;
+    workload?: { entry: string; issuer: string };
+    client?: MachineClientRef;
+  }): Promise<boolean> {
     if (owner.workload) return this.readWorkloadEntryLive(owner.workload);
-    const ownerSubject = owner.sub ?? '';
-    return !(isOrchestratedMode(this.options) && isWorkloadSubject(ownerSubject));
+    if (owner.client) return this.isMachineClientLive(owner.client);
+    return !(isOrchestratedMode(this.options) && isReservedPersonSubject(owner.sub ?? ''));
   }
 
   /** {@link isWorkloadEntryLive}, throwing when the registry cannot be read. */
@@ -2801,7 +2946,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    */
   async authenticatesWagClient(request: {
     clientId: string | undefined;
-    clientSecret?: string;
+    clientSecret?: PresentedClientSecret;
     clientAssertion: ClientAssertionInput;
   }): Promise<boolean> {
     if (request.clientId === undefined) return false;
@@ -2837,7 +2982,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * audience is this server. No refresh token: the client asks its identity provider for a new ID-JAG.
    */
   async redeemIdJag(
-    request: IdJagRedemptionRequest & { clientSecret?: string; clientAssertion: ClientAssertionInput },
+    request: IdJagRedemptionRequest & { clientSecret?: PresentedClientSecret; clientAssertion: ClientAssertionInput },
   ): Promise<TokenResponse | IdJagTokenError> {
     const client = await this.idJagClientCheck(request);
     return 'error' in client ? client : this.idJagRedeemer().redeem(request, client);
@@ -2870,7 +3015,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /** How the client of an ID-JAG request is authenticated; an error for one neither registered nor known by a URL. */
   private async idJagClientCheck(request: {
     clientId: string;
-    clientSecret?: string;
+    clientSecret?: PresentedClientSecret;
     clientAssertion: ClientAssertionInput;
   }): Promise<IdJagClientCheck | IdJagTokenError> {
     const { clientId, clientAssertion } = request;
@@ -2917,8 +3062,18 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return `${kind}:${requestClientIp() ?? 'unknown'}`;
   }
 
+  /** Whether a client has this id: a registered one, or the URL of a client ID metadata document. */
+  async hasClient(clientId: string): Promise<boolean> {
+    if (this.cimdService?.enabled && this.cimdService.isCimdClientId(clientId)) return true;
+    return (await this.dcrClientRegistry.load(clientId)) !== undefined;
+  }
+
   /** Judges a client's secret; answers 429 instead after too many wrong ones for the client from one address. */
-  private verifyClientSecret(clientId: string, secret: string | undefined, client: RegisteredClient | undefined) {
+  private verifyClientSecret(
+    clientId: string,
+    secret: PresentedClientSecret | undefined,
+    client: RegisteredClient | undefined,
+  ) {
     const attempt = `client:${clientId}`;
     const retryAfter = this.countAttempt(attempt);
     if (retryAfter !== undefined) {
@@ -2941,21 +3096,22 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /** Whether the request authenticates the client by the method it was registered with: its secret, or its key. */
   private async authenticatesClient(
     client: RegisteredClient,
-    presented: { clientSecret?: string; clientAssertion: ClientAssertionInput },
+    presented: { clientSecret?: PresentedClientSecret; clientAssertion: ClientAssertionInput },
   ): Promise<boolean> {
     const method = client.token_endpoint_auth_method;
     if (method === 'client_secret_basic' || method === 'client_secret_post') {
       return this.verifyClientSecret(client.client_id, presented.clientSecret, client) === 'ok';
     }
-    const keys = client.jwks;
-    if (method !== 'private_key_jwt' || !keys) return false;
+    if (method !== 'private_key_jwt') return false;
     try {
-      await verifyClientAssertion({
-        ...presented.clientAssertion,
-        clientId: client.client_id,
-        keys: async () => keys,
-        claimOnce: (key, ttlMs) => this.claimOnce(key, ttlMs),
-      });
+      const keys = async (refresh: boolean) => {
+        const known = await this.dcrClientRegistry.keysOf(client, refresh);
+        if (!known) throw new CimdClientAssertionError(client.client_id, 'no_keys');
+        return known;
+      };
+      const check = this.clientAssertionCheck(client.client_id, presented.clientAssertion, true);
+      const verified = await verifyClientAssertion({ ...check, clientId: client.client_id, keys });
+      this.noteTokenEndpointAudience(client.client_id, verified, check);
       return true;
     } catch (err) {
       this.logger.warn(`Client assertion refused at token endpoint (client_credentials): ${(err as Error).message}`);
@@ -2963,15 +3119,53 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     }
   }
 
+  /** What a client's assertion is checked against, and whether it may name the token endpoint (`auth.clientAssertions`). */
+  private clientAssertionCheck(
+    clientId: string,
+    assertion: ClientAssertionInput | undefined,
+    isRegistered: boolean,
+  ): ClientAssertionCheck {
+    const { clientAssertions } = this.options as { clientAssertions?: ClientAssertionsConfig };
+    const listed = clientAssertions?.tokenEndpointAudienceClients ?? TOKEN_ENDPOINT_AUDIENCE_CLIENTS;
+    return {
+      audiences: [],
+      ...assertion,
+      mayNameTokenEndpoint: mayNameTokenEndpoint(clientId, listed, isRegistered),
+      claimOnce: (key, ttlMs) => this.claimOnce(key, ttlMs),
+    };
+  }
+
+  /** Say once per client that it signs for the token endpoint, so the list of `auth.clientAssertions` can shrink. */
+  private noteTokenEndpointAudience(
+    clientId: string,
+    { audience }: VerifiedClientAssertion,
+    { audiences }: ClientAssertionCheck,
+  ): void {
+    const noted = this.tokenEndpointAudienceNoted;
+    if (audiences.includes(audience) || noted.has(clientId) || noted.size >= MAX_NOTED_CLIENTS) return;
+    noted.add(clientId);
+    this.logger.info(
+      `Client ${clientId} signs its client assertions for the token endpoint instead of the issuer (RFC 10070). ` +
+        'auth.clientAssertions.tokenEndpointAudienceClients allows it.',
+    );
+  }
+
   /**
-   * The scopes of a `client_credentials` token: the client's `scope` within `allowedScopes` when none is requested,
-   * else the requested ones, or undefined when one of them is outside that set.
+   * The scopes of a `client_credentials` token: all the client may have when none is requested, else the requested ones
+   * among them, which the answer names (RFC 6749 §3.3); undefined when it may have none of those. Official MCP clients
+   * request every scope the server publishes.
    */
   private clientCredentialsScopes(client: RegisteredClient, requested: readonly string[]): string[] | undefined {
-    const allowedScopes = (this.options as { allowedScopes?: string[] }).allowedScopes;
-    const clientScopes = grantScopes(client.scope?.split(' ') ?? [], allowedScopes);
+    const clientScopes = this.scopesOfClient(client);
     if (requested.length === 0) return clientScopes;
-    return requested.every((scope) => clientScopes.includes(scope)) ? [...new Set(requested)] : undefined;
+    const granted = [...new Set(requested)].filter((scope) => clientScopes.includes(scope));
+    return granted.length > 0 ? granted : undefined;
+  }
+
+  /** The scopes a token of the client's own may have: its `scope` within `allowedScopes`. */
+  private scopesOfClient(client: RegisteredClient): string[] {
+    const allowedScopes = (this.options as { allowedScopes?: string[] }).allowedScopes;
+    return grantScopes(client.scope?.split(' ') ?? [], allowedScopes);
   }
 
   /**
@@ -3054,6 +3248,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // server signals ready, so flows always see the final store instances.
     await this.initializeStores();
     await this.initializeAssertionGrants();
+    await this.initializeClientAssertions();
 
     // Bridge declarative `auth.providers` (local-mode multi-provider
     // orchestration) into the upstream-provider registry so the federated
@@ -3642,7 +3837,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   async refreshProviderToken(
     providerId: string,
     refreshToken: string,
-  ): Promise<UpstreamTokenResponse | { error: string; error_description: string }> {
+  ): Promise<UpstreamTokenResponse | { error: string; error_description: string; isTemporary?: boolean }> {
     const config = this.providerConfigs.get(providerId);
 
     if (!config) {
@@ -3670,7 +3865,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
           Accept: 'application/json',
         },
         body: body.toString(),
-        signal: AbortSignal.timeout(PROVIDER_ANSWER_TIMEOUT_MS),
+        signal: AbortSignal.timeout(PROVIDER_RENEWAL_TIMEOUT_MS),
       });
 
       if (!response.ok) {
@@ -3678,6 +3873,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         return {
           error: errorData.error || 'provider_error',
           error_description: errorData.error_description || `Provider returned ${response.status}`,
+          isTemporary: isTemporaryRefusal(response.status, errorData.error),
         };
       }
 
@@ -3686,6 +3882,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       return {
         error: 'provider_error',
         error_description: `Failed to refresh token with provider: ${err}`,
+        isTemporary: true,
       };
     }
   }
@@ -3718,6 +3915,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       );
       throw new TokenNotAvailableError(
         `Provider "${providerId}" did not refresh its token; the user has to sign in again`,
+        { isTemporary: 'error' in result && result.isTemporary === true },
       );
     }
     return {
@@ -3725,6 +3923,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       refreshToken: result.refresh_token,
       expiresIn: result.expires_in,
       issuer,
+      idToken: result.id_token,
     };
   }
 

@@ -1,0 +1,23 @@
+{
+  "name": "demo-e2e-enterprise-auth",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "apps/e2e/demo-e2e-enterprise-auth/src",
+  "projectType": "application",
+  "tags": ["scope:demo", "type:e2e", "feature:enterprise-auth"],
+  "targets": {
+    "test": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["^build"],
+      "inputs": ["default", "^default", "securitySpecs"],
+      "outputs": ["{workspaceRoot}/coverage/apps/e2e/demo-e2e-enterprise-auth"],
+      "options": {
+        "command": "jest --config ./apps/e2e/demo-e2e-enterprise-auth/jest.e2e.config.ts",
+        "cwd": ".",
+        "env": {
+          "TS_NODE_COMPILER_OPTIONS": "{\"moduleResolution\":\"node10\",\"module\":\"commonjs\",\"customConditions\":null}"
+        },
+        "runInBand": true
+      }
+    }
+  }
+}

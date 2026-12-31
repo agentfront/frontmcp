@@ -218,6 +218,7 @@ export type ClientAssertionRefusal =
   | 'missing_assertion'
   | 'unsupported_assertion_type'
   | 'malformed'
+  | 'wrong_type'
   | 'unsupported_algorithm'
   | 'no_keys'
   | 'unknown_key'
@@ -225,6 +226,7 @@ export type ClientAssertionRefusal =
   | 'wrong_issuer'
   | 'wrong_subject'
   | 'wrong_audience'
+  | 'token_endpoint_audience'
   | 'missing_claim'
   | 'expired'
   | 'not_yet_valid'
@@ -239,7 +241,17 @@ export class CimdClientAssertionError extends CimdError {
   readonly reason: ClientAssertionRefusal;
 
   constructor(clientIdUrl: string, reason: ClientAssertionRefusal) {
-    super(`Client assertion refused for ${clientIdUrl}: ${reason}`, 'CIMD_CLIENT_ASSERTION_INVALID', 401, clientIdUrl);
+    const hint =
+      reason === 'token_endpoint_audience'
+        ? ' (it has the token endpoint as audience, and the issuer must be its only one, RFC 10070; ' +
+          'auth.clientAssertions.tokenEndpointAudienceClients lists the clients that may name the token endpoint)'
+        : '';
+    super(
+      `Client assertion refused for ${clientIdUrl}: ${reason}${hint}`,
+      'CIMD_CLIENT_ASSERTION_INVALID',
+      401,
+      clientIdUrl,
+    );
     this.reason = reason;
   }
 

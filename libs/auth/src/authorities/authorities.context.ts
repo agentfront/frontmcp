@@ -7,6 +7,7 @@
 
 import { getEnv } from '@frontmcp/utils';
 
+import { ID_JAG_ENTRY_CLAIM } from '../id-jag/id-jag.constants';
 import { detectPrincipal, isAuthPrincipal, type PrincipalKind } from '../session/utils/principal';
 import { mayIssuerNameTenant, type IssuerTenantOptions } from '../utils/issuer-tenants';
 import { qualifiedSubject } from '../utils/principal-identity';
@@ -198,7 +199,18 @@ export function principalKindOf(
 function mergedClaimsOf(authInfo: Partial<AuthInfoLike>, user: object): Record<string, unknown> {
   const authorization = authInfo?.extra?.['authorization'] as Record<string, unknown> | undefined;
   const authorizationClaims = (authorization?.['claims'] as Record<string, unknown>) ?? {};
-  return { ...authorizationClaims, ...user };
+  return withCurrentActor({ ...authorizationClaims, ...user });
+}
+
+/**
+ * The claims of an ID-JAG's token with its current actor alone in `act`: those that acted before are for information,
+ * and no rule may go by them (RFC 8693 §4.1). A tool finds them all in the claims of its auth info.
+ */
+function withCurrentActor(claims: Record<string, unknown>): Record<string, unknown> {
+  const { act } = claims;
+  if (claims[ID_JAG_ENTRY_CLAIM] === undefined || typeof act !== 'object' || act === null) return claims;
+  const { act: _earlier, ...current } = act as Record<string, unknown>;
+  return { ...claims, act: current };
 }
 
 /**
