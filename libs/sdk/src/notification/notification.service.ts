@@ -106,7 +106,8 @@ export function hasMcpAppsExtension(capabilities?: ClientCapabilities): boolean 
   const declared =
     capabilities?.experimental?.[MCP_APPS_EXTENSION_KEY] ?? capabilities?.extensions?.[MCP_APPS_EXTENSION_KEY];
   if (declared === undefined || declared === null) return false;
-  const mimeTypes: unknown = Reflect.get(declared, 'mimeTypes');
+  // The capabilities a 2026-07-28 request declares in its `_meta` are not checked for their types
+  const mimeTypes: unknown = typeof declared === 'object' ? Reflect.get(declared, 'mimeTypes') : undefined;
   return !Array.isArray(mimeTypes) || mimeTypes.includes(MCP_APPS_MIME_TYPE);
 }
 

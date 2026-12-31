@@ -175,8 +175,8 @@ async function shouldCreateTask(params: {
 
   const tool = lookupTool(params.scope, toolName);
   // A tool the caller cannot call is answered as unknown by the tools/call gate; its task support must not leak first
-  const args = params.params['arguments'] as Record<string, unknown> | undefined;
-  if (await isToolHiddenFrom(params.scope, tool, { ctx: params.ctx, args })) return { kind: 'skip' };
+  const { arguments: args, _meta: requestMeta } = params.params as Record<string, Record<string, unknown> | undefined>;
+  if (await isToolHiddenFrom(params.scope, tool, { ctx: params.ctx, args, requestMeta })) return { kind: 'skip' };
   const taskSupport = tool?.metadata.execution?.taskSupport;
   if (taskSupport !== 'required' && taskSupport !== 'optional') return { kind: 'skip' };
   if (!params.scope.taskStore) {

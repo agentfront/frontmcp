@@ -164,7 +164,7 @@ export async function isToolRefusedTo(
 export async function isToolHiddenFrom(
   scope: Scope,
   tool: ToolEntry | undefined,
-  input: Pick<ToolCallGateInput, 'ctx' | 'args'>,
+  input: Pick<ToolCallGateInput, 'ctx' | 'args' | 'requestMeta'>,
 ): Promise<boolean> {
   return (await hiddenToolReason(scope, tool, input)) !== undefined;
 }
