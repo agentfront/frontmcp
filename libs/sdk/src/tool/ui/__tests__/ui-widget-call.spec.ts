@@ -51,7 +51,19 @@ class GetFileTicketTool extends ToolContext {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', tools: [GetTicketTool, GetInlineTicketTool, GetFileTicketTool] })
+@Tool({
+  name: 'export_tickets',
+  inputSchema: {},
+  execution: { taskSupport: 'required' },
+  _meta: { ui: { visibility: ['model'] } },
+})
+class ExportTicketsTool extends ToolContext {
+  async execute() {
+    return {};
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', tools: [GetTicketTool, GetInlineTicketTool, GetFileTicketTool, ExportTicketsTool] })
 class DeskApp {}
 
 const OPENAI_CLIENT = { [MCP_20260728_META.clientInfo]: { name: 'openai-mcp', version: '1.0.0' } };
@@ -60,7 +72,11 @@ describe('a widget calling a tool that has a widget', () => {
   let server: TestFetchServer;
 
   beforeAll(async () => {
-    server = await createTestFetchServer({ info: { name: 'widget-call', version: '1.0.0' }, apps: [DeskApp] });
+    server = await createTestFetchServer({
+      info: { name: 'widget-call', version: '1.0.0' },
+      apps: [DeskApp],
+      tasks: { enabled: true },
+    });
   });
 
   it('gets the data without the page when the bridge marks the call', async () => {
@@ -98,6 +114,17 @@ describe('a widget calling a tool that has a widget', () => {
     expect(message.result?.['_meta']).toHaveProperty('ui/html');
   });
 
+  it('is told of no such tool when the tool is for the model alone, before the client is asked for tasks', async () => {
+    const call = async (name: string, meta: Record<string, unknown>) =>
+      (await rpc20260728(server.handler, 'tools/call', { name, arguments: {} }, { meta })).message.error;
+    const refused = await call('export_tickets', { [WIDGET_CALL_META_KEY]: true });
+
+    expect(refused?.code).toBe(-32602);
+    // In development a second line says why
+    expect(refused?.message.split('\n')[0]).toBe('Tool "export_tickets" not found');
+    expect((await call('export_tickets', {}))?.code).toBe(-32021);
+  });
+
   it('still renders the page for the model and the host', async () => {
     const { message } = await rpc20260728(server.handler, 'tools/call', {
       name: 'get_ticket',
@@ -105,5 +132,22 @@ describe('a widget calling a tool that has a widget', () => {
     });
 
     expect(message.result?.['_meta']).toHaveProperty('ui/html');
+  });
+});
+
+describe('the address of a page', () => {
+  it('has to begin with ui://, or the start stops', async () => {
+    @Tool({ name: 'card', inputSchema: {}, ui: { template: '<p>Card</p>', resourceUri: 'https://desk.test/card' } })
+    class CardTool extends ToolContext {
+      async execute() {
+        return {};
+      }
+    }
+    @App({ id: 'cards', name: 'Cards', tools: [CardTool] })
+    class CardsApp {}
+
+    await expect(
+      createTestFetchServer({ info: { name: 'cards', version: '1.0.0' }, apps: [CardsApp] }),
+    ).rejects.toThrow('Tool "card": ui.resourceUri "https://desk.test/card" has to begin with "ui://".');
   });
 });

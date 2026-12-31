@@ -84,6 +84,14 @@ declare global {
   }
 }
 
+/** The shortest heartbeat interval a client is granted, unless the server's own is shorter. */
+const MIN_HEARTBEAT_MS = 5_000;
+
+/** The interval a client asked for, within bounds: a reader's access is checked again at the heartbeats. */
+function grantedHeartbeatMs(suggestedMs: number | undefined, serverMs: number): number {
+  return Math.min(Math.max(suggestedMs ?? serverMs, MIN_HEARTBEAT_MS), serverMs);
+}
+
 const name = 'events:stream' as const;
 const { Stage } = FlowHooksOf<'events:stream'>(name);
 
@@ -196,7 +204,7 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
       cursor: this.input.request.params.cursor,
       maxAgeMs: this.input.request.params.maxAgeMs,
       buffer: context.check ? undefined : streams.replayBuffer(),
-      heartbeatMs: config.push.heartbeatMs,
+      heartbeatMs: grantedHeartbeatMs(this.input.request.params.heartbeatMs, config.push.heartbeatMs),
       checkIntervalMs: config.poll.nextPollMs,
       checkMaxEvents: config.poll.maxEvents,
       reauthorizeEveryMs: config.subscriptions.reauthorizeEveryMs,

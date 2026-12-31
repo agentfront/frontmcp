@@ -19,12 +19,16 @@ import { resolvePartitionKey } from '@frontmcp/guard';
 import { safeParseInput, internalZ as z } from '@frontmcp/lazy-zod';
 import {
   MCP_20260728_META,
+  PROTOCOL_2026_07_28,
   StreamEventsRequestSchema,
+  type AuthInfo,
   type LoggingLevel,
   type SubscriptionFilter,
 } from '@frontmcp/protocol';
 import { captureRequest, runEach } from '@frontmcp/utils';
 
+import { findPersonTool } from '../../app/person-entries.utils';
+import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
 import {
   authInfoFromAuthorization,
   buildPartitionContext,
@@ -47,6 +51,7 @@ import { resolvePlatformType, supportsChannels, type ClientCapabilities, type Cl
 import { hasExpiredCaller, MAX_RESOURCE_SUBSCRIPTIONS, sessionCallerOf } from '../../notification/notification.service';
 import { type Scope } from '../../scope';
 import { composeCallerInstructions } from '../../skill/skill-instructions.helper';
+import { toolCallRefusal } from '../../tool/tool-call-gate';
 import {
   countListenStream,
   createSubscriptionStream,
@@ -58,12 +63,23 @@ import {
   MCP_HEADERS,
   readHeader,
   RequestNotificationSink,
+  resolveTaskPrincipal,
   toJsonRpcError,
   validate20260728Request,
+  validateParamHeaders,
   watchRequestCancellation,
   type JsonRpcErrorPayload,
+  type LateHeaderCheck,
+  type RequestCancellation,
+  type UnknownEntryAnswer,
 } from '../mcp-20260728';
-import { clientSupportsTasks, TASKS_EXTENSION_ID, tasksExtensionRequired } from '../mcp-20260728/tasks-extension';
+import { MAX_TASK_SUBSCRIPTIONS, ownTasks } from '../mcp-20260728/task-watch';
+import {
+  clientSupportsTasks,
+  resolveTaskOwner,
+  TASKS_EXTENSION_ID,
+  tasksExtensionRequired,
+} from '../mcp-20260728/tasks-extension';
 import { mcpRequestSurface } from '../mcp-handlers/mcp-surface';
 import { mcpRefusal } from '../mcp-refusal';
 import { streamHeartbeatMs, withKeepAlive } from '../stream-keep-alive';
@@ -98,7 +114,12 @@ const subscriptionParamsSchema = z.object({
           message: `subscriptions/listen takes at most ${MAX_RESOURCE_SUBSCRIPTIONS} resourceSubscriptions`,
         })
         .optional(),
-      taskIds: z.array(z.string()).optional(),
+      taskIds: z
+        .array(z.string())
+        .max(MAX_TASK_SUBSCRIPTIONS, {
+          message: `subscriptions/listen takes at most ${MAX_TASK_SUBSCRIPTIONS} taskIds`,
+        })
+        .optional(),
     })
     .default({}),
 });
@@ -113,6 +134,9 @@ export const stateSchema = z.object({
   isAnonymous: z.boolean().default(true),
   /** Whether the client declared this revision itself (not served under it by default). */
   clientDeclaredRevision: z.boolean().optional(),
+  /** Set for a caller who may not know the tool or event the request names: the answer in place of running it. */
+  answerAsUnknown: (z.any() as z.ZodType<UnknownEntryAnswer>).optional(),
+  lateHeaderCheck: (z.any() as z.ZodType<LateHeaderCheck>).optional(),
 });
 
 const name = 'handle:mcp-202607280728' as const;
@@ -299,24 +323,44 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       body,
     });
 
+    // A remote app's tools and their schemas are known once it is loaded, which their first call does
+    if (body['method'] === 'tools/call') await loadRemoteAppCapabilities(scope);
+
     // Strict only when the CLIENT declared this revision over HTTP. When the SERVER
     // defaulted to it (`transport.defaultProtocolVersion`, the Worker default),
     // the caller never agreed to mirror headers — holding it to SEP-2243 would
     // turn a previously-working call into a 400. stdio has no header layer at all.
+    const personToolSchema = await this.findPersonToolSchema(scope, body);
+    const strictHeaders = clientDeclaredRevision && !this.stdioOrigin;
+    let isToolKnown = body['method'] !== 'tools/call';
     const result = validate20260728Request({
       headers: request.headers as Record<string, unknown> | undefined,
       body,
-      lookupToolSchema: (toolName) => this.findToolSchema(scope, toolName),
-      strictHeaders: clientDeclaredRevision && !this.stdioOrigin,
+      lookupInputSchema: (method, name) => {
+        const schema = this.findInputSchema(scope, method, name) ?? (method === 'tools/call' ? personToolSchema : null);
+        isToolKnown ||= schema !== null;
+        return schema;
+      },
+      strictHeaders,
     });
 
-    if (!result.ok) {
+    const answerAsUnknown = !result.ok && result.tellsOfEntry ? await this.answerAsUnknown(body) : undefined;
+    if (!result.ok && !answerAsUnknown) {
       this.log.info('validate: rejected', { code: result.error.code, message: result.error.message });
       this.respond(errorResponse(result.status, result.error, body['id']));
       return;
     }
 
-    this.state.set('version', result.version);
+    this.state.set('answerAsUnknown', answerAsUnknown);
+    if (!isToolKnown) {
+      const headers = request.headers as Record<string, unknown> | undefined;
+      const params = (body['params'] ?? {}) as Record<string, unknown>;
+      this.state.set(
+        'lateHeaderCheck',
+        (inputSchema) => validateParamHeaders(headers, params, inputSchema, strictHeaders)?.error,
+      );
+    }
+    this.state.set('version', result.ok ? result.version : PROTOCOL_2026_07_28);
     this.state.set('clientDeclaredRevision', clientDeclaredRevision);
   }
 
@@ -344,11 +388,84 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
   }
 
   /**
-   * Resolve a tool's input JSON Schema so `x-mcp-header` annotations can be validated against the call arguments,
-   * with the lookup `tools:call-tool` uses, so the validated call and the executed one mean the same tool.
+   * The input JSON Schema of the tool or event a request names, to validate `x-mcp-header` arguments: found as the flow
+   * that answers finds it, so the validated request and the executed one mean the same entry.
    */
-  private findToolSchema(scope: Scope, toolName: string): Record<string, unknown> | null {
-    return lookupTool(scope, toolName)?.getInputJsonSchema() ?? null;
+  private findInputSchema(scope: Scope, method: string, name: string): Record<string, unknown> | null {
+    const entry = method === 'tools/call' ? lookupTool(scope, name) : scope.events?.findByName(name);
+    return entry?.getInputJsonSchema() ?? null;
+  }
+
+  /**
+   * What the caller of a request with a wrong `Mcp-Param-*` header is answered when no list shows it the tool or event:
+   * the header error would tell that there is one, and of its argument. Undefined for a caller who may know.
+   */
+  private async answerAsUnknown(body: Record<string, unknown>): Promise<UnknownEntryAnswer | undefined> {
+    const {
+      name,
+      arguments: sentArguments,
+      _meta: requestMeta,
+    } = body['params'] as {
+      name: string;
+      arguments?: Record<string, unknown> | null;
+      _meta?: Record<string, unknown> | null;
+    };
+    const args = sentArguments ?? {};
+    this.identifyClient(requestMeta);
+    const ctx = { authInfo: this.callerAuthInfo(), surface: mcpRequestSurface(this.scope) };
+    if (body['method'] === 'tools/call') {
+      const refusal = await toolCallRefusal(this.scope as unknown as Scope, { name, args, requestMeta, ctx });
+      return refusal && { refusal };
+    }
+    const platform = this.tryGetContext()?.platformType;
+    return this.scope.events?.answerOfUnusableEvent({
+      method: String(body['method']),
+      name,
+      arguments: args,
+      ctx,
+      platform,
+    });
+  }
+
+  /** Record who sends the request; a client that sends no clientInfo still has the platform its capabilities declare. */
+  private identifyClient(sentMeta: Record<string, unknown> | null | undefined): void {
+    const meta = sentMeta ?? {};
+    const clientInfo = toClientInfo(meta[MCP_20260728_META.clientInfo]);
+    const clientCapabilities = (meta[MCP_20260728_META.clientCapabilities] ?? {}) as ClientCapabilities;
+    const platformDetection = this.scope.metadata.transport?.platformDetection;
+    this.tryGetContext()?.setClientInfo(
+      clientInfo,
+      resolvePlatformType(clientInfo, clientCapabilities, platformDetection),
+    );
+  }
+
+  /**
+   * The caller as the shared handlers get it. No session is presented: this revision has none, so the request has no
+   * verified session (`extra.sessionId`), and anything kept across requests falls back to the authenticated caller. The
+   * handlers still key per-request state (provider views, notifications) off an id: it names the request only (#629).
+   */
+  private callerAuthInfo() {
+    const auth = this.rawInput.request[ServerRequestTokens.auth] as Authorization | undefined;
+    const sessionId = auth?.session?.id ?? this.tryGetContext()?.sessionId;
+    if (auth) return { ...authInfoFromAuthorization(auth), sessionId };
+    // A stdio caller presents no credential, so the handlers get only the per-request id
+    return this.stdioOrigin && { sessionId };
+  }
+
+  /**
+   * The schema of the called tool when only the caller is listed it. The call itself answers a sign-in that failed, and
+   * compares the headers when it finds the tool all the same.
+   */
+  private async findPersonToolSchema(
+    scope: Scope,
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown> | null> {
+    const toolName = body['method'] === 'tools/call' ? (body['params'] as { name?: unknown } | undefined)?.name : null;
+    if (typeof toolName !== 'string' || lookupTool(scope, toolName)) return null;
+    const auth = this.rawInput.request[ServerRequestTokens.auth] as Authorization | undefined;
+    const caller = auth && (authInfoFromAuthorization(auth) as Partial<AuthInfo>);
+    const tool = await findPersonTool(scope, toolName, caller).catch(() => undefined);
+    return tool?.getInputJsonSchema() ?? null;
   }
 
   @Stage('router')
@@ -390,7 +507,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     filter: ({ state }) => state.required.requestType === 'subscriptions',
   })
   async handleSubscriptions() {
-    const { request, response } = this.rawInput;
+    const { request } = this.rawInput;
     const body = (request.body ?? {}) as Record<string, unknown>;
 
     // Validate BEFORE committing a response: once the SSE headers are out there
@@ -438,14 +555,8 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     // The client ends a listen stream by disconnecting (HTTP) or by cancelling
     // the request (stdio); there is no unsubscribe RPC. Tie the registry
     // listeners' lifetime to whichever applies.
-    const controller = new AbortController();
-    const abort = () => controller.abort();
-    (response as unknown as { on?: (event: string, cb: () => void) => void })?.on?.('close', abort);
-    const stdioSignal = this.stdioOrigin?.signal;
-    if (stdioSignal?.aborted) abort();
-    else stdioSignal?.addEventListener('abort', abort, { once: true });
+    const { signal, cancel } = this.watchClient();
 
-    const channels = await this.listenedChannels(meta);
     const listener = resolvePartitionKey('caller', buildPartitionContext(this.tryGetContext()));
     const refuse = () => {
       const failure = new QuotaExceededError('subscriptions/listen stream');
@@ -456,15 +567,26 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       refuse();
       return;
     }
+    // A client that is gone holds no place while the lookups go on
+    if (signal.aborted) stopCounting();
+    else signal.addEventListener('abort', stopCounting, { once: true });
+    const [channels, tasks] = await Promise.all([
+      this.listenedChannels(meta),
+      this.listenedTasks(parsedParams.data.notifications.taskIds, listenerAuthInfo),
+    ]).catch((error: unknown) => {
+      stopCounting();
+      throw error;
+    });
 
     const { acknowledged, stream, opened } = createSubscriptionStream({
       scope: this.scope as unknown as Scope,
       subscriptionId: subscriptionId.data,
       requested,
       channels,
+      tasks,
       caller: listeningCaller,
       holder: listener,
-      signal: controller.signal,
+      signal,
       // Not once its credentials expired; an update of a URI no resource names is checked as the URI it sits under
       mayReceiveUpdate: (uri, watchedUri) =>
         listenerMayReceive(
@@ -477,7 +599,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       onEnd: stopCounting,
     });
     if (!(await opened)) {
-      abort();
+      cancel();
       refuse();
       return;
     }
@@ -502,6 +624,23 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     });
   }
 
+  /** Tells when the client of a request that stays open goes away, or cancels it over stdio. */
+  private watchClient(): RequestCancellation {
+    const { request, response } = this.rawInput;
+    const sentWebRequest = request[ServerRequestTokens.sentWebRequest] as Request | undefined;
+    return watchRequestCancellation(response, this.stdioOrigin ?? sentWebRequest);
+  }
+
+  /** The tasks among `taskIds` that this caller may ask about with `tasks/get`. */
+  private async listenedTasks(taskIds: string[] | undefined, authInfo: Record<string, unknown>) {
+    const store = (this.scope as unknown as Scope).taskStore;
+    if (!store || !taskIds?.length) return undefined;
+    const principal = this.stdioOrigin?.principal ?? resolveTaskPrincipal(authInfo, this.state.required.isAnonymous);
+    const ownership = resolveTaskOwner(principal, this.scope.metadata.info.name);
+    if (!ownership.ok) return undefined;
+    return { owner: ownership.owner, records: await ownTasks(store, ownership.owner, taskIds) };
+  }
+
   /**
    * `events/stream` (MCP Events) owns its HTTP response like `subscriptions/listen`: the `events:stream` flow checks
    * the request and opens the stream, which is then sent as SSE until the client disconnects or the server ends it.
@@ -510,7 +649,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     filter: ({ state }) => state.required.requestType === 'eventStream',
   })
   async handleEventStream() {
-    const { request, response } = this.rawInput;
+    const { request } = this.rawInput;
     const body = (request.body ?? {}) as Record<string, unknown>;
     const requestId = requestIdSchema.safeParse(body['id']);
     if (!requestId.success) {
@@ -525,37 +664,19 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       return;
     }
 
-    const meta = ((body['params'] as { _meta?: Record<string, unknown> } | undefined)?._meta ?? {}) as Record<
-      string,
-      unknown
-    >;
-    // A client that sends no clientInfo still has the platform its capabilities declare (MCP Apps)
-    const clientInfo = toClientInfo(meta[MCP_20260728_META.clientInfo]);
-    const clientCapabilities = (meta[MCP_20260728_META.clientCapabilities] ?? {}) as ClientCapabilities;
-    const platformDetection = this.scope.metadata.transport?.platformDetection;
-    this.tryGetContext()?.setClientInfo(
-      clientInfo,
-      resolvePlatformType(clientInfo, clientCapabilities, platformDetection),
-    );
-
-    const auth = request[ServerRequestTokens.auth] as Authorization | undefined;
-    const authInfo = auth
-      ? { ...authInfoFromAuthorization(auth), sessionId: auth.session?.id ?? this.tryGetContext()?.sessionId }
-      : {};
-    const controller = new AbortController();
-    const abort = () => controller.abort();
-    (response as unknown as { on?: (event: string, cb: () => void) => void })?.on?.('close', abort);
-    const stdioSignal = this.stdioOrigin?.signal;
-    if (stdioSignal?.aborted) abort();
-    else stdioSignal?.addEventListener('abort', abort, { once: true });
+    this.identifyClient((body['params'] as { _meta?: Record<string, unknown> | null } | undefined)?._meta);
+    const authInfo = (request[ServerRequestTokens.auth] && this.callerAuthInfo()) || {};
+    const { signal } = this.watchClient();
 
     let opened;
+    const { answerAsUnknown } = this.state;
     try {
+      if (answerAsUnknown) throw answerAsUnknown.refusal;
       opened = await this.scope.runFlowForOutput('events:stream', {
         request: streamRequest.data,
         ctx: { authInfo, surface: mcpRequestSurface(this.scope) },
         requestId: requestId.data,
-        signal: controller.signal,
+        signal,
       });
     } catch (failure) {
       const mapped = toJsonRpcError(failure, 'events/stream', this.scope.logger);
@@ -623,7 +744,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     filter: ({ state }) => state.required.requestType === 'message',
   })
   async handleMessage() {
-    const { request, response } = this.rawInput;
+    const { request } = this.rawInput;
     const body = (request.body ?? {}) as Record<string, unknown>;
     const params = (body['params'] as Record<string, unknown> | undefined) ?? {};
     const meta = (params['_meta'] as Record<string, unknown> | undefined) ?? {};
@@ -648,35 +769,16 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       typeof rawProgressToken === 'string' || typeof rawProgressToken === 'number' ? rawProgressToken : undefined;
     const sink = new RequestNotificationSink(logLevel, progressToken);
 
-    const clientInfo = toClientInfo(meta[MCP_20260728_META.clientInfo]);
-    const platformType = resolvePlatformType(
-      clientInfo,
-      clientCapabilities as ClientCapabilities,
-      this.scope.metadata.transport?.platformDetection,
-    );
-    this.tryGetContext()?.setClientInfo(clientInfo, platformType);
+    this.identifyClient(meta);
 
-    const sentWebRequest = request[ServerRequestTokens.sentWebRequest] as Request | undefined;
-    const cancellation = watchRequestCancellation(response, stdio ?? sentWebRequest);
+    const cancellation = this.watchClient();
 
     const dispatchOptions = {
       scope: this.scope as unknown as Scope,
       body,
       clientCapabilities,
       frontmcpContext: this.tryGetContext(),
-      authInfo: auth
-        ? {
-            // No session is presented: this revision has none, so the request has no verified
-            // session (`extra.sessionId`), and anything kept across requests falls back to the
-            // authenticated caller.
-            ...authInfoFromAuthorization(auth),
-            // The shared handlers still key per-request state (provider views, notifications)
-            // off an id. It names the request only, the same per-request id as the request
-            // context's `sessionId`; the request context does not vouch for it (#629).
-            sessionId: auth.session?.id ?? this.tryGetContext()?.sessionId,
-          }
-        : // A stdio caller presents no credential, so the handlers get only the per-request id.
-          stdio && { sessionId: this.tryGetContext()?.sessionId },
+      authInfo: this.callerAuthInfo(),
       isAnonymous: this.state.required.isAnonymous,
       transportPrincipal: stdio?.principal,
       viaStdio: stdio !== undefined,
@@ -691,6 +793,8 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
         }),
       notificationSink: sink,
       traceContext: extractTraceContext(meta),
+      answerAsUnknown: this.state.answerAsUnknown,
+      lateHeaderCheck: this.state.lateHeaderCheck,
     } satisfies Parameters<typeof dispatch20260728>[0];
 
     // When the client opted into request-scoped notifications AND accepts SSE

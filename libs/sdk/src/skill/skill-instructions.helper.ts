@@ -10,7 +10,7 @@
  *   policy ships one line with the skill count, and `'append'`, `'prepend'`
  *   and `'replace'` a bounded catalog summary (`**name**: description`). Both
  *   point to where the full content is served: the SEP-2640
- *   `skills/list` request and `skill://` resources, or the `skills/search` and `skills/load`
+ *   `skills/list` request and `skill://` resources, or the `frontmcp/skills/search` and `frontmcp/skills/load`
  *   MCP extension methods when `skillsConfig.mcpResources` is false and no
  *   `skill://` resource exists.
  * - Resolution is sync — the registry already holds metadata at boot. The
@@ -82,7 +82,7 @@ export interface SkillsCatalogSummaryOptions {
   skills?: readonly SkillEntry[];
   /**
    * How the catalog tells a model to load and find skills, such as a plugin's own tools. Defaults to the
-   * `skills/list` request and `skill://` resources, or the `skills/search` and `skills/load` requests when
+   * `skills/list` request and `skill://` resources, or FrontMCP's own search and load requests when
    * `mcpResources` is false.
    */
   pointers?: SkillCatalogPointers;
@@ -101,9 +101,10 @@ const RESOURCE_POINTERS: CatalogPointers = {
 };
 
 const METHOD_POINTERS: CatalogPointers = {
-  header: 'Available skills (load full content with the `skills/load` request, or find others with `skills/search`):',
-  truncationHint: 'use `skills/search` to find the rest',
-  compact: 'find one with the `skills/search` request and load it with `skills/load`.',
+  header:
+    'Available skills (load full content with the `frontmcp/skills/load` request, or find others with `frontmcp/skills/search`):',
+  truncationHint: 'use `frontmcp/skills/search` to find the rest',
+  compact: 'find one with the `frontmcp/skills/search` request and load it with `frontmcp/skills/load`.',
 };
 
 /** The skills the instructions count or list; `visibility: 'mcp'` matches both `'mcp'` and `'both'` (see `getSkills`). */

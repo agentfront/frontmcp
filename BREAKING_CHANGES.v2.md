@@ -1378,7 +1378,16 @@ CachePlugin.init({ type: 'memory', partition: 'caller' });
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x setting `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) exports nothing unless a TracerProvider is registered; in 1.15.2 `observability.tracing.exportFromEnv: true` registers one that sends each span to that endpoint over OTLP/HTTP, and without the option startup logs a one-time warning that the variable is ignored. In 2.0 the variable alone turns the export on: a server with tracing on and no TracerProvider registered sends its spans to the endpoint, with no warning. The exporter reads the other `OTEL_EXPORTER_OTLP_*` variables (headers, timeout) itself and needs `@opentelemetry/exporter-trace-otlp-http` and `@opentelemetry/sdk-trace` installed (BC2-201); without them, startup says what to install. A TracerProvider you register (`setupOTel()` or your own) still wins, and `exportFromEnv: false` keeps the 1.x behaviour. To prepare: if the variable is set for another process and this server must not export, set `exportFromEnv: false`.
+In 1.x setting `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) exports nothing unless a TracerProvider is registered; in 1.15.2 `observability.tracing.exportFromEnv: true` registers one that sends each span to that endpoint over OTLP/HTTP, and without the option startup logs a one-time warning that the variable is ignored. In 2.0 the variable alone turns the export on: a server with tracing on and no TracerProvider registered sends its spans to the endpoint, with no warning. The exporter reads the other `OTEL_EXPORTER_OTLP_*` variables (headers, timeout) itself and needs `@opentelemetry/exporter-trace-otlp-http` and `@opentelemetry/sdk-trace` installed (BC2-201); without them, startup says what to install. A TracerProvider you register (`setupOTel()` or your own) still wins, and `exportFromEnv: false` keeps the 1.x behaviour. It holds on a Cloudflare Worker too, where 1.x exported no traces at all: the Worker needs `@opentelemetry/sdk-trace` alone, which `frontmcp build --target cloudflare` bundles when it is installed, and which an entry of your own hands over with `registerOptionalModule('@opentelemetry/sdk-trace', sdkTrace)`.
+
+A Worker with `observability.logging` now writes the log lines of its requests to the sinks it names, where 1.x wrote those of its start only. So a Worker with these options set sends data to the collector now that did not leave it before: with `{ type: 'otlp' }` its request logs, and with `OTEL_EXPORTER_OTLP_ENDPOINT` its traces. They hold what they hold on Node:
+
+- **Traces:** the subject of the caller's token (`enduser.id`), the full address of each resource that is read, with its query, the path and the names a caller sent, and the messages and stacks of errors. `redactFields` does not apply to them. `tracing: { executionSpans: false }` leaves out the spans of tools, resources and prompts, and with them the subject, the resource addresses and the errors of the calls.
+- **Log lines:** the user agent, the path and the names a caller sent, the messages and stacks of errors, and at level Debug the request's headers, the caller's address among them. `redactFields` applies to the attributes of a line, not to its message or an error's text. `logging: { includeStacks: false }` leaves the stacks out.
+
+To keep the logs in, take the `otlp` sink out of `logging.sinks`, or set `logging: false` for no sink at all. To keep the traces in, set `tracing: { exportFromEnv: false }`, or `tracing: false` to record none.
+
+To prepare: if the variable is set for another process and this server must not export, set `exportFromEnv: false`.
 
 **Before:**
 
@@ -3229,7 +3238,7 @@ async update(session: FederatedAuthSession): Promise<void> {
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-In 1.x a local or remote server that names no address (no `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer`, `auth.expectedAudience`, `http.security.dnsRebindingProtection.allowedHosts` or `FRONTMCP_ALLOWED_HOSTS`) takes its issuer from the Host of each request, and accepts a `private_key_jwt` client assertion (RFC 7523) whose `aud` names the token endpoint on that Host. The client chooses the Host, so it also chooses the audience the server checks, and an assertion a client signed for another server's token endpoint is accepted under that server's Host. A server whose only address is `auth.expectedAudience` does the same: `expectedAudience` sets the `aud` of the tokens it issues but does not pin its issuer, so the token endpoint an assertion must name still follows the Host. In 2.0 a server with no address refuses every client assertion (`invalid_client`: 400 on code exchange and refresh, 401 on `client_credentials`; the server log names the settings below), apart from one sent to a loopback address (`localhost`, `127.0.0.1`, `[::1]`), so local development keeps working. On Vercel, a production deployment that sets none of these takes an assertion for the production address Vercel names (`VERCEL_PROJECT_PRODUCTION_URL`), whatever the Host, so ChatGPT, which signs in with an assertion, connects without a setting. For another domain of the project, set `FRONTMCP_PUBLIC_URL`. A server whose only address is `auth.expectedAudience` takes only an assertion for the issuer or token endpoint of an address `expectedAudience` lists (`<origin>/oauth/token`), whatever the Host, and refuses every assertion when it lists no URL. This reaches a server that answers any Host: behind a proxy that forwards every Host, on the fetch handler or a Worker, or with DNS-rebinding protection off; a routable listener with no address already refuses to start (BC2-170). 1.15.9 warns at startup where this applies, and turns the 2.0 behaviour on with `future: { strictRequestHost: true }` (which also covers BC2-210, BC2-211 and BC2-212). 2.0 no longer accepts the flag: a config that still sets it, true or false, starts with one warning naming BC2-210, and a TypeScript config fails to compile; remove it. Unchanged: client secrets (`client_secret_basic`, `client_secret_post`), public clients, and every server with `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer` or allowed hosts. To prepare: on a server that takes client assertions (CIMD or registered clients with `private_key_jwt`, `client_credentials` with a key), set `FRONTMCP_PUBLIC_URL` to the URL clients use, or `auth.local.issuer`, or list the hosts clients use in `http.security.dnsRebindingProtection.allowedHosts` (or `FRONTMCP_ALLOWED_HOSTS`); a server that sets only `auth.expectedAudience` lists in it each URL clients address assertions to. Verify: a client assertion whose `aud` is `<that URL>/oauth/token` gets a token.
+In 1.x a local or remote server that names no address (no `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer`, `auth.expectedAudience`, `http.security.dnsRebindingProtection.allowedHosts` or `FRONTMCP_ALLOWED_HOSTS`) takes its issuer from the Host of each request, and accepts a `private_key_jwt` client assertion (RFC 7523) whose `aud` names the token endpoint on that Host. The client chooses the Host, so it also chooses the audience the server checks, and an assertion a client signed for another server's token endpoint is accepted under that server's Host. A server whose only address is `auth.expectedAudience` does the same: `expectedAudience` sets the `aud` of the tokens it issues but does not pin its issuer, so the token endpoint an assertion must name still follows the Host. In 2.0 a server with no address refuses every client assertion (`invalid_client`: 400 on code exchange and refresh, 401 on `client_credentials`; the server log names the settings below), apart from one sent to a loopback address (`localhost`, `127.0.0.1`, `[::1]`), so local development keeps working. On Vercel, a production deployment that sets none of these takes an assertion for the production address Vercel names (`VERCEL_PROJECT_PRODUCTION_URL`), whatever the Host, so ChatGPT, which signs in with an assertion, connects without a setting. For another domain of the project, set `FRONTMCP_PUBLIC_URL`. A server whose only address is `auth.expectedAudience` takes only an assertion for the issuer at an address `expectedAudience` lists, whatever the Host, and refuses every assertion when it lists no URL. This reaches a server that answers any Host: behind a proxy that forwards every Host, on the fetch handler or a Worker, or with DNS-rebinding protection off; a routable listener with no address already refuses to start (BC2-170). 1.15.9 warns at startup where this applies, and turns the 2.0 behaviour on with `future: { strictRequestHost: true }` (which also covers BC2-210, BC2-211 and BC2-212). 2.0 no longer accepts the flag: a config that still sets it, true or false, starts with one warning naming BC2-210, and a TypeScript config fails to compile; remove it. Unchanged: client secrets (`client_secret_basic`, `client_secret_post`), public clients, and every server with `FRONTMCP_PUBLIC_URL`, `FRONTMCP_PUBLIC_HOST`, `auth.local.issuer` or allowed hosts. To prepare: on a server that takes client assertions (CIMD or registered clients with `private_key_jwt`, `client_credentials` with a key), set `FRONTMCP_PUBLIC_URL` to the URL clients use, or `auth.local.issuer`, or list the hosts clients use in `http.security.dnsRebindingProtection.allowedHosts` (or `FRONTMCP_ALLOWED_HOSTS`); a server that sets only `auth.expectedAudience` lists in it each URL clients address assertions to. Verify: a client assertion whose `aud` is the `issuer` of `<that URL>/.well-known/oauth-authorization-server` (BC2-390) gets a token.
 
 On Vercel, a production deployment names itself with `https://` in 2.0. The function that `frontmcp build --target vercel` writes named itself with `http://`, unless `FRONTMCP_PUBLIC_URL` or `FRONTMCP_TRUST_PROXY` was set. After the update of such a server:
 
@@ -3254,8 +3263,8 @@ To keep the data that is not found again, set `auth.local.issuer` to the old iss
 **After:**
 
 ```typescript
-// 2.0: name the address; an assertion's aud is the token endpoint on it, and future.strictRequestHost is gone
-// FRONTMCP_PUBLIC_URL=https://mcp.example.com   (aud: https://mcp.example.com/oauth/token)
+// 2.0: name the address; an assertion's aud is the issuer on it, and future.strictRequestHost is gone
+// FRONTMCP_PUBLIC_URL=https://mcp.example.com   (aud: https://mcp.example.com)
 @FrontMcp({ auth: { mode: 'local' } })
 ```
 
@@ -3896,7 +3905,7 @@ await fetch(url, { method, headers, body }); // rawBody: the object, list or tex
 
 **Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** medium
 
-In 1.x `user.sub` in a rule of `authorities` is the subject alone, whichever issuer named the user. In 2.0 it is the subject for a user of the server's own issuer, and `issuer-principal:<encoded issuer>:<subject>` for a user another issuer named: one of `providerConfig.additionalIssuers`, any issuer with `verifyIssuer: false`, a provider that signs users in in local mode, or an additional issuer of a remote provider. A token without an `iss`, which `verifyIssuer: false` accepts, names a user of an issuer without a name: `issuer-principal::<subject>`, with `''` as the issuer. What is kept for that user goes by it too: they connect accounts, approve tools and answer open questions again once, cached answers are computed once more, job runs started before the update are not found, `deleteUser({ sub, principalIssuer: '' })` of `AUTH_PROVIDERS_VAULT` deletes their credentials, and `eraseOwner({ userId, issuer: '' })` of `RememberEraserToken` their memory, which starts empty (BC2-337). It is the name that `userId` rate limits and approvals use for the same user. The `userSub` a `relationshipResolver` gets, `ctx.user.sub` in a guard or a custom evaluator, and what `audience.sub` of an event or a channel message is compared with are the same value. So are `createdBy.sub`, the subject in the audit log and what `registry.admins` compares, for an admin of the WAG registry whom another issuer named. New beside it: `user.subject`, the subject alone, and `user.principalIssuer`, the other issuer (`undefined` for the server's own users). `qualifiedSubject(subject, { issuer })` from `@frontmcp/auth` builds the value. The targeting of `@frontmcp/plugin-feature-flags` gets the same value as `userId` for such a user. A rule that leaves a user out (`neq`, `notIn`, `not`) leaves out the one it names: with the subject alone, the server's own user, and no longer that subject of another issuer. Unchanged: rules on a server with one issuer, which a server in local mode that signs users in with `providers` is not, also with one entry there; `claims.*` and `{ fromClaims }`, which read the token as it is, so a rule on `claims.sub` needs one on `claims.iss` beside it when the server accepts several issuers; `this.auth.user.sub`. To change: where a rule, a relationship or a flag is meant for a user of another issuer, name that user with `qualifiedSubject()`, or compare `user.subject` together with `user.principalIssuer`. In a rule that leaves a user out, name the user of each issuer the same way, or compare `user.subject` to leave the subject out whoever named it.
+In 1.x `user.sub` in a rule of `authorities` is the subject alone, whichever issuer named the user. In 2.0 it is the subject for a user of the server's own issuer, and `issuer-principal:<encoded issuer>:<subject>` for a user another issuer named: one of `providerConfig.additionalIssuers`, any issuer with `verifyIssuer: false`, a provider that signs users in in local mode, or an additional issuer of a remote provider. A token without an `iss`, which `verifyIssuer: false` accepts, names a user of an issuer without a name: `issuer-principal::<subject>`, with `''` as the issuer. What is kept for that user goes by it too: they connect accounts, approve tools and answer open questions again once, cached answers are computed once more, job runs started before the update are not found, `deleteUser({ sub, principalIssuer: '' })` of `AUTH_PROVIDERS_VAULT` deletes their credentials, and `eraseOwner({ userId, issuer: '' })` of `RememberEraserToken` their memory, which starts empty (BC2-337). It is the name that `userId` rate limits and approvals use for the same user. The `userSub` a `relationshipResolver` gets, `ctx.user.sub` in a guard or a custom evaluator, and what `audience.sub` of an event or a channel message is compared with are the same value. `audience.tenantId` of an event is compared with the owner's `auth.tenant` on a server without `authorities` too, where in 1.x it reached nobody; a stored webhook subscription has its tenant from its next `events/subscribe`. The same value are `createdBy.sub`, the subject in the audit log and what `registry.admins` compares, for an admin of the WAG registry whom another issuer named. New beside it: `user.subject`, the subject alone, and `user.principalIssuer`, the other issuer (`undefined` for the server's own users). `qualifiedSubject(subject, { issuer })` from `@frontmcp/auth` builds the value. The targeting of `@frontmcp/plugin-feature-flags` gets the same value as `userId` for such a user. A rule that leaves a user out (`neq`, `notIn`, `not`) leaves out the one it names: with the subject alone, the server's own user, and no longer that subject of another issuer. Unchanged: rules on a server with one issuer, which a server in local mode that signs users in with `providers` is not, also with one entry there; `claims.*` and `{ fromClaims }`, which read the token as it is, so a rule on `claims.sub` needs one on `claims.iss` beside it when the server accepts several issuers; `this.auth.user.sub`. To change: where a rule, a relationship or a flag is meant for a user of another issuer, name that user with `qualifiedSubject()`, or compare `user.subject` together with `user.principalIssuer`. In a rule that leaves a user out, name the user of each issuer the same way, or compare `user.subject` to leave the subject out whoever named it.
 
 **Before:**
 
@@ -6286,7 +6295,7 @@ Where a schema of Zod 4.5 or later checks the input, large inputs, and smaller o
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x a webhook delivery is attempted five times within 15 seconds, so an outage of its callback of half a minute loses events. In 2.0 the waits between the attempts are 5 seconds, 20 seconds, 80 seconds and 5 minutes, each less a random part of up to half, on a server that does not set `events.webhook.delivery.backoffMs`: the fifth attempt is made about 3.4 to 6.75 minutes after the first. A delivery whose first attempt failed arrives later, as the second one is made after 2.5 to 5 seconds, not after half a second to one, and it is stored for longer: at one event a second about 310 deliveries while a callback refuses, where 1.x held about 7 before it suspended the subscription. With `backoffMs` set, the wait starts there and doubles with each attempt up to `maxBackoffMs` (60 seconds), as in 1.x. `maxBackoffMs` alone shortens the new waits. A wait no longer goes past the end of `retryWindowMs`: the last attempt is made then. The deliveries of a suspended subscription wait for its next `events/subscribe` in 2.0, and that time does not count against `retryWindowMs`; in 1.x they are given up 15 minutes after their first attempt, also while the subscription is suspended. They start within 30 seconds after the refresh (on a serverless runtime during a later `publish()`), in the order they were queued, so a callback can get events as old as its subscription, and until then they count in `pendingDeliveries` of `/readyz`: up to about 1,600 for each event a second for a callback that hangs for hours while its client refreshes the subscription. They are dropped when the subscription ends. An item of `check()` with an `eventId` is delivered to a SEP-3415 subscription with the same `webhook-id` each time it is queued; in 1.x it got a new one each time. A subscription that ended and is made anew gets new ones, so its receiver takes a replay. To change: a server that wants the waits of 1.x sets `backoffMs: 1000`. A receiver that must not act on an old event compares its `timestamp`. A `check()` gives each event an `eventId` of its own, since a receiver that deduplicates on `webhook-id` takes a second event with the same one for a repeat.
+In 1.x a webhook delivery is attempted five times within 15 seconds, so an outage of its callback of half a minute loses events. In 2.0 the waits between the attempts are 5 seconds, 20 seconds, 80 seconds and 5 minutes, each less a random part of up to half, on a server that does not set `events.webhook.delivery.backoffMs`: the fifth attempt is made about 3.4 to 6.75 minutes after the first. A delivery whose first attempt failed arrives later, as the second one is made after 2.5 to 5 seconds, not after half a second to one, and it is stored for longer: at one event a second about 310 deliveries while a callback refuses, where 1.x held about 7 before it suspended the subscription. With `backoffMs` set, the wait starts there and doubles with each attempt up to `maxBackoffMs` (60 seconds), as in 1.x. `maxBackoffMs` alone shortens the new waits. A wait no longer goes past the end of `retryWindowMs`: the last attempt is made then. The deliveries of a suspended subscription wait for its next `events/subscribe` in 2.0, and that time does not count against `retryWindowMs`; in 1.x they are given up 15 minutes after their first attempt, also while the subscription is suspended. They start within 30 seconds after the refresh (on a serverless runtime during a later `publish()`), in the order they were queued, so a callback can get events as old as its subscription, and until then they count in `pendingDeliveries` of `/readyz`: up to about 1,600 for each event a second for a callback that hangs for hours while its client refreshes the subscription. They are dropped when the subscription ends. An item of `check()` with an `eventId` is delivered to a SEP-3415 subscription with the same `webhook-id` each time it is queued, and so is a published event that is published again with its `eventId`; in 1.x an item got a new one each time. A subscription that ended and is made anew gets new ones, so its receiver takes a replay. To change: a server that wants the waits of 1.x sets `backoffMs: 1000`. A receiver that must not act on an old event compares its `timestamp`. A `check()` gives each event an `eventId` of its own, since a receiver that deduplicates on `webhook-id` takes a second event with the same one for a repeat.
 
 **Before:**
 
@@ -6859,6 +6868,30 @@ const token = await this.orchestration.getToken('google');
 
 **Automatic fix:** no
 
+## BC2-374: The stored tokens of a provider whose issuer changed are deleted
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+The provider tokens kept in `tokenStorage` for `this.orchestration.getToken()` are bound to the authorization server that issued them: the provider's `issuer`, or its token endpoint when it has none. In 1.x, after that server changes in the config, the tokens are no longer used and stay in the store until they expire, for instances that still run with the previous one. In 2.0 the first request of the user deletes them; in a store that cannot compare before it deletes, such as Cloudflare KV, they stay refused until they expire. With the default memory storage, which kept using them after `registerProvider()` with another `issuer`, they are now refused and deleted too.
+
+The user links the provider again, as in 1.x. While instances with the old and the new issuer run side by side on one store, each deletes what the other one's issuer gave, so a user who moves between them is asked to link the provider more than once: replace all instances at once when you change a provider's issuer.
+
+**Before:**
+
+```typescript
+// after a restart with another issuer, an instance still on the old one finds its tokens
+providers: [{ id: 'crm', issuer: 'https://old-idp.example.com', ... }]
+```
+
+**After:**
+
+```typescript
+// the first request of a user on an instance with the new issuer deletes them
+providers: [{ id: 'crm', issuer: 'https://new-idp.example.com', ... }]
+```
+
+**Automatic fix:** no
+
 ## BC2-375: On Cloudflare Workers, a call over the limit of a host waits for a free place
 
 **Package:** `@frontmcp/plugin-skilled-openapi`, `@frontmcp/guard` | **Category:** change | **Severity:** low
@@ -7307,6 +7340,281 @@ await getJobStatus(runId); // interrupted: its runner is gone
 
 **Automatic fix:** no
 
+## BC2-390: A client assertion names the issuer of this server
+
+**Package:** `@frontmcp/auth, @frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+A `private_key_jwt` client signs a client assertion (RFC 7523) for each request to `/oauth/token`. In 1.x its `aud` may be the token endpoint or the issuer. RFC 10070 asks for the issuer alone, and so does 2.0: `aud` is the `issuer` of `/.well-known/oauth-authorization-server`, character for character, as text or as a list with this one value. A header `typ`, where the client sets one, is `JWT` or `client-authentication+jwt`. This counts for every grant, and for CIMD clients and `dcr.clients` alike. Any other assertion answers `invalid_client`, and the server log says when it names the token endpoint.
+
+ChatGPT and Claude go on working. ChatGPT signs for the token endpoint, as its documentation says; the documentation of Claude does not name an audience. `auth.clientAssertions.tokenEndpointAudienceClients` lists the clients that may name the token endpoint, as the metadata publishes it and as the only value, and has both by default (`TOKEN_ENDPOINT_AUDIENCE_CLIENTS`).
+
+To change: let a client of your own sign for `issuer` from the metadata. The `PrivateKeyJwtProvider` of the MCP SDK does. For a client you cannot change yet, add its client id to the list: `tokenEndpointAudienceClients: [...TOKEN_ENDPOINT_AUDIENCE_CLIENTS, 'my-client']`. An entry that ends in `/` stands for every client known by a URL below it. `[]` holds every client to the issuer. Client secrets and public clients are not affected.
+
+**Before:**
+
+```typescript
+// 1.x: the aud of a client assertion is the token endpoint or the issuer
+new SignJWT({ jti }).setIssuer(clientId).setSubject(clientId).setAudience(metadata.token_endpoint);
+```
+
+**After:**
+
+```typescript
+// 2.0: the issuer, as /.well-known/oauth-authorization-server writes it
+new SignJWT({ jti }).setIssuer(clientId).setSubject(clientId).setAudience(metadata.issuer);
+```
+
+**Automatic fix:** no
+
+## BC2-391: A token request authenticates its client in one way
+
+**Package:** `@frontmcp/auth, @frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A client authenticates at `/oauth/token` with HTTP Basic, with `client_secret` in the body, or with a client assertion. RFC 6749 allows one of them in a request. In 1.x only the `client_credentials` grant asks for that; in 2.0 every grant does, and a request with two answers `400 invalid_request`. A `client_id` in the body may stay beside the others, and must name the same client: another one than in the Basic header answers `400 invalid_request`, another one than the `sub` of the assertion `invalid_client`. A parameter without a value counts as left out.
+
+HTTP Basic credentials work form-encoded, as RFC 6749 writes them, and as they are, as many clients send them. In 1.x only the second works for a secret with a character such as `%` or `+`.
+
+To change: remove one of the two from a client that sends both. A reverse proxy that protects the server with HTTP Basic of its own must not pass its `Authorization` header on to `/oauth/token`.
+
+**Before:**
+
+```typescript
+// 1.x: a code exchange or refresh may carry both
+fetch(tokenEndpoint, {
+  method: 'POST',
+  headers: { authorization: `Basic ${btoa(`${id}:${secret}`)}` },
+  body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token, client_id: id, client_secret: secret }),
+});
+```
+
+**After:**
+
+```typescript
+// 2.0: the header or the body
+fetch(tokenEndpoint, {
+  method: 'POST',
+  headers: { authorization: `Basic ${btoa(`${id}:${secret}`)}` },
+  body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token }),
+});
+```
+
+**Automatic fix:** no
+
+## BC2-392: A machine token ends when its client changes
+
+**Package:** `@frontmcp/auth, @frontmcp/sdk` | **Category:** change | **Severity:** low
+
+For a server with `auth.clientCredentials: true`. Each request with a token of the `client_credentials` grant checks the `dcr.clients` entry of its client. The token answers 401 once the entry is gone, does not list the grant, may not have a scope of the token, or authenticates with a key instead of a secret, or the other way round. The work the client started ends too: webhook subscriptions, job and workflow runs that did not start yet, tasks that wait for an answer, and open streams. Another secret or key does not end a token. The token says in its new claim `client_auth` what the client authenticated with (`secret` or `key`). One of a version before 2.0 does not have it and answers 401, and work such a client started before the update has ended. One case is different: job and workflow runs that wait in a store, on a server with `authorities.claimsMapping.userId` or a `claimsResolver` that gives a client another user id than `client:<id>`. They do not say that a client owns them, so let them end before the update, or remove them. The client asks for a new token, as after an expiry, and subscribes again. To change: nothing for a client that asks for a new token on 401, as the MCP SDK does. Let such a client of your own do so, and start its subscriptions again after the update.
+
+**Before:**
+
+```typescript
+// 1.x: a token of this client counts until it expires, whatever the entry says after a restart
+auth: {
+  mode: 'local',
+  clientCredentials: true,
+  dcr: { clients: [{ clientId: 'reporting-agent', scope: 'reports:read reports:write', ...credentials }] },
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: this change ends the tokens that have reports:write
+auth: {
+  mode: 'local',
+  clientCredentials: true,
+  dcr: { clients: [{ clientId: 'reporting-agent', scope: 'reports:read', ...credentials }] },
+}
+```
+
+**Automatic fix:** no
+
+## BC2-393: A token request asks for this server and for scopes only
+
+**Package:** `@frontmcp/auth, @frontmcp/sdk` | **Category:** change | **Severity:** low
+
+`resource` (RFC 8707) names the server a token is for. In 1.x a code exchange and a refresh ignore it, and the answer is a token for this server whatever it says. In 2.0 each `resource` of a token request must be this server, as `/oauth/authorize` asks already, for every grant: another one, or one with a fragment, answers `400 invalid_target`. A request may name this server several times, or leave `resource` out.
+
+FrontMCP knows no `authorization_details` (RFC 9396). In 1.x they are ignored; in 2.0 a token request that has any answers `400 invalid_authorization_details`, so that no client takes the token for more or less than it is. An empty list counts as none.
+
+To change: send the `resource` of `/.well-known/oauth-protected-resource`, or none, and no `authorization_details`.
+
+**Before:**
+
+```typescript
+// 1.x: a code exchange or refresh ignores both parameters
+{ grant_type: 'refresh_token', refresh_token, resource: 'https://other.example.com', authorization_details: '[{"type":"report"}]' }
+```
+
+**After:**
+
+```typescript
+// 2.0: this server, once or several times, or no resource
+{ grant_type: 'refresh_token', refresh_token, resource: 'https://desk.example.com' }
+```
+
+**Automatic fix:** no
+
+## BC2-394: An `id-jag` entry that lists `tenants` needs `auth.tenant`
+
+**Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+For a server that a release candidate of 2.0 runs with an `id-jag` entry in `auth.assertionGrants`; 1.x has no such grant. An entry that lists `tenants`, one or several, needs `auth.tenant`, which reads the tenant of a caller, as an entry with `tenant` or `audTenants` does. Without it the server does not start, and an entry that `resolveIssuer` answers is refused, with a line in the log that names the setting. This is so also where only the rules read the tenant, through `authorities.claimsMapping.tenantId`: name the same claim in `auth.tenant`. With `auth.tenant`, the tenant is part of who a caller is: what the people of such an entry kept before (connected accounts, memory, webhook subscriptions) belongs to a caller without a tenant and is not found again. `auth.tenant` counts for every caller, so a server that also serves people without a tenant sets `auth.tenantRequired: false`. A function `auth.tenant` answers a tenant of its own for each tenant of the provider, since a subject is unique only within one. Two values of `audTenants` that name one tenant need `auth.assertionGrants.resolvePerson`, which says who a person is: it gets the ID-JAG's `aud_tenant` as `audTenant`, and an answer of `undefined` is refused there. Its `subject` names a person together with `issuer` and `tenant`, so store the links of your users with all three.
+
+**Before:**
+
+```typescript
+// 2.0 release candidate
+auth: {
+  mode: 'local',
+  assertionGrants: { issuers: [{ ...provider, tenants: ['acme', 'globex'] }] },
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: `auth.tenant` names the claim that the tenant of a caller is read from
+auth: {
+  mode: 'local',
+  tenant: 'tenant',
+  assertionGrants: { issuers: [{ ...provider, tenants: ['acme', 'globex'] }] },
+}
+```
+
+**Automatic fix:** no
+
+## BC2-395: Each claim of an ID-JAG has a type and a size, and the token says how a person signed in and who acts for them
+
+**Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+For a server that a release candidate of 2.0 runs with an `id-jag` entry in `auth.assertionGrants`; 1.x has no such grant. The token of an ID-JAG now has its `acr`, `amr` and `auth_time`, so rules can ask how the provider signed the person in, and its `act`, who acts for them. The provider writes them: a rule that asks for one asks for the provider too, in `claims.id_jag.iss`. For a user that `resolvePerson` names, `acr`, `amr` and `auth_time` are left out unless it answers `keepSignIn: true`. Rules see the current actor only. Each claim that reaches the token or `resolvePerson` has a type and a size: `sub` and `aud_sub` 255 characters, `email` 320, `name` and `acr` 256, `scope` 4096, `amr` a list of at most 16 texts of 128, `auth_time` a number of seconds that is not in the future, `act` at most 4 nested actors with a `sub`, none of them of this server's own issuer. A claim of another type or size, `null` included, answers `invalid_grant`, with `invalid_claim` and its name in the log. So does a non-empty `authorization_details`, which this server cannot grant. The keys at an entry's `jwksUri` are fetched as those `discovery` finds: from a public address, or a loopback host over http, without a redirect, in 5 seconds and 64 KiB at most. For a provider at a private address, set `jwks`. Do so too on a server whose `fetch` goes through a proxy (`NODE_USE_ENV_PROXY`, or an undici dispatcher of its own): the address of the provider cannot be checked there, so its keys are not fetched and each ID-JAG is refused. The server does not start when `authorities.claimsMapping` reads `roles`, `permissions`, `userId` or `tenantId` from `act`, `acr`, `amr` or `auth_time`, or when `auth.tenant` or `assertionGrants.tenantClaim` names one of them. New: the answer of the token endpoint names this server in `resource`; `resolvePerson` gets `audSub`, and `samlSubject` for an entry with `samlIssuer`.
+
+**Before:**
+
+```typescript
+// 2.0 release candidate: `mfa` was no claim of the token, whatever the ID-JAG said
+authorities: {
+  attributes: {
+    conditions: [{ path: 'claims.amr', op: 'contains', value: 'mfa' }];
+  }
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: `amr` is in the token; what `mfa` means is for the provider to say, so name it too
+authorities: {
+  attributes: {
+    conditions: [
+      { path: 'claims.id_jag.iss', op: 'eq', value: 'https://acme.okta.example' },
+      { path: 'claims.amr', op: 'contains', value: 'mfa' },
+    ],
+  },
+}
+```
+
+**Automatic fix:** no
+
+## BC2-396: A machine that requests more scopes than it may have gets those it may have
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+For a server with `auth.clientCredentials: true`. In 1.x a `client_credentials` request with one scope the client may not have answers `400 invalid_scope`. The official MCP clients request every scope the server publishes, so a client that may have only some of them could not sign in. In 2.0 the token has the requested scopes that the client may have, and `scope` in the answer names them, as RFC 6749 asks. A request with none of them still answers `400 invalid_scope`. No client gets more than before. To change: nothing for the server. A client of your own that needs all scopes it requests compares `scope` in the answer with them.
+
+**Before:**
+
+```typescript
+// 1.x: scope=reports:read admin, for a client that may have reports:read
+// 400 { error: 'invalid_scope' }
+```
+
+**After:**
+
+```typescript
+// 2.0: the answer says what was granted
+// 200 { access_token, token_type: 'Bearer', expires_in: 3600, scope: 'reports:read' }
+```
+
+**Automatic fix:** no
+
+## BC2-397: A remote app's `oauth` sign-in takes the metadata of exactly its issuer, and a method that server lists
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+For a remote app with `remoteAuth: { mode: 'oauth' }`, FrontMCP reads the metadata of an authorization server: the one `issuer` names, else the one the remote's metadata names, else the remote's origin. In 1.x a trailing slash more or less made no difference, and for an issuer with a path, metadata at the root of its origin was read too. In 2.0 the `issuer` in the metadata must be exactly that text, as RFC 8414 asks, and an issuer with a path is looked up with its path only. Without such metadata no token is asked for, and the app fails with `RemoteAuthError`: `no token endpoint found for ...`. A secret goes only to a server whose metadata lists `client_secret_basic` or `client_secret_post`, or lists no methods. In 1.x it was sent with HTTP Basic to a server that lists neither; in 2.0 the app fails with `RemoteAuthError` before anything is sent. To change: write `issuer` as the `issuer` of the server's metadata, or set `tokenUrl`, which needs no metadata. For a server that takes keys only, use `clientKey` or `signClientAssertion` instead of `clientSecret`.
+
+**Before:**
+
+```typescript
+// 1.x: metadata that says https://auth.example.com/ (with a slash) is used too
+remoteAuth: { mode: 'oauth', clientId, clientSecret, issuer: 'https://auth.example.com' }
+```
+
+**After:**
+
+```typescript
+// 2.0: the issuer as the server's own metadata writes it
+remoteAuth: { mode: 'oauth', clientId, clientSecret, issuer: 'https://auth.example.com/' }
+```
+
+**Automatic fix:** no
+
+## BC2-398: A remote app with `remoteAuth` mode `oauth` declares the client credentials extension
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the client of a remote app declares no capabilities. In 2.0 the client of a remote app with `remoteAuth: { mode: 'oauth' }` and a `clientId` declares the extension `io.modelcontextprotocol/oauth-client-credentials` in `capabilities.extensions`, in `initialize` and in the `_meta` of each request on MCP 2026-07-28. With `mode: 'enterprise'` it declares `io.modelcontextprotocol/enterprise-managed-authorization`. The client of any other remote app still declares nothing.
+
+To change: nothing for a remote that ignores extensions it does not know, as MCP asks. Update a remote, or a test of one, that compares the client's capabilities with an empty object.
+
+**Before:**
+
+```typescript
+// 1.x: what the remote reads in initialize
+{
+  capabilities: {
+  }
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: with remoteAuth: { mode: 'oauth', clientId, … }
+{ capabilities: { extensions: { 'io.modelcontextprotocol/oauth-client-credentials': {} } } }
+```
+
+**Automatic fix:** no
+
+## BC2-399: A server of several instances needs a shared token storage for clients that sign assertions
+
+**Package:** `@frontmcp/auth, @frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+For a server with a `private_key_jwt` entry in `dcr.clients`, and `auth.clientCredentials: true` or `auth.assertionGrants`. Such a client gets one token for each client assertion, so all instances have to see which ones were used. The server does not start when each instance would record that itself: in a `serverless` or `distributed` deployment without a persistent `auth.tokenStorage`, or on a storage without a conditional write (Cloudflare KV). This is the rule that `auth.assertionGrants` has. In 1.x the server starts, and from 1.15.14 it says so in a warning (BC-177). A server of one instance may keep used assertions in memory. To change: set `auth.tokenStorage` to a storage that all instances share, such as Redis. To accept one use per instance, set `auth.clientAssertions.allowPerInstanceReplay: true`. `future.strictClientAssertionStorage` of 1.15.14 is not needed any more: remove it.
+
+**Before:**
+
+```typescript
+// 1.x, serverless: each instance records used assertions in its own memory
+auth: { mode: 'local', clientCredentials: true, dcr: { clients: [signingAgent] } },
+```
+
+**After:**
+
+```typescript
+auth: {
+  mode: 'local',
+  clientCredentials: true,
+  dcr: { clients: [signingAgent] },
+  tokenStorage: { redis: { host: 'redis.internal', port: 6379 } },
+},
+```
+
+**Automatic fix:** no
+
 ## BC2-434: Shown HTML and Markdown keep no style elements, forms or frames
 
 **Package:** `@frontmcp/ui` | **Category:** change | **Severity:** low
@@ -7440,7 +7748,7 @@ const token = await this.orchestration.getToken('github');
 
 **Package:** `@frontmcp/plugin-approval` | **Category:** change | **Severity:** low
 
-**New fields:** a request to `webhook.url` and a poll of `recheck.url` carry `arguments`, the call's arguments as the client sent them, and `argumentsDigest`, the SHA-256 of their JSON with sorted keys. Arguments over 16 KiB are left out, and `argumentsOmitted` is `true`. `webhook.includeArguments: false` and `recheck.includeArguments: false` send the digest alone.
+**New fields:** a request to `webhook.url` and a poll of `recheck.url` carry `arguments`, the call's arguments as the client sent them, and `argumentsDigest`, the SHA-256 of their JSON with sorted keys. Arguments over 16 KiB are left out, and `argumentsOmitted` is `true`. `webhook.includeArguments: false` and `recheck.includeArguments: false` send the digest without the arguments, and `argumentsOmitted: true` too. Arguments nested too deeply have no digest: the request has `argumentsOmitted: true` alone, and none is sent for a tool with `alwaysPrompt: true`.
 
 **Tools with `alwaysPrompt: true`:** an approval by webhook lets one call through, with the arguments the request named. A call with other arguments sends a request of its own, and polls `recheck.url` with a `requestId` of its own. An approval your server grants itself (`this.approval`) names no arguments and lets any one call through, as before. One kept by an earlier version does too, but only with `namespace: 'approval'`: without it, the server asks again (BC2-377). `this.approval.isApproved()` does not report an approval that is for one call's arguments. A denial refuses every call of the tool in the session while it lasts, as before.
 
@@ -7690,6 +7998,603 @@ orders=$(my-server find-orders)     # sends { "late": false }
 # 2.0: an option left out is not sent, and a tool's error is on stderr
 orders=$(my-server find-orders)     # sends {}
 my-server find-orders --no-late     # sends { "late": false }, as --late false does
+```
+
+**Automatic fix:** no
+
+## BC2-490: Requests about a background task name it in the `Mcp-Name` header
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Under protocol 2026-07-28 a client repeats `params.taskId` in the `Mcp-Name` header of `tasks/get`, `tasks/update` and `tasks/cancel`, so a proxy can send the request to the instance that runs the task. A 2.0 server answers a request without the header, or with another id in it, with HTTP 400 and `-32020`, as it does for `tools/call`. 1.x reads only the body.
+
+`McpStatelessClient`, `McpTestClient` and the official MCP client send the header. The clients of 1.x do not.
+
+A server with background tasks turned off answers these methods with HTTP 404 and `-32601`, where 1.x says `-32603` or `-32602`. It refuses a tool with `taskSupport: 'required'` with `-32602`, which says that the server runs no tasks.
+
+To change: send the header where your own code builds these requests. Nothing changes for sessions (2025-11-25 and earlier) and over stdio.
+
+**Before:**
+
+```typescript
+// 1.x: accepted without the header, and with another name in it
+fetch(url, { method: 'POST', headers: { 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'tasks/get' }, body });
+```
+
+**After:**
+
+```typescript
+// 2.0: the header repeats params.taskId, as the Tasks extension says
+fetch(url, {
+  method: 'POST',
+  headers: { 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'tasks/get', 'mcp-name': taskId },
+  body,
+});
+```
+
+**Automatic fix:** no
+
+## BC2-491: A remote app on 2026-07-28 waits for the background tasks of the remote
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+`App.remote()`, `Tool.remote()`, `Resource.remote()` and `Prompt.remote()` take a new option `client`: what this server does as the client of the remote. It counts for remotes on protocol 2026-07-28 (`'2026-07-28'`, or `'auto'` where the remote speaks it).
+
+- `tasks` (default `true`): the remote is told that this server takes background tasks. When a tool runs as one, the call waits for its result. 1.x tells the remote that it takes none, so a tool that needs a task fails with `-32021`.
+- `maxWaitMs` (default 300000): the longest such a wait, also for answers to questions. Each question before the task starts the time anew. `transportOptions.timeout` stays the limit on each request. When the time is up, or the caller gives up, the remote is asked to stop the task.
+- `input: { onElicit, onSample }`: answers the questions of the remote, during a call or its task. A handler gets the params and `{ appId, authInfo }` of the call. Without a handler a question fails the call, as before. A remote that is called over a session has no use for `input`, `tasks` and `maxWaitMs`; the log says so once at the start.
+- `ui: true` tells the remote that its MCP Apps pages can be shown.
+
+An unknown key in `client` stops the start. A remote that is away while its task runs is asked again, with longer and longer pauses, until `maxWaitMs` is over. When the call fails for another reason and the task goes on, the remote is asked to stop it.
+
+Failed calls are repeated less often, on every protocol revision. 1.x calls any tool again after a dropped connection, a timeout, HTTP 408, 425, 429 or 5xx, so a tool can run twice. 2.0 calls a tool again only when:
+
+- the remote surely did not run it: it could not be reached (connection refused, unknown host), or it answered HTTP 429, or 503 with `Retry-After`; or
+- the remote lists the tool with `readOnlyHint` or `idempotentHint`, and the failure is one of those of 1.x.
+
+Once the call became a task, or one of its questions was answered, the tool is not called again in any case. `transportOptions.retryAttempts` stays the number of tries, and `0` turns them off.
+
+A call of a remote tool now ends when its caller cancels it, and so does the request to the remote.
+
+To change: set `client: { tasks: false }` for a remote that must answer at once, or a lower `maxWaitMs` when your callers wait less than 5 minutes. Give the tools of your own remotes `idempotentHint: true` where a second run does no harm, so that they are still called again.
+
+**Before:**
+
+```typescript
+// 1.x: the remote is told that this server takes no tasks, and a tool that needs one fails
+App.remote(url, { name: 'crm', transportOptions: { protocolVersion: '2026-07-28' } });
+```
+
+**After:**
+
+```typescript
+// 2.0: a call waits for the task, up to 5 minutes; `client` sets how
+App.remote(url, {
+  name: 'crm',
+  transportOptions: { protocolVersion: '2026-07-28' },
+  client: { maxWaitMs: 60_000 }, // or tasks: false, to be answered at once as in 1.x
+});
+```
+
+**Automatic fix:** no
+
+## BC2-492: `McpStatelessClient` takes only the kinds of results it asked for
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x `McpStatelessClient` waits for whatever task a server answers with, for any method. In 2.0 a task is accepted only as the answer to `tools/call`, from a client that declared the Tasks extension in `capabilities`. A handle without a valid id, status or times is refused, and so is any other kind of result the client did not ask for. The error is a `RemoteTaskProtocolError`.
+
+The wait is stricter too. A completed task without a result is an error, where 1.x returns `{}`. Each question of a task is asked and answered once, also over several waits for it. A poll that gets no answer is repeated, with longer and longer pauses, until `maxWaitMs` is over, or without that limit until the server was silent for 5 minutes. The end of the wait also ends a request that still runs. `maxResponseBytes` of a call counts for each answer about its task as well.
+
+The errors have classes of their own, all of them `McpStatelessError`: `RemoteTaskFailedError` (with the code and data of the server), `RemoteTaskCancelledError`, and `RemoteTaskWaitError` when the wait ends before the task does. The last one has `task`, a reference without credentials: save it, and `client.resumeTask(task).wait()` goes on without a second run. A remote app's errors keep their classes.
+
+New: `startTool()` returns the task without waiting, `callTool()` and `request()` take `signal`, `maxWaitMs`, `handlers`, `onTask` and `listen`. `signal` and `maxWaitMs` also end the wait for an answer to a question that the server asks before the task starts; an answer that comes later is not sent. With `listen: true` the client hears of the task over `subscriptions/listen`. FrontMCP servers now grant `taskIds` there, and send `notifications/tasks`.
+
+To change: add `TASKS_CLIENT_CAPABILITY` to the `capabilities` of a client whose server runs tools as tasks.
+
+**Before:**
+
+```typescript
+// 1.x: waits for a task although the client declared none
+const client = new McpStatelessClient({ url });
+await client.callTool('export');
+```
+
+**After:**
+
+```typescript
+// 2.0: a client that takes tasks says so
+import { McpStatelessClient, TASKS_CLIENT_CAPABILITY } from '@frontmcp/sdk';
+
+const client = new McpStatelessClient({ url, capabilities: TASKS_CLIENT_CAPABILITY });
+await client.callTool('export', {}, { maxWaitMs: 60_000 });
+```
+
+**Automatic fix:** no
+
+## BC2-493: A skill does not publish files and folders whose names begin with a dot
+
+**Package:** `@frontmcp/sdk, @frontmcp/skill-bundles, frontmcp` | **Category:** change | **Severity:** medium
+
+In 2.0 a file or folder whose name begins with a dot stays out of a skill: of its entry in `skills/list` and `skills/get`, of `resources/read` and `resources/directory/read`, of the references and examples that `skills/load` names, of a Worker's bundle, and of what `frontmcp build`, `<bin> install`, `frontmcp skills install` and `frontmcp skills export` copy. So does a link that leads to one. The names above a folder that a skill declares outside its own do not count: the author named that folder. The official MCP server package leaves them out too.
+
+The start warns with the folder and the number of names left out. There is no option to publish them.
+
+To change: rename what clients of the skill need.
+
+**Before:**
+
+```typescript
+skills/deploy/SKILL.md
+skills/deploy/.templates/service.yaml // 1.x: listed, and read by clients
+```
+
+**After:**
+
+```typescript
+skills / deploy / SKILL.md;
+skills / deploy / templates / service.yaml; // 2.0: a name with a dot in front stays on the server
+```
+
+**Automatic fix:** no
+
+## BC2-494: A skill's entry lists its files as they are on disk
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+What `skills/list` and `skills/get` say of a skill is now what a client reads:
+
+- Two skills that MCP serves at one `skill://` path stop the start, with the ids of both. A skill with `visibility: 'http'`, or one whose `availableWhen` does not hold here, takes no path. A skill registered at run time takes the path of one declared in code until it is unregistered, as in 1.x; `registerSkillContent()` refuses a second one there with `INVALID_PARAMS`. Clients refuse a listing that has one URI twice.
+- Frontmatter follows YAML 1.2, as other clients of the Skills extension read it: a date stays the text it is (1.x sends `2026-01-01` as `2026-01-01T00:00:00.000Z`), and `<<` is a key and merges nothing.
+- A text file that is not UTF-8 is sent as a `blob` with the bytes on disk. 1.x sends text in which some characters are replaced.
+- `resources/directory/read` lists folders without files, and answers one with an empty page. 1.x answers `-32602`. It also answers for a skill of a read-only external provider.
+- A skill whose files cannot be read is left out of `skills/list`, with a warning in the log, and `skills/get` answers `-32603` for it. 1.x lists it with `resources: "dynamic"`, which tells a client to check no digest. FrontMCP itself no longer sends `"dynamic"`.
+- A skill at a path below that of another one (`tools` and `tools/deploy`) owns the files there. The outer skill leaves out its own files below that path, with one warning that names both, since a read of their URIs answers from the inner skill.
+- The files of a skill whose `skillPath` has several segments can be read. 1.x lists them and answers `-32602`.
+- The log warns once about an entry that clients refuse, such as one with a number in `metadata`.
+
+To change: give one of two skills at one path another `name` or `skillPath`, and write out what `<<` merged.
+
+**Before:**
+
+```typescript
+@Skill({ id: 'one', name: 'runbook', … }) // 1.x: both listed as skill://runbook/SKILL.md,
+@Skill({ id: 'two', name: 'runbook', … }) // and the first one read
+```
+
+**After:**
+
+```typescript
+@Skill({ id: 'one', name: 'runbook', … })
+@Skill({ id: 'two', name: 'runbook', skillPath: ['ops', 'runbook'], … })
+```
+
+**Automatic fix:** no
+
+## BC2-495: The skills client refuses more of what a server sends
+
+**Package:** `@frontmcp/sdk, @frontmcp/testing` | **Category:** change | **Severity:** low
+
+`SkillsExtensionClient`, which `DirectClient` and `McpTestClient.skills` use, checks what the official SDK's client checks:
+
+- `list()` refuses every copy of a skill listed twice. With the new option `skipInvalid` it returns the valid entries, and the others in `invalid`.
+- `read()` checks the entry first, and asks only for files inside the skill, also for a skill with `"dynamic"` files. A name matches however it is percent-encoded.
+- An answer with two contents for the file, with text and a blob, or with a blob that is not base64 is refused (`reason: 'contents'`).
+- A skill above 512 files or 16 MiB is refused before a file is read (`reason: 'limits'`). `limits` raises that.
+- An answer may take 6 times the listed size of its file and 64 KiB, so each file within the limits can be read, and a small one cannot fill the memory. On an edge runtime the most is 24 MiB; `maxResponseBytes` sets another.
+- Without the extension in the server's capabilities, `list()` returns no skills, and the other methods throw before a request. `readDirectory()` needs `directoryRead`.
+
+To change: raise `limits` for larger skills. A transport of your own passes `maxResponseBytes` on, and may give the server's `capabilities`.
+
+**Before:**
+
+```typescript
+const { skills } = await client.skills.list(); // 1.x: a skill listed twice is returned twice
+```
+
+**After:**
+
+```typescript
+const skills = new SkillsExtensionClient(transport, { skipInvalid: true });
+const { skills: valid, invalid } = await skills.list(); // 2.0: refused, or named in `invalid`
+```
+
+**Automatic fix:** no
+
+## BC2-496: `publicAccess.resources` decides about every resource that is not a skill
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+The rules for skills decide who sees and reads the files of skills. In 2.0 a resource of your own, or of a remote app, whose URI begins with `skill://` follows `publicAccess.resources` like any other resource, for anonymous callers.
+
+To change: list such a resource in `publicAccess.resources` when anonymous callers may read it.
+
+**Before:**
+
+```typescript
+auth: { mode: 'public', publicAccess: { tools: [], prompts: [] } }
+// 1.x: a resource of your own at skill://notes/today follows the rules for skills
+```
+
+**After:**
+
+```typescript
+auth: { mode: 'public', publicAccess: { tools: [], prompts: [], resources: ['skill://notes/today'] } }
+```
+
+**Automatic fix:** no
+
+## BC2-497: A page does not call a tool whose visibility leaves out the page
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+MCP Apps says who a tool is for in `_meta.ui.visibility`: `'model'`, `'app'` (a page), or both, which is the default. In 2.0 a call that a FrontMCP widget makes (`callTool()` of the bridge, or `ui/callServerTool`) to a tool without `'app'` is answered as one to an unknown tool. The model's calls did not change.
+
+This is no access check. The bridge of the page marks its calls, so a page that leaves out the mark, or calls `window.openai.callTool()`, which cannot carry it, is stopped by its host alone. Protect a tool with `authorities`.
+
+Three more points follow the specification:
+
+- `ui.resourceUri` of a tool has to begin with `ui://`. Another address stops the start.
+- A client that names page types in the MCP Apps extension (`mimeTypes`) counts as an MCP Apps host only when `text/html;profile=mcp-app` is one of them. A client that names none counts, as before.
+- The page that a tool of a remote app names can be read through your server when the remote leaves it out of its lists of resources. It is then listed. The `_meta` of a remote's resources, such as the domains of a page, is passed on.
+
+To change: add `'app'` to the tools that your widgets call.
+
+**Before:**
+
+```typescript
+// 1.x: the widget of another tool can call it too
+@Tool({ name: 'delete_order', _meta: { ui: { visibility: ['model'] } }, … })
+```
+
+**After:**
+
+```typescript
+// 2.0: a tool that both the model and a page call names both, or leaves `visibility` out
+@Tool({ name: 'delete_order', _meta: { ui: { visibility: ['model', 'app'] } }, … })
+```
+
+**Automatic fix:** no
+
+## BC2-498: The widget bridge uses the names of MCP Apps for the host context and answers its host
+
+**Package:** `@frontmcp/ui, @frontmcp/uipack` | **Category:** change | **Severity:** low
+
+The host context has the names of the specification: `timeZone`, `safeAreaInsets` and `containerDimensions`. The names FrontMCP had before, `timezone`, `safeArea` and `viewport`, hold the same values. A change of the context now brings every field that the host sends, where the class in `@frontmcp/ui/bridge` left out those it did not know.
+
+The bridge script and the class also do this now:
+
+- They answer `ping`, and a method that they do not know with `-32601`. 1.x answers neither.
+- The script takes an answer to the handshake that comes after its wait (10 seconds, 1 second beside `window.openai`), says that it is ready, and uses the host from then on.
+- The event `tool:result` of the class has `isError` and `_meta`.
+
+To change: nothing at run time. In TypeScript `ExtAppsHostContextChangeParams` is now `Partial<HostContext>`.
+
+**Before:**
+
+```typescript
+bridge.getHostContext().safeArea; // 1.x: zeros in a host that sends `safeAreaInsets`
+```
+
+**After:**
+
+```typescript
+bridge.getHostContext().safeAreaInsets; // 2.0: what the host sent; `safeArea` has it too
+```
+
+**Automatic fix:** no
+
+## BC2-499: The methods `skills/search` and `skills/load` have the prefix `frontmcp/`
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+`skills/` belongs to the MCP Skills extension (SEP-2640), which has `skills/list` and `skills/get`. The search and the load are FrontMCP's own, so in 2.0 they are `frontmcp/skills/search` and `frontmcp/skills/load`. Their params and results are the same.
+
+The old names work through all of 2.x. The server logs one warning per process when a client uses one of them. They end with 3.0.
+
+The texts that point a client to these requests, such as `instructions` with `mcpResources: false`, have the new names. `searchSkills()` and `loadSkills()` of `connect()` and of a generated CLI send them. A generated CLI goes back to the old names when its daemon still runs a 1.x build. The flows keep their names, `skills:search` and `skills:load`, and so do their spans.
+
+To change: use the new names once all servers of your client run 2.x.
+
+**Before:**
+
+```typescript
+// 1.x
+await client.request({ method: 'skills/search', params: { query: 'refunds' } }, schema);
+await client.request({ method: 'skills/load', params: { skillIds: ['refunds'] } }, schema);
+```
+
+**After:**
+
+```typescript
+// 2.0
+await client.request({ method: 'frontmcp/skills/search', params: { query: 'refunds' } }, schema);
+await client.request({ method: 'frontmcp/skills/load', params: { skillIds: ['refunds'] } }, schema);
+```
+
+**Automatic fix:** no
+
+## BC2-480: No cursor of an event stream or of the events client passes an event that was not received
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x every notification that `events/stream` sends for one `check()` has the cursor after all of its events, `active` included. A stream that ends in between is opened again behind events that were never sent. In 2.0 `active` has the cursor before them, an event has the one its item gives (`cursor`, new and optional) or else the one before it, and the last event has the cursor `check()` returned. After a cut, a client without item cursors gets the events of that `check()` again, so an item needs its own `eventId`: without one it gets a new id at each read, and a client can't tell that it has the event.
+
+Also on a stream: a heartbeat moves on past published events that are not for its reader. `active` comes first also when the first `check()` fails, then `error`. `maxAgeMs` bounds the replay only, and older items that `check()` returns anyway are left out with `truncated: true`. After a gap from slow reading, the cursor is the last one that was sent.
+
+The events client (`client.events`) keeps the cursor of what your code is done with, in `subscription.cursor` and in the `cursorStore`. An occurrence counts once your loop asks for the next one. In 1.x the cursor moves when an answer arrives, so occurrences that your code has not read when the process ends are lost. In 2.0 they come again, and so does the one your code was working on, or left the loop on.
+
+To change: set `eventId`, and `cursor` where the upstream has a position for each event, on the items of `check()`. Make the handling of an occurrence safe to repeat, by its `eventId`. A test that reads `subscription.cursor` right after an occurrence asks for the next one first.
+
+**Before:**
+
+```typescript
+// 1.x: a stream that ends after `active` or the first event goes on after both, so the rest is lost
+async check(args, cursor, limits) {
+  const page = await tickets.changesSince(cursor, { limit: limits?.maxEvents });
+  return { events: page.changes.map((change) => ({ data: change })), cursor: page.position };
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: it goes on after the last event it got; each event keeps its id when it is read again
+async check(args, cursor, limits) {
+  const page = await tickets.changesSince(cursor, { limit: limits?.maxEvents });
+  const events = page.changes.map((change) => ({ data: change, eventId: change.id, cursor: change.position }));
+  return { events, cursor: page.position };
+}
+```
+
+**Automatic fix:** no
+
+## BC2-481: What the server sends for MCP Events follows the schema of the extension
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x three answers of the events methods do not pass the JSON Schema of the MCP Events extension, and a strict client refuses them. In 2.0:
+
+- `events/list` gives every event a `description`: its own, else its `title` (a new option of `@Event`), else its name.
+- `deliveryStatus` of a refresh leaves out `failedSince` when nothing failed, where 1.x sends `null`.
+- `notifications/events/active` has `heartbeatMs`, the interval of the stream. A client may ask for one with `heartbeatMs` in `events/stream`: it is granted from 5 seconds up to `events.push.heartbeatMs`, which stays the default.
+
+The refresh that ends a suspension of a webhook subscription answers `active: false` with the error, once, so the client learns that deliveries waited; 1.x answers `active: true`. The subscription is active from then on.
+
+On stdio, an open `events/stream` no longer holds the exit of the server for 2 seconds when stdin closes.
+
+To change: compare `failedSince` with `undefined`, or test whether it is set. A client that subscribes anew when it reads `active: false` must not do so: the refresh has already reactivated the subscription. A test that compares the whole `active` notification, or an event without `description` in `events/list`, adds the new field.
+
+**Before:**
+
+```typescript
+// 1.x: a healthy webhook subscription, and one that this refresh reactivated, both answer
+const { deliveryStatus } = await subscribeAgain();
+if (deliveryStatus.failedSince !== null) warn(deliveryStatus); // { active: true, failedSince: null, ... }
+```
+
+**After:**
+
+```typescript
+// 2.0: failedSince is there only after a failure, and active: false tells of a suspension, once
+const { deliveryStatus } = await subscribeAgain();
+if (deliveryStatus.failedSince) warn(deliveryStatus); // { active: true, lastError: null, ... }
+```
+
+**Automatic fix:** no
+
+## BC2-482: A webhook subscription is known by its arguments as the client sent them
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the `id` of a webhook subscription is made of its arguments after the event's `inputSchema` parsed them. Two requests that differ as sent and are the same once parsed, by a default, a transform or an unknown key, name one subscription: the second replaces the secret of the first, whose receiver then refuses the deliveries. A changed default also changes the ids of stored subscriptions. In 2.0 the arguments are compared as they were sent, as the MCP Events extension says, so these are two subscriptions. The event's methods get the parsed arguments, as before.
+
+A subscription that 1.x stored and whose id changes is replaced at its next `events/subscribe`: the callback is verified again, the event's `onSubscribe` runs for the new id, and then `onUnsubscribe` with `'unsubscribed'` for the old one. So an event that keeps something for each subscription keeps it by `subscription.id`, not by the arguments. When the request is refused, the old subscription stays. Deliveries of published events that still waited under the old id are dropped; only an event with `check()` gives them again, as it goes on where the old one stood. `events/unsubscribe` finds the old one too.
+
+`events/unsubscribe` for a subscription that does not exist is answered with `NotFound` (`-32023`), as the extension says. In 1.x the answer is `{}`, which ChatGPT (`events.compat: 'sketch'`) still gets. `EventsClient` takes `NotFound` as done; a client of your own that repeats an unsubscribe has to as well.
+
+To change: nothing on most servers. A client sends the same arguments to subscribe, refresh and unsubscribe. A system of yours that keeps the `id` of subscriptions reads the new one from the answer, or from `onSubscribe`.
+
+**Before:**
+
+```typescript
+// 1.x: with limit: z.number().default(10), both name one subscription, and the second replaces the secret of the first
+await subscribe({ name: 'order.created', arguments: {}, delivery });
+await subscribe({ name: 'order.created', arguments: { limit: 10 }, delivery: otherSecret });
+```
+
+**After:**
+
+```typescript
+// 2.0: two subscriptions; a refresh and events/unsubscribe send what the subscribe sent
+await subscribe({ name: 'order.created', arguments: {}, delivery });
+await unsubscribe({ name: 'order.created', arguments: {}, delivery });
+```
+
+**Automatic fix:** no
+
+## BC2-483: The 2026-07-28 client writes its MCP headers itself, and events have the headers of tools
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Over protocol 2026-07-28 a request repeats parts of its body in HTTP headers, and the two have to agree. A configured header of the same name contradicted the request, or joined it into one value such as `tools/call, tools/list`. So `McpStatelessClient`, and a remote app with `protocolVersion: '2026-07-28'` or `'auto'`, now refuse these names in `headers`: `Accept`, `Content-Type`, `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*` and `Mcp-Session-Id`. A server with such a remote app does not start, and the error names the header. Remote apps on the session transports are not checked.
+
+The client leaves out more tools whose `x-mcp-header` annotations break the rules of the specification, with a warning that names the reason: an annotation has to be a string, on an argument of the type `string`, `integer` or `boolean`, reached from the root of the input schema through `properties` only. One behind `items`, `anyOf` or `$ref`, or on an argument without a type, was ignored before, and the tool was listed.
+
+An argument of an event that is marked with `x-mcp-header` works as one of a tool: under protocol 2026-07-28 the server reads its `Mcp-Param-*` header on `events/poll`, `events/stream`, `events/subscribe` and `events/unsubscribe`, and answers `400` with `-32020` when it is missing or says something else than the body. Clients of FrontMCP send it. A client of your own has to, for events with such a mark. The check now covers the first call to a tool of a remote app too, and a request without `Mcp-Name` that names no protocol version, on a server that serves 2026-07-28 by default: such a request may leave the headers out, and one it sends has to agree with the body. A caller whom no list shows the tool or event is not told of the header: it gets the answer for a name the server does not have, or the refusal of the event's `authorities`.
+
+New: `listEvents()` and `registerInputSchema('events', name, inputSchema)` tell the client the marks of events. A call refused with `-32020` is sent once more when the server lists another schema by now. The client keeps the caller's own `_meta` keys, such as `progressToken` and `traceparent`; the protocol version, client name, capabilities and log level stay its own.
+
+**Before:**
+
+```typescript
+App.remote('https://crm.example.com/mcp', {
+  name: 'crm',
+  transportOptions: {
+    protocolVersion: 'auto',
+    headers: { 'X-Tenant': 'acme', Accept: 'application/json' }, // sent beside the client's own Accept
+  },
+});
+```
+
+**After:**
+
+```typescript
+App.remote('https://crm.example.com/mcp', {
+  name: 'crm',
+  transportOptions: {
+    protocolVersion: 'auto',
+    headers: { 'X-Tenant': 'acme' }, // Accept is refused at the start
+  },
+});
+```
+
+**Automatic fix:** no
+
+## BC2-484: The events client asks only servers that announce MCP Events, and follows their heartbeat
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+`client.events` of `connect()` and of `McpTestClient` sends no `events/*` request to a server whose capabilities do not name `io.modelcontextprotocol/events`: `list()` and `subscribe()` reject with `EventsNotSupportedError` (`EVENTS_NOT_SUPPORTED`). In 1.x the request is sent, and the server refuses it with `-32601`. A transport of your own is asked as before, unless it has the new method `serverSettings()`.
+
+A push stream is opened again when it was silent for three of the heartbeat intervals that the server granted. In 1.x it is after 60 seconds, whatever the interval; this stays for a server that grants none, and `heartbeatTimeoutMs` still sets a fixed time. The waits before a retry have a random part: between once and twice the time of 1.x, up to 60 seconds. An event whose `x-mcp-header` marks break the rules is left out of `list()`, with a warning, and `subscribe()` to it rejects with `EVENT_DEFINITION_INVALID`.
+
+After `events.close()` the client takes no new subscription: `subscribe()` rejects with `EVENTS_CLIENT_CLOSED`. An event or a delivery without a `cursor` leaves the position as it was; in 1.x it set it to "from now", so a reconnection skipped what came meanwhile.
+
+New: `httpEventsTransport(client)` subscribes to a remote server over HTTP, on a `McpStatelessClient`. `heartbeatMs` asks the server for an interval. `onListChanged` is told of the event types when they are others than before.
+
+**Before:**
+
+```typescript
+// 1.x: the refusal of a server without events
+const events = await client.events.list().catch((error) => (error.rpcCode === -32601 ? [] : Promise.reject(error)));
+```
+
+**After:**
+
+```typescript
+// 2.0: the client knows before it asks
+const events = await client.events
+  .list()
+  .catch((error) => (error instanceof EventsNotSupportedError ? [] : Promise.reject(error)));
+```
+
+**Automatic fix:** no
+
+## BC2-485: The startup list of state kept in memory names webhook subscriptions
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A production server lists at startup what it keeps in memory. The list now has the webhook subscriptions to events and their deliveries, when the server offers an event by webhook and `events.store` is not set. They end with the process, and clients get no events until they subscribe again. With `storage: { memory: 'error' }` such a server does not start any more.
+
+**Before:**
+
+```typescript
+@FrontMcp({
+  // webhook subscriptions in memory, which the startup did not mention
+  storage: { memory: 'error' },
+})
+```
+
+**After:**
+
+```typescript
+@FrontMcp({
+  storage: { memory: 'error' },
+  events: { store: { redis: { host: 'redis.internal' } } },
+})
+```
+
+**Automatic fix:** no
+
+## BC2-486: A JWT_SECRET under 32 bytes is not used as a key for requestState or connect links
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+The server signs the `requestState` of MCP 2026-07-28 (`elicit()`, `sample()`) and the connect links of `authProvidersVault` with `VAULT_SECRET`, else with `JWT_SECRET`. A `JWT_SECRET` under 32 bytes is not used as a key for them any more, as it is not for tokens in production: without a `VAULT_SECRET`, each process then signs with a random key of its own, and one warning at startup names the variable.
+
+This changes something for a `transparent` server that runs on several instances, or that restarts often, with a `JWT_SECRET` that short. A question answered on another instance is asked again, and a connect link opens only on the instance that made it. In production, the other modes on Node already refuse to start with such a `JWT_SECRET`.
+
+Set `VAULT_SECRET`, or a `JWT_SECRET` of 32 bytes or more, to the same value on every instance.
+
+**Before:**
+
+```bash
+# transparent sign-in, two instances
+JWT_SECRET=a-short-one
+```
+
+**After:**
+
+```bash
+# the same value on every instance, 32 bytes or more: openssl rand -hex 32
+VAULT_SECRET=<value>
+```
+
+**Automatic fix:** no
+
+## BC2-359: createEdgeMcp() serves every app at its own path, and /metrics
+
+**Package:** `@frontmcp/edge` | **Category:** change | **Severity:** low
+
+`createEdgeMcp()` serves each endpoint where the Node server, `createFetchHandler()` and the `cloudflare` build serve it: the server's own apps at `http.entryPath` (the root `/` without it), and each `standalone` app, such as `DashboardApp`, and each app of a `splitByApp` server at `<entryPath>/<app id>`, with its routes, its sign-in pages and its discovery documents. In 1.x it served one endpoint, at the entry path.
+
+- **`splitByApp`:** the first app moves from the entry path to `<entryPath>/<app id>`. The entry path answers `404`, with the paths of all endpoints.
+- **Every app is `standalone`:** the first app moves to `<entryPath>/<app id>` too. The entry path serves only what the server itself declares (its `tools`, `resources`, `prompts` and `plugins`), so a client that stays there gets lists without the app's entries, and no error.
+- **Apps that the old address did not serve are reachable now:** the `standalone` apps beside the server's own, and the other apps of a `splitByApp` server, with the sign-in and the tokens they have on Node. An app without an `auth` of its own has the server's, so each of them takes a token that the server's sign-in takes. An app with `auth: { mode: 'public' }`, and every app of a public server, is open to everyone who reaches the Worker. The dashboard stays off outside development unless `DashboardPlugin.init({ enabled: true })` turns it on.
+- **A function in `http.cors.origin`** is asked for each origin, as on Node, also by `createFetchHandler()` and the `cloudflare` build. In 1.x those hosts ignored it with a warning and gave no origin the CORS headers. An origin is refused when the function throws, rejects or answers nothing. Pages of the origins it allows can call the server from the browser now, with the visitor's cookies when `credentials: true` is set.
+- **`metrics: { enabled: true }`** serves `/metrics`, or `metrics.path`, to those `metrics.auth` lets in. In 1.x the option had no effect there. The Worker refuses to start, as with `createFetchHandler()`, when the variable that holds the token of `auth: 'token'` is not set (`MetricsTokenNotConfiguredError`), when an endpoint of the server is at that path (`MetricsPathConflictError`), and when the entry does not hand over `@frontmcp/observability` (`MetricsObservabilityMissingError`). Each isolate counts its own requests. On every host, `metrics` without the package `@frontmcp/observability` fails the start, also when `metrics.include` leaves out `process`: in 1.x such a server started, and each scrape failed.
+
+To change: a Worker that sets `metrics: { enabled: true }` and calls `createEdgeMcp()` in an entry of its own does not start after the update until that entry calls `registerOptionalModule('@frontmcp/observability', observability)`; without use for `/metrics`, take `metrics` out. A Worker that `frontmcp build --target cloudflare` builds hands the package over by itself. With `auth: 'token'`, also set the token as a secret. Before the update, check which apps the server has, and which of them are `standalone`. For one that is to stay closed, give it its own `auth` or take it out of `apps`. Then point each client of an app that moved at `<entryPath>/<app id>`. Sessions are not carried over, so clients initialize again there. In `transparent` mode, a token for the old address is taken at the new one when its audience is the server's address, without the app, or the configured `expectedAudience`; other clients sign in again, and a token for the address of one app is taken at that app alone.
+
+**Before:**
+
+```typescript
+// BillingApp answers at https://mcp.example.com/, and SupportApp nowhere
+export default createEdgeMcp({
+  info: { name: 'desk', version: '1.0.0' },
+  apps: [BillingApp, SupportApp],
+  splitByApp: true,
+  auth,
+});
+```
+
+**After:**
+
+```typescript
+// BillingApp answers at https://mcp.example.com/billing, and SupportApp at https://mcp.example.com/support
+export default createEdgeMcp({
+  info: { name: 'desk', version: '2.0.0' },
+  apps: [BillingApp, SupportApp],
+  splitByApp: true,
+  auth,
+});
+```
+
+**Automatic fix:** no
+
+## BC2-360: The dashboard page sends POST to the dashboard path
+
+**Package:** `@frontmcp/plugin-dashboard` | **Category:** change | **Severity:** low
+
+The page of `DashboardApp` reads its graph with one request, a `tools/call` in `POST` to the dashboard's MCP endpoint: `/dashboard`, after the server's `entryPath`. In 1.x it opened an event stream at `/dashboard/sse` and sent its call to `/dashboard/message`, which a Worker does not serve, nor a server whose `transport.protocol` leaves the old SSE transport out. The page now shows its graph there too. A page of your own (`cdn.entrypoint`) keeps its `sseUrl` and its two paths.
+
+To change: nothing, unless something before the server lets requests through by path or adds a credential to them. A proxy, firewall or path rule that knows only the two old paths stops the page's request, and the page shows the refusal instead of its graph. Add `POST` on the dashboard's path. Take `/dashboard/sse` and `/dashboard/message` away, unless a page of your own or an older client uses them. A proxy that adds the credential of the server's sign-in must do so only after it has checked the visitor's own sign-in, because `POST` on this path can call every tool of the dashboard. The two old paths can do the same, so nothing more is reachable than through them.
+
+**Before:**
+
+```nginx
+# The proxy before the server lets the dashboard page's requests through
+location = /dashboard { limit_except GET { deny all; } proxy_pass http://mcp; }
+location = /dashboard/sse { proxy_pass http://mcp; }
+location = /dashboard/message { proxy_pass http://mcp; }
+```
+
+**After:**
+
+```nginx
+# The page and its request use one path
+location = /dashboard { limit_except GET POST { deny all; } proxy_pass http://mcp; }
 ```
 
 **Automatic fix:** no

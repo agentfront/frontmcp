@@ -386,7 +386,7 @@ export interface SkillsConfigOptions {
    *
    * - `'compact'` (default): `instructions` and channel hints, then one line
    *   with the number of skills the caller may see and where to read them
-   *   (`skills/list`, or the `skills/search` and `skills/load`
+   *   (`skills/list`, or the `frontmcp/skills/search` and `frontmcp/skills/load`
    *   methods when `mcpResources` is false). No line when the caller sees no
    *   skill; no count when a read-only `externalProvider` serves skills.
    *   Some clients copy the instructions into every tool description,
@@ -401,7 +401,7 @@ export interface SkillsConfigOptions {
    * - `'replace'`: surface ONLY the server `instructions` field — the
    *   skill catalog summary AND channel hints are dropped. Use when the
    *   server config is the canonical prompt and skills should be
-   *   discovered via `skills/search` instead. **When `instructions` is
+   *   discovered via `frontmcp/skills/search` instead. **When `instructions` is
    *   empty/undefined this falls back to `'append'` semantics** so a
    *   misconfigured server doesn't silently drop everything.
    * - `'off'`: never inject the bundle skill catalog into `initialize`.

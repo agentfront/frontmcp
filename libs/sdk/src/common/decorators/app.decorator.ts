@@ -185,6 +185,7 @@ function remoteApp(url: string, options?: RemoteUrlAppOptions): RemoteAppMetadat
     standalone: options?.standalone ?? false,
     transportOptions: options?.transportOptions,
     remoteAuth: options?.remoteAuth,
+    client: options?.client,
     refreshInterval: options?.refreshInterval,
     cacheTTL: options?.cacheTTL,
     filter: options?.filter,

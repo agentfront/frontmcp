@@ -104,7 +104,9 @@ describe('build --target vercel and background work', () => {
         authorization: `Bearer ${ACCESS_KEY}`,
         'mcp-protocol-version': '2026-07-28',
         'mcp-method': method,
-        ...(typeof params['name'] === 'string' && { 'mcp-name': params['name'] }),
+        ...(typeof (params['name'] ?? params['taskId']) === 'string' && {
+          'mcp-name': String(params['name'] ?? params['taskId']),
+        }),
       },
       body: JSON.stringify({
         jsonrpc: '2.0',

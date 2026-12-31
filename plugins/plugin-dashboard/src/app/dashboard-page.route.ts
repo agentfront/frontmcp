@@ -46,9 +46,9 @@ function sessionCookies(options: DashboardPluginOptions, paths: string[], secure
 /**
  * The dashboard page, at `basePath`. It holds no data: its client reads the inventory from the dashboard's MCP
  * endpoint, which the dashboard's `http:request` hook gates. With `auth` on, a page request that shows the token, or
- * a cookie that has not ended, gets an HttpOnly, `SameSite=Strict` cookie that ends after 12 hours, which is how the page's own MCP client (an
- * `EventSource`, which cannot send headers) authenticates without a token in a URL. The page takes `?token=` out of its address itself: after a
- * redirect the browser would not send the cookie to somebody who followed a link from another site.
+ * a cookie that has not ended, gets an HttpOnly, `SameSite=Strict` cookie that ends after 12 hours, which is how the
+ * page's own request authenticates without a token in the page or in a URL. The page takes `?token=` out of its address
+ * itself: after a redirect the browser would not send the cookie to somebody who followed a link from another site.
  */
 @HttpRoute({ method: 'GET', path: () => resolveDashboardOptions().basePath, auth: 'public' })
 export class DashboardPageRoute extends HttpRouteContext {

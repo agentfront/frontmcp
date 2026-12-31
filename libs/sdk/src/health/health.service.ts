@@ -38,6 +38,8 @@ export interface HealthScopeView {
     getApps(): Array<{
       readonly id: string;
       readonly isRemote: boolean;
+      /** Whether only a person's own sign-in opens a connection to it, so the server has none to check. */
+      readonly signsInPeople?: boolean;
       getMcpClient?(): { getHealthStatus(appId: string): unknown };
     }>;
   };
@@ -100,7 +102,7 @@ export class HealthService {
 
     // Remote app probes
     for (const app of scope.apps.getApps()) {
-      if (app.isRemote && typeof app.getMcpClient === 'function') {
+      if (app.isRemote && !app.signsInPeople && typeof app.getMcpClient === 'function') {
         const client = app.getMcpClient();
         if (client && typeof client.getHealthStatus === 'function') {
           this.registerProbe(createRemoteAppProbe(app.id, client as HealthResultProvider));

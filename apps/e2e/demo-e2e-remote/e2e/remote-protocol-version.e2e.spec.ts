@@ -50,6 +50,16 @@ test.describe('App.remote() protocol revisions', () => {
     expect(connectionInfo(result).session).toBe(false);
   });
 
+  test('the log says once which client options a session has no use for', async ({ mcp, server }) => {
+    await mcp.tools.call('legacy.connection-info', {});
+    await mcp.tools.call('modern.connection-info', {});
+    const said = server
+      .getLogs()
+      .join('\n')
+      .match(/The remote app "[^"]+" is called over a session/g);
+    expect(said).toEqual(['The remote app "legacy-remote" is called over a session']);
+  });
+
   test('a remote left on the default revision is called through a session', async ({ mcp }) => {
     const result = await mcp.tools.call('legacy.connection-info', {});
     expect(result).toBeSuccessful();
@@ -74,6 +84,57 @@ test.describe('App.remote() protocol revisions', () => {
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(await count('modern.connection-info')).toBe(1);
     expect(await count('legacy.connection-info')).toBe(1);
+  });
+});
+
+test.describe('the first call of a remote tool that reads an argument from a header too', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-remote/src/main-2026.ts',
+    project: 'demo-e2e-remote',
+    port: 0,
+    publicMode: true,
+    startupTimeout: 60000,
+    env: gatewayEnv,
+  });
+
+  test('is refused for a header that names another value, and runs with the right one', async ({ server }) => {
+    const name = 'modern.region-report';
+    const callFor = async (headerRegion: string) => {
+      const response = await fetch(server.info.baseUrl, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2026-07-28',
+          'mcp-method': 'tools/call',
+          'mcp-name': name,
+          'mcp-param-region': headerRegion,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name,
+            arguments: { region: 'eu' },
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+              'io.modelcontextprotocol/clientInfo': { name: 'remote-e2e', version: '1.0.0' },
+              'io.modelcontextprotocol/clientCapabilities': {},
+            },
+          },
+        }),
+      });
+      return { status: response.status, text: await response.text() };
+    };
+
+    const refused = await callFor('us');
+    const answered = await callFor('eu');
+
+    expect(refused.status).toBe(400);
+    expect(refused.text).toContain('-32020');
+    expect(answered.status).toBe(200);
+    expect(answered.text).not.toContain('"error"');
   });
 });
 

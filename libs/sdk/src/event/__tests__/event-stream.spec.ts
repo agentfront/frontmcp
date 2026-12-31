@@ -119,7 +119,7 @@ describe('EventStream', () => {
       expect(received).toEqual([
         {
           method: 'notifications/events/active',
-          params: { cursor: buffer.currentCursor(), truncated: false, _meta: META },
+          params: { cursor: buffer.currentCursor(), truncated: false, heartbeatMs: HEARTBEAT_MS, _meta: META },
         },
       ]);
       expect(stream.eventName).toBe('order.created');
@@ -332,6 +332,17 @@ describe('EventStream', () => {
       expect(jest.getTimerCount()).toBe(0);
     });
 
+    it('sends the cursor after events that are not for its reader', async () => {
+      const { stream, buffer, received } = openable({ match: () => false });
+      await stream.open();
+
+      await stream.offer(buffer.append(occurrence('evt_1')));
+      await settle(HEARTBEAT_MS);
+
+      expect(methodsOf(received)).toEqual(['active', 'heartbeat']);
+      expect(received[1].params['cursor']).toBe(buffer.cursorAt(1));
+    });
+
     it('sends a heartbeat with the cursor at each interval', async () => {
       const { stream, buffer, received } = openable();
       await stream.open();
@@ -439,8 +450,8 @@ describe('EventStream', () => {
         expect(await isAnswered(held)).toBe(false);
 
         await settle(310_000);
-        expect((await held).value?.method).toBe('notifications/events/heartbeat');
-        expect((await reader.next()).value).toMatchObject({
+        // The heartbeat behind them had the cursor after them
+        expect((await held).value).toMatchObject({
           method: 'notifications/events/terminated',
           params: { error: accessRevoked },
         });
@@ -454,7 +465,7 @@ describe('EventStream', () => {
         const queued: EventStreamNotification[] = [];
         for await (const notification of unread) queued.push(notification);
 
-        expect(methodsOf(queued)).toEqual(['heartbeat']);
+        expect(queued).toEqual([]);
       });
     });
   });
@@ -618,7 +629,10 @@ describe('EventStream', () => {
       expect(check).not.toHaveBeenCalled();
       expect(stream.isClosed).toBe(false);
       expect(received).toEqual([
-        { method: 'notifications/events/active', params: { cursor: '4', truncated: false, _meta: META } },
+        {
+          method: 'notifications/events/active',
+          params: { cursor: '4', truncated: false, heartbeatMs: 60_000, _meta: META },
+        },
       ]);
 
       await settle(30_000);
@@ -809,6 +823,30 @@ describe('EventStream', () => {
       ]);
     });
 
+    it('replays from one moment, however long its pages take', async () => {
+      const startedAt = Date.now();
+      const recent = { data: { status: 'paid' }, timestamp: new Date(startedAt - 500).toISOString() };
+      const check = jest
+        .fn()
+        .mockImplementationOnce(async () => {
+          jest.setSystemTime(startedAt + 1_000);
+          return { events: [{ ...recent, eventId: 'evt_a' }], cursor: '2', hasMore: true };
+        })
+        .mockResolvedValueOnce({ events: [{ ...recent, eventId: 'evt_b' }], cursor: '3' })
+        .mockResolvedValue({ events: [], cursor: '3' });
+      const { stream, received } = openable({ check }, { cursor: '1', maxAgeMs: 1_000 });
+
+      await stream.open();
+      await settle(0);
+      await settle(0);
+
+      expect(received.filter((n) => n.method.endsWith('/event')).map((n) => n.params['eventId'])).toEqual([
+        'evt_a',
+        'evt_b',
+      ]);
+      expect(check.mock.calls.slice(0, 2).map(([, , limits]) => limits.maxAgeMs)).toEqual([1_000, 2_000]);
+    });
+
     it('reports a check() that throws as an error on the stream, which stays open', async () => {
       const check = jest
         .fn()
@@ -849,7 +887,8 @@ describe('EventStream', () => {
 
       const withoutHeartbeats = received.filter((notification) => !notification.method.endsWith('/heartbeat'));
       expect(methodsOf(withoutHeartbeats)).toEqual(['active', 'active', 'event']);
-      expect(withoutHeartbeats[1].params).toMatchObject({ cursor: '9', truncated: true });
+      expect(withoutHeartbeats[1].params).toMatchObject({ cursor: '5', truncated: true });
+      expect(withoutHeartbeats[2].params).toMatchObject({ cursor: '9' });
       expect(warn).toHaveBeenCalledWith(
         'check() of event "order.created" returned data that is not its payload',
         expect.any(Error),
@@ -866,7 +905,88 @@ describe('EventStream', () => {
       await stream.open();
       await settle();
 
-      expect(methodsOf(received)).toEqual(['error', 'active']);
+      expect(methodsOf(received)).toEqual(['active', 'error']);
+    });
+
+    it('gives each event the cursor to go on from after it, and only the last one that of the whole read', async () => {
+      const paid = { data: { status: 'paid' } };
+      const events = [paid, { ...paid, cursor: '7' }, paid, paid, { data: { status: 7 } }];
+      const check = jest
+        .fn()
+        .mockResolvedValueOnce({ events, cursor: '9' })
+        .mockResolvedValue({ events: [], cursor: '9' });
+      const { stream, received } = openable({ check }, { cursor: '5' });
+
+      await stream.open();
+      await settle(HEARTBEAT_MS);
+
+      expect(methodsOf(received)).toEqual(['active', 'event', 'event', 'event', 'event', 'heartbeat']);
+      expect(received.map(({ params }) => params['cursor'])).toEqual(['5', '5', '7', '7', '9', '9']);
+    });
+
+    it('confirms a gap without events at the cursor check() went on to', async () => {
+      const check = jest
+        .fn()
+        .mockResolvedValueOnce({ events: [], cursor: '5' })
+        .mockResolvedValue({ events: [], cursor: '9', truncated: true });
+      const { stream, received } = openable({ check }, { heartbeatMs: 60_000 });
+
+      await stream.open();
+      await settle(30_000);
+
+      expect(received[1]).toMatchObject({
+        method: 'notifications/events/active',
+        params: { cursor: '9', truncated: true },
+      });
+    });
+
+    it('tells a client that was too slow of no cursor, once an event came without one', async () => {
+      const paid = (eventId: string) => ({ eventId, timestamp: new Date(NOW).toISOString(), data: { status: 'paid' } });
+      const many = Array.from({ length: MAX_QUEUED_NOTIFICATIONS + 5 }, (_, index) => paid(`evt_${index}`));
+      const check = jest
+        .fn()
+        .mockResolvedValueOnce({ events: [], cursor: '1' })
+        .mockResolvedValueOnce({ events: [paid('evt_first')], cursor: null })
+        .mockResolvedValue({ events: many, cursor: '2' });
+      const { stream, received } = openable({ check }, { heartbeatMs: 600_000 });
+
+      await stream.open();
+      await settle(30_000);
+      await settle(30_000);
+
+      const gap = received.find(({ params }) => params['truncated'] === true);
+      expect(received.find(({ params }) => params['eventId'] === 'evt_first')?.params['cursor']).toBeNull();
+      expect(gap?.params['cursor']).toBeNull();
+    });
+
+    it('applies maxAgeMs to the replay only, and leaves out older events that check() returns anyway', async () => {
+      const at = (ageMs: number) => new Date(NOW - ageMs).toISOString();
+      const paid = { data: { status: 'paid' } };
+      const check = jest
+        .fn()
+        .mockResolvedValueOnce({
+          events: [
+            { ...paid, eventId: 'evt_old', timestamp: at(61_000) },
+            { ...paid, eventId: 'evt_new', timestamp: at(1000) },
+          ],
+          cursor: '2',
+          hasMore: true,
+        })
+        .mockResolvedValueOnce({ events: [], cursor: '3' })
+        .mockResolvedValue({ events: [{ ...paid, eventId: 'evt_late', timestamp: at(90_000) }], cursor: '4' });
+      const { stream, received } = openable({ check }, { cursor: '1', maxAgeMs: 60_000, heartbeatMs: 60_000 });
+
+      await stream.open();
+      await settle();
+      await settle(30_000);
+
+      expect(check.mock.calls.map(([, , limits]) => limits)).toEqual([
+        { maxEvents: 100, maxAgeMs: 60_000 },
+        { maxEvents: 100, maxAgeMs: 60_000 },
+        { maxEvents: 100 },
+      ]);
+      expect(received[0].params).toMatchObject({ cursor: '1', truncated: true });
+      expect(received.slice(1).map(({ params }) => params['eventId'])).toEqual(['evt_new', 'evt_late']);
     });
   });
 
@@ -1144,7 +1264,68 @@ describe('EventStream', () => {
     for await (const notification of unread) queued.push(notification);
 
     expect(queued).toHaveLength(3);
-    expect(queued[0]).toMatchObject({ method: 'notifications/events/active', params: { truncated: true } });
+    expect(queued[0]).toMatchObject({
+      method: 'notifications/events/active',
+      params: { cursor: buffer.cursorAt(0), truncated: true },
+    });
     expect(queued[2].params['eventId']).toBe(`evt_${MAX_QUEUED_NOTIFICATIONS}`);
+  });
+
+  describe('with check() and a client that does not read', () => {
+    const TOTAL = 3 * MAX_QUEUED_NOTIFICATIONS;
+
+    /** A stream nobody reads yet, over an upstream of `TOTAL` events. */
+    async function unreadBacklog(checkMaxEvents: number) {
+      const check = jest.fn(async (_args: unknown, cursor: string | null, limits?: { maxEvents?: number }) => {
+        const from = Number(cursor);
+        const events = Array.from({ length: Math.min(limits?.maxEvents ?? TOTAL, TOTAL - from) }, (_, index) => ({
+          eventId: `evt_${from + index + 1}`,
+          data: { status: 'paid' },
+          cursor: String(from + index + 1),
+        }));
+        const end = from + events.length;
+        return { events, cursor: String(end), hasMore: end < TOTAL };
+      });
+      const { stream } = openable({ check } as never);
+      const { options } = stream as unknown as { options: EventStreamOptions };
+      const unread = new EventStream({ ...options, cursor: '0', checkMaxEvents, signal: undefined });
+      stream.close();
+      await unread.open();
+      await settle(1_000);
+      return { unread, check };
+    }
+
+    it.each([100, 2 * MAX_QUEUED_NOTIFICATIONS])(
+      'leaves the rest upstream, and loses none (%s a check)',
+      async (max) => {
+        const { unread, check } = await unreadBacklog(max);
+        const checksUnread = check.mock.calls.length;
+        await settle(60_000);
+        expect(check).toHaveBeenCalledTimes(checksUnread);
+
+        const received: EventStreamNotification[] = [];
+        void (async () => {
+          for await (const notification of unread) received.push(notification);
+        })();
+        await settle(1_000);
+        unread.close();
+
+        const ids = received.filter(({ method }) => method.endsWith('/event')).map(({ params }) => params['eventId']);
+        expect(ids).toEqual(Array.from({ length: TOTAL }, (_, index) => `evt_${index + 1}`));
+        expect(received.filter(({ params }) => params['truncated'] === true)).toEqual([]);
+      },
+    );
+
+    it('keeps one heartbeat behind them, however long the client does not read', async () => {
+      const { unread } = await unreadBacklog(100);
+
+      await settle(MAX_QUEUED_NOTIFICATIONS * HEARTBEAT_MS);
+      unread.close();
+      const received: EventStreamNotification[] = [];
+      for await (const notification of unread) received.push(notification);
+
+      expect(methodsOf(received).filter((method) => method !== 'event')).toEqual(['active', 'heartbeat']);
+      expect(received.at(-1)?.params['cursor']).toBe('500');
+    });
   });
 });

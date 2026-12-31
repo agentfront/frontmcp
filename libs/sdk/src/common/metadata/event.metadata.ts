@@ -55,6 +55,10 @@ export interface EventMetadata<
   /** Unique in the server; at most 128 characters, without whitespace or control characters. */
   name: string;
 
+  /** The name `events/list` gives for display. */
+  title?: string;
+
+  /** What the event is and when it fires. @default the title, or else the name */
   description?: string;
 
   /** The arguments of a subscription. Without it, a subscription takes none. */
@@ -139,6 +143,7 @@ const eventChannelSchema = z.union(
 export const frontMcpEventMetadataSchema = z
   .object({
     name: eventNameSchema,
+    title: z.string().optional(),
     description: z.string().optional(),
     inputSchema: eventSchemaTypeSchema.optional(),
     payloadSchema: eventSchemaTypeSchema,
@@ -304,7 +309,10 @@ export interface EventsPollOptions {
 export interface EventsPushOptions {
   /** `false` turns `events/stream` off. @default true */
   enabled?: boolean;
-  /** How often an open stream sends a heartbeat with its cursor. @default 25_000 */
+  /**
+   * How often an open stream sends a heartbeat with its cursor. A client may ask for a shorter interval, of 5 seconds at
+   * least. @default 25_000
+   */
   heartbeatMs?: number;
 }
 

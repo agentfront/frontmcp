@@ -136,6 +136,23 @@ export function assertionGrantTenantConflict(entries: readonly AssertionGrantEnt
   return undefined;
 }
 
+/** Why two `id-jag` entries could name one person by SAML NameID, or undefined: a SAML issuer has one organization. */
+export function assertionGrantSamlConflict(entries: readonly AssertionGrantEntryFields[]): string | undefined {
+  const namedBy = new Map<string, AssertionGrantEntryFields>();
+  for (const entry of entries) {
+    if (entry.samlIssuer === undefined) continue;
+    const other = namedBy.get(entry.samlIssuer);
+    if (other !== undefined && !isOfOneOrganization(other, entry)) {
+      return (
+        `samlIssuer '${entry.samlIssuer}' is set by both ${entryLabel(other)} and ${entryLabel(entry)}; ` +
+        'when both are providers of one organization, give both the same organization'
+      );
+    }
+    namedBy.set(entry.samlIssuer, entry);
+  }
+  return undefined;
+}
+
 /** Whether two entries say that they are providers of the same organization; one that names none stands alone. */
 function isOfOneOrganization(left: AssertionGrantEntryFields, right: AssertionGrantEntryFields): boolean {
   return left.organization !== undefined && left.organization === right.organization;
@@ -148,6 +165,7 @@ export function assertionGrantsConfigProblem(entries: readonly AssertionGrantEnt
     assertionGrantIssuerConflict(entries) ??
     assertionGrantKeySourceConflict(entries) ??
     assertionGrantSubjectConflict(entries) ??
-    assertionGrantTenantConflict(entries)
+    assertionGrantTenantConflict(entries) ??
+    assertionGrantSamlConflict(entries)
   );
 }

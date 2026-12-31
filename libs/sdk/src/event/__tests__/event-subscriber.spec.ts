@@ -43,6 +43,15 @@ describe('eventSubscriberOf', () => {
     });
   });
 
+  it('names a client that subscribed for itself', () => {
+    const robot = { sub: 'client:robot', iss: 'https://auth.example.com', scope: 'orders', gty: 'client_credentials' };
+
+    expect(eventSubscriberOf({ user: robot } as never)?.subscriber.client).toEqual({
+      clientId: 'robot',
+      scopes: ['orders'],
+    });
+  });
+
   it.each([
     ['no auth', {}],
     ['an anonymous subject', { user: { sub: 'anon:6f1c' } }],
@@ -71,6 +80,15 @@ describe('eventSubscriberOf', () => {
     const identity = eventSubscriberOf(signedIn, new AuthoritiesContextBuilder({}));
 
     expect(identity?.subscriber).not.toHaveProperty('tenantId');
+  });
+
+  it('names the tenant of `auth.tenant`, with or without authorities, and none for a caller without one', () => {
+    const inTenant = { ...signedIn, extra: { tenant: 'acme' } };
+
+    for (const contextBuilder of [undefined, new AuthoritiesContextBuilder()]) {
+      expect(eventSubscriberOf(inTenant, contextBuilder)?.subscriber.tenantId).toBe('acme');
+      expect(eventSubscriberOf(signedIn, contextBuilder)?.subscriber).not.toHaveProperty('tenantId');
+    }
   });
 
   it("stores the entry a person's ID-JAG was redeemed under, also when a claimsResolver answers other claims", () => {

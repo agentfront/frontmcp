@@ -50,6 +50,8 @@ function fakeRemoteWithAuthServer({ stateless = false } = {}) {
     if (url !== REMOTE || request.method !== 'POST') return new Response(null, { status: 404 });
 
     const authorization = request.headers.get('authorization');
+    // The one request without a token, which gets the remote's challenge
+    if (!authorization && (await request.clone().text()).includes('"ping"')) return new Response(null, { status: 401 });
     mcpAuthorizations.push(authorization);
     mcpProofs.push(request.headers.get('dpop'));
     const token = authorization?.split(' ')[1];

@@ -7,7 +7,7 @@ export type BundledSkillFile = ({ text: string } | { base64: string }) & { modif
 
 /** The files a server names, in the bundle of a runtime without a file system. Every path starts with `root`. */
 export interface BundledFiles {
-  /** The folder that stands for the project's. */
+  /** The folder that stands for the project's, `/` or below it. */
   root: string;
   /** By {@link bundledWidgetKey}. */
   widgets: Record<string, CompiledWidget>;
@@ -81,7 +81,7 @@ class BundledSkillFileReader implements SkillFileReader {
   private readonly folders = new Map<string, Set<string>>();
 
   constructor(bundle: BundledFiles) {
-    this.projectDir = bundle.root;
+    this.projectDir = bundledPath('/', bundle.root);
     this.files = new Map(Object.entries(bundle.skillFiles));
     for (const [path, file] of this.files) this.sizes.set(path, sizeOf(file));
     this.links = new Map(Object.entries(bundle.skillLinks));
@@ -89,9 +89,15 @@ class BundledSkillFileReader implements SkillFileReader {
   }
 
   private addToFolders(path: string): void {
+    const start = this.projectDir === '/' ? '/' : `${this.projectDir}/`;
+    if (path === start || !path.startsWith(start) || bundledPath('/', path) !== path) {
+      throw new Error(
+        `The bundled skill file "${path}" is not a path below the root of its bundle, "${this.projectDir}"`,
+      );
+    }
     for (let child = path; child !== this.projectDir;) {
       const slash = child.lastIndexOf('/');
-      const folder = child.slice(0, slash);
+      const folder = child.slice(0, slash) || '/';
       const names = this.folders.get(folder) ?? new Set<string>();
       names.add(child.slice(slash + 1));
       this.folders.set(folder, names);

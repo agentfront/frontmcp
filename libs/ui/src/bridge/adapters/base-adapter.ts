@@ -7,6 +7,7 @@
  * @packageDocumentation
  */
 
+import { withBothNames } from '../core/host-context-names';
 import type {
   AdapterCapabilities,
   DisplayMode,
@@ -220,14 +221,14 @@ export abstract class BaseAdapter implements PlatformAdapter {
    * Create default host context from environment detection.
    */
   protected _createDefaultHostContext(): HostContext {
-    return {
+    return withBothNames({
       theme: this._detectTheme(),
       displayMode: 'inline',
       locale: this._detectLocale(),
       userAgent: this._detectUserAgent(),
       safeArea: DEFAULT_SAFE_AREA,
       viewport: this._detectViewport(),
-    };
+    });
   }
 
   /**
@@ -301,7 +302,7 @@ export abstract class BaseAdapter implements PlatformAdapter {
       this._structuredContent = win.__mcpStructuredContent;
     }
     if (win.__mcpHostContext) {
-      this._hostContext = { ...this._hostContext, ...win.__mcpHostContext };
+      this._hostContext = { ...this._hostContext, ...withBothNames(win.__mcpHostContext) };
     }
   }
 
@@ -349,7 +350,8 @@ export abstract class BaseAdapter implements PlatformAdapter {
   /**
    * Notify context change listeners.
    */
-  protected _notifyContextChange(changes: Partial<HostContext>): void {
+  protected _notifyContextChange(changed: Partial<HostContext>): void {
+    const changes = withBothNames(changed);
     this._hostContext = { ...this._hostContext, ...changes };
     this._contextListeners.forEach((cb) => {
       try {

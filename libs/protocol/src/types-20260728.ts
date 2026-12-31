@@ -187,6 +187,8 @@ export interface SubscriptionFilter {
   resourceSubscriptions?: string[];
   /** SEP-3415: receive `notifications/events/list_changed`. */
   eventsListChanged?: boolean;
+  /** Tasks extension: receive `notifications/tasks` for these tasks. */
+  taskIds?: string[];
 }
 
 export interface SubscriptionsListenParams {

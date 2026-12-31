@@ -5,8 +5,10 @@ import type { EncryptedBlob } from '@frontmcp/utils';
 import { NoProviderIdError, TokenNotAvailableError, TokenStoreRequiredError } from '../errors/auth-internal.errors';
 import type { ProviderSnapshot } from '../session/session.types';
 import { deriveAuthorizationId } from '../utils/authorization-id.utils';
+import { type StoreLock } from '../utils/store-lock';
 import { AuthorizationBase } from './authorization.class';
 import type { AuthMode, AuthorizationCreateCtx, AuthUser } from './authorization.types';
+import { renewProviderTokens, withRenewalLocks } from './provider-sign-in-proof';
 
 /**
  * Token store interface for orchestrated mode
@@ -24,6 +26,12 @@ export interface TokenStore {
   getRefreshToken(authorizationId: string, providerId: string): Promise<string | null>;
 
   /**
+   * Retrieve the decrypted ID token of the sign-in at a provider. Optional: without it no remote app can exchange a
+   * sign-in kept here (`remoteAuth: { mode: 'enterprise' }`).
+   */
+  getIdToken?(authorizationId: string, providerId: string): Promise<string | null>;
+
+  /**
    * Store tokens for a provider (encrypted)
    */
   storeTokens(
@@ -35,6 +43,8 @@ export interface TokenStore {
       expiresAt?: number;
       /** The authorization server the tokens came from; the provider's current one when omitted. */
       issuer?: string;
+      /** The ID token of the sign-in, given only when a remote app needs it. */
+      idToken?: string;
     },
   ): Promise<void>;
 
@@ -71,6 +81,26 @@ export interface TokenStore {
    * @param toAuthId - Target authorization ID
    */
   copyTokens?(fromAuthId: string, toAuthId: string): Promise<void>;
+
+  /**
+   * Store a provider's renewed tokens, only while it still has some here: a sign-in that ended meanwhile stays ended.
+   * Optional: without it, a renewal checks that first and then stores them, which is two steps.
+   *
+   * @returns false when the provider has no tokens any more, and nothing was stored
+   */
+  replaceTokens?(
+    authorizationId: string,
+    providerId: string,
+    tokens: Parameters<TokenStore['storeTokens']>[2],
+  ): Promise<boolean>;
+
+  /**
+   * Take the lock on renewing a provider's tokens, held on every instance that shares the store until it is released
+   * or lapses. Optional: without it, two instances may send the provider the same refresh token.
+   *
+   * @returns The lock; null while another renewal holds it; undefined when the store can't take one atomically
+   */
+  lockRenewal?(authorizationId: string, providerId: string): Promise<StoreLock | null | undefined>;
 }
 
 /**
@@ -85,6 +115,8 @@ export type TokenRefreshCallback = (
   expiresIn?: number;
   /** The authorization server that renewed the tokens. */
   issuer?: string;
+  /** The ID token the provider answered with, if any. */
+  idToken?: string;
 }>;
 
 /**
@@ -337,41 +369,61 @@ export class OrchestratedAuthorization extends AuthorizationBase {
       // Check if token needs refresh
       const providerState = this.#providerStates.get(targetProviderId);
       if (providerState?.expiresAt && providerState.expiresAt < Date.now()) {
-        return this.refreshAndGetToken(targetProviderId);
+        return this.refreshAndGetToken(targetProviderId, accessToken);
       }
       return accessToken;
     }
 
     // Try to refresh if we have a refresh token
-    return this.refreshAndGetToken(targetProviderId);
+    return this.refreshAndGetToken(targetProviderId, null);
   }
 
   /**
-   * Refresh token and return new access token
+   * Refresh token and return new access token, or the one another instance that shares the store refreshed meanwhile.
+   * `expiredToken` is what the store returned before: null when it no longer returns the expired one.
    */
-  private async refreshAndGetToken(providerId: string): Promise<string> {
-    if (!this.#tokenStore || !this.#onTokenRefresh) {
+  private async refreshAndGetToken(providerId: string, expiredToken: string | null): Promise<string> {
+    const tokenStore = this.#tokenStore;
+    const onTokenRefresh = this.#onTokenRefresh;
+    if (!tokenStore || !onTokenRefresh) {
       throw new TokenNotAvailableError(
         `OrchestratedAuthorization: Token expired for provider "${providerId}" and refresh not available`,
       );
     }
 
-    const refreshToken = await this.#tokenStore.getRefreshToken(this.id, providerId);
+    const renewedElsewhere = async () => {
+      const accessToken = await tokenStore.getAccessToken(this.id, providerId);
+      return accessToken === expiredToken ? null : accessToken;
+    };
+    const renew = async () => {
+      try {
+        return (await renewedElsewhere()) ?? (await this.renewToken(providerId, tokenStore, onTokenRefresh));
+      } catch (error) {
+        // Refused when another instance spent the refresh token first: it may have stored the new tokens by now
+        const accessToken = await renewedElsewhere();
+        if (accessToken) return accessToken;
+        throw error;
+      }
+    };
+    return withRenewalLocks(tokenStore, this.id, [providerId], renew, renewedElsewhere);
+  }
+
+  private async renewToken(
+    providerId: string,
+    tokenStore: TokenStore,
+    onTokenRefresh: TokenRefreshCallback,
+  ): Promise<string> {
+    const refreshToken = await tokenStore.getRefreshToken(this.id, providerId);
     if (!refreshToken) {
       throw new TokenNotAvailableError(
         `OrchestratedAuthorization: No refresh token available for provider "${providerId}"`,
       );
     }
 
-    // Perform refresh
-    const result = await this.#onTokenRefresh(providerId, refreshToken);
-
-    // Store new tokens; a provider that doesn't rotate refresh tokens leaves the current one valid
-    await this.#tokenStore.storeTokens(this.id, providerId, {
-      accessToken: result.accessToken,
-      refreshToken: result.refreshToken ?? refreshToken,
-      expiresAt: result.expiresIn ? Date.now() + result.expiresIn * 1000 : undefined,
-      issuer: result.issuer,
+    const result = await renewProviderTokens(tokenStore, onTokenRefresh, {
+      authorizationId: this.id,
+      providerId,
+      refreshToken,
     });
 
     // Update provider state

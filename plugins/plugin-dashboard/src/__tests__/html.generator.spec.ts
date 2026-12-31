@@ -102,13 +102,13 @@ describe('generateDashboardHtml', () => {
       expect(html).toContain('prompt:');
     });
 
-    it('should include McpClient class for SSE communication', () => {
+    it('reads the graph with a request to the MCP endpoint, and opens no event stream', () => {
       const options = dashboardPluginOptionsSchema.parse({});
       const html = generateDashboardHtml(options);
 
-      expect(html).toContain('class McpClient');
-      expect(html).toContain('async connect()');
-      expect(html).toContain('async callTool(name, args = {})');
+      expect(html).toContain('fetch(config.mcpPath');
+      expect(html).toContain("callTool('dashboard.graph', {})");
+      expect(html).not.toContain('EventSource');
     });
 
     it('should include DashboardApp React component', () => {
@@ -212,10 +212,13 @@ describe('generateDashboardHtml', () => {
     });
   });
 
-  describe('SSE configuration', () => {
+  describe('SSE configuration of an external entrypoint', () => {
+    const cdn = { entrypoint: 'https://cdn.example.com/ui.js' };
+
     it('should build correct SSE URL without token', () => {
       const options = dashboardPluginOptionsSchema.parse({
         basePath: '/dashboard',
+        cdn,
       });
       const html = generateDashboardHtml(options);
 
@@ -226,6 +229,7 @@ describe('generateDashboardHtml', () => {
       const options = dashboardPluginOptionsSchema.parse({
         basePath: '/dashboard',
         auth: { enabled: true, token: 'test-token' },
+        cdn,
       });
       const html = generateDashboardHtml(options);
 

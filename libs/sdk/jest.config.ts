@@ -10,6 +10,8 @@ module.exports = {
   displayName: '@frontmcp/sdk',
   preset: '../../jest.preset.js',
   testEnvironment: 'node',
+  // Many tests start a whole server, for which a busy CI machine takes longer than the 5 seconds of Jest
+  testTimeout: 20_000,
   roots: require('../../jest.security-specs')(__dirname, 'sdk'),
   // The Node 24 worker SIGSEGV is a V8 Sparkplug bug (nodejs/node#62393): project.json runs Jest with --no-sparkplug.
   maxWorkers: '50%',

@@ -8,7 +8,7 @@
  * display name only.
  */
 
-import { isAbsolute, joinPath, pathResolve } from '@frontmcp/utils';
+import { isAbsolute, isHiddenBelow, joinPath, pathResolve } from '@frontmcp/utils';
 
 import type { ScopeEntry, SkillEntry } from '../../common';
 import type { SkillLoadResult } from '../../common/entries/skill.entry';
@@ -23,6 +23,7 @@ import { createSkillEntryResolver } from '../skill-entry.resolver';
 import { externalSkillEntry } from '../skill-external-entry';
 import { skillFiles } from '../skill-files';
 import { isSkillServable } from '../skill-filter.helper';
+import { isInside } from '../skill-hidden-files';
 import { parseSkillMdFrontmatter } from '../skill-md-parser';
 import type { SkillInstance } from '../skill.instance';
 import { serializeSkillMd } from './sep-2640.builders';
@@ -132,6 +133,25 @@ export function findSkillByPath(scope: ScopeEntry, skillPath: string): SkillEntr
   if (segments.length === 0) return undefined;
   const lastSegment = segments[segments.length - 1];
   return visible.find((s) => s.name === lastSegment && s.getSkillPath() === lastSegment);
+}
+
+/**
+ * The skill whose file a `skill://{+skillPath}/{+filePath}` URI names, and the file's path in it. The template gives the
+ * first segment as the skill, so a skill at a path of several is found by the longest path that is one.
+ */
+export function findSkillOfFile(
+  scope: ScopeEntry,
+  { skillPath, filePath }: { skillPath: string; filePath: string },
+): { skill: SkillEntry; filePath: string } | undefined {
+  const uriPath = `${skillPath}/${filePath}`;
+  let found: { skill: SkillEntry; filePath: string } | undefined;
+  for (const skill of getSepServedSkills(scope)) {
+    const root = `${skill.getSkillPath()}/`;
+    if (!uriPath.startsWith(root) || uriPath.length === root.length) continue;
+    const inSkill = uriPath.slice(root.length);
+    if (!found || inSkill.length < found.filePath.length) found = { skill, filePath: inSkill };
+  }
+  return found;
 }
 
 /**
@@ -252,6 +272,16 @@ function isTextMimeType(mimeType: string): boolean {
   return false;
 }
 
+/** Whether bytes read as text give the same bytes again; the digest of a skill's file covers the bytes on disk. */
+function isUtf8(bytes: Uint8Array): boolean {
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Read an arbitrary file inside a skill directory by URI-relative path.
  *
@@ -267,8 +297,10 @@ function isTextMimeType(mimeType: string): boolean {
  *      folder of its module. Path-traversal is blocked via prefix check + explicit
  *      `.` / `..` segment rejection.
  *
- * Returns either a text or blob result depending on the MIME type, so
- * binary assets (images, archives) are not corrupted by UTF-8 decoding.
+ * A hidden file (a segment that begins with a dot, or a link that leads to one) is not found.
+ *
+ * Returns a text or a blob result depending on the MIME type, and a blob for text that is not UTF-8, so
+ * no file is corrupted by UTF-8 decoding.
  */
 export async function readSkillFileByPath(instance: SkillInstance, filePath: string): Promise<SkillFileReadResult> {
   // Reject empty / SKILL.md (handled by the dedicated SKILL.md route).
@@ -299,6 +331,9 @@ export async function readSkillFileByPath(instance: SkillInstance, filePath: str
     }
     if (decoded === '..' || decoded === '.') {
       throw new PublicMcpError(`Invalid file path "${filePath}".`, 'INVALID_PARAMS', 400);
+    }
+    if (decoded.startsWith('.')) {
+      throw new SkillResourceNotFoundError(`skill://${instance.getSkillPath()}/${filePath}`);
     }
     if (decoded.toLowerCase() === 'skill.md') {
       // Hard block: SKILL.md is reserved for the dedicated SKILL.md route.
@@ -401,7 +436,7 @@ export async function readSkillFileByPath(instance: SkillInstance, filePath: str
     throw new SkillResourceNotFoundError(`skill://${instance.getSkillPath()}/${filePath}`);
   }
 
-  if (!isTextMimeType(mimeType)) {
+  if (!isTextMimeType(mimeType) || !isUtf8(buffer)) {
     const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
     return { kind: 'blob', blob: buf.toString('base64'), mimeType };
   }
@@ -460,6 +495,7 @@ async function tryResolvedSubFile(
 
   for (const entry of entries) {
     const filename = (entry as { filename?: string }).filename;
+    if (filename !== undefined && isHiddenBelow('', filename)) continue;
     const name = (entry as { name?: string }).name;
     const matches =
       (filename !== undefined && (filename === tail || filename === tailNoExt)) ||
@@ -540,12 +576,14 @@ function resolveEntryPath(
 }
 
 /**
- * Read `filePath` when its real location, links followed, is inside the real location of `root`;
- * undefined when a link leads outside it.
+ * Read `filePath` when its real location, links followed, is inside the real location of `root` and not hidden there;
+ * undefined when a link leads outside it or to a hidden file.
  */
 async function readFileInside(filePath: string, root: string): Promise<Buffer | undefined> {
   const [realFile, realRoot] = await Promise.all([skillFiles.realpath(filePath), skillFiles.realpath(root)]);
-  return isInside(realFile, realRoot) ? skillFiles.readFileBuffer(realFile) : undefined;
+  return isInside(realFile, realRoot) && !isHiddenBelow(realRoot, realFile)
+    ? skillFiles.readFileBuffer(realFile)
+    : undefined;
 }
 
 /**
@@ -582,19 +620,4 @@ function guessMimeType(filePath: string): string {
   if (lower.endsWith('.png')) return 'image/png';
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
   return 'application/octet-stream';
-}
-
-/**
- * Path-traversal guard: returns true iff `child` is inside `parent`.
- *
- * Normalises both sides to POSIX separators before the prefix check so
- * the guard works on Windows where `pathResolve()` returns
- * `C:\skill\assets\logo.png` and a hard-coded `/` separator would
- * mis-classify legitimate child paths as escapes.
- */
-function isInside(child: string, parent: string): boolean {
-  const normChild = child.replace(/\\/g, '/');
-  const normParent = parent.replace(/\\/g, '/');
-  const parentPrefix = normParent.endsWith('/') ? normParent : `${normParent}/`;
-  return normChild === normParent || normChild.startsWith(parentPrefix);
 }

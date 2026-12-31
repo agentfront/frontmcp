@@ -5,3 +5,4 @@
  */
 export * from './header-params';
 export * from './mcp-stateless.client';
+export * from './task-client';

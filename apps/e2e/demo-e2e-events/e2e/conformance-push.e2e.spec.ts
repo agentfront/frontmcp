@@ -2,13 +2,18 @@
  * Conformance of push delivery (MCP Events, SEP-3415): `events/stream` under 2026-07-28, read frame by frame from its
  * SSE body. Push over an `initialize` session is covered by `events-client.e2e.spec.ts`. See CONFORMANCE.md for rows.
  */
+import * as net from 'node:net';
+
 import { expect, type McpTestClient } from '@frontmcp/testing';
 
+import { eventStreamProblems } from '../../../../libs/sdk/src/__test-utils__/helpers/events-schema.helpers';
 import {
   ConformanceServer,
   delay,
   ISO_TIMESTAMP,
+  PROTOCOL_20260728,
   SUBSCRIPTION_ID_META,
+  waitUntil,
   type OpenStream,
   type WireMessage,
 } from './conformance.helpers';
@@ -36,8 +41,11 @@ describe('Events conformance: push', () => {
     await conformance.control(operator, 'conformance_upstream', { action: 'reset' });
   });
 
+  /** Every message of every stream a test opened passes the JSON Schema of the extension. */
   afterEach(async () => {
+    const problems = conformance.openStreams.flatMap(({ messages }) => eventStreamProblems(messages));
     await conformance.closeAll();
+    expect(problems).toEqual([]);
   });
 
   afterAll(async () => {
@@ -77,6 +85,7 @@ describe('Events conformance: push', () => {
     expect(active.params).toEqual({
       cursor: expect.any(String),
       truncated: false,
+      heartbeatMs: 400,
       _meta: { [SUBSCRIPTION_ID_META]: 41 },
     });
     expect(notificationsOf(stream, EVENT).map((message) => message.params)).toEqual([
@@ -110,6 +119,12 @@ describe('Events conformance: push', () => {
       expect(heartbeat.params).toMatchObject({ cursor: active.params?.['cursor'] });
     }
     expect(stream.comments).toEqual([]);
+  });
+
+  it('grants no heartbeat interval longer than its own', async () => {
+    const { active } = await openConfirmed('bob', { name: 'conformance.emitted', heartbeatMs: 60_000 });
+
+    expect(active.params?.['heartbeatMs']).toBe(400);
   });
 
   it('reports a failing upstream with an error notification, keeps the stream open, and delivers once it recovers', async () => {
@@ -212,6 +227,44 @@ describe('Events conformance: push', () => {
     expect(active.params).toMatchObject({ cursor: null, truncated: false });
   });
 
+  it.each([
+    [1, false],
+    [2, false],
+    [3, false],
+    [4, false],
+    [1, true],
+    [2, true],
+    [3, true],
+    [4, true],
+  ])('loses no event when a stream breaks after %i notifications (whole reads: %s)', async (count, wholeReads) => {
+    const params = { name: 'conformance.replayed', arguments: { wholeReads } };
+    await conformance.control(operator, 'conformance_upstream', { action: 'append', count: 3 });
+    const seqsOf = (messages: WireMessage[]) =>
+      messages.filter(isNotification(EVENT)).map((message) => (message.params?.['data'] as { seq: number }).seq);
+
+    const { stream } = await openConfirmed('judy', { ...params, cursor: '0' });
+    await waitForCount(stream, EVENT, 3);
+    const received = stream.messages.slice(0, count);
+    await stream.close();
+    const resumed = await openConfirmed('judy', { ...params, cursor: received.at(-1)?.params?.['cursor'] });
+    await resumed.stream.waitFor(isNotification(HEARTBEAT));
+
+    const missing = [1, 2, 3].slice(count - 1);
+    const replayed = seqsOf(resumed.stream.messages);
+    expect(seqsOf(received)).toEqual([1, 2, 3].slice(0, count - 1));
+    expect(replayed).toEqual(wholeReads && missing.length > 0 ? [1, 2, 3] : missing);
+    expect(resumed.active.params).toMatchObject({ truncated: false });
+  });
+
+  it('confirms a stream before it tells that the first read of the upstream failed', async () => {
+    await conformance.control(operator, 'conformance_upstream', { action: 'fail', count: 1 });
+
+    const { stream } = await openConfirmed('ken', { name: 'conformance.replayed', cursor: '0' });
+    await stream.waitFor(isNotification('notifications/events/error'));
+
+    expect(stream.messages.slice(0, 2).map(({ method }) => method)).toEqual([ACTIVE, 'notifications/events/error']);
+  });
+
   it('replays from a cursor, leaving out what is older than maxAgeMs and saying truncated', async () => {
     const topic = freshTopic();
     const first = await openConfirmed('judy', { name: 'conformance.emitted', arguments: { topic } });
@@ -233,6 +286,25 @@ describe('Events conformance: push', () => {
     expect(notificationsOf(stream, EVENT)).toHaveLength(1);
   });
 
+  it('replays every page of an upstream from the same moment, however long the pages take', async () => {
+    const maxAgeMs = 2_000;
+    // More than the 25 events one check() is asked for
+    const total = 30;
+    await conformance.control(operator, 'conformance_upstream', { action: 'append', count: total });
+
+    const { stream } = await openConfirmed('judy', {
+      name: 'conformance.replayed',
+      arguments: { readMs: maxAgeMs },
+      cursor: '0',
+      maxAgeMs,
+    });
+    await waitForCount(stream, EVENT, total);
+
+    const seqs = notificationsOf(stream, EVENT).map(({ params }) => (params?.['data'] as { seq: number }).seq);
+    expect(seqs).toEqual(Array.from({ length: total }, (_, index) => index + 1));
+    expect(notificationsOf(stream, ACTIVE).map(({ params }) => params?.['truncated'])).toEqual([false]);
+  });
+
   /** Wait until a stream holds `count` notifications of a method. */
   async function waitForCount(stream: OpenStream, method: string, count: number): Promise<void> {
     const deadline = Date.now() + 5000;
@@ -241,4 +313,54 @@ describe('Events conformance: push', () => {
       await delay(20);
     }
   }
+
+  it('loses nothing of a long backlog for a client that begins to read late', async () => {
+    const total = 40_000;
+    await conformance.control(operator, 'conformance_upstream', { action: 'append', count: total });
+    const { hostname, port } = new URL(conformance.baseUrl);
+    const params = {
+      name: 'conformance.replayed',
+      cursor: '0',
+      _meta: { 'io.modelcontextprotocol/protocolVersion': PROTOCOL_20260728 },
+    };
+    const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'events/stream', params });
+    const headers = {
+      host: `${hostname}:${port}`,
+      authorization: `Bearer ${await conformance.token('late')}`,
+      'content-type': 'application/json',
+      'content-length': body.length,
+      accept: 'application/json, text/event-stream',
+      'mcp-protocol-version': PROTOCOL_20260728,
+      'mcp-method': 'events/stream',
+      'mcp-name': 'conformance.replayed',
+    };
+    const head = Object.entries(headers).map(([name, value]) => `${name}: ${value}\r\n`);
+    // A plain socket leaves unread what the server sends, which fetch() would take
+    const socket = net.connect(Number(port), hostname);
+    socket.pause();
+    socket.write(`POST / HTTP/1.1\r\n${head.join('')}\r\n${body}`);
+    try {
+      await delay(3_000);
+
+      let text = '';
+      const seqs: number[] = [];
+      let gaps = 0;
+      socket.on('data', (chunk: Buffer) => {
+        const lines = (text + chunk.toString('utf8')).split('\n');
+        text = lines.pop() ?? '';
+        for (const line of lines.filter((candidate) => candidate.startsWith('data:'))) {
+          const { method, params: sent } = JSON.parse(line.slice('data:'.length)) as WireMessage;
+          if (method === EVENT) seqs.push((sent?.['data'] as { seq: number }).seq);
+          if (sent?.['truncated'] === true) gaps += 1;
+        }
+      });
+      socket.resume();
+      await waitUntil(() => gaps > 0 || seqs.length >= total, 60_000);
+
+      expect(gaps).toBe(0);
+      expect(seqs).toEqual(Array.from({ length: total }, (_, index) => index + 1));
+    } finally {
+      socket.destroy();
+    }
+  }, 90_000);
 });

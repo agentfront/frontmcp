@@ -34,6 +34,7 @@ import {
   type AuthenticateContext,
   type AuthenticateResult,
   type ConsentConfig,
+  type ExistingGrant,
   type LoginConfig,
   type LoginRenderContext,
   type PendingAuthorizationRecord,
@@ -87,6 +88,7 @@ import { parseFormBody } from './form-body.utils';
 import {
   browserSigninCookie,
   clearedSigninBindingCookie,
+  expandedAuthorizationId,
   INCREMENTAL_OTHER_USER,
   INCREMENTAL_SESSION_SUBJECT,
   requestHoldsSigninBinding,
@@ -147,7 +149,7 @@ const stateSchema = z.object({
   targetAppId: z.string().optional(),
   targetToolId: z.string().optional(),
   existingSessionId: z.string().optional(),
-  existingAuthorizationId: z.string().optional(),
+  existingGrant: z.custom<ExistingGrant>().optional(),
   /** Prior `authorized_apps` claim carried forward on an incremental authorize. */
   priorAuthorizedAppIds: z.array(z.string()).optional(),
   /**
@@ -906,7 +908,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       targetAppId,
       targetToolId: isIncremental ? pendingAuth.targetToolId : undefined,
       existingSessionId: pendingAuth.existingSessionId,
-      existingAuthorizationId: pendingAuth.existingAuthorizationId,
+      existingGrant: isIncremental ? pendingAuth.existingGrant : undefined,
       priorAuthorizedAppIds: pendingAuth.priorAuthorizedAppIds,
       // Federated Login
       isFederated: effectiveFederated,
@@ -954,7 +956,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
    */
   @Stage('handleIncrementalAuth')
   async handleIncrementalAuth() {
-    const { isIncremental, targetAppId, existingAuthorizationId, priorAuthorizedAppIds, skippedProviders } = this.state;
+    const { isIncremental, targetAppId, priorAuthorizedAppIds, skippedProviders } = this.state;
     const authOptions = this.scope.auth?.options;
     const apps = this.scope.apps.getApps();
 
@@ -964,10 +966,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       if (!grant.includes(targetAppId)) {
         this.logger.warn(`Incremental auth: target app "${targetAppId}" is not a known app — ignoring expansion`);
       }
-      this.logger.info(
-        `Incremental auth: granting [${grant.join(', ')}] (target "${targetAppId}")` +
-          `${existingAuthorizationId ? ` (existing auth: ${existingAuthorizationId})` : ''}`,
-      );
+      this.logger.info(`Incremental auth: granting [${grant.join(', ')}] (target "${targetAppId}")`);
       this.state.set('authorizedAppIds', grant);
       return;
     }
@@ -1101,6 +1100,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       clientName: await resolveClientDisplayName(this.scope, { clientId, clientName: this.state.clientName }),
       // The provider callback refuses another user, and sets no sign-in cookie for this grant
       ...(this.state.incrementalSubject && { incrementalSubject: this.state.incrementalSubject }),
+      existingGrant: this.state.existingGrant,
       grantTimes: providerNamesUser ? undefined : this.state.grantTimes,
     });
 
@@ -1185,6 +1185,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       // Checkpoint 3b — credentials from authenticate()
       credentials,
       isIncremental,
+      existingGrant,
       grantTimes,
     } = this.state;
 
@@ -1255,6 +1256,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       skippedProviderIds: skippedProviders,
       consentEnabled: consentEnabled,
       federatedLoginUsed: isFederated,
+      existingAuthorizationId: expandedAuthorizationId(existingGrant, vaultOwner),
       // Progressive/Incremental authorization: granted app-id set → minted as
       // the token's `authorized_apps` claim. Only set when incremental auth is
       // enabled (see handleIncrementalAuth); undefined otherwise (no claim).

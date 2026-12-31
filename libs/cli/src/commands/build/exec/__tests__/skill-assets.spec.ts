@@ -61,6 +61,18 @@ describe('copySkillAssets', () => {
     expect(manifest.alpha.references).toBe('_skills/alpha--references');
   });
 
+  it.each(['.', 'other/..'])('copies a folder below a hidden one when its path goes through %s', (detour) => {
+    const assets = path.join(srcDir, '.cache', 'assets');
+    fs.mkdirSync(assets, { recursive: true });
+    fs.writeFileSync(path.join(assets, 'readme.md'), 'visible');
+    fs.writeFileSync(path.join(assets, '.env'), 'hidden');
+    fs.mkdirSync(path.join(srcDir, 'other'));
+
+    copySkillAssets(tmpDir, [{ skillName: 'alpha', resourceDirs: { assets: `${srcDir}/${detour}/.cache/assets` } }]);
+
+    expect(fs.readdirSync(path.join(tmpDir, '_skills', 'alpha--assets'))).toEqual(['readme.md']);
+  });
+
   it('stages inline instructions as a file so the installed bin can read them', () => {
     const result = copySkillAssets(tmpDir, [{ skillName: 'math', instructionContent: '# Math body' }]);
 

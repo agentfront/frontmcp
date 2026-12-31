@@ -69,6 +69,34 @@ describe('Events conformance: routing headers', () => {
     expect(receiver.requests).toHaveLength(0);
   });
 
+  it('answers a request for an entry it does not offer the caller as one for a name it does not have', async () => {
+    const args = { arguments: { region: 'eu' } };
+    const delivery = { mode: 'webhook', url: receiver.url };
+    const requests: Array<[string, string, Record<string, unknown>]> = [
+      ['tools/call', 'conformance_agent_only', args],
+      ['events/poll', 'conformance.agent-only', { ...args, cursor: null }],
+      ['events/stream', 'conformance.agent-only', { ...args, cursor: null }],
+      ['events/subscribe', 'conformance.agent-only', { ...args, delivery: { ...delivery, secret } }],
+      ['events/unsubscribe', 'conformance.agent-only', { ...args, delivery }],
+    ];
+    const answerTo = async (method: string, name: string, params: Record<string, unknown>) => {
+      const response = await conformance.post(method, { name, ...params }, { token });
+      return [response.status, (await response.json()).error.code];
+    };
+
+    for (const [method, name, params] of requests) {
+      const answer = await answerTo(method, name, params);
+
+      expect([method, answer]).toEqual([method, await answerTo(method, 'not-there', params)]);
+      expect(answer).toEqual([200, method === 'tools/call' ? -32602 : -32023]);
+    }
+    // One it does offer is refused for the header it lacks
+    expect(await answerTo('events/poll', 'conformance.routed', { ...args, cursor: null })).toEqual([
+      400,
+      HEADER_MISMATCH,
+    ]);
+  });
+
   it('accepts a name that is not plain ASCII when Mcp-Name carries it base64-encoded', async () => {
     const name = 'conformance.émis';
     const encoded = `=?base64?${Buffer.from(name, 'utf8').toString('base64')}?=`;

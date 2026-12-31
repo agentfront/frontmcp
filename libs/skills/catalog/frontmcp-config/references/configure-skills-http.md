@@ -78,13 +78,13 @@ The `compact` line reads:
 This server has 3 skills: the `skills/list` request gives each skill's `SKILL.md` URI.
 ```
 
-With `mcpResources: false` it points at the `skills/*` methods instead:
+With `mcpResources: false` it points at FrontMCP's own methods instead. Up to 1.x they were `skills/search` and `skills/load`; 2.x answers those names too, and warns once in the log:
 
 ```text
-This server has 3 skills: find one with the `skills/search` request and load it with `skills/load`.
+This server has 3 skills: find one with the `frontmcp/skills/search` request and load it with `frontmcp/skills/load`.
 ```
 
-With a read-only `externalProvider` the line names no number (`This server has skills: …`): the provider's skills are listed by `skills/list` and found by `skills/search`, not held by the registry, so they can't be counted. The line is sent even when the server declares no skill itself.
+With a read-only `externalProvider` the line names no number (`This server has skills: …`): the provider's skills are listed by `skills/list` and found by `frontmcp/skills/search`, not held by the registry, so they can't be counted. The line is sent even when the server declares no skill itself.
 
 On a server with the Skilled OpenAPI plugin, the line and the catalog summary point to the plugin's tools, which every client can call:
 
@@ -105,8 +105,8 @@ A plugin that registers skills at runtime does the same by providing a `SkillCat
 Its optional `notLoadedReason()` says why its skills aren't loaded once `ready()` has settled, and returns undefined once they are. While it gives a reason:
 
 - the instructions say the skills have not loaded yet, in place of the count or summary (not under `'off'`, or `'replace'` with server instructions);
-- `skills/list` and `skills/search` answer `SkillBundleNotLoadedError` (exported from `@frontmcp/sdk`): JSON-RPC `-32603`, message `No skill bundle is loaded: <reason>`, `data: { code: 'SKILL_BUNDLE_NOT_LOADED', retryable: true }`. A partial list would be kept as the whole one, so they refuse even when the server has skills of its own;
-- `skills/load` and a `skill://<skillPath>/SKILL.md` or file read answer it only for a skill not found; the server's own skills still load;
+- `skills/list` and `frontmcp/skills/search` answer `SkillBundleNotLoadedError` (exported from `@frontmcp/sdk`): JSON-RPC `-32603`, message `No skill bundle is loaded: <reason>`, `data: { code: 'SKILL_BUNDLE_NOT_LOADED', retryable: true }`. A partial list would be kept as the whole one, so they refuse even when the server has skills of its own;
+- `frontmcp/skills/load` and a `skill://<skillPath>/SKILL.md` or file read answer it only for a skill not found; the server's own skills still load;
 - a tool that throws it answers `_meta: { code: 'SKILL_BUNDLE_NOT_LOADED', retryable: true }`.
 
 Each surface waits for `ready()` first, so a client that skips `initialize` (a stateless 2026-07-28 request, or a Worker's first request) also gets the plugin's skills, or the error. When the skills are registered, connected clients get `notifications/resources/list_changed`. A server without a source answers as before.
@@ -115,9 +115,9 @@ Each surface waits for `ready()` first, so a client that skips `initialize` (a s
 
 The composed instructions count against `@FrontMcp({ instructionsBudget })`, 1024 characters by default: over it, the server logs a warning at startup and `frontmcp build` reports it in its manifest lint (see `frontmcp-deployment` → `build-manifest`).
 
-The catalog summary is built by `composeInitializeInstructions(...)` and `buildSkillsCatalogSummary(...)` (exported from `@frontmcp/sdk`). It is bounded at **16 KB** with a truncation footer. Its header and footer point clients at the `skills/list` request (SEP-2640), which gives each skill's `skill://<skillPath>/SKILL.md` URI, unless a plugin's `SkillCatalogSource` gives its own `pointers` (above). `buildSkillsCatalogSummary(registry, { pointers })` takes them too. With `mcpResources: false` no `skill://` resource is served, so they point at the `skills/load` and `skills/search` methods instead, and `sep2640InInstructions` is ignored.
+The catalog summary is built by `composeInitializeInstructions(...)` and `buildSkillsCatalogSummary(...)` (exported from `@frontmcp/sdk`). It is bounded at **16 KB** with a truncation footer. Its header and footer point clients at the `skills/list` request (SEP-2640), which gives each skill's `skill://<skillPath>/SKILL.md` URI, unless a plugin's `SkillCatalogSource` gives its own `pointers` (above). `buildSkillsCatalogSummary(registry, { pointers })` takes them too. With `mcpResources: false` no `skill://` resource is served, so they point at the `frontmcp/skills/load` and `frontmcp/skills/search` methods instead, and `sep2640InInstructions` is ignored.
 
-> **Dynamic skills:** because the composer recomputes the summary on every `initialize` request, skills registered after server boot **are** picked up automatically. A skill registered with a `bundleVersion` (`registerSkillContent({ ..., bundleVersion })`, a Skilled OpenAPI bundle skill) carries it in `skills/list` and `skills/search` results; other skills' results have no such field (up to 1.11.0 neither method sent it). Their `skill://<skillPath>/SKILL.md` resources follow too: a skill registered or removed after boot (`this.scope.skills.registerSkillContent()` / `unregisterSkill()`, a skill-bundle plugin) is added to or dropped from `resources/list`, and clients get `notifications/resources/list_changed`. Up to 1.9.4 `resources/list` named only the skills present at startup.
+> **Dynamic skills:** because the composer recomputes the summary on every `initialize` request, skills registered after server boot **are** picked up automatically. A skill registered with a `bundleVersion` (`registerSkillContent({ ..., bundleVersion })`, a Skilled OpenAPI bundle skill) carries it in `skills/list` and `frontmcp/skills/search` results; other skills' results have no such field (up to 1.11.0 neither method sent it). Their `skill://<skillPath>/SKILL.md` resources follow too: a skill registered or removed after boot (`this.scope.skills.registerSkillContent()` / `unregisterSkill()`, a skill-bundle plugin) is added to or dropped from `resources/list`, and clients get `notifications/resources/list_changed`. Up to 1.9.4 `resources/list` named only the skills present at startup.
 
 > **Per caller:** the compact line or the summary (and the SEP-2640 `skill://` hints under `sep2640InInstructions`) is composed for the client that initializes, like `skills/list`: it only counts or names skills whose `authorities` that caller satisfies and that the hookable `skills:filter` flow keeps, so a flag-disabled skill's name and description are left out. With nothing gating a skill the instructions are unchanged. Transports use `composeCallerInstructions(scope, { ctx })`, exported from `@frontmcp/sdk` for custom transports.
 
@@ -143,7 +143,7 @@ A client that connects to the MCP endpoint with `?mode=skills_only` (for example
 
 - `tools/list` returns no tools.
 - `tools/call` is answered as for an unknown tool (`Tool "<name>" not found`), whether or not the tool exists. Tools a tool, resource, prompt, agent or job calls in process (`this.callTool()`) still run.
-- `skills/search`, `skills/load`, `skills/list`, resources (`skill://` and the server's own) and prompts work as usual.
+- `frontmcp/skills/search`, `frontmcp/skills/load`, `skills/list`, resources (`skill://` and the server's own) and prompts work as usual.
 
 It works on every transport and protocol revision (streamable HTTP, legacy SSE, stateless HTTP, MCP 2026-07-28, `createFetchHandler()` and Workers) and in every auth mode. Each request that carries the query is in the mode, and a session opened with it stays in the mode for its later requests (legacy SSE's `/message` endpoint drops the query, the session keeps it). Both decisions are hookable flow stages: `http:request` → `resolveSkillsOnlyMode` marks the request, and `tools:call-tool` → `checkSkillsOnlyMode` refuses the call. Up to 1.9.4 the mode only applied to a session opened with a verified JWT, and `tools/call` still ran the tools.
 
@@ -162,7 +162,7 @@ A read-only provider's skills are also served over `skill://`: `skills/list` lis
 
 ## Ranking Search by Embeddings
 
-`skillsConfig.embeddings` ranks skill search (`skills/search`, Skilled OpenAPI's `search_skill`) by meaning with a local sentence-embedding model. Each skill's text (name, description, tags, instructions) and the query are embedded through VectoriaDB, and skills are ranked by cosine similarity, so "bill a customer" finds a skill about invoices.
+`skillsConfig.embeddings` ranks skill search (`frontmcp/skills/search`, Skilled OpenAPI's `search_skill`) by meaning with a local sentence-embedding model. Each skill's text (name, description, tags, instructions) and the query are embedded through VectoriaDB, and skills are ranked by cosine similarity, so "bill a customer" finds a skill about invoices.
 
 ```typescript
 skillsConfig: {
@@ -182,7 +182,7 @@ skillsConfig: {
 
 ## Ranking Search with a Decision Model
 
-By default skill search (`skills/search`, Skilled OpenAPI's `search_skill`) ranks with the TF-IDF index, which matches words, not meaning: `kittens` doesn't find a skill about cats. `skillsConfig.decision` ranks with a **decision model** instead: a model that answers a bounded choice with a probability for each option, without embeddings, such as OpenAI's Decisions API (`gpt-6-luna`) or TypeSafe's Jev.
+By default skill search (`frontmcp/skills/search`, Skilled OpenAPI's `search_skill`) ranks with the TF-IDF index, which matches words, not meaning: `kittens` doesn't find a skill about cats. `skillsConfig.decision` ranks with a **decision model** instead: a model that answers a bounded choice with a probability for each option, without embeddings, such as OpenAI's Decisions API (`gpt-6-luna`) or TypeSafe's Jev.
 
 ```typescript
 import { decisionsApiDecider } from '@frontmcp/sdk';

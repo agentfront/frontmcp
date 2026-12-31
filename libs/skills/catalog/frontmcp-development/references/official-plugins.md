@@ -253,7 +253,7 @@ lets the signal out only from `codecall.execute` when no call with effects (a to
 one whose request goes out reached its tool, and no `codecall.resume` gave the run corrected arguments, so the retry
 runs the script again and repeats only reads; otherwise it ends `tool_error`, whose message says to call the tool on its
 own with `codecall.invoke`, and the signal does not go out. Instances that share a store set the same `VAULT_SECRET`
-(or `JWT_SECRET`), which signs `requestState`. Once a
+(or a `JWT_SECRET` of 32 bytes or more), which signs `requestState`. Once a
 signal stops the run no later call reaches its tool, also one that was already waiting in its call flow (a hook, input
 validation): it fails as a call made after the stop, and takes nothing from a budget.
 
@@ -955,7 +955,8 @@ signs each poll the way webhook requests are signed.
 an `alwaysPrompt` tool), until it is decided or `challengeTtl` seconds pass, and is refused as `pending`:
 `{ type: 'approval.requested', codeChallenge, codeVerifier, toolId, toolName, category?, riskLevel?, approvalMessage?, requestedScope, allowedScopes?, maxTtlMs?, userId?, arguments?, argumentsDigest?, argumentsOmitted?, callbackPath, callbackUrl?, expiresAt, timestamp, jwt? }`.
 It never carries the session id. `arguments` are the call's, as the client sent them; `webhook.includeArguments: false`
-sends their digest alone. An approval of an `alwaysPrompt` tool lets through one call with these arguments only.
+sends their digest and `argumentsOmitted: true` instead, as for arguments over 16 KiB. Arguments nested too deeply have
+no digest: the request has `argumentsOmitted: true` alone, and none is sent for an `alwaysPrompt` tool. An approval of an `alwaysPrompt` tool lets through one call with these arguments only.
 `webhook.maxPendingRequests` (`{ perUser: 50, withoutUser: 500 }`) limits how many requests wait for a decision. `callbackUrl` is `FRONTMCP_PUBLIC_URL` + `callbackPath`, when that variable is set.
 `jwt` is the caller's access token, sent only with `webhook.includeJwt: true` (default `false`): set it only when the
 approval system must act as the caller. A request that fails (error status, redirect, timeout) is sent again by the next
@@ -1417,7 +1418,7 @@ Gate tools, resources, prompts, and skills behind feature flags. Integrates with
 ### A flag withholds the capability, it does not just hide it
 
 A disabled flag filters the entry out of `tools/list`, `resources/list`, `prompts/list` and
-`skills/search`, **and** refuses it on direct access: `tools/call`, `resources/read` and
+`frontmcp/skills/search`, **and** refuses it on direct access: `tools/call`, `resources/read` and
 `prompts/get` each evaluate the flag before executing.
 
 That matters because a listing is not an access control. Clients cache listings and hold
@@ -1625,13 +1626,13 @@ class ExperimentalTool extends ToolContext {
 
 The plugin hooks into listing and execution flows for tools, resources, resource templates, prompts, and skills. When a flag evaluates to `false`, the corresponding entry is filtered from list results and direct access is refused:
 
-| Capability        | Hidden from                                                                                                                                                                              | Refused on                                                                                                      |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Tool              | `tools/list`, the `toolName` completion of `ui://widget/{toolName}.html`, `codecall.search`, `codecall.describe` and CodeCall scripts; a loaded skill reports it as missing              | `tools/call`                                                                                                    |
-| Resource          | `resources/list`                                                                                                                                                                         | `resources/read`, `completion/complete`                                                                         |
-| Resource template | `resources/templates/list`                                                                                                                                                               | `resources/read` of any URI it matches, `completion/complete`                                                   |
-| Prompt            | `prompts/list`                                                                                                                                                                           | `prompts/get`, `completion/complete`                                                                            |
-| Skill             | `skills/search`, `skills/list`, its `skill://<path>/SKILL.md` entry in `resources/list`, `GET /skills`, `/llm.txt`, `/llm_full.txt`, `codecall.searchSkills`, `codecall.searchKnowledge` | `skills/load`, `skill://<path>/SKILL.md` and its files, `GET /skills/{id}` (same answer as a nonexistent skill) |
+| Capability        | Hidden from                                                                                                                                                                                       | Refused on                                                                                                               |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Tool              | `tools/list`, the `toolName` completion of `ui://widget/{toolName}.html`, `codecall.search`, `codecall.describe` and CodeCall scripts; a loaded skill reports it as missing                       | `tools/call`                                                                                                             |
+| Resource          | `resources/list`                                                                                                                                                                                  | `resources/read`, `completion/complete`                                                                                  |
+| Resource template | `resources/templates/list`                                                                                                                                                                        | `resources/read` of any URI it matches, `completion/complete`                                                            |
+| Prompt            | `prompts/list`                                                                                                                                                                                    | `prompts/get`, `completion/complete`                                                                                     |
+| Skill             | `frontmcp/skills/search`, `skills/list`, its `skill://<path>/SKILL.md` entry in `resources/list`, `GET /skills`, `/llm.txt`, `/llm_full.txt`, `codecall.searchSkills`, `codecall.searchKnowledge` | `frontmcp/skills/load`, `skill://<path>/SKILL.md` and its files, `GET /skills/{id}` (same answer as a nonexistent skill) |
 
 The `toolName` completion of `ui://widget/{toolName}.html` runs the caller's `tools:list-tools` flow, so it offers only the UI tools `tools/list` shows that caller -- a flagged-off tool is left out there too ([#596](https://github.com/agentfront/frontmcp/issues/596)).
 
@@ -1705,7 +1706,7 @@ interface DashboardPluginOptionsInput {
 - `auth.enabled` / `auth.token` -- Gate the dashboard on a shared secret: the page, its MCP endpoint and its tools. The page takes `Authorization: Bearer <token>` (preferred) or `?token=<value>`, and sets an HttpOnly `SameSite=Strict` cookie (an HMAC keyed by the token, never the token; it ends 12 hours after the page was loaded) that its own MCP client uses. MCP clients send `Authorization: Bearer <token>`, or `x-frontmcp-dashboard-token: <token>` when the server's own auth uses `Authorization`; `?token=` is refused there. Without the token the MCP endpoint answers 401 (`WWW-Authenticate: Bearer realm="frontmcp-dashboard"`). `enabled: true` without a `token` is a **startup error** — the server refuses to boot rather than serve an "authenticated" dashboard with nothing to check. The token is compared in constant time and is never embedded in the served page.
 - `cdn` -- Override default CDN URLs for the dashboard UI bundle and its dependencies. Useful for air-gapped environments.
 
-The page is an `@HttpRoute` of `DashboardApp` (`DashboardPageRoute`, see `create-http-route`), so it runs through the `http:route` flow on the Node server and on `createFetchHandler()` alike, behind `throttle.ipFilter`. Its `auth` is `'public'`: the dashboard's own `auth` guards it, not `http.auth.people`.
+The page is an `@HttpRoute` of `DashboardApp` (`DashboardPageRoute`, see `create-http-route`), so it runs through the `http:route` flow on the Node server, `createFetchHandler()` and `createEdgeMcp()` alike, behind `throttle.ipFilter`. Its `auth` is `'public'`: the dashboard's own `auth` guards it, not `http.auth.people`.
 
 ### Security
 
@@ -1720,7 +1721,7 @@ The dashboard's MCP scope **inherits the server's authentication**. `dashboard.g
 
 Three further limitations worth knowing:
 
-- **The bundled page cannot authenticate itself against a non-public server.** Its cookie carries the dashboard token only; the browser client opens `EventSource(sseUrl)` and POSTs with no `Authorization` header, and the server's own authentication reads its credential from that header. So on a server with `local`/`remote`/`transparent`/`orchestrated` auth the page loads but the in-page graph, tool list and SSE stream get `401`. Run the dashboard on a public/development server, or put it behind a proxy that injects a credential — scoped to the dashboard's own MCP routes (`/dashboard/sse` and `/dashboard/message`, after the server's `entryPath`) and holding no grant beyond the dashboard scope, since injecting a server credential across the MCP endpoint would let any page on that origin issue arbitrary authenticated JSON-RPC. Failing closed here is deliberate — the alternative is the `mode: 'public'` scope that GHSA-rgxj-434m-vxh3 was about.
+- **The bundled page cannot authenticate itself against a non-public server.** Its cookie carries the dashboard token only; the page reads the graph with one `tools/call` of protocol 2026-07-28, a POST to the dashboard's MCP endpoint without an `Authorization` header, and the server's own authentication reads its credential from that header. So on a server with `local`/`remote`/`transparent`/`orchestrated` auth the page loads and shows the `401` instead of the graph. Run the dashboard on a public/development server, or put it behind a proxy that injects a credential — scoped to `POST /dashboard` (after the server's `entryPath`; for a page of your own from `cdn.entrypoint` that uses `sseUrl`, `/dashboard/sse` and `/dashboard/message`) and holding no grant beyond the dashboard scope, since injecting a server credential across the MCP endpoint would let any page on that origin issue arbitrary authenticated JSON-RPC. Failing closed here is deliberate — the alternative is the `mode: 'public'` scope that GHSA-rgxj-434m-vxh3 was about.
 - The token is accepted as `Authorization: Bearer <token>` (scheme matched case-insensitively), as `x-frontmcp-dashboard-token` on the MCP endpoint, through the page's cookie, and as `?token=` for the page only. Prefer a header: a URL token lands in browser history, `Referer` headers and access logs.
 - Dashboard options are **process-wide**. Two `@FrontMcp` servers built in one process that configure the dashboard with CONFLICTING auth now throw at registration rather than silently sharing the last token; a differing `basePath` or `cdn` logs a warning. Run one dashboard per process, or call `resetDashboardOptions()` between serial constructions.
 

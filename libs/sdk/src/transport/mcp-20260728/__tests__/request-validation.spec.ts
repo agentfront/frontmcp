@@ -159,6 +159,20 @@ describe('validate20260728Request', () => {
     });
   });
 
+  it.each(['tasks/get', 'tasks/update', 'tasks/cancel'])(
+    'validates Mcp-Name against params.taskId for %s',
+    (method) => {
+      const body = request(method, { taskId: 'task-1' });
+      const validated = (name: Record<string, string>) =>
+        validate20260728Request({ headers: headers({ 'mcp-method': method, ...name }), body });
+
+      expect(validated({ 'mcp-name': 'task-1' }).ok).toBe(true);
+      const mismatch = { ok: false, status: 400, error: { code: MCP_20260728_ERROR_CODES.headerMismatch } };
+      expect(validated({ 'mcp-name': 'task-2' })).toMatchObject(mismatch);
+      expect(validated({})).toMatchObject(mismatch);
+    },
+  );
+
   it('validates Mcp-Name against params.uri for resources/read', () => {
     const body = request('resources/read', { uri: 'proto://config' });
     expect(
@@ -202,7 +216,7 @@ describe('validate20260728Request', () => {
         query: { type: 'string' },
       },
     };
-    const lookupToolSchema = () => schema;
+    const lookupInputSchema = () => schema;
 
     const call = (args: Record<string, unknown>) => request('tools/call', { name: 'q', arguments: args });
     const base = { 'mcp-method': 'tools/call', 'mcp-name': 'q' };
@@ -212,7 +226,7 @@ describe('validate20260728Request', () => {
         validate20260728Request({
           headers: headers({ ...base, 'mcp-param-region': 'us-west1' }),
           body: call({ region: 'us-west1', query: 'x' }),
-          lookupToolSchema,
+          lookupInputSchema,
         }),
       ).toMatchObject({ ok: true });
     });
@@ -222,7 +236,7 @@ describe('validate20260728Request', () => {
         validate20260728Request({
           headers: headers({ ...base, 'mcp-param-region': 'eu-central1' }),
           body: call({ region: 'us-west1', query: 'x' }),
-          lookupToolSchema,
+          lookupInputSchema,
         }),
       ).toMatchObject({ ok: false, error: { code: MCP_20260728_ERROR_CODES.headerMismatch } });
     });
@@ -232,14 +246,14 @@ describe('validate20260728Request', () => {
         validate20260728Request({
           headers: headers(base),
           body: call({ region: 'us-west1', query: 'x' }),
-          lookupToolSchema,
+          lookupInputSchema,
         }),
       ).toMatchObject({ ok: false, error: { code: MCP_20260728_ERROR_CODES.headerMismatch } });
     });
 
     it('expects no header when the argument is absent', () => {
       expect(
-        validate20260728Request({ headers: headers(base), body: call({ query: 'x' }), lookupToolSchema }),
+        validate20260728Request({ headers: headers(base), body: call({ query: 'x' }), lookupInputSchema }),
       ).toMatchObject({ ok: true });
     });
 
@@ -248,7 +262,7 @@ describe('validate20260728Request', () => {
         validate20260728Request({
           headers: headers({ ...base, 'mcp-param-region': 'us-west1' }),
           body: call({ query: 'x' }),
-          lookupToolSchema,
+          lookupInputSchema,
         }),
       ).toMatchObject({ ok: false, error: { code: MCP_20260728_ERROR_CODES.headerMismatch } });
     });
@@ -258,7 +272,7 @@ describe('validate20260728Request', () => {
         validate20260728Request({
           headers: headers(base),
           body: call({ region: 'us-west1' }),
-          lookupToolSchema: () => null,
+          lookupInputSchema: () => null,
         }),
       ).toMatchObject({ ok: true });
     });

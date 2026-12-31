@@ -109,8 +109,8 @@ export function orderListResult(method: string, result: Record<string, unknown>)
 
 /**
  * The flows whose hooks can change each cacheable result for the caller that asked: the list flows,
- * and `skills:filter` for the `skill://` resources and the skill catalog in `server/discover`'s
- * instructions.
+ * the flows behind the skills methods, and `skills:filter` for the `skill://` resources and the skill
+ * catalog in `server/discover`'s instructions.
  */
 const RESULT_SHAPING_FLOWS: Record<string, readonly FlowName[]> = {
   'tools/list': ['tools:list-tools'],
@@ -119,9 +119,9 @@ const RESULT_SHAPING_FLOWS: Record<string, readonly FlowName[]> = {
   'prompts/list': ['prompts:list-prompts'],
   'resources/read': ['resources:read-resource', 'skills:filter'],
   'server/discover': ['skills:filter'],
-  'skills/list': ['skills:filter'],
-  'skills/get': ['skills:filter'],
-  'resources/directory/read': ['skills:filter'],
+  'skills/list': ['skills:list', 'skills:filter'],
+  'skills/get': ['skills:get', 'skills:filter'],
+  'resources/directory/read': ['resources:read-directory', 'skills:filter'],
 };
 
 /** Results that carry a skill's `SKILL.md` or its digest, which a plugin's skill source may render for the caller. */

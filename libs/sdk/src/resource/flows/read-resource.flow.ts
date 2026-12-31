@@ -7,6 +7,7 @@ import { escapeControlCharacters, randomBytes } from '@frontmcp/utils';
 
 import { fitResourceAnswer } from '../../answer';
 import { assertAppLoaded, loadAppOfPlaceholder } from '../../app/lazy/lazy-placeholders';
+import { callerOfInput, findPersonResource } from '../../app/person-entries.utils';
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
 import { appIdOfEntry, assertAppGranted, grantedRegistration } from '../../auth/app-grant';
 import { argumentsOf, settledParse, type SettledParse } from '../../builtin/authorities/authorities-input';
@@ -141,6 +142,8 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
     const uri = (rawInput as { request?: { params?: { uri?: unknown } } } | undefined)?.request?.params?.uri;
     if (typeof uri !== 'string') return undefined;
     let match = await resolveResourceForUri(scope.resources, uri, () => loadRemoteAppCapabilities(scope));
+    // A failed sign-in at the remote is answered by `findResource`
+    match ??= await findPersonResource(scope, uri, callerOfInput(rawInput)).catch(() => undefined);
     if (match && (await loadAppOfPlaceholder(scope, match.instance, 'resources')))
       match = await resolveResourceForUri(scope.resources, uri);
     resolvedResources.remember(rawInput, uri, match);
@@ -265,13 +268,17 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
 
     // Try to find a resource that matches this URI
     // First try exact URI match, then template matching
-    const match = await resolvedResources.find(this.rawInput, uri, () =>
+    let match = await resolvedResources.find(this.rawInput, uri, () =>
       resolveResourceForUri(this.scope.resources, uri),
     );
 
     if (!match) {
-      this.logger.warn(`findResource: resource for URI "${loggedUri}" not found`);
-      throw resourceNotFound(this.scope, uri);
+      // Throws when the resource may be of a remote app this person could not be signed in at
+      match = await findPersonResource(this.scope, uri, this.state.authInfo);
+      if (!match) {
+        this.logger.warn(`findResource: resource for URI "${loggedUri}" not found`);
+        throw resourceNotFound(this.scope, uri);
+      }
     }
 
     const { resources } = this.scope;

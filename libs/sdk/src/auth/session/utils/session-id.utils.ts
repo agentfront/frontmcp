@@ -138,7 +138,7 @@ export interface CreateSessionOptions {
   platformDetectionConfig?: PlatformDetectionConfig;
   /**
    * Whether this session is in skills-only mode.
-   * When true, tools/list returns empty array but skills/search and skills/load work normally.
+   * When true, tools/list returns empty array but frontmcp/skills/search and frontmcp/skills/load work normally.
    * Detected from `?mode=skills_only` query param on connection.
    */
   skillsOnlyMode?: boolean;

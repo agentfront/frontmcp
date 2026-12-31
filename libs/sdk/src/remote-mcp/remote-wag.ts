@@ -14,7 +14,7 @@ import { isProduction, SharedRun } from '@frontmcp/utils';
 import type { FrontMcpLogger } from '../common';
 import type { RemoteDpopKey, RemoteWagAuthConfig } from '../common/metadata/app.metadata';
 import { RemoteAuthError } from '../errors/remote.errors';
-import { firstJson, isSameUrl, METADATA_TIMEOUT_MS, wellKnownUrls } from './remote-oauth';
+import { findIssuerMetadata, findResourceMetadata, METADATA_TIMEOUT_MS } from './remote-discovery';
 import { withHeaders, type RemoteTokenSource } from './remote-request-headers';
 
 /** The identity a token is cached under when the config names none. */
@@ -376,7 +376,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
     }
     const remote = new URL(this.remoteUrl);
     const endsAt = Date.now() + METADATA_TIMEOUT_MS;
-    const { resourceMetadata, resource } = await this.findResourceMetadata(remote, endsAt);
+    const { resourceMetadata, resource } = await findResourceMetadata(this.appId, remote, endsAt);
     const servers = resourceMetadata['authorization_servers'];
     const named = Array.isArray(servers) && typeof servers[0] === 'string' ? servers[0] : undefined;
     const configured = this.config.issuer;
@@ -395,16 +395,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
       throw new RemoteAuthError(this.appId, `the authorization server ${issuer} ${issuerProblem}`);
     }
 
-    const issuerUrl = new URL(issuer);
-    const serverMetadata = await firstJson(
-      [
-        ...wellKnownUrls(issuerUrl, 'oauth-authorization-server'),
-        ...wellKnownUrls(issuerUrl, 'openid-configuration'),
-        new URL(`${issuerUrl.href.replace(/\/$/, '')}/.well-known/openid-configuration`),
-      ],
-      (metadata) => metadata['issuer'] === issuer,
-      endsAt,
-    );
+    const serverMetadata = await findIssuerMetadata(issuer, endsAt);
     if (!serverMetadata) {
       throw new RemoteAuthError(
         this.appId,
@@ -442,27 +433,5 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
       }
     }
     return { tokenEndpoint, audience: issuer, resource };
-  }
-
-  /** The first resource metadata found; its `resource` must be the identifier its URL was built from (RFC 9728). */
-  private async findResourceMetadata(
-    remote: URL,
-    endsAt: number,
-  ): Promise<{ resourceMetadata: Record<string, unknown>; resource: string }> {
-    const metadataUrls = wellKnownUrls(remote, 'oauth-protected-resource');
-    for (const [index, metadataUrl] of metadataUrls.entries()) {
-      const resourceMetadata = await firstJson([metadataUrl], undefined, endsAt);
-      if (!resourceMetadata) continue;
-      const identifier = index === metadataUrls.length - 1 ? remote.origin : remote.href;
-      const resource = resourceMetadata['resource'];
-      if (typeof resource !== 'string' || !isSameUrl(resource, identifier)) {
-        throw new RemoteAuthError(
-          this.appId,
-          `the protected resource metadata at ${metadataUrl.href} names no resource that is ${identifier}, so no grant is sent`,
-        );
-      }
-      return { resourceMetadata, resource };
-    }
-    throw new RemoteAuthError(this.appId, 'the remote publishes no protected resource metadata, so no grant is sent');
   }
 }

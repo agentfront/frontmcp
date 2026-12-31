@@ -24,6 +24,7 @@ import {
 import { normalizeIssuer } from '../jwks/jwks.utils';
 import type { AppCredential, Credential } from '../session';
 import { credentialUserOwner } from '../utils/credential-user-owner';
+import { DEFAULT_LOCK_TTL_MS, takeStoreLock, type StoreLock } from '../utils/store-lock';
 import { userStoreKeyPart, type UserStoreOwner } from '../utils/user-store-owner';
 import type {
   AuthProvidersVaultKey,
@@ -52,7 +53,6 @@ export const UNIDENTIFIED_SESSION_PREFIX = 'unidentified:';
 const DEFAULT_CREDENTIAL_TTL_MS = 3_600_000;
 /** How long the mark of a lifecycle change is kept: longer than any credential load runs. */
 const CHANGE_MARK_TTL_SECONDS = 3_600;
-const DEFAULT_LOCK_TTL_MS = 15_000;
 const UNDECRYPTABLE_WARNING =
   'authProvidersVault found a stored credential none of its keys decrypts, so it reads as missing and its user ' +
   'connects again. The vault secret has probably changed: list the old secret in VAULT_SECRET_PREVIOUS, or in ' +
@@ -102,9 +102,7 @@ export interface AuthProvidersVaultStorageOptions {
 }
 
 /** A lock the vault holds on every instance that shares the store, until released or for `lockTtl` */
-export interface CredentialVaultLock {
-  release(): Promise<void>;
-}
+export type CredentialVaultLock = StoreLock;
 
 /**
  * Where a caller's credential for a provider and connection is kept: its key, `<vault key>:<name>`, under the caller's
@@ -722,24 +720,14 @@ export class AuthProvidersVault {
     }
   }
 
-  /** Set `key` only when absent, with a TTL, and read back whether this call holds it. */
+  /** The lock at `key`; null while another holder has it, undefined when the store can't take one. */
   private async takeLock(key: string): Promise<CredentialVaultLock | null | undefined> {
-    const storage = this.storage;
-    const holder = randomUUID();
-    const ttlSeconds = Math.max(1, Math.ceil(this.lockTtl / 1000));
     try {
-      if (!storage.expireIfEquals) throw new StorageNotSupportedError('expireIfEquals', 'this storage adapter');
-      await storage.set(key, holder, { ttlSeconds, ifNotExists: true });
-      if (!(await storage.expireIfEquals(key, holder, ttlSeconds))) return null;
+      return await takeStoreLock(this.storage, key, this.lockTtl);
     } catch (error) {
       this.reportNoLock(error);
       return undefined;
     }
-    return {
-      release: async () => {
-        await storage.deleteIfEquals?.(key, holder).catch(() => undefined);
-      },
-    };
   }
 
   private reportNoLock(error: unknown): void {

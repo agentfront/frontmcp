@@ -217,6 +217,26 @@ export function isTransientError(error: Error): boolean {
   );
 }
 
+/** The codes of Node.js and Bun for a connection that was never opened. */
+const NEVER_CONNECTED: readonly unknown[] = [
+  'ECONNREFUSED',
+  'ConnectionRefused',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'UND_ERR_CONNECT_TIMEOUT',
+];
+
+/** Whether the remote did not act on a failed request: it was never reached, or it asked to come back later. */
+export function surelyDidNotRun(error: unknown): boolean {
+  const httpFailure = remoteHttpFailureOf(error);
+  if (httpFailure) {
+    return httpFailure.status === 429 || (httpFailure.status === 503 && httpFailure.retryAfterMs !== undefined);
+  }
+  if (isAboutTheCall(error)) return false;
+  for (const { code } of errorChain(error)) if (NEVER_CONNECTED.includes(code)) return true;
+  return false;
+}
+
 /**
  * Check if error is a connection error (requires reconnection). A remote that answered, with an HTTP status or a
  * JSON-RPC error, has not lost its connection, whatever its message says.

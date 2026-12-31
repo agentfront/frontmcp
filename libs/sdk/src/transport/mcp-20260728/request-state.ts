@@ -21,7 +21,6 @@ import {
   base64urlDecode,
   base64urlEncode,
   canonicalJson,
-  getEnv,
   getRuntimeContext,
   hmacSha256,
   isProduction,
@@ -29,6 +28,8 @@ import {
   sha256Hex,
   timingSafeEqual,
 } from '@frontmcp/utils';
+
+import { isJwtSecretPassedOver, signingSecretFromEnv, type SigningSecret } from '../../auth/signing-secret';
 
 /** How long a minted state stays redeemable. */
 export const DEFAULT_REQUEST_STATE_TTL_MS = 10 * 60 * 1000;
@@ -73,32 +74,31 @@ export type RequestStateDecodeResult =
   | { ok: false; reason: RequestStateDecodeFailure };
 
 /** Where the `requestState` HMAC key comes from. */
-export type RequestStateKeySource = 'VAULT_SECRET' | 'JWT_SECRET' | 'per-process';
+export type RequestStateKeySource = SigningSecret['source'] | 'per-process';
 
 let cachedKey: { key: Uint8Array; source: RequestStateKeySource } | undefined;
 let warnedKeyNotShared = false;
+let warnedJwtSecretPassedOver = false;
 
-/** A configured secret, treating an unset or blank value as absent. */
-function configuredSecret(name: 'VAULT_SECRET' | 'JWT_SECRET'): string | undefined {
-  const value = getEnv(name);
-  return value && value.trim().length > 0 ? value : undefined;
-}
+const JWT_SECRET_PASSED_OVER =
+  'JWT_SECRET is under 32 bytes, so it is not used as a key for requestState (elicit/sample) or for connect links: ' +
+  'they are signed with a random key of this process, and other instances and a restart refuse them. Set VAULT_SECRET, ' +
+  'or a JWT_SECRET of 32 bytes or more (openssl rand -hex 32), to the same value on every instance.';
 
 function resolveKey(): { key: Uint8Array; source: RequestStateKeySource } {
   if (cachedKey) return cachedKey;
-  const vault = configuredSecret('VAULT_SECRET');
-  const jwt = vault ? undefined : configuredSecret('JWT_SECRET');
-  if (vault) cachedKey = { key: encoder.encode(vault), source: 'VAULT_SECRET' };
-  else if (jwt) cachedKey = { key: encoder.encode(jwt), source: 'JWT_SECRET' };
-  else cachedKey = { key: randomBytes(32), source: 'per-process' };
+  const shared = signingSecretFromEnv();
+  cachedKey = shared
+    ? { key: encoder.encode(shared.secret), source: shared.source }
+    : { key: randomBytes(32), source: 'per-process' };
   return cachedKey;
 }
 
 /**
  * Resolve the HMAC key.
  *
- * Mirrors the credential vault's pepper resolution (`VAULT_SECRET`, else `JWT_SECRET`, blank counting as unset,
- * then a random per-process value) so a multi-node deployment that already
+ * `VAULT_SECRET`, else a `JWT_SECRET` of 32 bytes or more, then a random per-process value,
+ * so a multi-node deployment that already
  * configures one of those secrets gets cross-node-verifiable state for free.
  * Without a configured secret the key is per-process, which still blocks
  * tampering but makes state non-portable across nodes — acceptable because a
@@ -110,7 +110,7 @@ export function getRequestStateKey(): Uint8Array {
 
 /**
  * Which secret the `requestState` key comes from — `'per-process'` when neither
- * `VAULT_SECRET` nor `JWT_SECRET` is set, in which case state minted by one
+ * `VAULT_SECRET` nor a `JWT_SECRET` of 32 bytes is set, in which case state minted by one
  * instance fails verification on every other one.
  */
 export function getRequestStateKeySource(): RequestStateKeySource {
@@ -125,11 +125,19 @@ export function getRequestStateKeySource(): RequestStateKeySource {
  * per-process key each instance signs `requestState` with its own random key,
  * so a round that lands on another instance fails verification and the
  * exchange silently starts over — the only symptom is a repeated question.
+ *
+ * A `JWT_SECRET` under 32 bytes is told on every server, for the connect links of `authProvidersVault` too, which are
+ * signed with the same secret.
  */
 export function warnIfRequestStateKeyNotShared(options: {
   logger: { warn(message: string): void };
   metadata: { redis?: unknown; transport?: { persistence?: unknown } };
 }): void {
+  if (isJwtSecretPassedOver()) {
+    if (!warnedJwtSecretPassedOver) options.logger.warn(JWT_SECRET_PASSED_OVER);
+    warnedJwtSecretPassedOver = true;
+    return;
+  }
   // A page is one instance, which may keep the redis of the Node server it shares a config with
   if (warnedKeyNotShared || !isProduction() || getRuntimeContext().runtime === 'browser') return;
   const { metadata } = options;
@@ -149,6 +157,7 @@ export function warnIfRequestStateKeyNotShared(options: {
 export function resetRequestStateKey(): void {
   cachedKey = undefined;
   warnedKeyNotShared = false;
+  warnedJwtSecretPassedOver = false;
 }
 
 /**

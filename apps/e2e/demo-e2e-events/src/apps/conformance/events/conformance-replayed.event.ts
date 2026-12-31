@@ -10,10 +10,15 @@ import { conformanceState } from '../conformance-upstream';
 export const conformanceReplayed = event({
   name: 'conformance.replayed',
   description: 'Test-only: changes of an upstream that can replay',
-  inputSchema: { topic: z.string().optional() },
+  inputSchema: {
+    topic: z.string().optional(),
+    wholeReads: z.boolean().default(false).describe('Give no position for each change, as an upstream without one'),
+    readMs: z.number().int().default(0).describe('How long each read of the upstream takes'),
+  },
   payloadSchema: { seq: z.number().int(), topic: z.string() },
-  check(args, cursor, limits) {
+  async check(args, cursor, limits) {
     const state = conformanceState;
+    if (args.readMs > 0) await new Promise((resolve) => setTimeout(resolve, args.readMs));
     if (state.failuresLeft > 0) {
       state.failuresLeft -= 1;
       throw new Error('the test upstream is unavailable');
@@ -30,7 +35,12 @@ export const conformanceReplayed = event({
     const batch = state.changes.slice(position, position + (limits?.maxEvents ?? end));
     const wanted = batch.filter((change) => args.topic === undefined || args.topic === change.topic);
     return {
-      events: wanted.map((change) => ({ data: { seq: change.seq, topic: change.topic } })),
+      events: wanted.map(({ id, seq, topic, at }) => ({
+        eventId: id,
+        timestamp: at,
+        data: { seq, topic },
+        ...(!args.wholeReads && { cursor: String(seq) }),
+      })),
       cursor: String(position + batch.length),
       truncated,
       hasMore: position + batch.length < end,

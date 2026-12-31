@@ -1,3 +1,4 @@
+import { CodeCallPlugin } from '@frontmcp/plugin-codecall';
 import { RememberPlugin } from '@frontmcp/plugin-remember';
 import { app, FrontMcpInstance, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '@frontmcp/sdk';
 
@@ -11,13 +12,16 @@ Tool({ name: 'remember-colour', description: 'Remember a colour and read it back
   RememberColourTool,
 );
 
+const auth = { public: { mode: 'public' }, local: { mode: 'local', login: { unverified: true } } } as const;
+const plugins = { remember: [RememberPlugin.init({ type: 'memory' })], codecall: [CodeCallPlugin.init({})] };
+
 /** The server as a Next.js route of the edge runtime makes it. */
-export function serve() {
-  const plugins = [RememberPlugin.init({ type: 'memory' })];
+export function serve(mode: keyof typeof auth, plugin: keyof typeof plugins) {
+  const tools = plugin === 'remember' ? [RememberColourTool] : [];
   return FrontMcpInstance.createFetchHandler({
     info: { name: 'edge-light', version: '1.0.0' },
-    apps: [app({ id: 'desk', name: 'Desk', tools: [RememberColourTool], plugins })],
-    auth: { mode: 'public' },
+    apps: [app({ id: 'desk', name: 'Desk', tools, plugins: plugins[plugin] })],
+    auth: auth[mode],
     logging: { level: LogLevel.Warn },
   } as FrontMcpConfigInput);
 }

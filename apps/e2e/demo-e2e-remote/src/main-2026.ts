@@ -9,6 +9,9 @@ const remoteAuth =
     ? { remoteAuth: { mode: 'mapped' as const, mapper: () => ({ type: 'bearer' as const, value: 'gateway-key' }) } }
     : {};
 
+// Used by the remote on 2026-07-28 alone, which the server says at the start
+const client = { tasks: true };
+
 /**
  * Gateway proxying the same local server twice: once over the session
  * transports (`initialize`) and once over the stateless 2026-07-28 revision.
@@ -17,11 +20,12 @@ const remoteAuth =
 @FrontMcp({
   info: { name: 'Remote Gateway 2026 E2E', version: '0.1.0' },
   apps: [
-    App.remote(localUrl, { name: 'legacy-remote', namespace: 'legacy', cacheTTL: 200, ...remoteAuth }),
+    App.remote(localUrl, { name: 'legacy-remote', namespace: 'legacy', cacheTTL: 200, client, ...remoteAuth }),
     App.remote(localUrl, {
       name: 'stateless-remote',
       namespace: 'modern',
       cacheTTL: 200,
+      client,
       transportOptions: { protocolVersion: '2026-07-28' },
       ...remoteAuth,
     }),

@@ -19,6 +19,7 @@ import {
   type ClientCapabilities,
 } from '../notification/notification.service';
 import { type Scope } from '../scope/scope.instance';
+import { OLD_SKILLS_LOAD_METHOD, SKILLS_LOAD_METHOD } from './mcp-handlers/skills-mcp.types';
 import { mcpRefusal } from './mcp-refusal';
 import { DEFAULT_SESSION_IDLE_TIMEOUT_MS } from './session-idle-timeout';
 
@@ -97,7 +98,8 @@ const SESSION_CHANGES = [
   'logging/setLevel',
   'resources/subscribe',
   'resources/unsubscribe',
-  'skills/load',
+  SKILLS_LOAD_METHOD,
+  OLD_SKILLS_LOAD_METHOD,
 ];
 
 interface ClientMessage {

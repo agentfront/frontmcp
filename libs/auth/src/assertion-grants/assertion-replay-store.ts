@@ -4,7 +4,7 @@ import { MemoryStorageAdapter, randomUUID, StorageNotSupportedError, type Storag
 import type { AuthLogger } from '../common/auth-logger.interface';
 import { claimWagKey, type WagStore } from './wag/wag.store';
 
-/** An `auth.assertionGrants` configuration the server refuses to start with. */
+/** A configuration of assertion grants or client assertions the server refuses to start with. */
 export class AssertionGrantStartupError extends Error {
   constructor(message: string) {
     super(message);
@@ -16,8 +16,10 @@ export class AssertionGrantStartupError extends Error {
 export interface AssertionReplayStoreSetup {
   /** The persistent token storage, when one is configured. */
   persistent: StorageAdapter | undefined;
-  /** `auth.assertionGrants.allowPerInstanceReplay`. */
+  /** Whether each instance may record used assertions itself. */
   allowPerInstanceReplay: boolean;
+  /** The option that says so, for the messages. @default 'auth.assertionGrants.allowPerInstanceReplay' */
+  option?: 'auth.assertionGrants.allowPerInstanceReplay' | 'auth.clientAssertions.allowPerInstanceReplay';
   /** `getRuntimeContext().deployment`. */
   deployment: string;
   logger: AuthLogger;
@@ -27,21 +29,22 @@ export interface AssertionReplayStoreSetup {
 
 /**
  * Probe the token storage with one conditional write, and choose the store that records which assertions (`jti`) were
- * used: every assertion grant is redeemed once, so all instances have to see the record.
+ * used: every assertion is taken once, so all instances have to see the record.
  * @throws AssertionGrantStartupError when the storage records a use per instance and `allowPerInstanceReplay` is off
  */
 export async function prepareAssertionReplayStore(setup: AssertionReplayStoreSetup): Promise<StorageAdapter> {
   const { persistent, allowPerInstanceReplay, deployment, logger } = setup;
+  const { option = 'auth.assertionGrants.allowPerInstanceReplay' } = setup;
   const candidate = persistent ?? (await setup.createMemory());
   if (!(await hasConditionalWrite(candidate))) {
     if (!allowPerInstanceReplay) {
       throw new AssertionGrantStartupError(
         'The token storage has no conditional write, so a used assertion (jti) cannot be recorded once for every ' +
-          'instance; use Redis or SQLite token storage, or set auth.assertionGrants.allowPerInstanceReplay: true',
+          `instance; use Redis or SQLite token storage, or set ${option}: true`,
       );
     }
     logger.warn(
-      'auth.assertionGrants.allowPerInstanceReplay: the token storage has no conditional write, so each instance ' +
+      `${option}: the token storage has no conditional write, so each instance ` +
         'records used assertions (jti) in its own memory',
     );
     return setup.createMemory();
@@ -52,12 +55,12 @@ export async function prepareAssertionReplayStore(setup: AssertionReplayStoreSet
   if (multiInstance && !allowPerInstanceReplay) {
     throw new AssertionGrantStartupError(
       `Used assertions (jti) would be recorded in memory in a ${deployment} deployment, once per instance; use Redis ` +
-        'or SQLite token storage, or set auth.assertionGrants.allowPerInstanceReplay: true',
+        `or SQLite token storage, or set ${option}: true`,
     );
   }
   logger.warn(
     multiInstance
-      ? `auth.assertionGrants.allowPerInstanceReplay: used assertions (jti) are recorded in memory in a ${deployment} deployment, once per instance`
+      ? `${option}: used assertions (jti) are recorded in memory in a ${deployment} deployment, once per instance`
       : `Used assertions (jti) are recorded in memory (deployment: ${deployment}); configure Redis or SQLite token storage before running more than one instance`,
   );
   return candidate;

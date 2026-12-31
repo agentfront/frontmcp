@@ -1,14 +1,22 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
+/** FrontMCP's own skill methods. `skills/` belongs to the MCP Skills extension (SEP-2640). */
+export const SKILLS_SEARCH_METHOD = 'frontmcp/skills/search';
+export const SKILLS_LOAD_METHOD = 'frontmcp/skills/load';
+
+/** Their names in 1.x, which a 2.x server answers as well. */
+export const OLD_SKILLS_SEARCH_METHOD = 'skills/search';
+export const OLD_SKILLS_LOAD_METHOD = 'skills/load';
+
 // ═══════════════════════════════════════════════════════════════════════════
 // Skills Search Types
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * Request schema for skills/search custom MCP method.
+ * Request schema for frontmcp/skills/search custom MCP method.
  */
 export const SkillsSearchRequestSchema = z.object({
-  method: z.literal('skills/search'),
+  method: z.enum([SKILLS_SEARCH_METHOD, OLD_SKILLS_SEARCH_METHOD]),
   params: z.object({
     query: z.string().describe('Search query string'),
     tags: z.array(z.string()).optional().describe('Filter by specific tags'),
@@ -21,7 +29,7 @@ export const SkillsSearchRequestSchema = z.object({
 export type SkillsSearchRequest = z.infer<typeof SkillsSearchRequestSchema>;
 
 /**
- * Response schema for skills/search validation.
+ * Response schema for frontmcp/skills/search validation.
  */
 export const SkillsSearchResultSchema = z.object({
   skills: z.array(
@@ -53,14 +61,14 @@ export type SkillsSearchResult = z.infer<typeof SkillsSearchResultSchema> & {
 // Skills Load Types
 // ═══════════════════════════════════════════════════════════════════════════
 
-/** The most skill IDs one skills/load request may name. */
+/** The most skill IDs one frontmcp/skills/load request may name. */
 export const MAX_SKILLS_PER_LOAD = 100;
 
 /**
- * Request schema for skills/load custom MCP method.
+ * Request schema for frontmcp/skills/load custom MCP method.
  */
 export const SkillsLoadRequestSchema = z.object({
-  method: z.literal('skills/load'),
+  method: z.enum([SKILLS_LOAD_METHOD, OLD_SKILLS_LOAD_METHOD]),
   params: z.object({
     skillIds: z.array(z.string()).min(1).max(MAX_SKILLS_PER_LOAD).describe('Array of skill IDs to load'),
     format: z
@@ -77,7 +85,7 @@ export const SkillsLoadRequestSchema = z.object({
 export type SkillsLoadRequest = z.infer<typeof SkillsLoadRequestSchema>;
 
 /**
- * Response schema for skills/load validation.
+ * Response schema for frontmcp/skills/load validation.
  */
 export const SkillsLoadResultSchema = z.object({
   skills: z.array(

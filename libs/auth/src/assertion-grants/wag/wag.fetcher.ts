@@ -2,7 +2,7 @@ import type { LookupAddress } from 'node:dns';
 
 import type { JSONWebKeySet } from 'jose';
 
-import { isRedirectResponse, readTextWithLimit, type PinnedFetch } from '@frontmcp/utils';
+import { isRedirectResponse, readTextWithLimit, ResponseTooLargeError, type PinnedFetch } from '@frontmcp/utils';
 
 import { fetchHasOwnDispatcher, fetchPinnedTo, resolveAndCheckHostname } from '../../cimd/cimd.validator';
 import { isWagLoopbackHost, wagKeyUrlProblem, wagLoopbackAllowed, type WagEntryContext } from './wag.config';
@@ -15,14 +15,28 @@ const ACCEPTED_MEDIA_TYPES = ['application/json', 'application/jwk-set+json'];
  * @experimental
  */
 export class WagFetchError extends Error {
+  /** The HTTP status of an answer that came and cannot be used; undefined when none came. */
+  readonly status?: number;
+  /** The wait in seconds that its `Retry-After` asked for. */
+  readonly retryAfterSeconds?: number;
+
   constructor(
     readonly url: string,
     detail: string,
-    options?: { cause?: unknown },
+    { status, retryAfterSeconds, ...options }: { cause?: unknown; status?: number; retryAfterSeconds?: number } = {},
   ) {
     super(`Fetching ${url} failed: ${detail}`, options);
     this.name = 'WagFetchError';
+    this.status = status;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
+}
+
+/** The wait a `Retry-After` header names, in seconds or as a date, which HTTP writes in GMT. */
+function retryAfterSecondsOf(header = ''): number | undefined {
+  if (/^\d{1,9}$/.test(header)) return Number(header);
+  const until = header.endsWith('GMT') ? Date.parse(header) : NaN;
+  return Number.isNaN(until) ? undefined : Math.max(Math.ceil((until - Date.now()) / 1000), 0);
 }
 
 /**
@@ -71,6 +85,7 @@ export async function fetchWagJson(url: string, scope: WagFetchScope = {}, deps:
   const controller = new AbortController();
   const timeoutMs = deps.timeoutMs ?? WAG_FETCH_TIMEOUT_MS;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let status: number | undefined;
   try {
     let addresses: LookupAddress[] | undefined;
     if (!isAllowedLoopback) {
@@ -88,23 +103,29 @@ export async function fetchWagJson(url: string, scope: WagFetchScope = {}, deps:
     });
     if (isRedirectResponse(response)) {
       await response.body?.cancel().catch(() => undefined);
-      throw new WagFetchError(url, `redirects are refused (HTTP ${response.status})`);
+      throw new WagFetchError(url, `redirects are refused (HTTP ${response.status})`, { status: response.status });
     }
     if (response.status !== 200) {
       await response.body?.cancel().catch(() => undefined);
-      throw new WagFetchError(url, `HTTP ${response.status}`);
+      throw new WagFetchError(url, `HTTP ${response.status}`, {
+        status: response.status,
+        retryAfterSeconds: retryAfterSecondsOf(response.headers.get('retry-after')?.trim()),
+      });
     }
     const mediaType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
     if (!ACCEPTED_MEDIA_TYPES.includes(mediaType)) {
       await response.body?.cancel().catch(() => undefined);
-      throw new WagFetchError(url, `content-type '${mediaType}' is not JSON`);
+      throw new WagFetchError(url, `content-type '${mediaType}' is not JSON`, { status: response.status });
     }
     const text = await readTextWithLimit(response, WAG_FETCH_MAX_BYTES);
+    status = response.status;
     return JSON.parse(text) as unknown;
   } catch (error) {
     if (error instanceof WagFetchError) throw error;
+    // An answer that is too large is one, unlike a body that broke off
+    if (error instanceof ResponseTooLargeError) status = 200;
     const detail = controller.signal.aborted ? `no response within ${timeoutMs} ms` : errorMessage(error);
-    throw new WagFetchError(url, detail, { cause: error });
+    throw new WagFetchError(url, detail, { cause: error, status });
   } finally {
     clearTimeout(timer);
   }
@@ -121,10 +142,12 @@ export async function fetchWagKeySet(
   deps: WagFetchDeps = {},
 ): Promise<JSONWebKeySet> {
   const document = await fetchWagJson(url, scope, deps);
-  if (!isObject(document) || !Array.isArray(document['keys'])) throw new WagFetchError(url, 'not a JWK Set');
+  if (!isObject(document) || !Array.isArray(document['keys']))
+    throw new WagFetchError(url, 'not a JWK Set', { status: 200 });
   const keys: unknown[] = document['keys'];
-  if (keys.length > WAG_MAX_KEYS) throw new WagFetchError(url, `${keys.length} keys, at most ${WAG_MAX_KEYS}`);
-  if (!keys.every(isObject)) throw new WagFetchError(url, 'a key is not a JSON object');
+  if (keys.length > WAG_MAX_KEYS)
+    throw new WagFetchError(url, `${keys.length} keys, at most ${WAG_MAX_KEYS}`, { status: 200 });
+  if (!keys.every(isObject)) throw new WagFetchError(url, 'a key is not a JSON object', { status: 200 });
   return { keys } as JSONWebKeySet;
 }
 

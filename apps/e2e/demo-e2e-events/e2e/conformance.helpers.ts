@@ -92,6 +92,11 @@ export class ConformanceServer {
     return new ConformanceServer(server, oauth, tokens);
   }
 
+  /** The streams the running test opened. */
+  get openStreams(): readonly OpenStream[] {
+    return this.streams;
+  }
+
   get baseUrl(): string {
     return this.server.info.baseUrl;
   }

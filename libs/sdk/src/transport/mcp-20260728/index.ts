@@ -9,6 +9,7 @@
  */
 export * from './protocol-20260728.constants';
 export * from './header-codec';
+export * from './request-headers';
 export * from './request-validation';
 export * from './request-cancellation';
 export * from './request-state';

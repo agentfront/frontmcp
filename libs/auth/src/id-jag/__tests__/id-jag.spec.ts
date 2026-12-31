@@ -222,6 +222,22 @@ describe('IdJagVerifier with discovery', () => {
     expect(elsewhere.requested).not.toContain(`${local}/jwks.json`);
   });
 
+  it('reads keys on this machine however the scheme of their address is written', async () => {
+    const asked: string[] = [];
+    const verifier = new IdJagVerifier(
+      issuersOf([entry({ jwks: undefined, jwksUri: 'HTTP://127.0.0.1:4000/jwks.json', issuer })]),
+      {
+        fetchFor: () => async (url: string | URL | Request) => {
+          asked.push(String(url));
+          return Response.json({ keys: [jwk] });
+        },
+      },
+    );
+
+    expect(await refusalOf(verifier, await idJag({ iss: issuer }))).toBeUndefined();
+    expect(asked).toHaveLength(1);
+  });
+
   it('asks for nothing for an ID-JAG of another issuer', async () => {
     const { verifier, requested } = discovering({});
     expect(await refusalOf(verifier, await idJag({ iss: 'https://evil.example' }))).toBe('untrusted_issuer');
@@ -377,6 +393,29 @@ describe('auth.assertionGrants options', () => {
   const messagesOf = (result: { error?: { issues: Array<{ message: string }> } }) =>
     (result.error?.issues ?? []).map((issue) => issue.message).join('; ');
 
+  it('gives two aud_tenant values one tenant only with resolvePerson', () => {
+    const issuers = [{ profile: 'id-jag', issuer: IDP, jwks: keys, audTenants: { a: 'acme', b: 'acme' } }];
+
+    const alone = assertionGrantsConfigSchema.safeParse({ issuers });
+    expect(messagesOf(alone)).toContain("audTenants gives tenant 'acme' to several aud_tenant values");
+    expect(messagesOf(alone)).toContain('resolvePerson');
+    expect(assertionGrantsConfigSchema.safeParse({ issuers, resolvePerson: () => false }).success).toBe(true);
+    expect(parse([{ issuer: IDP, jwks: keys, audTenants: { a: 'acme', b: 'globex' } }]).success).toBe(true);
+  });
+
+  it('takes samlIssuer with resolvePerson, for people of the provider, and for one organization', () => {
+    const entry = { profile: 'id-jag', issuer: IDP, jwks: keys, samlIssuer: 'https://saml.acme.example' };
+    const other = { ...entry, issuer: 'https://other.idp.example', subjectPrefix: 'other:' };
+    const problemsOf = (issuers: unknown[], rest: Record<string, unknown> = { resolvePerson: () => false }) =>
+      messagesOf(assertionGrantsConfigSchema.safeParse({ issuers, ...rest }));
+
+    expect(problemsOf([entry])).toBe('');
+    expect(problemsOf([entry], {})).toContain('samlIssuer needs auth.assertionGrants.resolvePerson');
+    expect(problemsOf([{ ...entry, subjects: 'server' }])).toContain("samlIssuer and subjects: 'server' contradict");
+    expect(problemsOf([entry, other])).toContain("samlIssuer 'https://saml.acme.example' is set by both");
+    expect(problemsOf([entry, other].map((each) => ({ ...each, organization: 'acme' })))).toBe('');
+  });
+
   it('needs a profile on every entry', () => {
     const result = assertionGrantsConfigSchema.safeParse({ issuers: [{ issuer: IDP, jwks: keys }] });
     expect(result.success).toBe(false);
@@ -524,7 +563,10 @@ describe('ID-JAG client', () => {
   }
 
   it('requests an ID-JAG with a token exchange at the identity provider', async () => {
-    const fetchMock = fakeFetch(200, { access_token: 'jag', token_type: 'N_A', issued_token_type: ID_JAG_TOKEN_TYPE });
+    const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const claims = { aud: AS, resource: RESOURCE, exp: Math.floor(Date.now() / 1000) + 300 };
+    const jag = `${part({ alg: 'ES256', typ: 'oauth-id-jag+jwt' })}.${part(claims)}.sig`;
+    const fetchMock = fakeFetch(200, { access_token: jag, token_type: 'N_A', issued_token_type: ID_JAG_TOKEN_TYPE });
 
     const answer = await requestIdJag({
       tokenEndpoint: `${IDP}/oauth2/token`,
@@ -537,7 +579,7 @@ describe('ID-JAG client', () => {
       fetch: fetchMock,
     });
 
-    expect(answer.access_token).toBe('jag');
+    expect(answer.access_token).toBe(jag);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe(`${IDP}/oauth2/token`);
     expect((init.headers as Record<string, string>)['authorization']).toBe(`Basic ${btoa('chat-client:shh')}`);

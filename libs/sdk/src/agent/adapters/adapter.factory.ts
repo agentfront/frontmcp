@@ -1,5 +1,5 @@
 import { isClass, type Type } from '@frontmcp/di';
-import { getEnv } from '@frontmcp/utils';
+import { getEnv, secretFromEnv } from '@frontmcp/utils';
 
 import {
   generateFallbacks,
@@ -99,7 +99,8 @@ export function resolveApiKey(
 
   // Environment variable
   if ('env' in config) {
-    const value = getEnv(config.env);
+    // An edge runtime gives the variable to `secretFromEnv` only
+    const value = getEnv(config.env) ?? secretFromEnv(config.env);
     if (!value) {
       throw new LlmAdapterError(`Environment variable ${config.env} is not set`, 'config', 'missing_env_var');
     }

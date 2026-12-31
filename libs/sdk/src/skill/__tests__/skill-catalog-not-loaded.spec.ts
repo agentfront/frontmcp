@@ -77,7 +77,7 @@ describe("the SDK's skill surfaces while a plugin's skills haven't loaded", () =
     await client?.close();
   });
 
-  it('answers skills/list, skills/search and skills/load with the retryable error', async () => {
+  it('answers skills/list, frontmcp/skills/search and frontmcp/skills/load with the retryable error', async () => {
     expectNotLoaded(await rejectionOf(client.listSkills()));
     expectNotLoaded(await rejectionOf(client.searchSkills('invoices')));
     expectNotLoaded(await rejectionOf(client.loadSkills(['invoices'])));

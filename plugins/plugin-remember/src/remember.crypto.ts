@@ -42,13 +42,6 @@ type ScopeKeySource =
 // Key Derivation
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Also reads a `process.env` that the browser build of `getEnv()` leaves alone, as Vercel's edge runtime has one. */
-function secretOfRuntime(name: string): string | undefined {
-  const { process: runtime } = globalThis as { process?: { env?: Record<string, unknown> } };
-  const value = secretFromEnv(name) ?? runtime?.env?.[name];
-  return typeof value === 'string' && value.trim().length > 0 ? value : undefined;
-}
-
 /**
  * Get the base secret for key derivation (used for user/global scopes).
  * Tries environment variables, falls back to persisted secret.
@@ -57,9 +50,9 @@ function secretOfRuntime(name: string): string | undefined {
  */
 async function getBaseSecret(): Promise<string> {
   return (
-    secretOfRuntime('REMEMBER_SECRET') ??
-    secretOfRuntime('MCP_MEMORY_SECRET') ??
-    secretOfRuntime('MCP_SESSION_SECRET') ??
+    secretFromEnv('REMEMBER_SECRET') ??
+    secretFromEnv('MCP_MEMORY_SECRET') ??
+    secretFromEnv('MCP_SESSION_SECRET') ??
     getOrCreatePersistedSecret()
   );
 }

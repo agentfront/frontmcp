@@ -10,6 +10,7 @@ export {
   isAuthError,
   isRemoteFailure,
   remoteHttpFailureOf,
+  surelyDidNotRun,
   type RemoteHttpFailure,
   type RetryOptions,
 } from './retry';

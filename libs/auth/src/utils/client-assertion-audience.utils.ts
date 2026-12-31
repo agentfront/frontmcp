@@ -1,11 +1,11 @@
-// The `aud` a client assertion may name (RFC 7523 §3): from the server's configuration, never the request Host alone.
+// The `aud` a client assertion must name (RFC 10070 §4): this server's issuer, from its configuration, never the request Host alone.
 
 /** Loopback names in `Host` form, which local development reaches a server under. */
 const LOOPBACK_HOSTNAMES = ['localhost', '127.0.0.1', '[::1]'];
 
 /** What a token request tells the client assertion audience rule. */
 export interface ClientAssertionAddress {
-  /** The issuer this server names for the request: the pinned one, else the request's own. */
+  /** The issuer this server's metadata publishes for the request: the pinned one, else the request's own. */
   requestIssuer: string;
   /** Whether `local.issuer`, `FRONTMCP_PUBLIC_URL` or `FRONTMCP_PUBLIC_HOST` pins the issuer. */
   issuerPinned: boolean;
@@ -23,25 +23,44 @@ export interface ClientAssertionEndpoint {
   requestEndpoint: string;
 }
 
-/** The issuers an assertion may name: the request's when configuration or loopback vouches, else expectedAudience's. */
+/**
+ * The issuers an assertion may name: the published one when configuration or loopback vouches for it, else
+ * expectedAudience's, with the published one when its host is one of theirs. Empty refuses every assertion.
+ */
 export function clientAssertionIssuers(address: ClientAssertionAddress): string[] {
-  if (address.issuerPinned || address.allowedHostsChecked || isLoopbackUrl(address.requestIssuer)) {
-    return [address.requestIssuer];
-  }
-  return [...address.audienceIssuers];
+  const { requestIssuer, audienceIssuers } = address;
+  if (address.issuerPinned || address.allowedHostsChecked || isLoopbackUrl(requestIssuer)) return [requestIssuer];
+  // Behind a proxy that ends TLS the published issuer can say http where expectedAudience says https
+  const requestHost = parseUrl(requestIssuer)?.host;
+  const isListedHost = requestHost !== undefined && audienceIssuers.some((url) => parseUrl(url)?.host === requestHost);
+  return [...new Set([...(isListedHost ? [requestIssuer] : []), ...audienceIssuers])];
 }
 
-/** Each issuer, its origin's token endpoint, and the request's token endpoint on that host; empty refuses them all. */
-export function clientAssertionAudiences(address: ClientAssertionAddress, endpoint: ClientAssertionEndpoint): string[] {
-  const audiences = new Set<string>();
-  const requestHost = parseUrl(endpoint.requestEndpoint)?.host;
-  for (const issuer of clientAssertionIssuers(address)) {
-    const issuerUrl = parseUrl(issuer);
-    if (issuerUrl) audiences.add(`${issuerUrl.origin}${endpoint.tokenPath}`);
-    audiences.add(issuer);
-    if (issuerUrl && requestHost === issuerUrl.host) audiences.add(endpoint.requestEndpoint);
-  }
-  return [...audiences];
+/** What the `aud` of a client assertion is compared with. */
+export interface ClientAssertionAudiences {
+  /** This server's issuer, the only value the `aud` may hold; several when it has several addresses. */
+  audiences: string[];
+  /** The token endpoint published beside that issuer and on its origin, which a listed client may name instead. */
+  publishedTokenEndpoint?: string;
+  /** Every spelling of this server's token endpoint, to tell an assertion for one apart in the log. */
+  tokenEndpoints: string[];
+}
+
+/** The issuers an assertion sent to `endpoint` may name, and the token endpoint a listed client may name instead. */
+export function clientAssertionAudiences(
+  address: ClientAssertionAddress,
+  { tokenPath, requestEndpoint }: ClientAssertionEndpoint,
+): ClientAssertionAudiences {
+  const audiences = clientAssertionIssuers(address);
+  const issuerOrigins = audiences.flatMap((issuer) => parseUrl(issuer)?.origin ?? []);
+  const isPublishedForIssuer =
+    audiences.includes(address.requestIssuer) &&
+    parseUrl(requestEndpoint)?.origin === parseUrl(address.requestIssuer)?.origin;
+  return {
+    audiences,
+    ...(isPublishedForIssuer && { publishedTokenEndpoint: requestEndpoint }),
+    tokenEndpoints: [...new Set([...issuerOrigins.map((origin) => `${origin}${tokenPath}`), requestEndpoint])],
+  };
 }
 
 /** Whether `value` is a URL on a loopback name. */

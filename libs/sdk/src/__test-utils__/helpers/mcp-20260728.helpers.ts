@@ -75,7 +75,7 @@ export async function rpc20260728(
   options: Rpc20260728Options = {},
 ): Promise<Rpc20260728Response> {
   const id = nextRequestId++;
-  const target = method === 'resources/read' ? params['uri'] : params['name'];
+  const target = params[method === 'resources/read' ? 'uri' : method.startsWith('tasks/') ? 'taskId' : 'name'];
   const body: JsonRpcMessage = {
     jsonrpc: '2.0',
     id,

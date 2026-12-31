@@ -22,6 +22,7 @@ import {
 } from '@frontmcp/protocol';
 
 import { annotationsForClient, callerClientProfile, type ClientNameSources } from '../../answer';
+import { callerOfInput, personEntriesOf } from '../../app/person-entries.utils';
 import { callSurfaceOf, isOfferedOnSurface } from '../../common/availability';
 import { InvalidInputError, InvalidMethodError } from '../../errors';
 import { listHookSlicesOf } from '../../hooks/own-app-slices';
@@ -188,6 +189,12 @@ export default class ResourceTemplatesListFlow extends FlowBase<typeof name> {
       for (const template of scopeTemplates) {
         // A template whose URI template another app registered first is never matched, so it is not listed either
         if (template.uriTemplate && this.scope.resources.findByUriTemplate(template.uriTemplate) !== template) continue;
+        templates.push({ ownerName: template.owner.id, template });
+      }
+
+      const { resources: personResources } = await personEntriesOf(this.scope, callerOfInput(this.rawInput));
+      for (const template of personResources.filter(({ isTemplate }) => isTemplate)) {
+        if (template.uriTemplate && this.scope.resources.findByUriTemplate(template.uriTemplate)) continue;
         templates.push({ ownerName: template.owner.id, template });
       }
 

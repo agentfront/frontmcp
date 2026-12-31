@@ -1,7 +1,7 @@
 /**
  * A skill's id names one skill: it is neither another skill's id nor another skill's `<skill-path>`.
  *
- * `skills/search`, `skills/load` and the Skilled OpenAPI meta-tools name a skill by its id (#629), and `skill://`
+ * `frontmcp/skills/search`, `frontmcp/skills/load` and the Skilled OpenAPI meta-tools name a skill by its id (#629), and `skill://`
  * names it by its path. When two skills have one id, or an id is another skill's path, one name means two skills, so
  * the registry refuses that state, for skills declared at startup and for `registerSkillContent`.
  */

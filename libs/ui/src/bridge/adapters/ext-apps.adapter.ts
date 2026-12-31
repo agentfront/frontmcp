@@ -15,6 +15,7 @@ import {
   WIDGET_CALL_META_KEY,
 } from '@frontmcp/uipack/bridge-runtime';
 
+import { withBothNames } from '../core/host-context-names';
 import { NoAnswerError } from '../core/no-answer.error';
 import type {
   AdapterConfig,
@@ -24,7 +25,6 @@ import type {
   ExtAppsInitializeResult,
   ExtAppsToolInputParams,
   ExtAppsToolResultParams,
-  HostContext,
   JsonRpcNotification,
   JsonRpcRequest,
   JsonRpcResponse,
@@ -408,14 +408,14 @@ export class ExtAppsAdapter extends BaseAdapter {
   }
 
   /**
-   * Handle a JSON-RPC request from the host. `ui/resource-teardown` means the host is about to
-   * unmount the widget: emit `bridge:teardown` for cleanup, then answer `{}` to the origin it came from.
+   * Answer a JSON-RPC request from the host, to the origin it came from. `ui/resource-teardown` means the host is about
+   * to unmount the widget: emit `bridge:teardown` for cleanup first.
    */
   private _handleHostRequest(request: JsonRpcRequest, origin: string): void {
-    if (request.method !== 'ui/resource-teardown') return;
-
-    this._emitBridgeEvent('bridge:teardown', {});
-    this._postMessage({ jsonrpc: '2.0', id: request.id, result: {} }, origin);
+    if (request.method === 'ui/resource-teardown') this._emitBridgeEvent('bridge:teardown', {});
+    const isKnown = request.method === 'ui/resource-teardown' || request.method === 'ping';
+    const answer = isKnown ? { result: {} } : { error: { code: METHOD_NOT_FOUND, message: 'Method not found' } };
+    this._postMessage({ jsonrpc: '2.0', id: request.id, ...answer }, origin);
   }
 
   /**
@@ -502,6 +502,8 @@ export class ExtAppsAdapter extends BaseAdapter {
     this._emitBridgeEvent('tool:result', {
       content: params.content,
       structuredContent: params.structuredContent,
+      ...(params.isError !== undefined && { isError: params.isError }),
+      ...(params._meta !== undefined && { _meta: params._meta }),
     });
   }
 
@@ -509,28 +511,7 @@ export class ExtAppsAdapter extends BaseAdapter {
    * Handle host context change notification.
    */
   private _handleHostContextChange(params: ExtAppsHostContextChangeParams): void {
-    const changes: Partial<HostContext> = {};
-
-    if (params.theme !== undefined) {
-      changes.theme = params.theme;
-    }
-    if (params.displayMode !== undefined) {
-      changes.displayMode = params.displayMode;
-    }
-    if (params.availableDisplayModes !== undefined) {
-      changes.availableDisplayModes = params.availableDisplayModes;
-    }
-    if (params.viewport !== undefined) {
-      changes.viewport = params.viewport;
-    }
-    if (params.locale !== undefined) {
-      changes.locale = params.locale;
-    }
-    if (params.timezone !== undefined) {
-      changes.timezone = params.timezone;
-    }
-
-    this._notifyContextChange(changes);
+    this._notifyContextChange(params);
   }
 
   /**
@@ -687,10 +668,7 @@ export class ExtAppsAdapter extends BaseAdapter {
 
       // Update host context
       if (result.hostContext) {
-        this._hostContext = {
-          ...this._hostContext,
-          ...result.hostContext,
-        };
+        this._hostContext = { ...this._hostContext, ...withBothNames(result.hostContext) };
       }
 
       // Trust the origin that successfully completed handshake

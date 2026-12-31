@@ -1,0 +1,4 @@
+{
+  // Without the `paths` of the repository, so that the packages are read as npm installs them
+  "compilerOptions": { "target": "es2022", "experimentalDecorators": true, "emitDecoratorMetadata": true }
+}

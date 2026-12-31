@@ -280,7 +280,7 @@ describe('ToolNotAllowedError', () => {
     });
 
     expect(error.message).toContain('no skill is active');
-    expect(error.message).toContain('send a skills/load request with activateSession: true');
+    expect(error.message).toContain('send a frontmcp/skills/load request with activateSession: true');
     expect(error.message).not.toContain('loadSkill');
     expect(error.reason).toBe('no_active_skill');
   });

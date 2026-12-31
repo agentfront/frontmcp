@@ -23,6 +23,7 @@ import { isExternalEntryRecord, unsupportedExternalEntry } from '../common/utils
 import { InvalidInstructionSourceError, InvalidSkillError } from '../errors';
 import { refuseClassHooks } from '../hooks/entry-class-hooks';
 import { skillFiles } from './skill-files';
+import { isHiddenFile } from './skill-hidden-files';
 
 /**
  * Collect skill metadata from a decorated class.
@@ -267,6 +268,16 @@ function buildExamplesTable(examples: SkillExampleInfo[]): string {
   return lines.join('\n');
 }
 
+/** The names in `dir`, in order, without the files and folders hidden in `root`. */
+async function publishedNames(dir: string, root = dir): Promise<string[]> {
+  const published: string[] = [];
+  // One after the other: a folder may hold thousands of files, and each takes calls to the file system
+  for (const name of (await skillFiles.readdir(dir)).sort()) {
+    if (!(await isHiddenFile(root, pathJoin(dir, name)))) published.push(name);
+  }
+  return published;
+}
+
 /**
  * Scan an examples/ directory for .md files organized by reference subdirectories.
  * Parses YAML frontmatter for name, description, reference, and level.
@@ -279,7 +290,7 @@ export async function resolveExamples(examplesDir: string): Promise<SkillExample
 
   let refDirs: string[];
   try {
-    refDirs = (await skillFiles.readdir(examplesDir)).sort();
+    refDirs = await publishedNames(examplesDir);
   } catch {
     return undefined;
   }
@@ -297,7 +308,7 @@ export async function resolveExamples(examplesDir: string): Promise<SkillExample
 
     let files: string[];
     try {
-      files = (await skillFiles.readdir(refPath)).filter((f: string) => f.endsWith('.md')).sort();
+      files = (await publishedNames(refPath, examplesDir)).filter((f) => f.endsWith('.md'));
     } catch {
       continue;
     }
@@ -355,7 +366,7 @@ export async function resolveReferences(refsDir: string): Promise<SkillReference
 
   let files: string[];
   try {
-    files = (await skillFiles.readdir(refsDir)).filter((f: string) => f.endsWith('.md')).sort();
+    files = (await publishedNames(refsDir)).filter((f) => f.endsWith('.md'));
   } catch {
     return undefined;
   }
@@ -555,7 +566,7 @@ export function generateNextSteps(
   allToolsAvailable: boolean,
 ): string {
   if (skills.length === 0) {
-    return 'No skills were loaded. Find available skills with the skills/search request.';
+    return 'No skills were loaded. Find available skills with the frontmcp/skills/search request.';
   }
 
   if (!allToolsAvailable) {

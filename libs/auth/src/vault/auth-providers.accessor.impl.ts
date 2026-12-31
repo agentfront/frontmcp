@@ -15,6 +15,7 @@ import {
   CredentialStoreUnavailableError,
 } from '../errors/auth-internal.errors';
 import { credentialSchema, type Credential } from '../session';
+import { withStoreLock } from '../utils/store-lock';
 import { qualifiedUser, type UserStoreOwner } from '../utils/user-store-owner';
 import type { AuthProvidersAccessor, CredentialOriginsSource } from './auth-providers.accessor';
 import type { AuthProvidersRegistry, NormalizedProviderConfig } from './auth-providers.registry';
@@ -34,7 +35,6 @@ import {
   UNIDENTIFIED_SESSION_PREFIX,
   type AuthProvidersVault,
   type CredentialOutsideVault,
-  type CredentialVaultLock,
   type RevokedUpstream,
 } from './auth-providers.vault';
 import type { CredentialCache } from './credential-cache';
@@ -92,9 +92,6 @@ const STALE_REFRESH = Symbol('stale refresh');
 /** The refreshes running per caller and provider, on each vault. */
 const refreshesOfVaults = new WeakMap<object, Map<string, RunningRefresh>>();
 
-/** How long a wait for a lock lasts at most before it looks again, in ms. */
-const MAX_LOCK_POLL_MS = 250;
-
 let unappliedGetOptionsNoted = false;
 
 /** Say once per process that `get()` was given `scopes` or `timeout`, which it accepts but does not apply yet. */
@@ -129,10 +126,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 /** A copy the refresh function can't change, so the credential it was given is still known after it ran. */
 function copyOf<T extends Credential | undefined>(credential: T): T {
   return credential === undefined ? credential : structuredClone(credential);
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**
@@ -508,12 +501,12 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
    * store can't take it atomically or fails to.
    */
   private oneChangeAtATime<T>(change: () => Promise<T>): Promise<T> {
+    const { sessionId } = this.context;
     const changes = changesOfVaults.get(this.vault) ?? new Turns();
     changesOfVaults.set(this.vault, changes);
-    const callerKey =
-      this.userId !== undefined ? `user:${JSON.stringify(this.userId)}` : `session:${this.context.sessionId}`;
+    const callerKey = this.userId !== undefined ? `user:${JSON.stringify(this.userId)}` : `session:${sessionId}`;
     const locked = this.source
-      ? () => this.withStoreLock(() => this.vault.lockChanges(this.context.sessionId, this.userId), change)
+      ? () => withStoreLock(() => this.vault.lockChanges(sessionId, this.userId), this.vault.lockTtl, change)
       : change;
     return changes.take(callerKey, locked);
   }
@@ -580,8 +573,9 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     const refreshing = copyOf(
       (await this.loadFromVault(target, config))?.credential ?? this.cache.get(target.name)?.credential,
     );
-    return this.withStoreLock(
+    return withStoreLock(
       () => this.vault.lockRefresh(this.context.sessionId, target.name, config.scope, this.userId),
+      this.vault.lockTtl,
       async () => {
         if ((await this.changeMarkOf(config)) !== mark) return this.liveFromVault(target, config);
         return (
@@ -591,32 +585,6 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
       },
       () => this.keptInstead(target, config, refreshing),
     );
-  }
-
-  /**
-   * Run `work` holding the lock `take` takes, waiting while another holder has it; `meanwhile` may answer instead after
-   * each wait. The lock lapses after `lockTtl`, so a holder that stopped blocks no longer; after twice that, `work` runs
-   * without it.
-   */
-  private async withStoreLock<R>(
-    take: () => Promise<CredentialVaultLock | null | undefined>,
-    work: () => Promise<R>,
-    meanwhile?: () => Promise<R | null>,
-  ): Promise<R> {
-    const giveUpAt = Date.now() + 2 * this.vault.lockTtl;
-    for (let attempt = 0; ; attempt++) {
-      const lock = await take();
-      if (lock !== null || Date.now() >= giveUpAt) {
-        try {
-          return await work();
-        } finally {
-          await lock?.release();
-        }
-      }
-      await delay(Math.min(25 * 2 ** attempt, MAX_LOCK_POLL_MS));
-      const answer = await meanwhile?.();
-      if (answer) return answer;
-    }
   }
 
   private async refreshFrom(

@@ -196,7 +196,10 @@ describe('a large input', () => {
   });
 
   it('names the first problems of a large list in a search for skills', async () => {
-    const { message } = await rpc20260728(handler, 'skills/search', { query: 'list', tags: Array(5_000).fill(1) });
+    const { message } = await rpc20260728(handler, 'frontmcp/skills/search', {
+      query: 'list',
+      tags: Array(5_000).fill(1),
+    });
     const problem = 'params.tags.0: Invalid input: expected string, received number';
 
     expect(message.error?.code).toBe(-32602);
@@ -215,7 +218,7 @@ describe('a large input', () => {
     let session: Record<string, string>;
 
     async function search(params: object): Promise<{ result?: unknown; error: Problem }> {
-      const text = await (await post({ method: 'skills/search', params }, session)).text();
+      const text = await (await post({ method: 'frontmcp/skills/search', params }, session)).text();
       return JSON.parse(/^data: (.*)$/m.exec(text)?.[1] ?? text);
     }
 

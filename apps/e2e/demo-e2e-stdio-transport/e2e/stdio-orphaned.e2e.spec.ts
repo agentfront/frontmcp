@@ -103,6 +103,34 @@ describe('stdio server without its client', () => {
     expect(fs.readFileSync(shutdownMarker, 'utf8')).toBe('shutdown');
   }, 60_000);
 
+  it('does not wait for an open events/stream when stdin closes', async () => {
+    server = StdioJsonRpcProcess.start('src/stdio-orphan-entrypoint.ts', projectPath, {
+      SHUTDOWN_MARKER: shutdownMarker,
+    });
+    server.send({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'events/stream',
+      params: {
+        name: 'note.edited',
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+          'io.modelcontextprotocol/clientInfo': { name: 'orphan-e2e', version: '1.0' },
+          'io.modelcontextprotocol/clientCapabilities': {},
+        },
+      },
+    });
+    await server.waitFor(({ method }) => method === 'notifications/events/active');
+
+    const closedAt = Date.now();
+    const exitCode = await server.closeStdin();
+
+    // A reply that is owed holds the exit for up to 2 seconds
+    expect(Date.now() - closedAt).toBeLessThan(1_500);
+    expect(exitCode).toBe(0);
+    expect(fs.readFileSync(shutdownMarker, 'utf8')).toBe('shutdown');
+  }, 60_000);
+
   it('runs the shutdown phase and exits within a bounded time when its parent dies and stdin stays open', async () => {
     const pidFile = path.join(directory, 'pids.json');
     server = StdioJsonRpcProcess.start('src/stdio-orphan-parent.ts', projectPath, {

@@ -28,13 +28,14 @@ export function transparentPrincipalIssuer(auth: IssuerSource, tokenIssuer: stri
 
 /**
  * The principal the server decided for a caller, when it is not the one the claims alone name: a `principal` resolver
- * changed it, or the token was issued for a workload or is a static key.
+ * changed it, or the token was issued for a workload or is a static key. `detection` is how the claims are read later.
  */
 export function decidedPrincipalOf(
   authInfo: Partial<AuthInfo>,
   claims: Readonly<Record<string, unknown>>,
+  detection?: Parameters<typeof detectPrincipal>[1],
 ): AuthPrincipal | undefined {
   const principal = authInfo.extra?.['principal'];
   if (!isAuthPrincipal(principal)) return undefined;
-  return JSON.stringify(principal) === JSON.stringify(detectPrincipal(claims)) ? undefined : principal;
+  return JSON.stringify(principal) === JSON.stringify(detectPrincipal(claims, detection)) ? undefined : principal;
 }

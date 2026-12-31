@@ -262,7 +262,7 @@ describe('the session of a request to a persistent session', () => {
   it('is limited to the tools of a skill its client activates', async () => {
     const { call } = await startInstance();
 
-    const loaded = await call('skills/load', {
+    const loaded = await call('frontmcp/skills/load', {
       skillIds: ['look-around'],
       activateSession: true,
       policyMode: 'strict',

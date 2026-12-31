@@ -3,9 +3,9 @@
  *
  * Boots the skills fixture in authorities mode (transparent IdP + authorities
  * engine, AUTHORITIES_MODE=1) and verifies the `admin-gated` skill is:
- *   - DENIED on direct load for an unauthorized caller (skills/load → -32003),
+ *   - DENIED on direct load for an unauthorized caller (frontmcp/skills/load → -32003),
  *     and read as an unknown skill at skill://admin-gated/SKILL.md (-32602), and
- *   - HIDDEN from discovery (skills/search, skills/list) for an
+ *   - HIDDEN from discovery (frontmcp/skills/search, skills/list) for an
  *     unauthorized caller,
  * while an `admin` caller can both discover and load it. Skills WITHOUT
  * authorities (e.g. review-pr) remain visible and loadable for everyone.
@@ -80,13 +80,13 @@ describe('Skill Authorities E2E', () => {
   }
 
   // ============================================================
-  // Direct load deny (skills/load)
+  // Direct load deny (frontmcp/skills/load)
   // ============================================================
 
-  describe('skills/load — direct load deny', () => {
+  describe('frontmcp/skills/load — direct load deny', () => {
     it('allows an admin to load the gated skill', async () => {
       const client = await connectWithClaims({ sub: 'admin', roles: ['admin'] });
-      const res = await client.raw.request(rpc('skills/load', { skillIds: ['admin-gated'] }));
+      const res = await client.raw.request(rpc('frontmcp/skills/load', { skillIds: ['admin-gated'] }));
       expect(res.error).toBeUndefined();
       const result = res.result as { skills: Array<{ id: string }> };
       expect(result.skills.map((s) => s.id)).toContain('admin-gated');
@@ -95,7 +95,7 @@ describe('Skill Authorities E2E', () => {
 
     it('denies a non-admin from loading the gated skill (-32003)', async () => {
       const client = await connectWithClaims({ sub: 'viewer', roles: ['viewer'] });
-      const res = await client.raw.request(rpc('skills/load', { skillIds: ['admin-gated'] }));
+      const res = await client.raw.request(rpc('frontmcp/skills/load', { skillIds: ['admin-gated'] }));
       expect(res.error).toBeDefined();
       expect(res.error?.code).toBe(-32003);
       await client.disconnect();
@@ -103,7 +103,7 @@ describe('Skill Authorities E2E', () => {
 
     it('allows everyone to load a skill without authorities (review-pr)', async () => {
       const client = await connectWithClaims({ sub: 'viewer', roles: ['viewer'] });
-      const res = await client.raw.request(rpc('skills/load', { skillIds: ['review-pr'] }));
+      const res = await client.raw.request(rpc('frontmcp/skills/load', { skillIds: ['review-pr'] }));
       expect(res.error).toBeUndefined();
       const result = res.result as { skills: Array<{ id: string }> };
       expect(result.skills.map((s) => s.id)).toContain('review-pr');
@@ -140,22 +140,22 @@ describe('Skill Authorities E2E', () => {
   });
 
   // ============================================================
-  // Discovery filtering (skills/search + skills/list)
+  // Discovery filtering (frontmcp/skills/search + skills/list)
   // ============================================================
 
   describe('Discovery filtering', () => {
-    it('hides the gated skill from a non-admin in skills/search', async () => {
+    it('hides the gated skill from a non-admin in frontmcp/skills/search', async () => {
       const client = await connectWithClaims({ sub: 'viewer', roles: ['viewer'] });
-      const res = await client.raw.request(rpc('skills/search', { query: 'admin restricted workflow' }));
+      const res = await client.raw.request(rpc('frontmcp/skills/search', { query: 'admin restricted workflow' }));
       expect(res.error).toBeUndefined();
       const result = res.result as { skills: Array<{ id: string }> };
       expect(result.skills.map((s) => s.id)).not.toContain('admin-gated');
       await client.disconnect();
     });
 
-    it('shows the gated skill to an admin in skills/search', async () => {
+    it('shows the gated skill to an admin in frontmcp/skills/search', async () => {
       const client = await connectWithClaims({ sub: 'admin', roles: ['admin'] });
-      const res = await client.raw.request(rpc('skills/search', { query: 'admin restricted workflow' }));
+      const res = await client.raw.request(rpc('frontmcp/skills/search', { query: 'admin restricted workflow' }));
       expect(res.error).toBeUndefined();
       const result = res.result as { skills: Array<{ id: string }> };
       expect(result.skills.map((s) => s.id)).toContain('admin-gated');

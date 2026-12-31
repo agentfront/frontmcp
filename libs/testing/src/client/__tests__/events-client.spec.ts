@@ -2,7 +2,7 @@
  * `mcp.events` sends the MCP Events requests through the client's transport, holds `events/stream` open over
  * Streamable HTTP, and turns a refusal into an `EventRequestError`.
  */
-import { EventRequestError } from '@frontmcp/sdk';
+import { EventRequestError, EventsNotSupportedError } from '@frontmcp/sdk';
 
 import { StreamableHttpTransport } from '../../transport/streamable-http.transport';
 import { McpTestClient } from '../mcp-test-client';
@@ -14,6 +14,7 @@ interface JsonRpcRequestBody {
 }
 
 const SUBSCRIPTION_ID = 'io.modelcontextprotocol/subscriptionId';
+const EVENTS = { extensions: { 'io.modelcontextprotocol/events': {} } };
 const encoder = new TextEncoder();
 /** The headers of the last request of each method. */
 const headersByMethod = new Map<string, Record<string, string>>();
@@ -49,11 +50,15 @@ function stubFetch(): JsonRpcRequestBody[] {
     const reply = (result: unknown) => jsonResponse({ jsonrpc: '2.0', id: body.id, result });
     switch (body.method) {
       case 'initialize':
-        return reply({ protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'test', version: '1' } });
+        return reply({
+          protocolVersion: '2025-06-18',
+          capabilities: EVENTS,
+          serverInfo: { name: 'test', version: '1' },
+        });
       case 'subscriptions/listen':
         return reply({});
       case 'server/discover':
-        return reply({ supportedVersions: ['2026-07-28'], capabilities: {}, _meta: {} });
+        return reply({ supportedVersions: ['2026-07-28'], capabilities: EVENTS, _meta: {} });
       case 'events/list':
         return reply({
           events: [{ name: 'order.created', delivery: ['poll', 'push'], inputSchema: {}, payloadSchema: {} }],
@@ -143,10 +148,20 @@ describe('McpTestClient events', () => {
     });
   });
 
+  it('sends no events request to a server that does not announce the extension', async () => {
+    const client = new McpTestClient({ baseUrl: 'http://localhost:3003' });
+    const request = jest.spyOn(client as unknown as { request: () => Promise<unknown> }, 'request');
+    jest.spyOn(client, 'capabilities', 'get').mockReturnValue({});
+
+    await expect(client.events.list()).rejects.toBeInstanceOf(EventsNotSupportedError);
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it('polls over HTTP+SSE, which cannot hold a stream, and turns a refusal into an EventRequestError', async () => {
     stubFetch();
     const client = new McpTestClient({ baseUrl: 'http://localhost:3003', transport: 'sse' });
     const events = client.events;
+    jest.spyOn(client, 'capabilities', 'get').mockReturnValue(EVENTS);
     jest.spyOn(client as unknown as { request: () => Promise<unknown> }, 'request').mockResolvedValueOnce({
       success: false,
       error: { code: -32023, message: 'Not served', data: { kind: 'event' } },

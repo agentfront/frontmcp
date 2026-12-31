@@ -1,7 +1,7 @@
 /**
  * Shared test helpers for skills MCP protocol methods.
  *
- * Provides typed wrappers for skills/search, skills/load, and skills/list
+ * Provides typed wrappers for frontmcp/skills/search, frontmcp/skills/load, and skills/list
  * JSON-RPC methods used across E2E tests.
  */
 
@@ -33,7 +33,7 @@ export function resetRequestId(): void {
 }
 
 /**
- * Search for skills via the skills/search MCP protocol method.
+ * Search for skills via the frontmcp/skills/search MCP protocol method.
  */
 export async function searchSkills(
   mcp: McpRawClient,
@@ -42,27 +42,27 @@ export async function searchSkills(
   const response = await mcp.raw.request({
     jsonrpc: '2.0' as const,
     id: nextId++,
-    method: 'skills/search',
+    method: 'frontmcp/skills/search',
     params,
   });
   if (response.error) {
-    throw new Error(`skills/search error: ${response.error.message}`);
+    throw new Error(`frontmcp/skills/search error: ${response.error.message}`);
   }
   return response.result ?? {};
 }
 
 /**
- * Load skills via the skills/load MCP protocol method.
+ * Load skills via the frontmcp/skills/load MCP protocol method.
  */
 export async function loadSkills(mcp: McpRawClient, params: Record<string, unknown>): Promise<Record<string, unknown>> {
   const response = await mcp.raw.request({
     jsonrpc: '2.0' as const,
     id: nextId++,
-    method: 'skills/load',
+    method: 'frontmcp/skills/load',
     params,
   });
   if (response.error) {
-    throw new Error(`skills/load error: ${response.error.message}`);
+    throw new Error(`frontmcp/skills/load error: ${response.error.message}`);
   }
   return response.result ?? {};
 }

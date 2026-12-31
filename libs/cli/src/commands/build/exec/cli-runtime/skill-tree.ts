@@ -10,6 +10,7 @@ import * as path from 'path';
 import { cp, ensureDir, fileExists, lstat, readdir, rm, writeFile } from '@frontmcp/utils';
 
 import type { PluginEmitterBundleSkillInput, PluginEmitterSkillInput } from './plugin-emitter';
+import { withoutHiddenFiles } from './skill-files';
 import { composeSkillMd, readSkillInstructions } from './skill-md-compose';
 
 const MAX_FOLDER_LENGTH = 64;
@@ -128,7 +129,7 @@ export async function planSkills(
         relPath: path.relative(layout.root, dest),
         write: async () => {
           await ensureDir(skillDir);
-          if (await fileExists(source)) await cp(source, dest, { recursive: true });
+          if (await fileExists(source)) await cp(source, dest, { recursive: true, filter: withoutHiddenFiles(source) });
         },
       });
     }

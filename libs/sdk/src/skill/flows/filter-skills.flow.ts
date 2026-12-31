@@ -48,8 +48,8 @@ const { Stage } = FlowHooksOf<'skills:filter'>(name);
 /**
  * Decides which of the given skills the current caller may discover or load.
  *
- * Every skill surface runs it before serving skills: MCP `skills/search`, `skills/list` and
- * `skills/load`, the SEP-2640 `skill://` resources and the HTTP `/skills` API. A skill the flow
+ * Every skill surface runs it before serving skills: MCP `frontmcp/skills/search`, `skills/list` and
+ * `frontmcp/skills/load`, the SEP-2640 `skill://` resources and the HTTP `/skills` API. A skill the flow
  * drops is treated as absent there: left out of listings and not found when named.
  *
  * `filterSkills` is the extension point: hook it with `Will`/`Did`/`Around` and replace

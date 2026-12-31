@@ -7,7 +7,14 @@ import {
   RemoteToolNotFoundError,
 } from '../../../errors';
 import { McpStatelessError } from '../../../transport/mcp-20260728';
-import { isConnectionError, isRemoteFailure, isTransientError, remoteHttpFailureOf, withRetry } from '../retry';
+import {
+  isConnectionError,
+  isRemoteFailure,
+  isTransientError,
+  remoteHttpFailureOf,
+  surelyDidNotRun,
+  withRetry,
+} from '../retry';
 
 function httpError(status: number, retryAfterMs?: number): McpStatelessError {
   return new McpStatelessError(-32603, `HTTP ${status}: boom`, undefined, { status, retryAfterMs });
@@ -82,6 +89,25 @@ describe('the words of an answer', () => {
   it('make no reconnect of an HTTP error, while a closed connection does', () => {
     expect(isConnectionError(new McpStatelessError(-32603, 'connection lost', undefined, { status: 500 }))).toBe(false);
     expect(isConnectionError(new SdkError(SdkErrorCode.ConnectionClosed, 'Connection closed'))).toBe(true);
+  });
+});
+
+describe('surelyDidNotRun', () => {
+  const fetchFailure = (code: string) =>
+    new RemoteToolExecutionError('crm', 'pay', new TypeError('fetch failed', { cause: { code } }));
+
+  it.each([
+    ['a refused connection', fetchFailure('ECONNREFUSED'), true],
+    ['an unknown host', fetchFailure('ENOTFOUND'), true],
+    ['HTTP 429', httpError(429), true],
+    ['HTTP 503 with Retry-After', httpError(503, 0), true],
+    ['HTTP 503 without it', httpError(503), false],
+    ['HTTP 500 with Retry-After', httpError(500, 10), false],
+    ['a connection that dropped', fetchFailure('ECONNRESET'), false],
+    ['a closed socket', fetchFailure('UND_ERR_SOCKET'), false],
+    ['a JSON-RPC error that quotes a code', new McpError(-32603, 'ECONNREFUSED'), false],
+  ])('tells about %s', (_name, error, expected) => {
+    expect(surelyDidNotRun(error)).toBe(expected);
   });
 });
 

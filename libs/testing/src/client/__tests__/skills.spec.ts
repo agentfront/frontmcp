@@ -41,7 +41,10 @@ function stubFetch(answer: (method: string, params: Record<string, unknown>) => 
         ? {
             result: {
               protocolVersion: '2025-11-25',
-              capabilities: { resources: {} },
+              capabilities: {
+                resources: {},
+                extensions: { 'io.modelcontextprotocol/skills': { directoryRead: true } },
+              },
               serverInfo: { name: 'test', version: '1.0.0' },
             },
           }

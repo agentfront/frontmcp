@@ -60,6 +60,37 @@ node server.js
 
 A server whose process registered no TracerProvider registers one at startup that sends each span to `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) over OTLP/HTTP (BC2-048); it needs `@opentelemetry/exporter-trace-otlp-http` and `@opentelemetry/sdk-trace` installed, and the exporter reads the other `OTEL_EXPORTER_OTLP_*` variables. `tracing: { exportFromEnv: false }` exports nothing for the variable alone, as 1.x did.
 
+#### On a Cloudflare Worker
+
+The same variables turn the export on in a Worker, with FrontMCP's own exporter: install `@opentelemetry/sdk-trace`, and not `@opentelemetry/exporter-trace-otlp-http`. `frontmcp build --target cloudflare` bundles it when it is installed and the config names `observability`. An entry of your own with `createEdgeMcp()` hands both packages over, because `require()` finds nothing in a Worker's bundle:
+
+```typescript
+import * as sdkTrace from '@opentelemetry/sdk-trace';
+
+import { createEdgeMcp } from '@frontmcp/edge';
+import * as observability from '@frontmcp/observability';
+import { registerOptionalModule } from '@frontmcp/sdk';
+
+registerOptionalModule('@frontmcp/observability', observability);
+registerOptionalModule('@opentelemetry/sdk-trace', sdkTrace);
+
+export default createEdgeMcp({
+  info: { name: 'my-worker', version: '1.0.0' },
+  apps: [MyApp],
+  auth: { mode: 'public' },
+  observability: { tracing: true },
+});
+```
+
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` in `[vars]`, and the collector's key with `npx wrangler secret put OTEL_EXPORTER_OTLP_HEADERS` (`x-api-key=...`).
+
+- **Each request sends its own spans** in one `POST` of OTLP/JSON, 0.1 to 0.2 seconds after the last one ended, through the platform's `waitUntil`: the client does not wait. A request that goes on for long sends what it has every 5 seconds, or at 512 spans.
+- **A collector that is down costs no call.** An export may take 10 seconds, or less with `OTEL_EXPORTER_OTLP_TIMEOUT` (milliseconds). When the collector was not reached, redirects, or answers `408`, `429`, `502`, `503` or `504`, the spans go with a later request: after 5 seconds, or after the wait its `Retry-After` names, a minute at most. After any other refusal they are dropped. An isolate keeps up to 2,048 spans and 8 million characters, drops the oldest beyond that, and loses what it holds when Cloudflare ends it.
+- **Each export is a subrequest**, one for spans and one for an `otlp` log sink, and counts toward the limit of the Worker's plan.
+- **An export has a limited size**: one span, or several of up to a million characters together. A text in it (a name, an attribute, an error's stack) has up to 32,768 characters. After a `413` the spans go in smaller exports, so that only a span that is too large by itself is dropped.
+- The endpoint needs its scheme, `http://` or `https://`: without it the server logs a warning and exports no traces.
+- `OTEL_EXPORTER_OTLP_PROTOCOL` and `_COMPRESSION` have no effect there, and neither does `setupOTel()`, which needs Node.js.
+
 ### Option C: Your own OTel SDK
 
 ```typescript

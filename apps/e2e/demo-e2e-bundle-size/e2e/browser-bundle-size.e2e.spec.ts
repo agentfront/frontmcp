@@ -295,8 +295,16 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +600 and +600: a widget page belongs to the tool that clients can call, with 512 bytes to spare
   // Then +8,025 and +8,025: the repairs for 2.0.0-rc.4 (state per server name, limits on what the server reads,
   // approvals per call, remote tools, sessions, jobs and widgets), with 512 bytes to spare
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_643_955 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_651_836 },
+  // Then +605 and +606: #2364, #2356, and MCP Events over HTTP with a position for each event, with 512 bytes to spare
+  // Then +2,447 and +2,443: tasks of remote apps, the entries of skills and the pages of remote apps, with 512 bytes to
+  // spare
+  // Then +8,171 and +8,174: people signed in at remote apps through their identity provider, and machine clients whose
+  // work ends with them, with 512 bytes to spare
+  // Then +661 and +661: secrets on edge runtimes, and the length of the key for requestState, with 512 bytes to spare
+  // Then +903 and +905: headers compared for a tool that only its call finds, and tokens for remote apps that end with
+  // the client session, with 512 bytes to spare
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_656_742 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_664_625 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

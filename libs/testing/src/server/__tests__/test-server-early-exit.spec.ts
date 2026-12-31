@@ -48,8 +48,9 @@ require('node:http').createServer((req, res) => res.writeHead(first ? 403 : 200)
     const server = await TestServer.start({ command: `node ${script}`, startupTimeout: 20_000 });
     await server.stop();
 
-    const [taken, used] = fs.readFileSync(ports, 'utf8').trim().split('\n').map(Number);
-    expect(used).toBe(server.info.port);
-    expect(used).not.toBe(taken);
+    // More than two when another program holds the next port
+    const tried = fs.readFileSync(ports, 'utf8').trim().split('\n').map(Number);
+    expect(tried.length).toBeGreaterThan(1);
+    expect(tried.at(-1)).toBe(server.info.port);
   }, 60_000);
 });

@@ -1,5 +1,5 @@
 /**
- * E2E Tests for skills/load Flow
+ * E2E Tests for frontmcp/skills/load Flow
  *
  * Tests skill loading functionality:
  * - Loading skill by ID/name

@@ -15,6 +15,7 @@
 import { randomUUID } from '@frontmcp/utils';
 
 import { AuthFlowError } from '../errors/auth-internal.errors';
+import { type ExistingGrant } from './authorization.store';
 import { type GrantTimes } from './grant-times';
 import { type PendingLoginState } from './pending-login';
 
@@ -173,6 +174,9 @@ export interface FederatedAuthSession {
   /** On an "authorize this app" link that asks for a sign-in: the user the link was made for, who must sign in. */
   incrementalSubject?: { sub: string; subjectIssuer?: string };
 
+  /** On an "authorize this app" link: the grant it expands (see `PendingAuthorizationRecord.existingGrant`). */
+  existingGrant?: ExistingGrant;
+
   /**
    * When the grant it completes started and its user signed in: the sign-in on this server, the provider's when the
    * provider names the user, or the grant an "authorize this app" link expands without a sign-in.
@@ -227,6 +231,7 @@ export interface FederatedAuthSessionRecord {
   signinBinding?: string;
   authorizedAppIds?: string[];
   incrementalSubject?: { sub: string; subjectIssuer?: string };
+  existingGrant?: ExistingGrant;
   grantTimes?: GrantTimes;
   clientAuthMethod?: string;
   clientName?: string;
@@ -294,6 +299,8 @@ export interface FederatedAuthSessionCreateParams {
   authorizedAppIds?: string[];
   /** The user who must sign in (see `FederatedAuthSession.incrementalSubject`). */
   incrementalSubject?: { sub: string; subjectIssuer?: string };
+  /** The grant it expands (see `FederatedAuthSession.existingGrant`). */
+  existingGrant?: ExistingGrant;
   /** The times of its grant (see `FederatedAuthSession.grantTimes`). */
   grantTimes?: GrantTimes;
   /** How the client authenticates (see `FederatedAuthSession.clientAuthMethod`). */
@@ -401,6 +408,7 @@ export class InMemoryFederatedAuthSessionStore implements FederatedAuthSessionSt
       signinBinding: params.signinBinding,
       authorizedAppIds: params.authorizedAppIds,
       ...(params.incrementalSubject && { incrementalSubject: params.incrementalSubject }),
+      ...(params.existingGrant && { existingGrant: params.existingGrant }),
       ...(params.grantTimes && { grantTimes: params.grantTimes }),
       clientAuthMethod: params.clientAuthMethod,
       clientName: params.clientName,
@@ -456,6 +464,7 @@ export function createFederatedAuthSession(
     signinBinding: params.signinBinding,
     authorizedAppIds: params.authorizedAppIds,
     ...(params.incrementalSubject && { incrementalSubject: params.incrementalSubject }),
+    ...(params.existingGrant && { existingGrant: params.existingGrant }),
     ...(params.grantTimes && { grantTimes: params.grantTimes }),
     clientAuthMethod: params.clientAuthMethod,
     clientName: params.clientName,

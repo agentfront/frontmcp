@@ -37,6 +37,8 @@ export const MCP_ERROR_CODES = {
   INTERNAL_ERROR: -32603,
   /** Parse error (-32700) */
   PARSE_ERROR: -32700,
+  /** The headers of a request disagree with its body (-32020, MCP 2026-07-28) */
+  HEADER_MISMATCH: -32020,
   /** The request needs a client capability the client did not declare (-32021, MCP 2026-07-28) */
   MISSING_REQUIRED_CLIENT_CAPABILITY: -32021,
 } as const;

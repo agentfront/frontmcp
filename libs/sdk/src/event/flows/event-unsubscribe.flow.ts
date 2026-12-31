@@ -2,9 +2,9 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import { UnsubscribeEventRequestSchema, UnsubscribeEventResultSchema, type AuthInfo } from '@frontmcp/protocol';
 
 import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
-import { EventForbiddenError } from '../../errors';
-import { callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-dialect';
-import { eventSubscriberOf, type EventSubscriberIdentity } from '../event-subscriber';
+import { answerWithoutSubscription, callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-dialect';
+import { webhookOwnerOf } from '../event-gates';
+import { type EventSubscriberIdentity } from '../event-subscriber';
 import type EventRegistry from '../event.registry';
 import {
   subscriptionWithoutSecrets,
@@ -25,7 +25,7 @@ const stateSchema = z.object({
   owner: z.any() as z.ZodType<EventSubscriberIdentity>,
   /** The id the request names, derived from the caller, the callback, the event and its arguments. */
   subscriptionId: z.string(),
-  /** The subscription this request removed, without its signing secrets; undefined when none matched, which succeeds too. */
+  /** The subscription this request removed, without its signing secrets; undefined when none matched. */
   removed: z.any() as z.ZodType<EventSubscriptionWithoutSecrets | undefined>,
 });
 
@@ -51,7 +51,7 @@ declare global {
 const name = 'events:unsubscribe' as const;
 const { Stage } = FlowHooksOf<'events:unsubscribe'>(name);
 
-/** `events/unsubscribe`: remove the caller's subscription. Removing one that does not exist succeeds too. */
+/** `events/unsubscribe`: remove the caller's subscription. One that does not exist is `NotFound`, or `{}` in the design sketch. */
 @Flow({
   name,
   plan,
@@ -90,13 +90,8 @@ export default class EventUnsubscribeFlow extends FlowBase<typeof name> {
   @Stage('requireSubscriber')
   async requireSubscriber() {
     const { authInfo, dialect } = this.state.required;
-    const owner = eventSubscriberOf(authInfo, this.scope.authoritiesContextBuilder);
-    if (!owner) {
-      const eventName = this.input.request.params.name;
-      const codes = EVENT_DIALECTS[dialect].errorCodes;
-      throw new EventForbiddenError(codes, eventName, 'a webhook subscription needs a signed-in caller');
-    }
-    this.state.set('owner', owner);
+    const { errorCodes } = EVENT_DIALECTS[dialect];
+    this.state.set('owner', webhookOwnerOf(this.scope, authInfo, this.input.request.params.name, errorCodes));
   }
 
   /** Remove the subscription the caller's key names, tell its event and `events:ended`; keep it in the state. */
@@ -104,21 +99,24 @@ export default class EventUnsubscribeFlow extends FlowBase<typeof name> {
   async removeSubscription() {
     const { name: eventName, delivery } = this.input.request.params;
     const { owner, authInfo } = this.state.required;
-    const identity = this.subscriptions.identityOf(owner.principalKey, delivery.url, eventName, this.storedArguments());
+    const { principalKey } = owner;
+    const sentArguments = this.input.request.params.arguments ?? {};
+    const { id } = this.subscriptions.identityOf(principalKey, delivery.url, eventName, sentArguments);
     this.subscriptions.sweepIfDue();
 
-    const removed = await this.subscriptions.store.delete(identity.id);
-    this.state.set({ subscriptionId: identity.id, removed: removed && subscriptionWithoutSecrets(removed) });
-    if (!removed) return;
-    await this.subscriptions.notifyUnsubscribed(removed, 'unsubscribed', authInfo);
-    await this.subscriptions.notifyEnded({ record: removed, reason: 'unsubscribed' });
-    this.logger.verbose(`removeSubscription: subscription ${removed.id} removed from event "${eventName}"`);
+    const key = { id, principalKey, url: delivery.url, eventName };
+    const earlier = await this.subscriptions.storedUnderParsedArguments(key, this.parsedArguments(sentArguments));
+    const removedEarlier = earlier && (await this.subscriptions.unsubscribe(earlier.id, authInfo, earlier));
+    const removed = (await this.subscriptions.unsubscribe(id, authInfo)) ?? removedEarlier;
+    this.state.set({ subscriptionId: id, removed: removed && subscriptionWithoutSecrets(removed) });
+    if (removed) this.logger.verbose(`removeSubscription: ${removed.id} removed from event "${eventName}"`);
   }
 
-  /** Answer with an empty result, whether or not a subscription was removed. */
+  /** Answer with an empty result, or as the dialect answers when there was nothing to remove. */
   @Stage('buildResult')
   async buildResult() {
-    this.respond({});
+    const { removed, required } = this.state;
+    this.respond(removed ? {} : answerWithoutSubscription(required.dialect, this.input.request.params.name));
   }
 
   /** Runs after a success or a failure, so hooks that must see both attach here. */
@@ -127,11 +125,10 @@ export default class EventUnsubscribeFlow extends FlowBase<typeof name> {
     this.logger.verbose('finalize');
   }
 
-  /** The arguments as `events/subscribe` stored them: parsed by the event's schema, or as sent when that fails. */
-  private storedArguments(): Record<string, unknown> {
-    const { name: eventName, arguments: sentArguments = {} } = this.input.request.params;
+  /** The arguments as the event's schema parses them, or as sent when it refuses them or the event is unknown. */
+  private parsedArguments(sentArguments: Record<string, unknown>): Record<string, unknown> {
     try {
-      return this.events.findByName(eventName)?.parseArguments(sentArguments) ?? sentArguments;
+      return this.events.findByName(this.input.request.params.name)?.parseArguments(sentArguments) ?? sentArguments;
     } catch {
       return sentArguments;
     }

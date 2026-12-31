@@ -1,5 +1,7 @@
 /** The 2026-07-28 client polls a task handle no faster than 100 ms apart, and no longer than maxTaskWaitMs when set. */
-import { McpStatelessClient, McpStatelessError } from '../client/mcp-stateless.client';
+import { McpStatelessClient, McpStatelessError, TASKS_CLIENT_CAPABILITY } from '../client/mcp-stateless.client';
+
+const REMOTE = { url: 'http://remote.test/', capabilities: TASKS_CLIENT_CAPABILITY };
 
 /** A remote whose tools/call answers a task handle that never settles, counting the polls it gets. */
 function neverSettlingRemote(
@@ -28,7 +30,7 @@ describe('McpStatelessClient — task polling', () => {
 
   it('waits at least 100 ms between polls, whatever pollIntervalMs the task handle states', async () => {
     const { fetchImpl, polls } = neverSettlingRemote({ pollIntervalMs: 0, ttlMs: 2_000 });
-    const client = new McpStatelessClient({ url: 'http://remote.test/', fetchImpl });
+    const client = new McpStatelessClient({ ...REMOTE, fetchImpl });
     const call = client.callTool('slow').catch((error: unknown) => error);
 
     await jest.advanceTimersByTimeAsync(1_000);
@@ -43,7 +45,7 @@ describe('McpStatelessClient — task polling', () => {
       taskId: undefined,
       task: { taskId: 't1', status: 'working', pollIntervalMs: 100, ttlMs: 1_000 },
     });
-    const call = new McpStatelessClient({ url: 'http://remote.test/', fetchImpl }).callTool('slow').catch(String);
+    const call = new McpStatelessClient({ ...REMOTE, fetchImpl }).callTool('slow').catch(String);
 
     await jest.advanceTimersByTimeAsync(2_000);
 
@@ -53,7 +55,7 @@ describe('McpStatelessClient — task polling', () => {
 
   it('stops polling at maxTaskWaitMs, though the task handle states no time to live', async () => {
     const { fetchImpl, polls } = neverSettlingRemote({ pollIntervalMs: 250, ttlMs: null });
-    const client = new McpStatelessClient({ url: 'http://remote.test/', fetchImpl, maxTaskWaitMs: 1_000 });
+    const client = new McpStatelessClient({ ...REMOTE, fetchImpl, maxTaskWaitMs: 1_000 });
     let outcome: unknown;
     void client.callTool('slow').catch((error: unknown) => (outcome = error));
 
@@ -70,7 +72,7 @@ describe('McpStatelessClient — task polling', () => {
     ['states a pause that no timer keeps', { pollIntervalMs: 1e12, ttlMs: null }, { status: 'working' }, 0],
   ])('waits between polls of a task that %s', async (_name, handle, state, most) => {
     const { fetchImpl, polls } = neverSettlingRemote(handle, state);
-    const client = new McpStatelessClient({ url: 'http://remote.test/', fetchImpl, maxTaskWaitMs: 10_000 });
+    const client = new McpStatelessClient({ ...REMOTE, fetchImpl, maxTaskWaitMs: 10_000 });
     const call = client.callTool('slow').catch((error: unknown) => error);
 
     await jest.advanceTimersByTimeAsync(1_000);
@@ -82,7 +84,7 @@ describe('McpStatelessClient — task polling', () => {
   it('takes a result that is there at the end of the wait', async () => {
     const done = { status: 'completed', result: { content: [] } };
     const { fetchImpl, polls } = neverSettlingRemote({ pollIntervalMs: 60_000, ttlMs: 1_000 }, done);
-    const call = new McpStatelessClient({ url: 'http://remote.test/', fetchImpl }).callTool('slow');
+    const call = new McpStatelessClient({ ...REMOTE, fetchImpl }).callTool('slow');
 
     await jest.advanceTimersByTimeAsync(1_000);
     await expect(call).resolves.toEqual({ content: [] });

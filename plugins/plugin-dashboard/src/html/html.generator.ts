@@ -27,15 +27,13 @@ const HIDE_TOKEN_SCRIPT = `<script>
 /**
  * Generate the dashboard HTML page that loads UI from CDN and connects via MCP.
  *
- * The UI connects to the dashboard SSE endpoint and uses MCP protocol to:
- * - Call dashboard.graph tool to get graph data
- * - Receive real-time notifications
+ * The UI calls the dashboard.graph tool at the dashboard's MCP endpoint to get its data.
  */
 /**
  * Build the dashboard page.
  *
  * The configured `auth.token` is deliberately NOT embedded here, and not put in
- * the SSE query string: a URL token lands in access logs, `Referer` headers and
+ * a query string: a URL token lands in access logs, `Referer` headers and
  * browser history (GHSA-rgxj-434m-vxh3). When `auth` is on, the page's MCP
  * client authenticates with the HttpOnly cookie the server sets with the page.
  *
@@ -123,13 +121,12 @@ function generateExternalEntrypointHtml(options: DashboardPluginOptions, mcpPath
 
 /**
  * Generate inline dashboard HTML with embedded React app.
- * Uses MCP protocol via SSE to fetch data from dashboard.graph tool.
+ * It reads the graph with one call of the dashboard.graph tool.
  */
 function generateInlineDashboardHtml(options: DashboardPluginOptions, mcpPath: string): string {
   const { cdn } = options;
   const safeBasePath = escapeForJs(options.basePath);
   const safeMcpPath = escapeForJs(mcpPath);
-  const sseUrl = `${safeMcpPath}/sse`;
 
   // Escape CDN URLs for safe interpolation
   const safeReact = escapeForJs(cdn.react);
@@ -336,7 +333,6 @@ function generateInlineDashboardHtml(options: DashboardPluginOptions, mcpPath: s
     const config = {
       basePath: '${safeBasePath}',
       mcpPath: '${safeMcpPath}',
-      sseUrl: '${sseUrl}',
     };
 
     // Node styling config
@@ -416,112 +412,45 @@ function generateInlineDashboardHtml(options: DashboardPluginOptions, mcpPath: s
     }
 
     /**
-     * MCP Client for SSE transport communication.
-     * Connects to the dashboard SSE endpoint and sends JSON-RPC requests.
+     * Call a tool of the dashboard's MCP endpoint in one request of protocol 2026-07-28, which every host serves
+     * without a session. The page's cookie goes with it; the page holds no token.
      */
-    class McpClient {
-      constructor(sseUrl, basePath) {
-        this.sseUrl = sseUrl;
-        this.basePath = basePath;
-        this.messageUrl = null;
-        this.eventSource = null;
-        this.requestId = 0;
-        this.pendingRequests = new Map();
-        this.sessionId = null;
-      }
-
-      /**
-       * Connect to the SSE endpoint and wait for the message endpoint URL.
-       * The server sends an 'endpoint' event containing the URL for POST requests.
-       */
-      async connect() {
-        return new Promise((resolve, reject) => {
-          this.eventSource = new EventSource(this.sseUrl);
-
-          // Listen for the endpoint event to get the message URL
-          this.eventSource.addEventListener('endpoint', (e) => {
-            const endpointPath = e.data.split('?')[0].replace(this.basePath, '');
-            this.messageUrl = this.basePath + endpointPath;
-
-            // Extract sessionId from the endpoint URL (legacy SSE format)
-            const match = e.data.match(/sessionId=([^&]+)/);
-            this.sessionId = match ? match[1] : null;
-            resolve();
-          });
-
-          // Listen for responses to our requests
-          this.eventSource.addEventListener('message', (e) => {
-            try {
-              const response = JSON.parse(e.data);
-              if (response.id && this.pendingRequests.has(response.id)) {
-                const { resolve, reject } = this.pendingRequests.get(response.id);
-                this.pendingRequests.delete(response.id);
-                if (response.error) {
-                  reject(new Error(response.error.message));
-                } else {
-                  resolve(response.result);
-                }
-              }
-            } catch (err) {
-              console.error('Failed to parse SSE message:', err);
-            }
-          });
-
-          this.eventSource.onerror = () => {
-            if (!this.messageUrl) {
-              reject(new Error('SSE connection failed'));
-            }
-          };
-
-          // Connection timeout
-          setTimeout(() => {
-            if (!this.messageUrl) {
-              this.close();
-              reject(new Error('SSE connection timeout'));
-            }
-          }, 10000);
-        });
-      }
-
-      /**
-       * Call an MCP tool via JSON-RPC over HTTP POST.
-       * @param {string} name - The tool name (e.g., 'dashboard.graph')
-       * @param {object} args - The tool arguments
-       * @returns {Promise<object>} The tool result
-       */
-      async callTool(name, args = {}) {
-        if (!this.messageUrl) {
-          throw new Error('Not connected');
-        }
-
-        const id = ++this.requestId;
-        const message = {
+    async function callTool(name, args) {
+      const protocolVersion = '2026-07-28';
+      const signal = AbortSignal.timeout(10000);
+      const response = await fetch(config.mcpPath, {
+        method: 'POST',
+        credentials: 'same-origin',
+        signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'MCP-Protocol-Version': protocolVersion,
+          'Mcp-Method': 'tools/call',
+          'Mcp-Name': name
+        },
+        body: JSON.stringify({
           jsonrpc: '2.0',
-          id,
+          id: 1,
           method: 'tools/call',
-          params: { name, arguments: args }
-        };
-
-        return new Promise((resolve, reject) => {
-          this.pendingRequests.set(id, { resolve, reject });
-
-          // Append sessionId to URL for legacy SSE transport
-          const url = this.messageUrl + (this.sessionId ? '?sessionId=' + this.sessionId : '');
-          fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(message)
-          }).catch(reject);
-        });
+          params: {
+            name,
+            arguments: args,
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': protocolVersion,
+              'io.modelcontextprotocol/clientInfo': { name: 'frontmcp-dashboard', version: '1.0.0' },
+              'io.modelcontextprotocol/clientCapabilities': {}
+            }
+          }
+        })
+      });
+      const answer = await response.json().catch(() => signal.throwIfAborted());
+      const content = answer?.result?.content?.[0];
+      if (answer?.error || answer?.result?.isError || content?.type !== 'text') {
+        const reason = answer?.error?.message ?? content?.text;
+        throw new Error(reason || 'The dashboard answered HTTP ' + response.status);
       }
-
-      /** Close the SSE connection */
-      close() {
-        if (this.eventSource) {
-          this.eventSource.close();
-          this.eventSource = null;
-        }
-      }
+      return JSON.parse(content.text);
     }
 
     // Main App
@@ -533,29 +462,10 @@ function generateInlineDashboardHtml(options: DashboardPluginOptions, mcpPath: s
       const [edges, setEdges, onEdgesChange] = useEdgesState([]);
 
       useEffect(() => {
-        const client = new McpClient(config.sseUrl, config.mcpPath);
-
         async function init() {
           try {
-            // Connect via SSE
             setStatus('connecting');
-            await client.connect();
-
-            // Call dashboard.graph tool via MCP protocol
-            const result = await client.callTool('dashboard.graph', {});
-
-            // Extract graph data from tool result
-            let data;
-            if (result && result.content && result.content[0]) {
-              const content = result.content[0];
-              if (content.type === 'text') {
-                data = JSON.parse(content.text);
-              }
-            }
-
-            if (!data) {
-              throw new Error('Invalid graph data response');
-            }
+            const data = await callTool('dashboard.graph', {});
 
             setGraphData(data);
             setStatus('connected');
@@ -570,8 +480,6 @@ function generateInlineDashboardHtml(options: DashboardPluginOptions, mcpPath: s
         }
 
         init();
-
-        return () => client.close();
       }, []);
 
       if (error) {

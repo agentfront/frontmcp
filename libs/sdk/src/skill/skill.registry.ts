@@ -51,20 +51,39 @@ import type { SyncResult } from './sync/sync-state.interface';
 /** Page size of `listSkills` when the caller names no `limit` (the skill providers' default). */
 const DEFAULT_LIST_LIMIT = 50;
 
+/** The skills that `registerSkillContent()` made. One of them takes the `skill://` path of a skill declared in code. */
+const runtimeSkills = new WeakSet<SkillEntry>();
+
+/** Whether MCP serves the skill here, hidden ones included, so that its `skill://` path must be its own. */
+function isServedOverMcp({ metadata }: SkillEntry): boolean {
+  return metadata.visibility !== 'http' && isEntryAvailable(metadata.availableWhen, getRuntimeContext());
+}
+
 /**
  * Why two of the skills cannot be served together; undefined when they can.
  *
- * - An id that is another skill's `<skill-path>`: `skills/load` and `loadSkill(<id>)` find a skill by its id, and
+ * - An id that is another skill's `<skill-path>`: a load request and `loadSkill(<id>)` find a skill by its id, and
  *   `skill://<skill-path>/SKILL.md` by its path (`findSkillByPath`), so the id names one skill in the first and the
  *   other in the second. An id that is its own path addresses only that skill.
- * - Two skills with one id (a skill without an id has its name for it): `skills/load`, the search index and the reads
+ * - Two skills with one id (a skill without an id has its name for it): a load request, the search index and the reads
  *   of a skill's files find its content by the id. One that two apps register is one skill ({@link isSameSkill}).
+ * - Two skills at one `<skill-path>` that MCP serves here, both declared in code or both registered at run time: nothing
+ *   says which of them its URI reads, and a host refuses a listing that has it twice.
  */
 function findSkillCollision(skills: readonly SkillEntry[]): { skill: SkillEntry; reason: string } | undefined {
   const byPath = new Map<string, SkillEntry>();
+  const servedAt = new Map<string, SkillEntry>();
   for (const skill of skills) {
     const path = skill.getSkillPath();
     if (!byPath.has(path)) byPath.set(path, skill);
+    if (!isServedOverMcp(skill)) continue;
+    const place = `${runtimeSkills.has(skill)} ${path}`;
+    const other = servedAt.get(place);
+    if (!other) servedAt.set(place, skill);
+    else if ((other.metadata.id ?? other.name) !== (skill.metadata.id ?? skill.name)) {
+      const ids = [other, skill].map((s) => `"${s.metadata.id ?? s.name}"`).join(' and ');
+      return { skill, reason: `the skills ${ids} are both at skill://${path}. Give one another name or skillPath.` };
+    }
   }
   const byId = new Map<string, SkillEntry>();
   for (const skill of skills) {
@@ -157,7 +176,8 @@ export interface GetSkillsOptions {
 
   /**
    * Filter by visibility context.
-   * - 'mcp': Only skills visible via MCP (visibility = 'mcp' or 'both')
+   * - 'mcp': Only skills visible via MCP (visibility = 'mcp' or 'both'), without one declared in code whose `skill://`
+   *   path a skill registered at run time has taken
    * - 'http': Only skills visible via HTTP (visibility = 'http' or 'both')
    * - 'all': All skills regardless of visibility (default)
    */
@@ -558,6 +578,7 @@ export default class SkillRegistry
 
       // Load skill content and add to storage provider for search (queued per id, like every write)
       try {
+        await instance.ready;
         await this.syncProvider(instance.metadata.id ?? instance.metadata.name, async () => {
           const content = await instance.load();
           await ((await this.storage()) as MemorySkillProvider).add(content);
@@ -735,6 +756,13 @@ export default class SkillRegistry
     const { includeHidden = false, visibility = 'all' } = opts;
 
     let skills = this.listAllIndexed().map((r) => r.instance);
+
+    if (visibility === 'mcp') {
+      const taken = new Set(
+        skills.filter((s) => runtimeSkills.has(s) && isServedOverMcp(s)).map((skill) => skill.getSkillPath()),
+      );
+      if (taken.size > 0) skills = skills.filter((s) => runtimeSkills.has(s) || !taken.has(s.getSkillPath()));
+    }
 
     // Filter by hidden status
     if (!includeHidden) {
@@ -1511,6 +1539,7 @@ export default class SkillRegistry
     };
 
     const instance = createSkillInstance(record, this.providers, this.owner);
+    runtimeSkills.add(instance);
 
     // Pre-load instructions so subsequent loads return the same content (no file/URL
     // resolution: instructions came in as an inline string).

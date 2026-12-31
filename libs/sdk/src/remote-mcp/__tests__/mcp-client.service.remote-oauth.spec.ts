@@ -58,6 +58,8 @@ function fakeRemoteWithAuthServer(options: FakeOptions = {}) {
     if (url.host !== 'remote.test' || init?.method !== 'POST') return new Response(null, { status: 404 });
 
     const authorization = new Headers(init.headers).get('authorization');
+    // The one request without a token, which gets the remote's challenge
+    if (!authorization && String(init.body).includes('"ping"')) return new Response(null, { status: 401 });
     mcpAuthorizations.push(authorization);
     if (!authorization || !accepted.has(authorization.replace('Bearer ', ''))) {
       return new Response(null, { status: 401 });
@@ -134,6 +136,15 @@ describe("McpClientService — remoteAuth: { mode: 'oauth' }", () => {
     revoke('token-1');
 
     await expect(service.callTool('status', 'echo', {})).resolves.toEqual(expect.objectContaining({}));
+    expect(tokenRequests).toHaveLength(2);
+  });
+
+  it('shares one new token between the calls whose token was refused at the same time', async () => {
+    const { tokenRequests, revoke } = fakeRemoteWithAuthServer();
+    await service.connect(connectRequest(credentials));
+    revoke('token-1');
+
+    await Promise.all(Array.from({ length: 5 }, () => service.callTool('status', 'echo', {})));
     expect(tokenRequests).toHaveLength(2);
   });
 

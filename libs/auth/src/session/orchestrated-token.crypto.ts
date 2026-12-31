@@ -23,6 +23,8 @@ export interface ProviderTokenRecord {
   updatedAt: number;
   /** The authorization server that issued the tokens; absent on records stored before it was kept. */
   issuer?: string;
+  /** The ID token of the sign-in, kept only when a remote app exchanges it (`remoteAuth: { mode: 'enterprise' }`). */
+  idToken?: string;
 }
 
 /**
@@ -43,6 +45,11 @@ export function recordDropAt(record: ProviderTokenRecord): number | undefined {
 export function hasLiveAccessToken(record: ProviderTokenRecord, refreshSkewMs = 0): boolean {
   if (record.expiresAt === undefined) return true;
   return record.expiresAt - (record.refreshToken ? refreshSkewMs : 0) > Date.now();
+}
+
+/** Whether the record names another authorization server than `currentIssuer`, the one its provider uses now. */
+export function isFromAnotherIssuer(record: ProviderTokenRecord, currentIssuer: string | undefined): boolean {
+  return record.issuer !== undefined && currentIssuer !== undefined && record.issuer !== currentIssuer;
 }
 
 const HKDF_SALT = new TextEncoder().encode('frontmcp-token-store');

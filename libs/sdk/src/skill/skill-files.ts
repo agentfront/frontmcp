@@ -25,7 +25,7 @@ export interface SkillFileReader {
   stat(path: string): Promise<SkillFileStats>;
 }
 
-const disk: SkillFileReader = { fileExists, lstat, readdir, readFile, readFileBuffer, realpath, stat };
+export const disk: SkillFileReader = { fileExists, lstat, readdir, readFile, readFileBuffer, realpath, stat };
 
 /** Where skill files are read: the disk, or the files of a bundle that runs without one. */
 export let skillFiles: SkillFileReader = disk;

@@ -17,6 +17,7 @@ import 'reflect-metadata';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { ListPromptsRequestSchema, ListPromptsResultSchema, type Prompt } from '@frontmcp/protocol';
 
+import { callerOfInput, personEntriesOf } from '../../app/person-entries.utils';
 import { publicAccessFor, publicAccessMatcher } from '../../auth/public-access.utils';
 import { callSurfaceOf, isOfferedOnSurface } from '../../common/availability';
 import { InvalidInputError, InvalidMethodError } from '../../errors';
@@ -24,6 +25,7 @@ import { listHookSlicesOf } from '../../hooks/own-app-slices';
 import { enabledItems, SURFACE_META_KEY, surfaceHash, switchesOf } from '../../surface';
 import { isListedByAuthorities } from '../../surface/entry-authorized';
 import { appOwnerIdOf } from '../../utils/lineage.utils';
+import { lookupPrompt } from '../prompt-lookup.utils';
 
 const inputSchema = z.object({
   request: ListPromptsRequestSchema,
@@ -202,6 +204,11 @@ export default class PromptsListFlow extends FlowBase<typeof name> {
           seenPromptIds.add(promptId);
           prompts.push({ ownerName: prompt.owner.id, prompt });
         }
+      }
+
+      const { prompts: personPrompts } = await personEntriesOf(this.scope, callerOfInput(this.rawInput));
+      for (const prompt of personPrompts) {
+        if (!lookupPrompt(this.scope.prompts, prompt.fullName)) prompts.push({ ownerName: prompt.owner.id, prompt });
       }
 
       this.logger.verbose(

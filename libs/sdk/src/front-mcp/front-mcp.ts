@@ -93,6 +93,7 @@ export type ConfigOrServerClass = FrontMcpConfigInput | (abstract new (...args: 
 /** What a host adds to the server it serves with {@link FrontMcpInstance.createFetchHandler}. */
 export interface FetchHandlerHostOptions {
   sessionRouter?: WebFetchSessionRouter;
+  keepsSessions?: boolean;
   clock?: ServerClock;
   backgroundRuns?: BackgroundRunHost;
   changeHub?: ChangeHubHost;
@@ -190,7 +191,7 @@ async function parseCliConfig(
 }
 
 /** `http.userContent` is a listener of its own, which only a Node HTTP server opens. */
-function warnUserContentIgnored(
+export function warnUserContentIgnored(
   log: FrontMcpLogger | undefined,
   http: { userContent?: unknown } | undefined,
   entry: string,
@@ -226,6 +227,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
   private serverProviders?: ProviderRegistry;
   private log?: FrontMcpLogger;
   private shutdownPromise?: Promise<void>;
+  private failedStartRelease?: Promise<void>;
   /** The start itself, before a failure is released: shutdown waits for it, since `ready` waits for shutdown. */
   private readonly initialization: Promise<void>;
 
@@ -236,9 +238,13 @@ export class FrontMcpInstance implements FrontMcpInterface {
     this.ready = this.initialization.catch((error: unknown) => this.releaseFailedStart(error));
   }
 
-  /** Shut down what a failed start built, for at most the signal path's deadline, then fail with its error. */
-  private async releaseFailedStart(error: unknown): Promise<never> {
-    await this.releaseWithin(DEFAULT_SHUTDOWN_DEADLINE_MS);
+  /**
+   * Shut down what a failed start built, for at most the signal path's deadline, then fail with its error. A host that
+   * serves an instance from `createForGraph()` calls it when a step of its own start fails.
+   */
+  async releaseFailedStart(error: unknown): Promise<never> {
+    this.failedStartRelease ??= this.releaseWithin(DEFAULT_SHUTDOWN_DEADLINE_MS);
+    await this.failedStartRelease;
     throw error;
   }
 
@@ -351,7 +357,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     }
   }
 
-  /** A production server that serves MCP over HTTP and starts without `MCP_SESSION_SECRET` says so, and on `/readyz`. */
+  /** A production server that keeps sessions and starts without `MCP_SESSION_SECRET` says so, and on `/readyz`. */
   private reportMissingSessionSecret(): void {
     this.log?.warn(MISSING_SESSION_SECRET_WARNING);
     for (const scope of this.getScopes()) scope.registerHealthProbe(missingSessionSecretProbe);
@@ -571,10 +577,10 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
   /**
    * The `/metrics` service when `metrics.enabled: true`, `undefined` otherwise.
-   * Shared by the Express host (`wireMetricsService`) and `createFetchHandler()`,
-   * so both transports serve the endpoint from the same config.
+   * Shared by the Express host (`wireMetricsService`), `createFetchHandler()` and
+   * `createEdgeMcp()`, so they serve the endpoint from the same config.
    */
-  private async createMetricsService(): Promise<MetricsService | undefined> {
+  async createMetricsService(): Promise<MetricsService | undefined> {
     const metricsConfig = this.config.metrics;
     if (!metricsConfig || metricsConfig.enabled !== true) return undefined;
     const { createProcessStatsCollectorIfEnabled, MetricsService } = await import('../metrics/index.js');
@@ -763,6 +769,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
    *
    * @param handlerOptions.sessionRouter - Offers the primary scope's MCP requests to a stateful
    *   session host first, such as `@frontmcp/edge`'s Durable Object router.
+   * @param handlerOptions.keepsSessions - `false` when the router has no session host as the server starts: it then
+   *   does not ask for `MCP_SESSION_SECRET`
    * @param handlerOptions.clock - Does the server's work that no request starts, when the host calls its `tick()`.
    * @param handlerOptions.backgroundRuns - Runs the server's background tasks, as `@frontmcp/edge`'s
    *   Durable Objects do: nothing goes on in an edge isolate after its answer.
@@ -779,7 +787,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
   ): Promise<WebFetchHandler>;
   public static async createFetchHandler(
     optionsOrClass: FrontMcpConfigInput | FrontMcpConfigType | ServerClass,
-    { clock, backgroundRuns, changeHub, notice, ...handlerOptions }: FetchHandlerHostOptions = {},
+    { keepsSessions, clock, backgroundRuns, changeHub, notice, ...handlerOptions }: FetchHandlerHostOptions = {},
   ): Promise<WebFetchHandler> {
     const options = resolveConfigInput<FrontMcpConfigInput | FrontMcpConfigType>(
       optionsOrClass,
@@ -789,13 +797,13 @@ export class FrontMcpInstance implements FrontMcpInterface {
       await import('../transport/web-fetch-handler.js');
     const build = async (deferred: boolean): Promise<WebFetchHandler> => {
       let frontMcp: FrontMcpInstance | undefined;
-      let sessionSecretMissing: boolean;
       try {
         // A fetch handler never listens, so it gets no HTTP host (a browser or worker build has no Express)
         const parsedConfig = parseSetConfigKeys({ ...options, serve: false });
         // Only a session's host sends session ids; the handler itself keeps no sessions
-        sessionSecretMissing =
-          handlerOptions?.sessionRouter !== undefined && checkSessionSecret(parsedConfig, '2026-07-28');
+        const sessionSecretMissing =
+          (keepsSessions ?? handlerOptions.sessionRouter !== undefined) &&
+          checkSessionSecret(parsedConfig, '2026-07-28');
         (await import('./explicit-auth.check.js')).assertExplicitAuth(parsedConfig);
         (await import('./production-throttle.js')).applyProductionThrottle(parsedConfig);
         if (clock) setServerClock(parsedConfig, clock);
@@ -804,6 +812,27 @@ export class FrontMcpInstance implements FrontMcpInterface {
         frontMcp = new FrontMcpInstance(parsedConfig);
         await frontMcp.ready;
         await frontMcp.reportInMemoryState('serverless');
+        if (sessionSecretMissing) frontMcp.reportMissingSessionSecret();
+        const scope = frontMcp.getPrimaryScope() as Scope | undefined;
+        if (!scope) {
+          throw new ServerNotFoundError();
+        }
+        // `/metrics` is served by the handler too (#680 — it answered 404), from the same service
+        // the Express host registers as a route.
+        const metricsService = await frontMcp.createMetricsService();
+        const metricsConfig = frontMcp.config.metrics;
+        await frontMcp.emitProvidersReady();
+        warnUserContentIgnored(
+          frontMcp.log,
+          frontMcp.config.http,
+          'a fetch handler for Workers and edge runtimes (createFetchHandler)',
+        );
+        frontMcp.log?.info('FrontMCP fetch handler created (web-standard transport)');
+        if (notice) frontMcp.log?.info(notice);
+        return createServerFetchHandler(scope, frontMcp.getScopes() as Scope[], {
+          ...(metricsService && metricsConfig && { metrics: { service: metricsService, config: metricsConfig } }),
+          ...handlerOptions,
+        });
       } catch (err) {
         // A deferred build fails on a request, which may only be answered with a code and a remedy:
         // the server's own log is where its operator reads why it didn't start. A config the schema
@@ -816,29 +845,10 @@ export class FrontMcpInstance implements FrontMcpInterface {
           if (frontMcp?.log) frontMcp.log.error(message, err);
           else console.error(`[frontmcp] ${message}`, err);
         }
+        // The next request builds another server
+        if (frontMcp) return frontMcp.releaseFailedStart(err);
         throw err;
       }
-      if (sessionSecretMissing) frontMcp.reportMissingSessionSecret();
-      const scope = frontMcp.getPrimaryScope() as Scope | undefined;
-      if (!scope) {
-        throw new ServerNotFoundError();
-      }
-      // `/metrics` is served by the handler too (#680 — it answered 404), from the same service
-      // the Express host registers as a route.
-      const metricsService = await frontMcp.createMetricsService();
-      const metricsConfig = frontMcp.config.metrics;
-      await frontMcp.emitProvidersReady();
-      warnUserContentIgnored(
-        frontMcp.log,
-        frontMcp.config.http,
-        'a fetch handler for Workers and edge runtimes (createFetchHandler)',
-      );
-      frontMcp.log?.info('FrontMCP fetch handler created (web-standard transport)');
-      if (notice) frontMcp.log?.info(notice);
-      return createServerFetchHandler(scope, frontMcp.getScopes() as Scope[], {
-        ...(metricsService && metricsConfig && { metrics: { service: metricsService, config: metricsConfig } }),
-        ...handlerOptions,
-      });
     };
 
     // Where the runtime allows it, build now, so a misconfigured server fails where it is created.

@@ -3,7 +3,7 @@ import { EVENTS_ERROR_CODES, EVENTS_SKETCH_ERROR_CODES, type AuthInfo } from '@f
 
 import { type ScopeEntry } from '../common';
 import { type EventsCompat } from '../common/metadata/event.metadata';
-import { type EventErrorCodes } from '../errors';
+import { EventNotFoundError, type EventErrorCodes } from '../errors';
 
 /** The revision of the events protocol a caller speaks: SEP-3415, or the design sketch ChatGPT implements. */
 export type EventDialect = 'sep-3415' | 'sketch';
@@ -41,4 +41,10 @@ export function callerPlatformOf(
 export function resolveEventDialect(compat: EventsCompat, platform: AIPlatformType): EventDialect {
   if (compat !== 'auto') return compat;
   return platform === 'openai' ? 'sketch' : 'sep-3415';
+}
+
+/** Answer an `events/unsubscribe` of a caller who holds no such subscription: the design sketch asks for `{}`. */
+export function answerWithoutSubscription(dialect: EventDialect, eventName: string): Record<string, never> {
+  if (dialect === 'sketch') return {};
+  throw new EventNotFoundError(EVENT_DIALECTS[dialect].errorCodes, 'subscription', eventName);
 }

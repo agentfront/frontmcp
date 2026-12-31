@@ -100,6 +100,7 @@ function promptRemote(url: string, targetName: string, options?: RemoteOptions<P
     targetName,
     transportOptions: options?.transportOptions,
     remoteAuth: options?.remoteAuth,
+    client: options?.client,
     options,
     metadata: {
       name: targetName,
