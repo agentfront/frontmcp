@@ -251,6 +251,65 @@ describe('ExtAppsAdapter', () => {
       expect(sentAfterwards()).toEqual([[ready, HOST]]);
     });
 
+    it('answers ping, and a method it does not know with an error', async () => {
+      await shakeHands(new ExtAppsAdapter(), { result: { hostCapabilities: {}, hostContext: {} } });
+      posted.mockClear();
+
+      for (const [id, method] of [
+        [71, 'ping'],
+        [72, 'ui/unknown'],
+      ]) {
+        const data = { jsonrpc: '2.0', id, method };
+        window.dispatchEvent(new MessageEvent('message', { data, origin: HOST, source: window.parent }));
+      }
+
+      const error = { code: -32601, message: 'Method not found' };
+      expect(posted.mock.calls).toContainEqual([{ jsonrpc: '2.0', id: 71, result: {} }, HOST]);
+      expect(posted.mock.calls).toContainEqual([{ jsonrpc: '2.0', id: 72, error }, HOST]);
+    });
+
+    it('refuses a host that answers null', async () => {
+      await expect(shakeHands(new ExtAppsAdapter(), { result: null })).rejects.toThrow(
+        'Invalid ui/initialize response',
+      );
+    });
+
+    it('gives the host context and the result of the tool as the host sent them', async () => {
+      const started = new ExtAppsAdapter();
+      const safeAreaInsets = { top: 10, right: 0, bottom: 20, left: 0 };
+      const hostContext = { timeZone: 'Europe/Oslo', safeAreaInsets };
+      await shakeHands(started, { result: { hostCapabilities: {}, hostContext } });
+
+      expect(started.getHostContext()).toMatchObject({
+        ...hostContext,
+        timezone: 'Europe/Oslo',
+        safeArea: safeAreaInsets,
+      });
+
+      const results = jest.fn();
+      const listener = (event: Event) => results((event as CustomEvent).detail);
+      window.addEventListener('tool:result', listener);
+      const result = { content: [{ type: 'text', text: 'no' }], isError: true, _meta: { page: 2 } };
+      const send = (method: string, params: object) =>
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: { jsonrpc: '2.0', method, params },
+            origin: HOST,
+            source: window.parent,
+          }),
+        );
+      send('ui/notifications/tool-result', result);
+      send('ui/notifications/host-context-changed', { containerDimensions: { maxHeight: 500 }, platform: 'mobile' });
+      window.removeEventListener('tool:result', listener);
+
+      expect(results).toHaveBeenCalledWith(expect.objectContaining(result));
+      expect(started.getHostContext()).toMatchObject({
+        containerDimensions: { maxHeight: 500 },
+        viewport: { maxHeight: 500 },
+        platform: 'mobile',
+      });
+    });
+
     it('does not say so when the host refuses it', async () => {
       const refused = shakeHands(new ExtAppsAdapter(), { error: { code: -32600, message: 'no' } });
 
