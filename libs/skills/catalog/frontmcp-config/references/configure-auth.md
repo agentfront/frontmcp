@@ -306,6 +306,7 @@ The token's `sub` is `client:<client id>`, its `client_id` the client id and its
 
 Running such clients (from 2.0):
 
+- **Several instances:** a client with a key gets one token for each assertion, so all instances have to see which ones were used. With such an entry, a `serverless` or `distributed` server without a persistent `tokenStorage` does not start, and neither does one on a storage without a conditional write (Cloudflare KV) (BC2-399). Set a `tokenStorage` that all instances share, such as Redis. `clientAssertions: { allowPerInstanceReplay: true }` accepts one use per instance instead.
 - **Replace a secret:** set `clientSecret: [newSecret, oldSecret]`. Both work until you remove the old one. Two equal values, a blank one or a third stop the start. A replaced secret ends no token.
 - **Replace a key:** with `jwksUri` instead of `jwks`, the client publishes its own public keys. The address is https at a public host (http on a loopback host), is read without a redirect, in 5 seconds and 64 KiB at most, and is kept for ten minutes. An assertion with a `kid` the set lacks reads it again, at most every 30 seconds. While the address does not answer, the last set counts for an hour at most. A set with a private or symmetric key is not used.
 - **End a client:** its tokens, subscriptions, waiting tasks, open streams and runs that did not start yet end once its `dcr.clients` entry is gone, lacks the grant or one of the token's scopes, or changes between a secret and a key (BC2-392). Remove the entry and restart to lock a client out.

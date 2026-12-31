@@ -1129,6 +1129,7 @@ export const clientAssertionsConfigSchema = z.object({
       }),
     )
     .optional(),
+  allowPerInstanceReplay: z.boolean().optional(),
 } satisfies RawZodShape<ClientAssertionsConfig>);
 
 /** `auth.dpop`: DPoP-bound access tokens (RFC 9449, SEP-1932). */

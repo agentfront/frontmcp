@@ -92,6 +92,18 @@ ruleTest('2.4', 'gives a client tokens that live as long as it says', async () =
   expect(exp - iat).toBe(120);
 });
 
+it('starts as one of several instances only where all see which assertions were used', async () => {
+  const { publicJwk } = await newClientKey();
+  const auth = {
+    dcr: { clients: [machine({ tokenEndpointAuthMethod: 'private_key_jwt', jwks: { keys: [publicJwk] } })] },
+  };
+  const severalInstances = { FRONTMCP_DEPLOYMENT_MODE: 'serverless', JWT_SECRET: randomUUID() };
+  await expect(serverWith(auth, severalInstances)).rejects.toThrow('auth.clientAssertions.allowPerInstanceReplay');
+
+  const accepted = await serverWith({ ...auth, clientAssertions: { allowPerInstanceReplay: true } }, severalInstances);
+  expect(accepted.log()).toContain('once per instance');
+}, 120_000);
+
 ruleTest(
   '2.5',
   "ends a client's tokens with the client, and not with a secret that was replaced",

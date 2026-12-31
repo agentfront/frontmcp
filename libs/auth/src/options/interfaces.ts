@@ -611,6 +611,13 @@ export interface ClientAssertionsConfig {
    * @default TOKEN_ENDPOINT_AUDIENCE_CLIENTS: ChatGPT, which signs for the token endpoint, and Claude, which does not say
    */
   tokenEndpointAudienceClients?: string[];
+  /**
+   * Accept a token storage that records the used assertions of `dcr.clients` in this instance only (no conditional
+   * write, or memory in a distributed or serverless deployment), so each instance accepts an assertion once. Such a
+   * storage fails startup otherwise. `assertionGrants.allowPerInstanceReplay` counts for them too.
+   * @default false
+   */
+  allowPerInstanceReplay?: boolean;
 }
 
 /**

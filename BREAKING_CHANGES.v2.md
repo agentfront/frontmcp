@@ -7589,6 +7589,32 @@ To change: nothing for a remote that ignores extensions it does not know, as MCP
 
 **Automatic fix:** no
 
+## BC2-399: A server of several instances needs a shared token storage for clients that sign assertions
+
+**Package:** `@frontmcp/auth, @frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+For a server with a `private_key_jwt` entry in `dcr.clients`, and `auth.clientCredentials: true` or `auth.assertionGrants`. Such a client gets one token for each client assertion, so all instances have to see which ones were used. The server does not start when each instance would record that itself: in a `serverless` or `distributed` deployment without a persistent `auth.tokenStorage`, or on a storage without a conditional write (Cloudflare KV). This is the rule that `auth.assertionGrants` has. In 1.x the server starts, and from 1.15.14 it says so in a warning (BC-177). A server of one instance may keep used assertions in memory. To change: set `auth.tokenStorage` to a storage that all instances share, such as Redis. To accept one use per instance, set `auth.clientAssertions.allowPerInstanceReplay: true`. `future.strictClientAssertionStorage` of 1.15.14 is not needed any more: remove it.
+
+**Before:**
+
+```typescript
+// 1.x, serverless: each instance records used assertions in its own memory
+auth: { mode: 'local', clientCredentials: true, dcr: { clients: [signingAgent] } },
+```
+
+**After:**
+
+```typescript
+auth: {
+  mode: 'local',
+  clientCredentials: true,
+  dcr: { clients: [signingAgent] },
+  tokenStorage: { redis: { host: 'redis.internal', port: 6379 } },
+},
+```
+
+**Automatic fix:** no
+
 ## BC2-434: Shown HTML and Markdown keep no style elements, forms or frames
 
 **Package:** `@frontmcp/ui` | **Category:** change | **Severity:** low

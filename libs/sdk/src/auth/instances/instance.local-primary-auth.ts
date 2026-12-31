@@ -1445,7 +1445,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       } else {
         // No persistent token storage configured. The guard is then per-process
         // — but so are the pending authorizations and codes this flow depends
-        // on, so such a deployment is single-instance by construction.
+        // on, so such a deployment is single-instance by construction. Clients
+        // that need no code are held to a shared store: initializeClientAssertions.
         this.logger.debug(
           'Replay guard is in-memory (no persistent tokenStorage configured); ' +
             'single use holds within this instance only.',
@@ -2595,10 +2596,31 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return this.scope.metadata.authorities?.claimsMapping;
   }
 
+  /** With a `dcr.clients` entry that signs assertions: record each used one where every instance sees it. */
+  private async initializeClientAssertions(): Promise<void> {
+    if (!this.isClientCredentialsEnabled() && !this.assertionGrantsOptions) return;
+    const clients = this.getDcrConfig()?.clients ?? [];
+    if (!clients.some(({ tokenEndpointAuthMethod }) => tokenEndpointAuthMethod === 'private_key_jwt')) return;
+    const { clientAssertions } = this.options as { clientAssertions?: ClientAssertionsConfig };
+    const isAllowed =
+      clientAssertions?.allowPerInstanceReplay ?? this.assertionGrantsOptions?.allowPerInstanceReplay ?? false;
+    const store = await this.chooseAssertionStore(isAllowed, 'auth.clientAssertions.allowPerInstanceReplay');
+    this.ticketReplayStorage = Promise.resolve(store);
+  }
+
   private prepareAssertionStore(grants: AssertionGrantsOptions): Promise<StorageAdapter> {
+    const isAllowed = grants.allowPerInstanceReplay === true;
+    return this.chooseAssertionStore(isAllowed, 'auth.assertionGrants.allowPerInstanceReplay');
+  }
+
+  private chooseAssertionStore(
+    allowPerInstanceReplay: boolean,
+    option: Parameters<typeof prepareAssertionReplayStore>[0]['option'],
+  ): Promise<StorageAdapter> {
     return prepareAssertionReplayStore({
       persistent: this.storageAdapter,
-      allowPerInstanceReplay: grants.allowPerInstanceReplay === true,
+      allowPerInstanceReplay,
+      option,
       deployment: getRuntimeContext().deployment,
       logger: this.logger,
       createMemory: () => this.createAssertionMemoryStore(),
@@ -3177,6 +3199,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // server signals ready, so flows always see the final store instances.
     await this.initializeStores();
     await this.initializeAssertionGrants();
+    await this.initializeClientAssertions();
 
     // Bridge declarative `auth.providers` (local-mode multi-provider
     // orchestration) into the upstream-provider registry so the federated
