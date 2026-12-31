@@ -5,6 +5,7 @@ import { importJWK, SignJWT, type JWK } from 'jose';
 import { App, type AuthOptionsInput } from '@frontmcp/sdk';
 
 import { ChatApp } from './chat.app';
+import { GuardApp } from './guard.app';
 
 /**
  * What a test sets for its MCP server.
@@ -16,6 +17,7 @@ import { ChatApp } from './chat.app';
  *   server's own, as a key management service does; `claims` replace those it was asked for.
  * - SUBJECT_TOKEN_FILE names a file with the ID token that proves the caller's sign-in for `remoteAuth.subjectToken`;
  *   an empty file proves none.
+ * - GUARD_TOOLS adds an app whose plugin refuses the calls of every other app's tools.
  * - SAML_PEOPLE (JSON) gives this server's user for the NameID an ID-JAG carries, as
  *   `{ "<NameID>|<SPNameQualifier>": "<sub>" }`.
  */
@@ -58,7 +60,8 @@ export function appsFrom(settings: TestSettings) {
   const remoteApp = JSON.parse(settings['REMOTE_APP'] ?? 'null') as { url: string; remoteAuth?: object } | null;
   if (!remoteApp) return [ChatApp];
   const remoteAuth = { ...remoteApp.remoteAuth, ...signerFrom(settings), ...proofFrom(settings) } as { mode: 'oauth' };
-  return [ChatApp, App.remote(remoteApp.url, { name: 'remote', namespace: 'remote', ...remoteApp, remoteAuth })];
+  const remote = App.remote(remoteApp.url, { name: 'remote', namespace: 'remote', ...remoteApp, remoteAuth });
+  return settings['GUARD_TOOLS'] ? [ChatApp, GuardApp, remote] : [ChatApp, remote];
 }
 
 function signerFrom(settings: TestSettings) {
