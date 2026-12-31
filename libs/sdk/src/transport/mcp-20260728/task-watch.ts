@@ -26,8 +26,8 @@ interface Listener {
   told: string;
 }
 
-function stateOf({ status, lastUpdatedAt, statusMessage }: TaskRecord): string {
-  return JSON.stringify([status, lastUpdatedAt, statusMessage]);
+function stateOf({ status, lastUpdatedAt, statusMessage, inputRequests }: TaskRecord): string {
+  return JSON.stringify([status, lastUpdatedAt, statusMessage, inputRequests]);
 }
 
 const isTerminal = ({ status }: TaskRecord) => TERMINAL_TASK_STATUSES.includes(status);

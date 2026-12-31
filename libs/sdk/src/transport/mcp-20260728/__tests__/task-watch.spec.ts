@@ -76,6 +76,22 @@ describe('watching a task', () => {
     expect(get).toHaveBeenCalledTimes(2);
   });
 
+  it('tells a second question that was asked in the same millisecond', async () => {
+    const asking = (key: string): TaskRecord => ({
+      ...recordAt(1, 'input_required'),
+      inputRequests: { [key]: { method: 'elicitation/create' } },
+    });
+    const { store, set } = storeWith(asking('a'));
+    const onState = jest.fn();
+    const leave = watchTask(store, 'ada', asking('a'), onState);
+    await jest.advanceTimersByTimeAsync(0);
+    set(asking('b'));
+    await jest.advanceTimersByTimeAsync(1_000);
+    leave();
+
+    expect(onState.mock.calls.map(([{ inputRequests }]) => Object.keys(inputRequests))).toEqual([['a'], ['b']]);
+  });
+
   it('tells the end to all, also after one of them threw, and reads no more', async () => {
     const { store, get, end } = storeWith(recordAt(1));
     const broken = jest.fn(() => {
