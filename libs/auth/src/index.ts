@@ -533,6 +533,12 @@ export {
   ORCHESTRATED_AUTH_ACCESSOR,
   // Local-AS Dynamic Client Registration registry (#462)
   DcrClientRegistry,
+  CLIENT_PROOF_CLAIM,
+  clientProofOf,
+  clientSubjectOf,
+  machineClientOf,
+  type ClientProof,
+  type MachineClientRef,
   clientRegistrationSchema,
   storedClientSchema,
   CLIENT_METADATA_LIMITS,

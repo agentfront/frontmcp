@@ -494,20 +494,34 @@ export interface UpstreamProviderOptions {
 export interface LocalDcrClient {
   /** Stable, pre-assigned client identifier. */
   clientId: string;
-  /** Confidential-client secret. Omit for public (PKCE) clients. */
-  clientSecret?: string;
+  /**
+   * Confidential-client secret. Omit for public (PKCE) clients. To replace a secret without a pause, set
+   * `[newSecret, oldSecret]`: both work until the old one is removed. That ends none of the client's tokens.
+   */
+  clientSecret?: string | [string] | [string, string];
   /** Exact redirect URIs this client may use: at least one for the `authorization_code` grant. */
   redirectUris?: string[];
   /** Human-readable client name for consent/login screens. */
   clientName?: string;
   /**
-   * Token-endpoint auth method. `private_key_jwt` needs {@link jwks} and is for a client of the `client_credentials`
-   * and jwt-bearer grants only.
+   * Token-endpoint auth method. `private_key_jwt` needs {@link jwks} or {@link jwksUri}, and is for a client of the
+   * `client_credentials` and jwt-bearer grants only.
    * @default 'none'
    */
   tokenEndpointAuthMethod?: 'none' | 'client_secret_basic' | 'client_secret_post' | 'private_key_jwt';
   /** The public keys a `private_key_jwt` client signs its client assertions with (RFC 7523). */
   jwks?: JSONWebKeySet;
+  /**
+   * Where the client publishes those keys, instead of `jwks`: https at a public address, or http on a loopback host,
+   * without a redirect. They are kept for ten minutes, and read again for a key the set lacks, at most every 30 seconds.
+   * While the address does not answer, the last set counts for an hour at most.
+   */
+  jwksUri?: string;
+  /**
+   * The life of the tokens the client gets for itself (`client_credentials`), in seconds. At most 3600.
+   * @default 3600
+   */
+  accessTokenTtlSeconds?: number;
   /**
    * Allowed grant types, enforced at the token endpoint: without `refresh_token`, the client gets no refresh token.
    * `client_credentials` (RFC 6749 §4.4) also needs {@link LocalAuthOptionsInterface.clientCredentials}, and a client
@@ -1415,7 +1429,10 @@ export interface LocalAuthOptionsInterface {
    * Accept the `client_credentials` grant (RFC 6749 §4.4) at `/oauth/token`, for an agent acting for itself with no
    * user. Only a `dcr.clients` entry that lists `client_credentials` in its `grantTypes` and authenticates (a client
    * secret, or `private_key_jwt`) may use it. The token's subject is `client:<client id>`, which no
-   * person signs in under, so it never shares a person's per-user state; it is a `machine` principal, carries the client's `scope` at most, and comes without a refresh token.
+   * person signs in under, so it never shares a person's per-user state; it is a `machine` principal, carries the
+   * client's `scope` at most, and comes without a refresh token. The token, and the work the client started, end once
+   * the entry is gone, lacks the grant or a scope of the token, or authenticates with a key instead of a secret (or the
+   * other way round).
    * @default false
    */
   clientCredentials?: boolean;
@@ -1551,6 +1568,12 @@ export interface RemoteAuthOptionsInterface {
    * development only, for loopback redirect URIs. See {@link LocalDcrConfig}.
    */
   dcr?: LocalDcrConfig;
+  /**
+   * Accept the `client_credentials` grant beside the people of the provider. See
+   * {@link LocalAuthOptionsInterface.clientCredentials}. Nothing the provider says makes one of them a machine.
+   * @default false
+   */
+  clientCredentials?: boolean;
 }
 
 // ============================================

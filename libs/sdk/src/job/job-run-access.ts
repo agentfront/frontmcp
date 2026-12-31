@@ -1,4 +1,9 @@
-import { isAnonymousSubject, normalizeIssuer, type AuthoritiesContextBuilder } from '@frontmcp/auth';
+import {
+  isAnonymousSubject,
+  normalizeIssuer,
+  type AuthoritiesContextBuilder,
+  type MachineClientRef,
+} from '@frontmcp/auth';
 import { base64urlEncode, randomBytes, sha256Base64url, timingSafeEqual } from '@frontmcp/utils';
 
 import { appIdOfEntry, isAppGranted } from '../auth/app-grant';
@@ -8,7 +13,12 @@ import { type WorkflowEntry } from '../common/entries/workflow.entry';
 import { type JobPermission } from '../common/metadata/job.metadata';
 import { hostSubjectOf, namingOf } from '../common/utils/issuer-subject.utils';
 import { resolvePrincipal } from '../common/utils/principal.utils';
-import { isWorkloadOwnerLive, workloadEntryOf, workloadOwnerOf } from '../common/utils/workload-owner.utils';
+import {
+  isWorkloadOwnerLive,
+  machineClientRefOf,
+  workloadEntryOf,
+  workloadOwnerOf,
+} from '../common/utils/workload-owner.utils';
 import { JobRegistrationLimitError, WorkloadEntryDisabledError } from '../errors';
 import { STATELESS_SESSION_ID } from '../transport/transport.types';
 import type { JobExecutionManager } from './execution/job-execution.manager';
@@ -82,12 +92,13 @@ function isSameOwner(
   );
 }
 
-/** The WAG entry of the owner of a run the caller starts; none for a caller that is not a WAG principal. */
+/** The WAG entry or the client of the owner of a run the caller starts; none for a person. */
 export function runWorkloadOf(
   authInfo: Partial<Record<string, unknown>> | undefined,
-): Pick<JobRunRecord, 'ownerWorkload'> {
+): Pick<JobRunRecord, 'ownerWorkload' | 'ownerClient'> {
   const workload = workloadEntryOf(authInfo);
-  return workload ? { ownerWorkload: workload } : {};
+  const client = machineClientRefOf(authInfo);
+  return { ...(workload && { ownerWorkload: workload }), ...(client && { ownerClient: client }) };
 }
 
 /** Throw `WorkloadEntryDisabledError` when the caller is a WAG principal whose entry is disabled, pending or removed. */
@@ -98,8 +109,8 @@ export async function assertWorkloadCallerLive(
   if (!(await isWorkloadOwnerLive(auth, workloadOwnerOf(authInfo)))) throw new WorkloadEntryDisabledError();
 }
 
-/** The stored owner of a run: its subject, issuer and tenant, and its WAG entry. */
-export type RunOwnerRef = Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'ownerTenant' | 'ownerWorkload'>;
+/** The stored owner of a run: its subject, issuer and tenant, and its WAG entry or client. */
+export type RunOwnerRef = Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'ownerTenant' | 'ownerWorkload' | 'ownerClient'>;
 
 /** The owner of a stored run, as data its attempts and steps are checked against; never a credential. */
 export function runOwnerRefOf(record: RunOwnerRef): RunOwnerRef {
@@ -108,6 +119,7 @@ export function runOwnerRefOf(record: RunOwnerRef): RunOwnerRef {
     ...(record.ownerIss !== undefined && { ownerIss: record.ownerIss }),
     ...(record.ownerTenant !== undefined && { ownerTenant: record.ownerTenant }),
     ...(record.ownerWorkload && { ownerWorkload: record.ownerWorkload }),
+    ...(record.ownerClient && { ownerClient: record.ownerClient }),
   };
 }
 
@@ -116,7 +128,7 @@ export function runOwnerRefOf(record: RunOwnerRef): RunOwnerRef {
  * the registry's error when it cannot be read.
  */
 export async function assertRunOwnerLive(auth: unknown, owner: RunOwnerRef): Promise<void> {
-  const workloadOwner = { sub: owner.ownerSub, workload: owner.ownerWorkload };
+  const workloadOwner = { sub: owner.ownerSub, workload: owner.ownerWorkload, client: owner.ownerClient };
   if (!(await isWorkloadOwnerLive(auth, workloadOwner))) throw new WorkloadEntryDisabledError();
 }
 
@@ -192,6 +204,7 @@ export interface RuntimeEntryOwner {
   ownerIss?: string;
   ownerTenant?: string;
   ownerWorkload?: { entry: string; issuer: string };
+  ownerClient?: MachineClientRef;
   ownerSessionId?: string;
 }
 

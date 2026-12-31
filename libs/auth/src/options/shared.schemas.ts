@@ -386,22 +386,28 @@ export const localDcrClientSchema = z
     clientId: z.string().min(1),
     /**
      * Confidential-client secret. Omit for public clients
-     * (`token_endpoint_auth_method: 'none'`, the default).
+     * (`token_endpoint_auth_method: 'none'`, the default). Two while one replaces the other, the new one first.
      */
-    clientSecret: z.string().min(1).optional(),
+    clientSecret: z
+      .union([z.string().min(1), z.tuple([z.string().min(1)]), z.tuple([z.string().min(1), z.string().min(1)])])
+      .optional(),
     /** Exact redirect URIs this client is allowed to use: at least one for the `authorization_code` grant. */
     redirectUris: z.array(z.string().url()).default([]),
     /** Human-readable name shown on consent/login screens. */
     clientName: z.string().optional(),
     /**
-     * Token-endpoint auth method. Defaults to `'none'` (public PKCE client). `private_key_jwt` needs `jwks` and is
-     * for a client of the `client_credentials` and jwt-bearer grants only.
+     * Token-endpoint auth method. Defaults to `'none'` (public PKCE client). `private_key_jwt` needs `jwks` or
+     * `jwksUri`, and is for a client of the `client_credentials` and jwt-bearer grants only.
      */
     tokenEndpointAuthMethod: z
       .enum(['none', 'client_secret_basic', 'client_secret_post', 'private_key_jwt'])
       .default('none'),
     /** The public keys a `private_key_jwt` client signs its client assertions with (RFC 7523). */
     jwks: jsonWebKeySetSchema.optional(),
+    /** Where the client publishes them instead. */
+    jwksUri: z.string().optional(),
+    /** The life of the client's own tokens, in seconds. */
+    accessTokenTtlSeconds: z.number().optional(),
     /**
      * Allowed grant types; without `refresh_token`, the client gets no refresh token. Defaults to
      * `authorization_code` and `refresh_token`. `client_credentials` also needs `auth.clientCredentials: true`, and

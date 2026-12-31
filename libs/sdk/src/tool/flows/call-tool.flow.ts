@@ -74,7 +74,7 @@ import { resolveInputUndeclaredKeysPolicy } from '../../common/metadata/input-po
 import { normalizeToolAuthProviders, resolveToolVisibility } from '../../common/metadata/tool.metadata';
 import { countBuiltin, errorCodeLabel } from '../../common/utils/builtin-counters';
 import { lookupTool, toolAliasesOf, toolNameCandidates } from '../../common/utils/tool-lookup.utils';
-import { workloadEntryOf } from '../../common/utils/workload-owner.utils';
+import { machineClientRefOf, workloadEntryOf } from '../../common/utils/workload-owner.utils';
 import { runOnSurface } from '../../context/call-surface';
 import { getRunningTool, runAsTool, runningToolOf } from '../../context/running-tool';
 import { canDeliverNotifications, handleWaitingFallback, type FallbackHandlerDeps } from '../../elicitation/helpers';
@@ -852,6 +852,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     }
     const workload = workloadEntryOf(authInfo as unknown as Partial<Record<string, unknown>>);
     if (workload) record.workload = workload;
+    const client = machineClientRefOf(authInfo as unknown as Partial<Record<string, unknown>>);
+    if (client) record.client = client;
     if (this.state.progressToken !== undefined) {
       record.progressToken = this.state.progressToken;
     }

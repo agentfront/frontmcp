@@ -6,8 +6,11 @@ import {
   AssertionGrantStartupError,
   AuthoritiesContextBuilder,
   CimdClientAssertionError,
+  CLIENT_PROOF_CLAIM,
   clientAssertionIssuers,
   clientAuthMethodToRecord,
+  clientProofOf,
+  clientSubjectOf,
   createSecureStore,
   createTokenStorageAdapter,
   DcrClientRegistry,
@@ -45,10 +48,10 @@ import {
   isReservedPersonSubject,
   isSqliteTokenStorage,
   issuerSubjectIdentifier,
-  isWorkloadSubject,
   JwksService,
   JWT_BEARER_GRANT_TYPE,
   LocalTokenKeys,
+  machineClientOf,
   mayIssuerNameTenant,
   mayNameTokenEndpoint,
   meetsRecordedClientAuth,
@@ -104,6 +107,7 @@ import {
   type IdJagTokenState,
   type JSONWebKeySet,
   type LocalSigningKeyConfig,
+  type MachineClientRef,
   type PresentedClientSecret,
   type RegisteredClient,
   type SecureStoreBackend,
@@ -2402,9 +2406,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return isReservedPersonSubject(sub);
   }
 
-  /** Whether `/oauth/token` accepts the `client_credentials` grant: `auth.clientCredentials` in local mode. */
+  /** Whether `/oauth/token` accepts the `client_credentials` grant: `auth.clientCredentials`. */
   isClientCredentialsEnabled(): boolean {
-    return isLocalMode(this.options) && this.options.clientCredentials === true;
+    return isOrchestratedMode(this.options) && this.options.clientCredentials === true;
   }
 
   /**
@@ -2479,10 +2483,12 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     }
 
     const { SignJWT } = await loadJose();
+    const ttlSeconds = Math.min(client.access_token_ttl_seconds ?? Infinity, this.accessTokenTtlSeconds);
     const accessToken = await new SignJWT({
-      sub: `client:${client.client_id}`,
+      sub: clientSubjectOf(client.client_id),
       client_id: client.client_id,
       gty: 'client_credentials',
+      [CLIENT_PROOF_CLAIM]: clientProofOf(client.token_endpoint_auth_method),
       scope: scopes.join(' '),
       ...(request.dpopJkt !== undefined && { cnf: { jkt: request.dpopJkt } }),
       ...issuingServerClaim(this.serverName),
@@ -2491,14 +2497,14 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       .setIssuedAt()
       .setIssuer(request.issuer)
       .setAudience(request.audience)
-      .setExpirationTime(`${this.accessTokenTtlSeconds}s`)
+      .setExpirationTime(`${ttlSeconds}s`)
       .setJti(randomUUID())
       .sign(await this.tokenKeys.signingKey());
     this.logger.info(`Machine token issued to client: ${client.client_id}`);
     return {
       access_token: accessToken,
       token_type: request.dpopJkt === undefined ? 'Bearer' : 'DPoP',
-      expires_in: this.accessTokenTtlSeconds,
+      expires_in: ttlSeconds,
       ...(scopes.length > 0 ? { scope: scopes.join(' ') } : {}),
     };
   }
@@ -2719,7 +2725,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /**
-   * Whether a token this server issued may still be used: one of an assertion grant only while its entry is live. An
+   * Whether a token this server issued may still be used: one of a client acting for itself only while the client is
+   * registered as it was ({@link isMachineClientLive}), one of an assertion grant only while its entry is live. An
    * ID-JAG's token ends once its entry is removed or changed. Both fail closed when the entry cannot be read.
    */
   async isIssuedTokenLive(claims: Record<string, unknown>): Promise<boolean> {
@@ -2728,6 +2735,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
   /** What {@link isIssuedTokenLive} answers, with why not: `'unchecked'` for an ID-JAG's entry that cannot be read. */
   async issuedTokenState(claims: Record<string, unknown>): Promise<IdJagTokenState> {
+    const client = machineClientOf(claims);
+    if (client) return this.isMachineClientLive(client) ? 'live' : 'ended';
     if (isIdJagToken(claims)) return (await this.checkAssertedToken(claims)).state;
     const { workload } = detectPrincipal(claims, { issuedHere: true });
     return workload === undefined || (await this.isWorkloadEntryLive(workload)) ? 'live' : 'ended';
@@ -2744,14 +2753,33 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /**
-   * Whether work a WAG principal owns (a subscription, run or task) may go on: its entry is live. A record without an
-   * entry whose subject is in the `wag:` namespace is owned by a removed entry. Throws when the registry cannot be read.
+   * Whether a client may still have a token of its own with these scopes: its `dcr.clients` entry is there, has the
+   * grant and the scopes, and authenticates with a key or a secret as it did. A replaced secret or key ends nothing.
+   */
+  isMachineClientLive({ clientId, proof, scopes }: MachineClientRef): boolean {
+    if (!isOrchestratedMode(this.options)) return true;
+    const client = this.dcrClientRegistry.get(clientId);
+    if (!client?.preRegistered || !this.isClientCredentialsEnabled()) return false;
+    if (!client.grant_types.includes('client_credentials')) return false;
+    if (proof === undefined || proof !== clientProofOf(client.token_endpoint_auth_method)) return false;
+    const allowed = this.scopesOfClient(client);
+    return scopes.every((scope) => allowed.includes(scope));
+  }
+
+  /**
+   * Whether work a WAG principal or a client acting for itself owns (a subscription, run or task) may go on: its entry
+   * is live. A record that names none, whose subject is in one of their namespaces, is owned by a removed one. Throws
+   * when the registry cannot be read.
    * @experimental
    */
-  async isWorkloadOwnerLive(owner: { sub?: string; workload?: { entry: string; issuer: string } }): Promise<boolean> {
+  async isWorkloadOwnerLive(owner: {
+    sub?: string;
+    workload?: { entry: string; issuer: string };
+    client?: MachineClientRef;
+  }): Promise<boolean> {
     if (owner.workload) return this.readWorkloadEntryLive(owner.workload);
-    const ownerSubject = owner.sub ?? '';
-    return !(isOrchestratedMode(this.options) && isWorkloadSubject(ownerSubject));
+    if (owner.client) return this.isMachineClientLive(owner.client);
+    return !(isOrchestratedMode(this.options) && isReservedPersonSubject(owner.sub ?? ''));
   }
 
   /** {@link isWorkloadEntryLive}, throwing when the registry cannot be read. */
@@ -3003,11 +3031,15 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     if (method === 'client_secret_basic' || method === 'client_secret_post') {
       return this.verifyClientSecret(client.client_id, presented.clientSecret, client) === 'ok';
     }
-    const keys = client.jwks;
-    if (method !== 'private_key_jwt' || !keys) return false;
+    if (method !== 'private_key_jwt') return false;
     try {
+      const keys = async (refresh: boolean) => {
+        const known = await this.dcrClientRegistry.keysOf(client, refresh);
+        if (!known) throw new CimdClientAssertionError(client.client_id, 'no_keys');
+        return known;
+      };
       const check = this.clientAssertionCheck(client.client_id, presented.clientAssertion, true);
-      const verified = await verifyClientAssertion({ ...check, clientId: client.client_id, keys: async () => keys });
+      const verified = await verifyClientAssertion({ ...check, clientId: client.client_id, keys });
       this.noteTokenEndpointAudience(client.client_id, verified, check);
       return true;
     } catch (err) {
@@ -3048,14 +3080,21 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /**
-   * The scopes of a `client_credentials` token: the client's `scope` within `allowedScopes` when none is requested,
-   * else the requested ones, or undefined when one of them is outside that set.
+   * The scopes of a `client_credentials` token: all the client may have when none is requested, else the requested ones
+   * among them, which the answer names (RFC 6749 §3.3); undefined when it may have none of those. Official MCP clients
+   * request every scope the server publishes.
    */
   private clientCredentialsScopes(client: RegisteredClient, requested: readonly string[]): string[] | undefined {
-    const allowedScopes = (this.options as { allowedScopes?: string[] }).allowedScopes;
-    const clientScopes = grantScopes(client.scope?.split(' ') ?? [], allowedScopes);
+    const clientScopes = this.scopesOfClient(client);
     if (requested.length === 0) return clientScopes;
-    return requested.every((scope) => clientScopes.includes(scope)) ? [...new Set(requested)] : undefined;
+    const granted = [...new Set(requested)].filter((scope) => clientScopes.includes(scope));
+    return granted.length > 0 ? granted : undefined;
+  }
+
+  /** The scopes a token of the client's own may have: its `scope` within `allowedScopes`. */
+  private scopesOfClient(client: RegisteredClient): string[] {
+    const allowedScopes = (this.options as { allowedScopes?: string[] }).allowedScopes;
+    return grantScopes(client.scope?.split(' ') ?? [], allowedScopes);
   }
 
   /**

@@ -277,11 +277,14 @@ describe('client_credentials grant', () => {
   it.each([
     ['outside the client scope', 'tickets:read'],
     ['in the client scope but outside allowedScopes', 'admin'],
-  ])('refuses a scope %s with invalid_scope', async (_label, scope) => {
+  ])('never grants a scope %s, and says what it granted', async (_label, scope) => {
     const server = await serverWith();
 
-    const refused = await machineToken(server, { scope: `reports:read ${scope}` });
+    const narrowed = await machineToken(server, { scope: `reports:read ${scope}` });
+    const refused = await machineToken(server, { scope });
 
+    expect([narrowed.status, narrowed.body['scope']]).toEqual([200, 'reports:read']);
+    expect(decodeJwtPayload(narrowed.body['access_token'] as string)['scope']).toBe('reports:read');
     expect([refused.status, refused.body['error']]).toEqual([400, 'invalid_scope']);
   });
 

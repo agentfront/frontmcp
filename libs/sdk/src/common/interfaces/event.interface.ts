@@ -1,3 +1,4 @@
+import { type MachineClientRef } from '@frontmcp/auth';
 import { type FuncType, type Type } from '@frontmcp/di';
 import type { EventDeliveryMode, EventOccurrence } from '@frontmcp/protocol';
 
@@ -27,6 +28,8 @@ export interface EventSubscriber {
    * @experimental
    */
   workload?: { entry: string; issuer: string };
+  /** The client that subscribed for itself (`client_credentials`): what it authenticated with, and its scopes. */
+  client?: MachineClientRef;
   /** The `auth.assertionGrants` entry of a person an ID-JAG named, as their token names it, whatever `claims` hold. */
   idJagEntry?: { entry: string; issuer: string };
 }

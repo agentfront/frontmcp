@@ -11,6 +11,7 @@
  * @module task/task.types
  */
 
+import type { MachineClientRef } from '@frontmcp/auth';
 import type { CallToolResult, TaskStatus } from '@frontmcp/protocol';
 
 import type { HandOverTimes } from '../background-run/background-run.types';
@@ -136,6 +137,9 @@ export interface TaskRecord {
    * @experimental
    */
   workload?: { entry: string; issuer: string };
+
+  /** The client of an owner that acts for itself. A `tasks/update` does not resume the task once it changed or is gone. */
+  client?: MachineClientRef;
 
   /**
    * Populated once `status` reaches a terminal state. Undefined while the task

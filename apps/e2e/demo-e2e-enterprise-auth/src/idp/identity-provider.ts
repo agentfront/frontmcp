@@ -370,7 +370,8 @@ export class IdentityProvider {
     const iat = seconds();
     const exp = iat + (this.options.idTokenSeconds ?? 3600);
     const { acr, amr } = person;
-    const claims = { iss: this.issuer, ...personClaims(person), acr, amr, auth_time: authTime, iat, exp };
+    const own = { iss: this.issuer, ...personClaims(person), acr, amr, auth_time: authTime, iat, exp };
+    const claims = { ...person.signInClaims, ...own };
     const idToken = await this.keys.sign('JWT', { ...claims, aud: clientId, nonce });
     const accessToken = await this.keys.sign('at+jwt', { ...claims, aud: this.issuer, client_id: clientId, scope });
     if (!scope.split(' ').includes('offline_access')) return { idToken, accessToken, scope };

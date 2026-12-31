@@ -1,3 +1,4 @@
+import { type MachineClientRef } from '@frontmcp/auth';
 import { type Type } from '@frontmcp/di';
 
 import { type ParsedPackageSpecifier } from '../../esm-loader/package-specifier';
@@ -46,6 +47,8 @@ export type WorkflowDynamicRecord = {
    * @experimental
    */
   ownerWorkload?: { entry: string; issuer: string };
+  /** The client of a registrant that acts for itself: it does not run once the client changed or is gone. */
+  ownerClient?: MachineClientRef;
   /** Session of an anonymous caller who registered it. */
   ownerSessionId?: string;
 };

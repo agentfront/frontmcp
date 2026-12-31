@@ -3,7 +3,7 @@ import { type AuthInfo } from '@frontmcp/protocol';
 
 import { type EventSubscriber } from '../common';
 import { resolvePrincipal } from '../common/utils/principal.utils';
-import { workloadEntryOf } from '../common/utils/workload-owner.utils';
+import { machineClientRefOf, workloadEntryOf } from '../common/utils/workload-owner.utils';
 import { principalKeyOf } from '../elicitation/questions/question-subject';
 
 /** Who owns a subscription: the key its identity is derived from, and the caller as the server knows them now. */
@@ -34,6 +34,7 @@ export function eventSubscriberOf(
   const issuer = stringClaim(tokenPrincipal.claims, 'iss');
   const principalIssuer = principalIssuerOf(authInfo);
   const workload = workloadEntryOf(plainAuthInfo);
+  const client = machineClientRefOf(plainAuthInfo);
   const idJagEntry = idJagEntryOf(tokenPrincipal.claims);
 
   return {
@@ -48,6 +49,7 @@ export function eventSubscriberOf(
       scopes: principal.scopes,
       claims: principal.claims,
       ...(workload && { workload }),
+      ...(client && { client }),
       ...(idJagEntry && { idJagEntry }),
     },
   };

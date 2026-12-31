@@ -20,7 +20,7 @@ import type {
 } from '../assertion-grants/assertion-grants.types';
 import { wagTimeRefusal } from '../assertion-grants/wag/wag.claims';
 import { WAG_SIGNING_ALGORITHMS } from '../assertion-grants/wag/wag.constants';
-import { WagKeySource, type WagKeySourceDeps } from '../assertion-grants/wag/wag.keys';
+import { WagKeySource, type WagKeyEntry, type WagKeySourceDeps } from '../assertion-grants/wag/wag.keys';
 import { WagError } from '../assertion-grants/wag/wag.refusals';
 import { loadJose } from '../jwks/jose.loader';
 import { normalizeIssuer } from '../jwks/jwks.utils';
@@ -294,18 +294,20 @@ export class IdJagVerifier {
   private async keySourceOf(entry: IdJagGrantEntry): Promise<JWTVerifyGetKey> {
     const jose = await loadJose();
     if (entry.jwks) return jose.createLocalJWKSet(entry.jwks);
-    if (entry.discovery === true && entry.jwksUri === undefined) return this.discoveredKeysOf(entry);
+    if (entry.discovery === true && entry.jwksUri === undefined) {
+      return this.fetchedKeysOf({ issuer: entry.issuer, discovery: true }, entry.issuer);
+    }
     if (!isSecureIdJagUrl(entry.jwksUri ?? '')) throw new IdJagError('untrusted_issuer');
-    return jose.createRemoteJWKSet(new URL(entry.jwksUri ?? ''));
+    return this.fetchedKeysOf({ issuer: entry.issuer, jwksUri: entry.jwksUri }, entry.jwksUri ?? '');
   }
 
-  /** The keys the issuer's metadata names, fetched only from the public addresses its hosts resolve to. */
-  private discoveredKeysOf({ issuer }: IdJagGrantEntry): JWTVerifyGetKey {
-    // A local identity provider is configured by its own http loopback address; no other issuer reaches this machine
-    const allowLoopback = issuer.startsWith('http:') && isSecureIdJagUrl(issuer);
+  /** The keys at an address, or the one the issuer's metadata names: only public addresses its hosts resolve to. */
+  private fetchedKeysOf(source: Pick<WagKeyEntry, 'issuer' | 'jwksUri' | 'discovery'>, address: string) {
+    // A local identity provider is configured by its own http loopback address; no other one reaches this machine
+    const allowLoopback = address.startsWith('http:') && isSecureIdJagUrl(address);
     const context = allowLoopback ? { production: false } : {};
     const algorithms = [...WAG_SIGNING_ALGORITHMS];
-    return new WagKeySource({ issuer, discovery: true, allowLoopback, algorithms }, context, this.deps).getKey;
+    return new WagKeySource({ ...source, allowLoopback, algorithms }, context, this.deps).getKey;
   }
 }
 

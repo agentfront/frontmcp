@@ -39,6 +39,7 @@ import {
   isJwt,
   isOwnServerToken,
   JwksService,
+  machineClientOf,
   tokenTenantOf,
   UNLISTED_TENANT_MESSAGE,
   validateAudience,
@@ -920,7 +921,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
     // The token's own workload is checked, whatever a principal resolver answers for it. It is checked first, since the
     // entry of the token says which tenants its issuer may name
     const { workload } = detectPrincipal(claims, { issuedHere: this.state.issuedHere === true });
-    const { state, entry } = workload ? await this.checkWorkload(workload) : await this.checkAssertedToken(claims);
+    const { state, entry } = workload ? await this.checkWorkload(workload) : await this.checkIssuedToken(claims);
     if (state !== 'live') {
       const description = refusedTokenDescription(claims, state);
       this.logger.warn(`deriveUser: ${description}, returning 401`);
@@ -963,10 +964,16 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
     return { state: (await auth?.isWorkloadEntryLive?.(workload)) === true ? 'live' : 'ended' };
   }
 
-  /** Whether a token this server issued for an ID-JAG names an entry the issuer still has; `'live'` for any other. */
-  private async checkAssertedToken(claims: Record<string, unknown>): Promise<IdJagTokenCheck> {
-    if (this.state.issuedHere !== true || !isIdJagToken(claims)) return { state: 'live' };
+  /**
+   * Whether a token this server issued to a client acting for itself has the client it was issued to, and one for an
+   * ID-JAG an entry the issuer still has; `'live'` for any other.
+   */
+  private async checkIssuedToken(claims: Record<string, unknown>): Promise<IdJagTokenCheck> {
+    if (this.state.issuedHere !== true) return { state: 'live' };
     const auth = this.scope.auth as Partial<LocalPrimaryAuth> | undefined;
+    const client = machineClientOf(claims);
+    if (client) return { state: auth?.isMachineClientLive?.(client) === true ? 'live' : 'ended' };
+    if (!isIdJagToken(claims)) return { state: 'live' };
     return (await auth?.checkAssertedToken?.(claims)) ?? { state: 'ended' };
   }
 

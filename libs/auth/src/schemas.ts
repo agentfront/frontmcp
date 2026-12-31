@@ -36,6 +36,7 @@ export * from './utils/principal-identity';
 export * from './utils/issuer-tenants';
 export * from './utils/authorize-params';
 export * from './utils/token-endpoint-audience-clients';
+export * from './authorization/machine-client';
 export * from './authorization/orchestrated.accessor';
 export * from './detection/auth-provider-detection';
 export * from './session/credentials-accessor';

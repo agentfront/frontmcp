@@ -27,6 +27,8 @@ export interface IdpPerson {
   amr?: string[];
   /** The NameID of the person's SAML assertions; `email` or `login` without it. */
   samlNameId?: string;
+  /** More claims for the tokens of this person's sign-ins. */
+  signInClaims?: Record<string, unknown>;
   /** More claims for this person's ID-JAGs, such as `sub_id`, `aud_sub`, `aud_tenant` or `act`. */
   idJagClaims?: Record<string, unknown>;
 }

@@ -15,6 +15,7 @@ import {
   WAG_GRANT_PROFILE,
   wagTokenSubject,
   type AuthPrincipal,
+  type MachineClientRef,
 } from '@frontmcp/auth';
 import { type AuthInfo } from '@frontmcp/protocol';
 import { type RequestEntry } from '@frontmcp/utils';
@@ -181,6 +182,7 @@ function ownerOfKey(
     ...(tenant !== undefined && { tenant }),
     ...(isStaticKey && { principal: detectPrincipalForMode({ sub }, 'static') }),
     ...(subscriber.workload && { principal: workloadPrincipalOf(sub, subscriber.workload) }),
+    ...(subscriber.client && { principal: clientPrincipalOf(sub, subscriber.client) }),
   };
 }
 
@@ -191,9 +193,9 @@ function ownerOfKey(
 function namesOwnUser(
   auth: OwnerAuth,
   sub: string,
-  { claims, workload }: Pick<EventSubscriber, 'claims' | 'workload'>,
+  { claims, workload, client }: Pick<EventSubscriber, 'claims' | 'workload' | 'client'>,
 ): boolean {
-  if (workload) return true;
+  if (workload || client) return true;
   const token = { ...claims, sub };
   if (isIdJagToken(claims)) return auth.saysWhoseUser?.(token) ?? true;
   const subject = { subjectIssuer: subjectIdIssuerOf(token), subjectOrigin: subjectIdOriginOf(token) };
@@ -226,6 +228,11 @@ function splitSubject(
   const sub = named.slice(separator + 1);
   const readsTwoWays = typeof claimed === 'string' && claimed !== '' && sub.endsWith(`#${claimed}`);
   return readsTwoWays ? undefined : { issuer: named.slice(0, separator), sub };
+}
+
+/** The principal of a client that acts for itself. */
+function clientPrincipalOf(sub: string, { clientId }: MachineClientRef): AuthPrincipal {
+  return { kind: 'machine', sub, clientId, grantType: 'client_credentials' };
 }
 
 /** The principal of a caller whose token the server issued for a workload: its subject is `wag:<entry>:<workload>`. */

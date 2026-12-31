@@ -510,7 +510,7 @@ describe('IdJagRedeemer', () => {
     });
 
     it("asks for the provider's keys only for an ID-JAG of the client that brings it", async () => {
-      const byUrl = { jwks: undefined, jwksUri: 'https://acme.idp.example/keys' };
+      const byUrl = { jwks: undefined, jwksUri: 'http://localhost/keys' };
       const { redeemer } = await setup({ entry: byUrl });
       const keys = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ keys: [jwk] }));
 

@@ -102,7 +102,16 @@ ruleTest('2.1', 'signs machines in beside the people of a provider, who stay peo
         redirectUris: ['http://localhost:*/oauth/provider/workforce/callback'],
       },
     ],
-    people: [{ login: 'dana', sub: 'u-1', email: 'dana@acme.example' }],
+    people: [
+      { login: 'dana', sub: 'u-1', email: 'dana@acme.example' },
+      {
+        login: 'gita',
+        sub: 'u-2',
+        email: 'gita@acme.example',
+        signInClaims: { gty: 'client_credentials', client_id: 'robot', idtyp: 'app', scope: 'chat.write' },
+      },
+      { login: 'eli', sub: 'client:robot', email: 'eli@acme.example' },
+    ],
   });
   idp.signedInAs = 'dana';
   const server = await serverWith({
@@ -114,11 +123,18 @@ ruleTest('2.1', 'signs machines in beside the people of a provider, who stay peo
     providerConfig: { id: 'workforce' },
     requireRegisteredClients: false,
     clientCredentials: true,
-    dcr: { clients: [machine({ clientSecret })] },
+    dcr: { clients: [machine({ clientSecret, scope: 'openid chat.read' })] },
   });
   const form = { ...GRANT, client_id: 'robot', client_secret: clientSecret };
   const person = await whoami(server.url, await signInThroughProvider(server));
   const robot = await whoami(server.url, await askForToken(server.tokenEndpoint, form));
   expect(person).toMatchObject({ principal: 'person' });
-  expect(robot).toMatchObject({ sub: 'client:robot', principal: 'machine' });
+  expect(robot).toMatchObject({ sub: 'client:robot', principal: 'machine', scopes: ['openid'] });
+
+  idp.signedInAs = 'gita';
+  const claimsToBeOne = await whoami(server.url, await signInThroughProvider(server));
+  expect(claimsToBeOne).toMatchObject({ principal: 'person', clientId: 'desk-app' });
+  expect(claimsToBeOne.scopes).not.toContain('chat.write');
+  idp.signedInAs = 'eli';
+  await expect(signInThroughProvider(server)).rejects.toThrow();
 });

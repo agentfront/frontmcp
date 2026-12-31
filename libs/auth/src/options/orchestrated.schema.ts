@@ -123,6 +123,8 @@ const sharedAuthFields = {
   assertionGrants: assertionGrantsConfigSchema.optional(),
   // Which clients may sign their client assertions for the token endpoint (RFC 10070)
   clientAssertions: clientAssertionsConfigSchema.optional(),
+  // Opt-in client_credentials grant for the dcr.clients that list it (#1574)
+  clientCredentials: z.boolean().default(false),
   idJag: removedIdJagSchema,
   // Verify DPoP proofs, and bind issued tokens to the client's key (RFC 9449, SEP-1932)
   dpop: dpopConfigSchema.optional(),
@@ -207,8 +209,6 @@ export const localAuthSchema = z.object({
   // omitting it preserves today's behavior exactly (DCR on in dev, off in prod;
   // no allowlist; no initial access token).
   dcr: localDcrConfigSchema.optional(),
-  // Opt-in client_credentials grant for the dcr.clients that list it (#1574)
-  clientCredentials: z.boolean().default(false),
 } satisfies RawZodShape<LocalAuthOptionsInterface>);
 
 // ============================================
