@@ -1162,6 +1162,15 @@ keep 1.x:
 @FrontMcp({ observability: { tracing: { exportFromEnv: false } } })
 ```
 
+A Cloudflare Worker with these options sends data to the collector that did not leave it in 1.x: its traces, with the
+variable set, and its request logs, with an `otlp` sink in `observability.logging`. They hold what they hold on Node:
+the subject of the caller's token, resource addresses with their query, user agents, names a caller sent, error messages
+and stacks, and in logs at level Debug the request's headers with the caller's address. `redactFields` applies to the attributes of log lines, not to
+traces. `tracing: { executionSpans: false }` leaves the subject, the resource addresses and the errors of calls out of the
+traces, and `logging: { includeStacks: false }` the stacks out of the logs. `exportFromEnv: false` keeps the traces in, and
+taking the `otlp` sink out keeps the logs in. For traces the Worker needs `@opentelemetry/sdk-trace` alone: `frontmcp build --target cloudflare` bundles it
+when it is installed, and an entry of your own calls `registerOptionalModule('@opentelemetry/sdk-trace', sdkTrace)`.
+
 **Verify:** the startup log shows `observability: exporting traces over OTLP to <endpoint>` (nothing with
 `exportFromEnv: false`).
 

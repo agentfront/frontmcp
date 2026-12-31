@@ -2,12 +2,16 @@ import { detectOptionalPeers } from '../optional-peers';
 
 const PROJECT_WITH_PEERS = '/projects/with-observability';
 const PROJECT_WITHOUT_PEERS = '/projects/bare';
+const PROJECT_WITHOUT_TRACE_SDK = '/projects/no-trace-sdk';
 
 jest.mock('module', () => ({
   ...jest.requireActual('module'),
   createRequire: (from: string) => ({
     resolve: (moduleName: string) => {
-      if (from.startsWith('/projects/bare')) throw new Error(`Cannot find module '${moduleName}'`);
+      const isMissing =
+        from.startsWith('/projects/bare') ||
+        (from.startsWith('/projects/no-trace-sdk') && moduleName === '@opentelemetry/sdk-trace');
+      if (isMissing) throw new Error(`Cannot find module '${moduleName}'`);
       return `${from}/node_modules/${moduleName}/index.js`;
     },
   }),
@@ -22,12 +26,20 @@ describe('detectOptionalPeers (#768)', () => {
     expect(detection).toEqual({ installed: ['@frontmcp/observability'], missing: [] });
   });
 
-  it('needs @frontmcp/observability when observability is configured', () => {
+  it('needs @frontmcp/observability and the trace SDK when observability is configured', () => {
     const detection = detectOptionalPeers(
       { decoratorConfig: { observability: true }, keysSeenInSource: ['observability'] },
       PROJECT_WITH_PEERS,
     );
-    expect(detection.installed).toEqual(['@frontmcp/observability']);
+    expect(detection).toEqual({ installed: ['@frontmcp/observability', '@opentelemetry/sdk-trace'], missing: [] });
+  });
+
+  it('builds without the trace SDK, which only exporting traces needs, when it is not installed', () => {
+    const detection = detectOptionalPeers(
+      { decoratorConfig: { observability: true }, keysSeenInSource: ['observability'] },
+      PROJECT_WITHOUT_TRACE_SDK,
+    );
+    expect(detection).toEqual({ installed: ['@frontmcp/observability'], missing: [] });
   });
 
   it('bundles the peer for an env-gated metrics block that evaluated to undefined at build time', () => {

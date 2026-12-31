@@ -1,10 +1,18 @@
-import { getRuntimeContext } from '@frontmcp/utils';
+import {
+  getRuntimeContext,
+  isDevelopment,
+  isEdgeRuntime,
+  redactSecrets,
+  requireOptionalModule,
+  sha256Hex,
+} from '@frontmcp/utils';
 
 import { requireObservability, resolveObservability } from '#observability';
 
 import { type FrontMcpLogger, type PluginType } from '../common';
 import { type ObservabilityOptionsInput } from '../common/types/options/observability/schema';
 import { FrontMcpContextStorage } from '../context';
+import { keepRequestAlive } from '../context/frontmcp-context-storage';
 import LoggerRegistry from '../logger/logger.registry';
 import type ProviderRegistry from '../provider/provider.registry';
 import { probeOptionalDependency } from './optional-dependency.util';
@@ -36,12 +44,29 @@ function otlpEndpointFromEnv(): string | undefined {
   return process.env['OTEL_EXPORTER_OTLP_TRACES_ENDPOINT'] || process.env['OTEL_EXPORTER_OTLP_ENDPOINT'] || undefined;
 }
 
+/** The running request, for exports on a platform that stops a request's work once it is answered; else undefined. */
+function requestLifetime(storage: FrontMcpContextStorage | undefined) {
+  if (!isEdgeRuntime()) return undefined;
+  return {
+    current: () => {
+      const context = storage?.getStore();
+      return context?.bindingsOnly ? undefined : context;
+    },
+    keepAlive: keepRequestAlive,
+  };
+}
+
 /**
  * Register, through `@frontmcp/observability`, a global provider that sends each span to the OTLP/HTTP endpoint
  * the standard `OTEL_EXPORTER_OTLP_*` variables name.
  */
-function registerOtlpTracerProvider(observability: unknown, endpoint: string, logger: FrontMcpLogger): void {
-  const register = (observability as { registerOtlpTracerProviderFromEnv?: () => void })
+function registerOtlpTracerProvider(
+  observability: unknown,
+  endpoint: string,
+  logger: FrontMcpLogger,
+  request: ReturnType<typeof requestLifetime>,
+): void {
+  const register = (observability as { registerOtlpTracerProviderFromEnv?: (lifetime: typeof request) => void })
     .registerOtlpTracerProviderFromEnv;
   if (typeof register !== 'function') {
     logger.warn(
@@ -51,16 +76,22 @@ function registerOtlpTracerProvider(observability: unknown, endpoint: string, lo
     return;
   }
   try {
-    register();
+    register(request);
   } catch (e) {
     logger.warn(
       'observability: tracing.exportFromEnv is set, but the OTLP exporter could not be set up, so no traces are ' +
         'exported. It needs @opentelemetry/exporter-trace-otlp-http and @opentelemetry/sdk-trace installed.',
-      { error: e instanceof Error ? e.message : String(e) },
+      { error: redactSecrets(e instanceof Error ? e.message : String(e), [endpoint]) },
     );
     return;
   }
-  logger.info(`observability: exporting traces over OTLP to ${endpoint}`);
+  logger.info(`observability: exporting traces over OTLP to ${shownAddress(endpoint)}`);
+}
+
+/** The scheme and host of an address: a key can be in every other part of it. */
+function shownAddress(endpoint: string): string {
+  const url = URL.canParse(endpoint) ? new URL(endpoint) : undefined;
+  return url?.host ? `${url.protocol}//${url.host}` : 'the configured endpoint';
 }
 
 /** The ObservabilityPlugin `observability` asks for, wired to the SDK logger and tracing; none if it fails to load. */
@@ -109,6 +140,13 @@ export function observabilityPlugins({
 
       // Wire StructuredLogTransport into the SDK logger pipeline so that
       // every logger.info() call flows through it with trace correlation.
+      let contextStorage: FrontMcpContextStorage | undefined;
+      try {
+        contextStorage = globalProviders.get(FrontMcpContextStorage);
+      } catch {
+        /* not available */
+      }
+      const request = requestLifetime(contextStorage);
       const loggingEnabled = pluginOptions.logging !== false;
       if (loggingEnabled) {
         try {
@@ -129,13 +167,7 @@ export function observabilityPlugins({
               rawLogging === true ? {} : typeof rawLogging === 'object' ? rawLogging : {};
             // Without `logging`, the transport only feeds request logs; `logging` without `sinks` writes NDJSON
             const sinkConfigs = loggingOpts['sinks'] ?? (rawLogging === undefined ? [] : defaultLogSinks());
-            const sinks = createSinks(sinkConfigs);
-            let contextStorage: any;
-            try {
-              contextStorage = globalProviders.get(FrontMcpContextStorage);
-            } catch {
-              /* not available */
-            }
+            const sinks = createSinks(sinkConfigs, request);
             const contextAccessor = contextStorage
               ? () => {
                   const ctx = contextStorage.getStore();
@@ -143,7 +175,7 @@ export function observabilityPlugins({
                   return {
                     requestId: ctx.requestId,
                     traceContext: ctx.traceContext,
-                    sessionIdHash: require('@frontmcp/utils').sha256Hex(ctx.sessionId).slice(0, 12),
+                    sessionIdHash: sha256Hex(ctx.sessionId).slice(0, 12),
                     scopeId: ctx.scopeId,
                     flowName: ctx.flow?.name,
                     elapsed: ctx.elapsed(),
@@ -183,21 +215,23 @@ export function observabilityPlugins({
       // Auto-configure tracing exporter if none is set
       if (pluginOptions.tracing !== false) {
         try {
-          if (!hasRegisteredTracerProvider(require('@opentelemetry/api'))) {
-            const { isDevelopment: checkDev } = require('@frontmcp/utils');
+          const otelApi = requireOptionalModule('@opentelemetry/api', () => require('@opentelemetry/api'));
+          if (!hasRegisteredTracerProvider(otelApi)) {
             // The OTLP variables alone turn the export on unless `exportFromEnv` is false (BC2-048)
             const exportFromEnv = exportFromEnvOption(pluginOptions.tracing) ?? true;
             const otlpEndpoint = otlpEndpointFromEnv();
             if (otlpEndpoint && exportFromEnv) {
-              registerOtlpTracerProvider(ObservabilityPluginModule, otlpEndpoint, logger);
+              registerOtlpTracerProvider(ObservabilityPluginModule, otlpEndpoint, logger, request);
             } else {
-              if (checkDev()) {
-                const sdkTrace = require('@opentelemetry/sdk-trace');
+              if (isDevelopment()) {
+                const sdkTrace = requireOptionalModule<any>('@opentelemetry/sdk-trace', () =>
+                  require('@opentelemetry/sdk-trace'),
+                );
                 const { PrettySpanExporter, samplerFromEnv } = ObservabilityPluginModule;
                 const exporter = PrettySpanExporter ? new PrettySpanExporter() : new sdkTrace.ConsoleSpanExporter();
                 // `@opentelemetry/sdk-trace` 3 reads no environment: the provider takes OTEL_TRACES_SAMPLER from here
                 const sampler = typeof samplerFromEnv === 'function' ? samplerFromEnv(sdkTrace) : undefined;
-                registerExportingTracerProvider(require('@opentelemetry/api'), sdkTrace, exporter, sampler);
+                registerExportingTracerProvider(otelApi, sdkTrace, exporter, sampler);
                 logger.info('observability: auto-configured tracing (development mode)');
               } else {
                 logger.warn(

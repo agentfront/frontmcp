@@ -16,7 +16,7 @@ The optional peers each enable one thing:
 
 | Package                                   | Enables                                                                                                                       |
 | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `@opentelemetry/sdk-trace`                | Printing spans in development, `setupOTel({ exporter: 'console' })` and `createTestTracer()`                                  |
+| `@opentelemetry/sdk-trace`                | Printing spans in development, sending them from a Worker, `setupOTel({ exporter: 'console' })` and `createTestTracer()`      |
 | `@opentelemetry/sdk-node`                 | `setupOTel()`, which also needs `@opentelemetry/resources` and `@opentelemetry/semantic-conventions`                          |
 | `@opentelemetry/exporter-trace-otlp-http` | Sending spans to an OpenTelemetry collector over OTLP (the OpenTelemetry protocol), such as `setupOTel({ exporter: 'otlp' })` |
 | `pino`, `winston`                         | The `pino` and `winston` log sinks, which write to a logger you create                                                        |
@@ -80,6 +80,20 @@ const shutdown = setupOTel({ serviceName: 'help-desk', exporter: 'otlp', endpoin
 ```
 
 `exporter` is `'console'` (the default) or `'otlp'`, which sends to `endpoint` plus `/v1/traces`. `endpoint` defaults to `OTEL_EXPORTER_OTLP_ENDPOINT`, then `http://localhost:4318`, and `serviceName` to `OTEL_SERVICE_NAME`, then `'frontmcp-server'`. Call the function it returns to flush and stop the provider. Any other OpenTelemetry setup that registers a global tracer provider works too.
+
+On a Cloudflare Worker, `setupOTel()` does not run. Set `OTEL_EXPORTER_OTLP_ENDPOINT`, and hand the two packages over in an entry with `createEdgeMcp()` (`frontmcp build --target cloudflare` does it for you):
+
+```ts
+import * as sdkTrace from '@opentelemetry/sdk-trace';
+
+import * as observability from '@frontmcp/observability';
+import { registerOptionalModule } from '@frontmcp/sdk';
+
+registerOptionalModule('@frontmcp/observability', observability);
+registerOptionalModule('@opentelemetry/sdk-trace', sdkTrace);
+```
+
+Each request then sends its spans, and the entries of an `otlp` log sink, when it ends, without its client waiting.
 
 ### Options
 
