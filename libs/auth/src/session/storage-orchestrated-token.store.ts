@@ -264,18 +264,16 @@ export class StorageOrchestratedTokenStore implements TokenStore {
     return record;
   }
 
-  /** Tokens stored while the record was read, here or on another instance, stay. */
+  /**
+   * Tokens stored while the record was read, here or on another instance, stay. A store that cannot compare before it
+   * deletes keeps the record, which every read refuses, until its TTL ends.
+   */
   private async deleteUnlessReplaced(compositeKey: string, read: string): Promise<void> {
-    const key = this.storageKey(compositeKey);
     try {
-      if (this.storage.deleteIfEquals) {
-        await this.storage.deleteIfEquals(key, read);
-        return;
-      }
+      await this.storage.deleteIfEquals?.(this.storageKey(compositeKey), read);
     } catch (error) {
       if (!(error instanceof StorageNotSupportedError)) throw error;
     }
-    await this.storage.delete(key);
   }
 
   private keyFor(compositeKey: string): Uint8Array {

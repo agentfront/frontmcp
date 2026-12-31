@@ -6863,7 +6863,7 @@ const token = await this.orchestration.getToken('google');
 
 **Package:** `@frontmcp/auth` | **Category:** change | **Severity:** low
 
-The provider tokens kept in `tokenStorage` for `this.orchestration.getToken()` are bound to the authorization server that issued them: the provider's `issuer`, or its token endpoint when it has none. In 1.x, after that server changes in the config, the tokens are no longer used and stay in the store until they expire, for instances that still run with the previous one. In 2.0 the first request of the user deletes them. With the default memory storage, which kept using them after `registerProvider()` with another `issuer`, they are now refused and deleted too.
+The provider tokens kept in `tokenStorage` for `this.orchestration.getToken()` are bound to the authorization server that issued them: the provider's `issuer`, or its token endpoint when it has none. In 1.x, after that server changes in the config, the tokens are no longer used and stay in the store until they expire, for instances that still run with the previous one. In 2.0 the first request of the user deletes them; in a store that cannot compare before it deletes, such as Cloudflare KV, they stay refused until they expire. With the default memory storage, which kept using them after `registerProvider()` with another `issuer`, they are now refused and deleted too.
 
 The user links the provider again, as in 1.x. While instances with the old and the new issuer run side by side on one store, each deletes what the other one's issuer gave, so a user who moves between them is asked to link the provider more than once: replace all instances at once when you change a provider's issuer.
 

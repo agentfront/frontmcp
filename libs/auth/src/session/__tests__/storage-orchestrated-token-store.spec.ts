@@ -364,13 +364,15 @@ describe('StorageOrchestratedTokenStore', () => {
       expect(await reading.getAccessToken('auth-1', 'github')).toBe('new');
     });
 
-    it('deletes them from a store that cannot compare before it deletes', async () => {
+    it('refuses them until they expire in a store that cannot compare before it deletes', async () => {
       await storeFor(OLD_ISSUER).storeTokens('auth-1', 'github', { accessToken: 'a' });
       jest.spyOn(adapter, 'deleteIfEquals').mockRejectedValue(new StorageNotSupportedError('deleteIfEquals', 'kv'));
+      const reading = storeFor(NEW_ISSUER);
 
-      expect(await storeFor(NEW_ISSUER).getAccessToken('auth-1', 'github')).toBeNull();
+      expect(await reading.getAccessToken('auth-1', 'github')).toBeNull();
+      expect(await reading.getAccessToken('auth-1', 'github')).toBeNull();
 
-      expect(await adapter.keys('*')).toEqual([]);
+      expect(await adapter.ttl('otok:auth-1:github')).toBeGreaterThan(0);
     });
 
     it('records the issuer the tokens were exchanged with, though the provider names another one by then', async () => {
