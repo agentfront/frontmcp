@@ -955,7 +955,8 @@ signs each poll the way webhook requests are signed.
 an `alwaysPrompt` tool), until it is decided or `challengeTtl` seconds pass, and is refused as `pending`:
 `{ type: 'approval.requested', codeChallenge, codeVerifier, toolId, toolName, category?, riskLevel?, approvalMessage?, requestedScope, allowedScopes?, maxTtlMs?, userId?, arguments?, argumentsDigest?, argumentsOmitted?, callbackPath, callbackUrl?, expiresAt, timestamp, jwt? }`.
 It never carries the session id. `arguments` are the call's, as the client sent them; `webhook.includeArguments: false`
-sends their digest and `argumentsOmitted: true` instead, as for arguments over 16 KiB. An approval of an `alwaysPrompt` tool lets through one call with these arguments only.
+sends their digest and `argumentsOmitted: true` instead, as for arguments over 16 KiB. Arguments nested too deeply have
+no digest: the request has `argumentsOmitted: true` alone, and none is sent for an `alwaysPrompt` tool. An approval of an `alwaysPrompt` tool lets through one call with these arguments only.
 `webhook.maxPendingRequests` (`{ perUser: 50, withoutUser: 500 }`) limits how many requests wait for a decision. `callbackUrl` is `FRONTMCP_PUBLIC_URL` + `callbackPath`, when that variable is set.
 `jwt` is the caller's access token, sent only with `webhook.includeJwt: true` (default `false`): set it only when the
 approval system must act as the caller. A request that fails (error status, redirect, timeout) is sent again by the next
