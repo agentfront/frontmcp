@@ -14,6 +14,8 @@ export interface MachineClientRef {
   proof?: ClientProof;
   /** The scopes of its token. */
   scopes: string[];
+  /** The apps of its token, on a server with `incrementalAuth`. */
+  apps?: string[];
 }
 
 /** The proof of a registered `token_endpoint_auth_method`; undefined for a public client. */
@@ -29,11 +31,12 @@ export function clientSubjectOf(clientId: string): string {
 
 /** The client that the claims of a token name as its own subject; undefined for any other caller. */
 export function machineClientOf(claims: Readonly<Record<string, unknown>>): MachineClientRef | undefined {
-  const { sub, scope, [CLIENT_PROOF_CLAIM]: proof } = claims;
+  const { sub, scope, authorized_apps: apps, [CLIENT_PROOF_CLAIM]: proof } = claims;
   if (typeof sub !== 'string' || !sub.startsWith(CLIENT_SUBJECT_NAMESPACE)) return undefined;
   return {
     clientId: sub.slice(CLIENT_SUBJECT_NAMESPACE.length),
     ...((proof === 'secret' || proof === 'key') && { proof }),
     scopes: typeof scope === 'string' ? scope.split(' ').filter(Boolean) : [],
+    ...(Array.isArray(apps) && { apps: apps.filter((app) => typeof app === 'string') }),
   };
 }

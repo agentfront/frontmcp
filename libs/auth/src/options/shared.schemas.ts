@@ -408,6 +408,8 @@ export const localDcrClientSchema = z
     jwksUri: z.string().optional(),
     /** The life of the client's own tokens, in seconds. */
     accessTokenTtlSeconds: z.number().optional(),
+    /** The ids of the apps the client may use for itself, on a server with `incrementalAuth`. */
+    apps: z.array(z.string().min(1)).optional(),
     /**
      * Allowed grant types; without `refresh_token`, the client gets no refresh token. Defaults to
      * `authorization_code` and `refresh_token`. `client_credentials` also needs `auth.clientCredentials: true`, and

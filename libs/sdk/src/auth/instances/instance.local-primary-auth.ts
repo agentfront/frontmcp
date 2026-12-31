@@ -2481,6 +2481,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     audience: string;
     issuer: string;
     dpopJkt?: string;
+    /** The apps a client without an `apps` list may use with these scopes. */
+    appsForScopes: (scopes: readonly string[]) => string[];
   }): Promise<TokenResponse | { error: string; error_description: string }> {
     const invalidClient = { error: 'invalid_client', error_description: 'Client authentication failed' };
     const client = this.dcrClientRegistry.get(request.clientId);
@@ -2519,6 +2521,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       gty: 'client_credentials',
       [CLIENT_PROOF_CLAIM]: clientProofOf(client.token_endpoint_auth_method),
       scope: scopes.join(' '),
+      ...(isIncrementalAuthEnabled(this.options) && {
+        authorized_apps: client.apps ?? request.appsForScopes(scopes),
+      }),
       ...(request.dpopJkt !== undefined && { cnf: { jkt: request.dpopJkt } }),
       ...issuingServerClaim(this.serverName),
     })
@@ -2804,16 +2809,17 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
   /**
    * Whether a client may still have a token of its own with these scopes: its `dcr.clients` entry is there, has the
-   * grant and the scopes, and authenticates with a key or a secret as it did. A replaced secret or key ends nothing.
+   * grant, the scopes and the apps, and authenticates with a key or a secret as it did. A replaced secret or key ends nothing.
    */
-  isMachineClientLive({ clientId, proof, scopes }: MachineClientRef): boolean {
+  isMachineClientLive({ clientId, proof, scopes, apps = [] }: MachineClientRef): boolean {
     if (!isOrchestratedMode(this.options)) return true;
     const client = this.dcrClientRegistry.get(clientId);
     if (!client?.preRegistered || !this.isClientCredentialsEnabled()) return false;
     if (!client.grant_types.includes('client_credentials')) return false;
     if (proof === undefined || proof !== clientProofOf(client.token_endpoint_auth_method)) return false;
     const allowed = this.scopesOfClient(client);
-    return scopes.every((scope) => allowed.includes(scope));
+    const mayUse = (app: string) => !client.apps || client.apps.includes(app);
+    return scopes.every((scope) => allowed.includes(scope)) && apps.every(mayUse);
   }
 
   /**

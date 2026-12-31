@@ -122,6 +122,18 @@ it('starts as one of several instances only where all see which assertions were 
   expect(accepted.log()).toContain('once per instance');
 }, 120_000);
 
+it('lets a client use the apps its entry lists, and offers no sign-in page for another', async () => {
+  const clientSecret = randomUUID();
+  const listed = machine({ clientSecret, apps: ['Chat'] });
+  const other = machine({ clientId: 'other-robot', clientSecret });
+  const server = await serverWith({ dcr: { clients: [listed, other] }, incrementalAuth: { enabled: true } });
+  const tokenOf = (client_id: string) =>
+    askForToken(server.tokenEndpoint, { ...GRANT, client_id, client_secret: clientSecret });
+
+  expect(await whoami(server.url, await tokenOf('robot'))).toMatchObject({ sub: 'client:robot', principal: 'machine' });
+  await expect(whoami(server.url, await tokenOf('other-robot'))).rejects.toThrow('is not granted to this client');
+});
+
 ruleTest(
   '2.5',
   "ends a client's tokens with the client, and not with a secret that was replaced",

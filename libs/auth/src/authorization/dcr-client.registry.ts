@@ -55,6 +55,8 @@ export interface RegisteredClient {
   jwks_uri?: string;
   /** The life of the tokens a pre-registered client gets for itself; the server's own when it is not set. */
   access_token_ttl_seconds?: number;
+  /** The apps such a client may use, on a server with `incrementalAuth`. */
+  apps?: readonly string[];
   /** Seconds since epoch when the client was registered/seeded. */
   created_at: number;
   /** True for clients minted by DCR (vs pre-registered trusted clients). */
@@ -76,6 +78,7 @@ export interface PreRegisteredClientInput {
   jwks?: JSONWebKeySet;
   jwksUri?: string;
   accessTokenTtlSeconds?: number;
+  apps?: string[];
   grantTypes?: Array<'authorization_code' | 'refresh_token' | 'client_credentials' | typeof JWT_BEARER_GRANT_TYPE>;
   responseTypes?: Array<'code'>;
   scope?: string;
@@ -311,7 +314,7 @@ function assertClientCredentialsClient(client: PreRegisteredClientInput): void {
       `dcr.clients "${client.clientId}": a private_key_jwt client needs jwks or jwksUri, and only the client_credentials or jwt-bearer grants`,
     );
   }
-  const problem = secretsProblem(client) ?? keysProblem(client) ?? lifetimeProblem(client, grantTypes);
+  const problem = secretsProblem(client) ?? keysProblem(client) ?? ownTokenProblem(client, grantTypes);
   if (problem) throw new AuthInvalidInputError(`dcr.clients "${client.clientId}": ${problem}`);
 }
 
@@ -332,15 +335,16 @@ function keysProblem({ jwks, jwksUri }: PreRegisteredClientInput): string | unde
   return problem && `jwks cannot be used: ${problem}`;
 }
 
-/** Why the token lifetime of an entry cannot be used: it counts for the client's own tokens, and only shortens them. */
-function lifetimeProblem(
-  { accessTokenTtlSeconds: seconds }: PreRegisteredClientInput,
+/** Why what an entry says of the client's own tokens cannot be used; `accessTokenTtlSeconds` only shortens them. */
+function ownTokenProblem(
+  { accessTokenTtlSeconds: seconds, apps }: PreRegisteredClientInput,
   grantTypes: readonly string[],
 ): string | undefined {
-  if (seconds === undefined) return undefined;
-  if (!grantTypes.includes('client_credentials')) {
-    return 'accessTokenTtlSeconds is for the client_credentials grant, which its grantTypes do not have';
+  const option = seconds === undefined ? apps && 'apps' : 'accessTokenTtlSeconds';
+  if (option && !grantTypes.includes('client_credentials')) {
+    return `${option} is for the client_credentials grant, which its grantTypes do not have`;
   }
+  if (seconds === undefined) return undefined;
   const isUsable = Number.isInteger(seconds) && seconds > 0 && seconds <= MAX_CLIENT_TOKEN_TTL_SECONDS;
   return isUsable
     ? undefined
@@ -395,6 +399,7 @@ export class DcrClientRegistry {
         jwks: c.jwks,
         jwks_uri: c.jwksUri,
         access_token_ttl_seconds: c.accessTokenTtlSeconds,
+        apps: c.apps,
         created_at: now,
         dev: false,
         preRegistered: true,

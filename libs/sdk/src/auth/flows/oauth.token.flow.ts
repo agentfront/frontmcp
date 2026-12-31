@@ -104,6 +104,7 @@ import {
   type ServerRequest,
 } from '../../common';
 import { oauthBasePath } from '../../flows/flow.http-path';
+import { appsForScopes } from '../app-grant';
 import { dpopRequestUrl } from '../dpop-binding';
 import type { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 import { redactingLogger } from '../wag/wag-log-redaction';
@@ -637,6 +638,7 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       return;
     }
     const result = await localAuth.issueClientCredentialsToken({
+      appsForScopes: (scopes) => appsForScopes(this.scope, scopes),
       clientId: body.client_id,
       clientSecret: this.presentedSecret(body),
       clientAssertion: this.clientAssertion(body, localAuth),

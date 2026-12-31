@@ -523,6 +523,12 @@ export interface LocalDcrClient {
    */
   accessTokenTtlSeconds?: number;
   /**
+   * The ids of the apps the client may use for itself (`client_credentials`), on a server with `incrementalAuth`.
+   * Unset, an app is allowed when its entries declare scopes (`authProviders`) and the token has all of them; an app
+   * that declares none is not.
+   */
+  apps?: string[];
+  /**
    * Allowed grant types, enforced at the token endpoint: without `refresh_token`, the client gets no refresh token.
    * `client_credentials` (RFC 6749 §4.4) also needs {@link LocalAuthOptionsInterface.clientCredentials}, and a client
    * that authenticates. The jwt-bearer grant (an ID-JAG, SEP-990) also needs an `auth.assertionGrants` entry.
