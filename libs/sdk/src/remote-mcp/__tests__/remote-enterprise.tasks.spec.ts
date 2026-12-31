@@ -101,6 +101,47 @@ describe('a long call at an enterprise remote', () => {
     expect(requestsAbout('tools/call')).toHaveLength(1);
   });
 
+  it.each([
+    ['the identity provider with invalid_grant', { idpRefuses: 'invalid_grant' }],
+    ['the identity provider with login_required', { idpRefuses: 'login_required' }],
+    ['the identity provider with consent_required', { idpRefuses: 'consent_required' }],
+    ['the authorization server of the remote', { asRefuses: 'invalid_grant' }],
+  ])('ends when a new token is needed and refused by %s, and asks to stop the task', async (_case, refusal) => {
+    world.answerCall = (method) => (method === 'tools/call' ? started : method === 'tasks/get' ? TASK : {});
+    world.tokenSeconds = 2;
+    await connect({ maxWaitMs: 60_000 });
+    const longCall = call(await world.signIn(ada)).catch((error: unknown) => error);
+    while (requestsAbout('tasks/get').length < 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    Object.assign(world, refusal);
+    const refusedFrom = Date.now();
+
+    const failure = await longCall;
+
+    expect(failure).toBeInstanceOf(RemoteAuthError);
+    expect(failure).toMatchObject({ signIn: 'refused', error: Object.values(refusal)[0] });
+    expect(Date.now() - refusedFrom).toBeLessThan(3_000);
+    expect(requestsAbout('tasks/cancel')).toHaveLength(1);
+    expect(requestsAbout('tools/call')).toHaveLength(1);
+  });
+
+  it('goes on after an identity provider that gave no answer for a while', async () => {
+    let isDone = false;
+    world.answerCall = (method, _params, person) =>
+      method === 'tools/call' ? started : isDone ? doneFor(person) : TASK;
+    world.tokenSeconds = 2;
+    await connect({ maxWaitMs: 60_000 });
+    const longCall = call(await world.signIn(ada));
+    while (requestsAbout('tasks/get').length < 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    world.idpIsDown = true;
+    while (world.sent.filter((request) => request === 'idp').length < 2)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    world.idpIsDown = false;
+    isDone = true;
+
+    expect(await longCall).toMatchObject({ content: [{ text: 'ada' }] });
+    expect(requestsAbout('tasks/cancel')).toEqual([]);
+  }, 15_000);
+
   it('asks its questions of the person who calls, also when calls of two people overlap', async () => {
     const question = { method: 'elicitation/create', params: { mode: 'form', message: 'All?', requestedSchema: {} } };
     world.answerCall = (_method, params, person) =>

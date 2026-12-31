@@ -1,6 +1,7 @@
 import {
   chooseTokenRequestAuth,
   ID_JAG_GRANT_PROFILE,
+  isTemporaryRefusal,
   JWT_BEARER_GRANT_TYPE,
   readIdToken,
   redeemIdJag,
@@ -40,7 +41,12 @@ const METADATA_LIFE_MS = 60 * 60_000;
 const METADATA_RETRY_MS = 60_000;
 
 /** The refusals only the person can clear, by signing in again. */
-const NEEDS_NEW_SIGN_IN = ['login_required', 'interaction_required', 'insufficient_user_authentication'];
+const NEEDS_NEW_SIGN_IN = [
+  'login_required',
+  'interaction_required',
+  'consent_required',
+  'insufficient_user_authentication',
+];
 const SIGN_IN_FAILED = 'the sign-in there failed';
 const SIGN_IN_AGAIN = 'the sign-in there failed; sign in again to this server';
 
@@ -283,7 +289,7 @@ export class RemoteEnterpriseTokenSource {
     if (!proof) {
       throw new SignInProblem(
         'nothing proves the sign-in at the identity provider any more',
-        new RemoteAuthError(this.appId, SIGN_IN_AGAIN),
+        new RemoteAuthError(this.appId, SIGN_IN_AGAIN, { signIn: 'refused' }),
       );
     }
     if (proof.subject === undefined && !idp.pairwiseSubjects) {
@@ -378,7 +384,9 @@ export class RemoteEnterpriseTokenSource {
     if (error instanceof SignInProblem) return error.answer ?? new RemoteAuthError(this.appId, SIGN_IN_FAILED);
     const code = error instanceof TokenEndpointError && /^[a-z_]{1,64}$/.test(error.error) ? error.error : undefined;
     const text = code && NEEDS_NEW_SIGN_IN.includes(code) ? SIGN_IN_AGAIN : SIGN_IN_FAILED;
-    return new RemoteAuthError(this.appId, text, { error: code });
+    const isRefused =
+      error instanceof TokenEndpointError && !mayHaveMoved(error) && !isTemporaryRefusal(error.status, code);
+    return new RemoteAuthError(this.appId, text, { error: code, ...(isRefused && { signIn: 'refused' }) });
   }
 
   private keepSignIn(key: string, signIn: RemoteSignIn): void {

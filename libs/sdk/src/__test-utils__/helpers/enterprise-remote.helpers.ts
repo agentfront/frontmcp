@@ -58,6 +58,8 @@ export class EnterpriseWorld {
   /** The OAuth error the identity provider or the authorization server refuses with. */
   idpRefuses?: string;
   asRefuses?: string;
+  /** The identity provider's token endpoint gives no answer. */
+  idpIsDown = false;
   /** Changes the authorization server's answer. */
   tokenAnswer: Claims = {};
   tokenSeconds = 600;
@@ -179,6 +181,7 @@ export class EnterpriseWorld {
     const form = new URLSearchParams(await request.text());
     if (form.get('grant_type') !== 'urn:ietf:params:oauth:grant-type:token-exchange') return this.browserSignIn(form);
     this.sent.push('idp');
+    if (this.idpIsDown) throw new TypeError('fetch failed');
     this.forms.idp.push(form);
     if (this.idpRefuses) return json({ error: this.idpRefuses, error_description: 'secret-detail' }, 400);
     const { sub, tenant } = claimsOf(String(form.get('subject_token')));

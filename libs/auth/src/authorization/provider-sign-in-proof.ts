@@ -42,6 +42,7 @@ export function readIdToken(
  * expire, or the refresh token when the provider renews without an ID token. Undefined when the person has to sign in
  * again: nothing is kept for the sign-in, it was at another issuer, or it cannot be renewed any more. One renewal runs
  * at a time, also with those of `OrchestratedAuthorization`: a provider may take each refresh token only once.
+ * @throws the error of `renew` when the provider gave no answer
  */
 export async function providerSignInProof(
   store: TokenStore,
@@ -65,7 +66,7 @@ export async function providerSignInProof(
       // Refused when another instance spent the refresh token first: it may have stored the new tokens by now
       const proof = await renewedMeanwhile();
       if (proof) return proof;
-      if (error instanceof TokenNotAvailableError) return undefined;
+      if (error instanceof TokenNotAvailableError && !error.isTemporary) return undefined;
       throw error;
     }
   };

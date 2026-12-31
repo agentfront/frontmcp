@@ -57,8 +57,8 @@ function hasEnded(error: unknown): boolean {
   return error instanceof RemoteTaskFailedError || error instanceof RemoteTaskCancelledError;
 }
 
-/** Gives a sign-in here that is over as a final answer: no repeat of the request changes it, so no task is waited for. */
-function asFinalWhenSignedOut(error: unknown): never {
+/** Gives a sign-in that is over or refused as a final answer: no repeat of the request changes it, so no task is waited for. */
+function asFinalWhenRefused(error: unknown): never {
   if (!(error instanceof RemoteAuthError) || error.signIn === undefined) throw error;
   throw Object.assign(new McpStatelessError(-32001, error.message), { cause: error });
 }
@@ -88,7 +88,7 @@ export class McpStatelessClientAdapter implements RemoteClientLike {
     const { fetchImpl } = options;
     this.client = new McpStatelessClient({
       ...options,
-      ...(fetchImpl && { fetchImpl: (input, init) => fetchImpl(input, init).catch(asFinalWhenSignedOut) }),
+      ...(fetchImpl && { fetchImpl: (input, init) => fetchImpl(input, init).catch(asFinalWhenRefused) }),
     });
   }
 

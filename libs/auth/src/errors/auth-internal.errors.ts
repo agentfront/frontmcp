@@ -34,8 +34,12 @@ export class VaultNotFoundError extends AuthInternalError {
  * Thrown when a token is not available (e.g., expired, not yet obtained).
  */
 export class TokenNotAvailableError extends AuthInternalError {
-  constructor(message: string) {
+  /** Whether the provider gave no answer, so the token may be available later; it was refused otherwise. */
+  readonly isTemporary: boolean;
+
+  constructor(message: string, { isTemporary = false }: { isTemporary?: boolean } = {}) {
     super(message, 'TOKEN_NOT_AVAILABLE');
+    this.isTemporary = isTemporary;
   }
 }
 

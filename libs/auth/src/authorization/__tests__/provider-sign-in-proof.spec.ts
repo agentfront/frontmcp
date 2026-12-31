@@ -1,6 +1,7 @@
 /** What proves a person's sign-in at an upstream provider comes from the record of that one sign-in. */
 import { MemoryStorageAdapter } from '@frontmcp/utils';
 
+import { TokenNotAvailableError } from '../../errors/auth-internal.errors';
 import { InMemoryOrchestratedTokenStore } from '../../session/orchestrated-token.store';
 import { StorageOrchestratedTokenStore } from '../../session/storage-orchestrated-token.store';
 import { deriveAuthorizationId } from '../../utils/authorization-id.utils';
@@ -176,6 +177,16 @@ describe('what proves a sign-in at the provider', () => {
     await all;
     expect(order).toEqual(['first', 'all']);
     expect(await store.lockRenewal('sign-in-1', 'first')).not.toBeNull();
+  });
+
+  it('is nothing when the provider refuses the renewal, and an error when it gives no answer', async () => {
+    const store = vault();
+    await keep(store, endedId, 'rt-1');
+    const failing = (isTemporary: boolean) => async () => {
+      throw new TokenNotAvailableError('not renewed', { isTemporary });
+    };
+    await expect(providerSignInProof(store, signIn, IDP, failing(false))).resolves.toBeUndefined();
+    await expect(providerSignInProof(store, signIn, IDP, failing(true))).rejects.toThrow('not renewed');
   });
 
   it('is what another instance stored while its own renewal was refused', async () => {

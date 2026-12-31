@@ -56,6 +56,8 @@ let providerExpiresIn: number;
 /** With `rotatesRefreshTokens`, the provider accepts each refresh token once and takes a while to answer. */
 let rotatesRefreshTokens: boolean;
 let renewalTakesMs: number;
+/** Answers a renewal in place of the provider. */
+let renewalAnswer: (() => Response) | undefined;
 
 async function rotatedTokens(refreshToken: string): Promise<Response> {
   const isSpent = tokenRequests.filter((form) => form['refresh_token'] === refreshToken).length > 1;
@@ -74,6 +76,7 @@ beforeAll(() => {
     if (url.pathname === '/token') {
       const form = Object.fromEntries(new URLSearchParams(String(init?.body)));
       tokenRequests.push(form);
+      if (renewalAnswer && form['refresh_token']) return renewalAnswer();
       if (rotatesRefreshTokens && form['refresh_token']) return rotatedTokens(form['refresh_token']);
       return form['grant_type'] === 'refresh_token'
         ? Response.json({ access_token: 'provider-access-2', token_type: 'Bearer', expires_in: 3600 })
@@ -94,6 +97,7 @@ beforeEach(() => {
   providerExpiresIn = 3600;
   rotatesRefreshTokens = false;
   renewalTakesMs = 100;
+  renewalAnswer = undefined;
 });
 
 const servers: TestFetchServer[] = [];
@@ -294,6 +298,26 @@ describe('remote mode keeps the provider token available', () => {
     expect(await providerToken(server, String(refreshed['access_token']))).toBe('renewed-with-provider-refresh-1');
     expect(tokenRequests.map((form) => form['refresh_token'])).toEqual([undefined, 'provider-refresh-1']);
     expect(await providerToken(server, accessToken)).toBeNull();
+  });
+
+  it.each<[string, () => Response, boolean]>([
+    ['invalid_grant', () => Response.json({ error: 'invalid_grant' }, { status: 400 }), false],
+    ['no token', () => Response.json({ token_type: 'Bearer' }), false],
+    ['503', () => new Response('', { status: 503 }), true],
+    ['429', () => new Response('', { status: 429 }), true],
+    ['server_error', () => Response.json({ error: 'server_error' }, { status: 400 }), true],
+    [
+      'nothing',
+      () => {
+        throw new TypeError('fetch failed');
+      },
+      true,
+    ],
+  ])('says whether a renewal may work later when the provider answers %s', async (_answer, answer, isTemporary) => {
+    const server = await remoteServer();
+    renewalAnswer = answer;
+    const auth = (server.instance.getScopes()[0] as Scope).auth as LocalPrimaryAuth;
+    await expect(auth.providerTokenRefresher()?.('idp', 'provider-refresh-1')).rejects.toMatchObject({ isTemporary });
   });
 
   it('is not rotated while a renewal runs, so a client that asks again meanwhile stays signed in', async () => {

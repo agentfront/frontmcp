@@ -48,6 +48,7 @@ import {
   isReservedPersonSubject,
   isSqliteTokenStorage,
   issuerSubjectIdentifier,
+  isTemporaryRefusal,
   JwksService,
   JWT_BEARER_GRANT_TYPE,
   LocalTokenKeys,
@@ -3836,7 +3837,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   async refreshProviderToken(
     providerId: string,
     refreshToken: string,
-  ): Promise<UpstreamTokenResponse | { error: string; error_description: string }> {
+  ): Promise<UpstreamTokenResponse | { error: string; error_description: string; isTemporary?: boolean }> {
     const config = this.providerConfigs.get(providerId);
 
     if (!config) {
@@ -3872,6 +3873,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         return {
           error: errorData.error || 'provider_error',
           error_description: errorData.error_description || `Provider returned ${response.status}`,
+          isTemporary: isTemporaryRefusal(response.status, errorData.error),
         };
       }
 
@@ -3880,6 +3882,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       return {
         error: 'provider_error',
         error_description: `Failed to refresh token with provider: ${err}`,
+        isTemporary: true,
       };
     }
   }
@@ -3912,6 +3915,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       );
       throw new TokenNotAvailableError(
         `Provider "${providerId}" did not refresh its token; the user has to sign in again`,
+        { isTemporary: 'error' in result && result.isTemporary === true },
       );
     }
     return {

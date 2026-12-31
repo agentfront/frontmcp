@@ -102,6 +102,12 @@ export class TokenEndpointError extends Error {
   }
 }
 
+/** Whether a token endpoint that answered with this status and OAuth error may give a token later: it says "later". */
+export function isTemporaryRefusal(status: number, error?: string): boolean {
+  const saysLater = error === 'temporarily_unavailable' || error === 'server_error' || error === 'slow_down';
+  return status >= 500 || status === 408 || status === 429 || saysLater;
+}
+
 /**
  * Ask the enterprise identity provider for an ID-JAG for the MCP server's authorization server (SEP-990 §4). The answer
  * is refused (`invalid_response`) unless it is an ID-JAG for what was asked: its type, `aud`, `resource` and `exp`, and

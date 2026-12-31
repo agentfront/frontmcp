@@ -125,9 +125,10 @@ export class RemoteAuthError extends PublicMcpError {
   readonly errorDescription?: string;
   /**
    * What is wrong with the caller's own sign-in to this server, for a remote that people sign in at as themselves
-   * (`remoteAuth: { mode: 'enterprise' }`): the caller is no signed-in person, the sign-in has expired, or it was ended.
+   * (`remoteAuth: { mode: 'enterprise' }`): the caller is no signed-in person, the sign-in has expired, it was ended, or
+   * the identity provider or the remote's authorization server refused it. Unset while one of them only gave no answer.
    */
-  readonly signIn?: 'missing' | 'expired' | 'ended';
+  readonly signIn?: 'missing' | 'expired' | 'ended' | 'refused';
   readonly mcpErrorCode = MCP_ERROR_CODES.UNAUTHORIZED;
 
   constructor(
