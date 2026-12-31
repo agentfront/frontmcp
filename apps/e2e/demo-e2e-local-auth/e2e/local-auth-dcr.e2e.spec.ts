@@ -15,10 +15,13 @@
  *   - SQLite tokenStorage     → a registered client is known after a restart (#1478)
  *                               and kept longer by a sign-in at its own server only
  *   - client_credentials      → a pre-registered agent gets a machine token (#1574)
+ *   - private_key_jwt         → a server of several instances says where used assertions are kept
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { exportJWK, generateKeyPair } from 'jose';
 
 import { createTokenStorageAdapter } from '@frontmcp/auth';
 import { expect, McpTestClient, TestServer } from '@frontmcp/testing';
@@ -486,4 +489,35 @@ describe('#1574 client_credentials for a pre-registered agent', () => {
     expect(res.status).toBe(401);
     expect(((await res.json()) as { error: string }).error).toBe('invalid_client');
   });
+});
+
+describe('the used assertions of a pre-registered agent with a key', () => {
+  const NOTE = 'Used client assertions (private_key_jwt) are recorded once per instance';
+
+  async function logsOfStart(env: Record<string, string>): Promise<string[]> {
+    const { publicKey } = await generateKeyPair('ES256');
+    const server = await TestServer.start({
+      command: `npx tsx ${SERVER_ENTRY}`,
+      project: 'demo-e2e-local-auth',
+      startupTimeout: 60000,
+      env: { DCR_MACHINE_CLIENT_JWK: JSON.stringify({ ...(await exportJWK(publicKey)), kid: 'one' }), ...env },
+      debug: process.env['DEBUG'] === '1',
+    });
+    try {
+      expect((await asMetadata(server.info.baseUrl))['grant_types_supported']).toContain('client_credentials');
+      return server.getLogs().filter((line) => line.includes(NOTE));
+    } finally {
+      await server.stop();
+    }
+  }
+
+  it('are named once at the start of a server with several instances, and not for one instance', async () => {
+    expect(await logsOfStart({ FRONTMCP_DEPLOYMENT_MODE: 'serverless' })).toHaveLength(1);
+    expect(await logsOfStart({ STRICT_ASSERTION_STORAGE: 'true' })).toEqual([]);
+  }, 180_000);
+
+  it('stop that start with future.strictClientAssertionStorage', async () => {
+    const env = { FRONTMCP_DEPLOYMENT_MODE: 'serverless', STRICT_ASSERTION_STORAGE: 'true' };
+    await expect(logsOfStart(env)).rejects.toThrow(NOTE);
+  }, 90_000);
 });

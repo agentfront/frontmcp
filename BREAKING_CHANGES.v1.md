@@ -4626,3 +4626,31 @@ await mcp.tools.call('archive:export', { page: 1 });
 ```
 
 **Automatic fix:** no
+
+## BC-177: 1.15.14: a server of several instances says where it records used client assertions
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+For a server with `auth.clientCredentials: true` and a `private_key_jwt` entry in `dcr.clients`. Such a client gets one token for each client assertion, and the server records which ones were used in `auth.tokenStorage`. A serverless or distributed server without a persistent `tokenStorage` keeps that record in the memory of each instance. It starts as before, and one warning says so: `Used client assertions (private_key_jwt) are recorded once per instance`. With `future: { strictClientAssertionStorage: true }`, it does not start, as in 2.0. With the option, it does not start on a storage without a conditional write (Cloudflare KV) either.
+
+To change: set `auth.tokenStorage` to a storage that all instances share, such as Redis.
+
+**Before:**
+
+```typescript
+// FRONTMCP_DEPLOYMENT_MODE=serverless
+auth: { mode: 'local', clientCredentials: true, dcr: { clients: [signingAgent] } },
+```
+
+**After:**
+
+```typescript
+auth: {
+  mode: 'local',
+  clientCredentials: true,
+  dcr: { clients: [signingAgent] },
+  tokenStorage: { redis: { host: 'redis.internal', port: 6379 } },
+},
+```
+
+**Automatic fix:** no

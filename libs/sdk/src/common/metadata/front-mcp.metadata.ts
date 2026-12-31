@@ -964,6 +964,14 @@ export interface FutureOptions {
    * @default false
    */
   privateRuntimeEntries?: boolean;
+  /**
+   * The 2.0 store of used client assertions. With `auth.clientCredentials` and a `private_key_jwt` client, the server
+   * does not start when it would record used assertions once per instance: a serverless or distributed deployment
+   * without a persistent `auth.tokenStorage`, or a storage without a conditional write (Cloudflare KV). Off, it starts,
+   * and a warning says so: at startup, or for such a storage when the first assertion comes.
+   * @default false
+   */
+  strictClientAssertionStorage?: boolean;
 }
 
 const futureOptionsSchema = z.object({
@@ -985,6 +993,7 @@ const futureOptionsSchema = z.object({
   strictTaskLimits: z.boolean().optional(),
   eventKeysByApp: z.boolean().optional(),
   privateRuntimeEntries: z.boolean().optional(),
+  strictClientAssertionStorage: z.boolean().optional(),
 });
 
 export const frontMcpBaseSchema = z.object({

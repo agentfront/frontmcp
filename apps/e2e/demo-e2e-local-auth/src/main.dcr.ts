@@ -23,6 +23,10 @@
  *                                         framework default
  *   - DCR_MACHINE_CLIENT_SECRET=value   → enable the client_credentials grant
  *                                         for `reporting-agent` (#1574)
+ *   - DCR_MACHINE_CLIENT_JWK=json       → the same for `signing-agent`, which signs
+ *                                         its assertions with this public key;
+ *                                         STRICT_ASSERTION_STORAGE=true sets
+ *                                         `future.strictClientAssertionStorage`
  *
  * No PII is configured or stored — only OAuth client metadata.
  */
@@ -80,10 +84,28 @@ if (machineClientSecret) {
   ];
 }
 
+const machineClientJwk = process.env['DCR_MACHINE_CLIENT_JWK'];
+if (machineClientJwk) {
+  dcr.clients = [
+    ...(dcr.clients ?? []),
+    {
+      clientId: 'signing-agent',
+      tokenEndpointAuthMethod: 'private_key_jwt',
+      jwks: { keys: [JSON.parse(machineClientJwk)] },
+      grantTypes: ['client_credentials'],
+      scope: 'read',
+    },
+  ];
+}
+const hasMachineClients = !!machineClientSecret || !!machineClientJwk;
+
 @FrontMcp({
   info: { name: process.env['SERVER_NAME'] ?? 'Demo E2E Local Auth DCR', version: '0.1.0' },
   apps: [NotesApp],
-  future: { storesPerServer: process.env['STORES_PER_SERVER'] === 'true' },
+  future: {
+    storesPerServer: process.env['STORES_PER_SERVER'] === 'true',
+    strictClientAssertionStorage: process.env['STRICT_ASSERTION_STORAGE'] === 'true',
+  },
   logging: { level: LogLevel.Warn },
   http: { port },
   auth: {
@@ -96,8 +118,8 @@ if (machineClientSecret) {
     requireEmail: false,
     anonymousSubject: 'local-operator',
     dcr,
-    clientCredentials: !!machineClientSecret,
-    ...(machineClientSecret ? { allowedScopes: ['read', 'write'] } : {}),
+    clientCredentials: hasMachineClients,
+    ...(hasMachineClients ? { allowedScopes: ['read', 'write'] } : {}),
   },
   transport: {
     sessionMode: 'stateful',

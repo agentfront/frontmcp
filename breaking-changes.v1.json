@@ -1915,5 +1915,16 @@
     "old": "// The remote answers with 20 MiB of text, and the server holds all of it\nawait mcp.tools.call('archive:export', {});",
     "new": "// The remote has a tool that sends one part at a time\nawait mcp.tools.call('archive:export', { page: 1 });",
     "migration": "An answer that a remote app (`App.remote()`) sends over Streamable HTTP or SSE is read up to 16 MiB: the whole body of a JSON answer, or each event of an event stream. The answer that goes over the limit is ended, and the call that waits for it fails. The next call works. Remote apps with `protocolVersion: '2026-07-28'` have this limit already, and so has every remote app in 2.0. It has no option.\n\nTo change: let the remote send large data in parts, or as a link to a resource."
+  },
+  {
+    "id": "BC-177",
+    "title": "1.15.14: a server of several instances says where it records used client assertions",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "1.15.14",
+    "old": "// FRONTMCP_DEPLOYMENT_MODE=serverless\nauth: { mode: 'local', clientCredentials: true, dcr: { clients: [signingAgent] } },",
+    "new": "auth: {\n  mode: 'local',\n  clientCredentials: true,\n  dcr: { clients: [signingAgent] },\n  tokenStorage: { redis: { host: 'redis.internal', port: 6379 } },\n},",
+    "migration": "For a server with `auth.clientCredentials: true` and a `private_key_jwt` entry in `dcr.clients`. Such a client gets one token for each client assertion, and the server records which ones were used in `auth.tokenStorage`. A serverless or distributed server without a persistent `tokenStorage` keeps that record in the memory of each instance. It starts as before, and one warning says so: `Used client assertions (private_key_jwt) are recorded once per instance`. With `future: { strictClientAssertionStorage: true }`, it does not start, as in 2.0. With the option, it does not start on a storage without a conditional write (Cloudflare KV) either.\n\nTo change: set `auth.tokenStorage` to a storage that all instances share, such as Redis."
   }
 ]
