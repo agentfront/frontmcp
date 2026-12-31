@@ -285,7 +285,11 @@ describe('client_credentials grant', () => {
 
     expect([narrowed.status, narrowed.body['scope']]).toEqual([200, 'reports:read']);
     expect(decodeJwtPayload(narrowed.body['access_token'] as string)['scope']).toBe('reports:read');
-    expect([refused.status, refused.body['error']]).toEqual([400, 'invalid_scope']);
+    expect(refused.status).toBe(400);
+    expect(refused.body).toEqual({
+      error: 'invalid_scope',
+      error_description: 'None of the requested scopes is allowed for this client',
+    });
   });
 
   it('refuses HTTP Basic together with a secret in the body with invalid_request', async () => {

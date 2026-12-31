@@ -2525,7 +2525,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     }
     const scopes = this.clientCredentialsScopes(client, request.requestedScopes);
     if (!scopes) {
-      return { error: 'invalid_scope', error_description: 'A requested scope is not allowed for this client' };
+      return { error: 'invalid_scope', error_description: 'None of the requested scopes is allowed for this client' };
     }
 
     const { SignJWT } = await loadJose();
