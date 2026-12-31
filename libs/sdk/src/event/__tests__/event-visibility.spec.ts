@@ -4,6 +4,7 @@ import { z } from '@frontmcp/lazy-zod';
 
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, event } from '../../common';
+import { type Scope } from '../../scope/scope.instance';
 import type { NamedEventRequest } from '../event-visibility';
 import type EventRegistry from '../event.registry';
 
@@ -75,13 +76,27 @@ describe('the answer to a caller who may not use an event', () => {
     });
   });
 
-  it.each(['agent.event', 'owner.event', 'no.event'])('of an unsubscribe tells of no event: %s', async (name) => {
-    await expect(answerOf('events/unsubscribe', name)).resolves.toMatchObject({
-      refusal: { jsonRpcCode: -32023, data: { kind: 'subscription', name } },
-    });
-    await expect(answerOf('events/unsubscribe', name, { platform: 'openai' })).resolves.toEqual({});
-    await expect(answerOf('events/unsubscribe', name, { ctx: { surface: 'mcp' } })).resolves.toMatchObject({
-      refusal: { jsonRpcCode: -32024 },
-    });
+  it.each(['agent.event', 'owner.event', 'no.event', 'polled.event'])(
+    'is for a subscribe to %s what its flow answers',
+    async (name) => {
+      const params = { name, delivery: { url: 'https://hooks.example.com/mcp', secret: 'unread' } };
+      const input = {
+        request: { method: 'events/subscribe' as const, params },
+        ctx: { authInfo: ada, surface: 'mcp' },
+      };
+      const scope = server.instance.getScopes()[0] as Scope;
+      const refused = await scope.runFlowForOutput('events:subscribe', input).catch((error: unknown) => error);
+      const { jsonRpcCode, message, data } = refused as Error & { jsonRpcCode: number; data: object };
+
+      const { errorId: _errorId, timestamp: _timestamp, ...details } = data as Record<string, unknown>;
+      await expect(answerOf('events/subscribe', name)).resolves.toMatchObject({
+        refusal: { jsonRpcCode, message, data: details },
+      });
+    },
+  );
+
+  it.each(['agent.event', 'owner.event', 'no.event'])('leaves an unsubscribe of %s to its flow', async (name) => {
+    await expect(answerOf('events/unsubscribe', name)).resolves.toEqual({});
+    await expect(answerOf('events/unsubscribe', name, { ctx: { surface: 'mcp' } })).resolves.toEqual({});
   });
 });

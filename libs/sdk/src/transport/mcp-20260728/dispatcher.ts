@@ -85,11 +85,11 @@ export interface DispatchOptions {
   notificationSink?: RequestNotificationSink;
   /** OpenTelemetry context echoed back on the result (SEP-414). */
   traceContext?: Record<string, string>;
-  /** Answer this in place of running the method, which gets everything else of its answer as it is. */
+  /** Refuse the method in place of running it; everything else of the answer is made as it is. */
   answerAsUnknown?: UnknownEntryAnswer;
 }
 
-/** The answer of a tool or event a server does not have: `refusal`, or an empty result without one. */
+/** How a name the caller cannot use is answered in place of a header error: with `refusal`, else by its method. */
 export interface UnknownEntryAnswer {
   refusal?: Error;
 }
@@ -493,9 +493,7 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
 
   try {
     if (answerAsUnknown?.refusal) throw answerAsUnknown.refusal;
-    const raw = answerAsUnknown
-      ? {}
-      : ((await handler.handler(dispatchBody as never, ctx as never)) as Record<string, unknown>);
+    const raw = (await handler.handler(dispatchBody as never, ctx as never)) as Record<string, unknown>;
 
     // The shared stage answers with a 2025-shaped `{ task }` result; project it
     // onto this revision's `resultType: "task"` envelope.

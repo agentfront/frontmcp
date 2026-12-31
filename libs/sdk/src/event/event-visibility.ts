@@ -1,17 +1,18 @@
 import type { AIPlatformType } from '@frontmcp/auth';
-import { EVENTS_METHODS, type AuthInfo, type EventDeliveryMode } from '@frontmcp/protocol';
+import { EVENTS_METHODS, type AuthInfo } from '@frontmcp/protocol';
 
-import { type ScopeEntry } from '../common';
-import { answerWithoutSubscription, callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from './event-dialect';
-import { assertEventAuthorities, eventReaderOf, offeredEventOf, webhookOwnerOf } from './event-gates';
+import { type EventEntry, type ScopeEntry } from '../common';
+import { callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from './event-dialect';
+import {
+  assertEventAuthorities,
+  assertEventAvailable,
+  assertWebhookOffered,
+  eventReaderOf,
+  namedEventOf,
+  offeredEventOf,
+  webhookOwnerOf,
+} from './event-gates';
 import type EventRegistry from './event.registry';
-
-const MODE_OF: Readonly<Record<string, EventDeliveryMode>> = {
-  [EVENTS_METHODS.poll]: 'poll',
-  [EVENTS_METHODS.stream]: 'push',
-  [EVENTS_METHODS.subscribe]: 'webhook',
-  [EVENTS_METHODS.unsubscribe]: 'webhook',
-};
 
 /** An events request, before a flow has read it. */
 export interface NamedEventRequest {
@@ -23,8 +24,9 @@ export interface NamedEventRequest {
 }
 
 /**
- * What a caller is answered who may not use the event a request names: the refusal its flow gives before it reads the
- * arguments, or an empty result without one. Undefined for a caller who may.
+ * The refusal of a caller who may not use the event a request names, as its flow gives it before it reads the arguments;
+ * undefined for a caller who may. An unsubscribe has no refusal but runs: it looks for a subscription of its caller,
+ * whether or not there is such an event.
  */
 export async function answerOfUnusableEvent(
   scope: ScopeEntry,
@@ -35,20 +37,19 @@ export async function answerOfUnusableEvent(
   const dialect = resolveEventDialect(events.config.compat, callerPlatformOf(scope, authInfo, platform));
   const { errorCodes } = EVENT_DIALECTS[dialect];
   try {
-    const event = offeredEventOf(events, name, MODE_OF[method], ctx, errorCodes);
-    if (MODE_OF[method] === 'webhook') webhookOwnerOf(scope, authInfo, name, errorCodes);
-    else eventReaderOf(scope, authInfo, name, errorCodes);
+    let event: EventEntry;
+    if (method === EVENTS_METHODS.poll || method === EVENTS_METHODS.stream) {
+      event = offeredEventOf(events, name, method === EVENTS_METHODS.poll ? 'poll' : 'push', ctx, errorCodes);
+      eventReaderOf(scope, authInfo, name, errorCodes);
+    } else {
+      event = namedEventOf(events, name, errorCodes);
+      assertEventAvailable(event, ctx, errorCodes);
+      assertWebhookOffered(events, event, 'webhook', errorCodes);
+      webhookOwnerOf(scope, authInfo, name, errorCodes);
+    }
     await assertEventAuthorities(scope, event, authInfo, args, errorCodes);
     return undefined;
   } catch (refusal) {
-    if (method !== EVENTS_METHODS.unsubscribe) return { refusal: refusal as Error };
-  }
-  try {
-    // An unsubscribe looks for a subscription of its caller, whether or not there is such an event
-    webhookOwnerOf(scope, authInfo, name, errorCodes);
-    answerWithoutSubscription(dialect, name);
-    return {};
-  } catch (refusal) {
-    return { refusal: refusal as Error };
+    return method === EVENTS_METHODS.unsubscribe ? {} : { refusal: refusal as Error };
   }
 }

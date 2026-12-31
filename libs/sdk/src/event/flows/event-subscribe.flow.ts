@@ -3,21 +3,24 @@ import { SubscribeEventRequestSchema, SubscribeEventResultSchema, type AuthInfo 
 import { isStandardWebhookSecret, randomUUID, validateOutboundUrl, type OutboundUrlProblem } from '@frontmcp/utils';
 
 import { EventEntry, Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
-import { callSurfaceOf, isOfferedOnSurface } from '../../common/availability';
 import {
   EventCallbackEndpointError,
   EventForbiddenError,
-  EventNotFoundError,
   EventProtocolError,
   EventResourceExhaustedError,
   EventSubscribeConflictError,
-  EventUnsupportedError,
   InvalidInputError,
   isPublicError,
   type EventErrorCodes,
 } from '../../errors';
 import { callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-dialect';
-import { assertEventAuthorities, webhookOwnerOf } from '../event-gates';
+import {
+  assertEventAuthorities,
+  assertEventAvailable,
+  assertWebhookOffered,
+  namedEventOf,
+  webhookOwnerOf,
+} from '../event-gates';
 import { ownerIdentityOf } from '../event-owner';
 import { type EventSubscriberIdentity } from '../event-subscriber';
 import type EventRegistry from '../event.registry';
@@ -168,31 +171,20 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
   /** Find the event the request names. */
   @Stage('findEvent')
   async findEvent() {
-    const eventName = this.input.request.params.name;
-    const event = this.events.findByName(eventName);
-    if (!event) throw new EventNotFoundError(this.codes, 'event', eventName);
-    this.state.set('event', event);
+    this.state.set('event', namedEventOf(this.events, this.input.request.params.name, this.codes));
   }
 
   /** An event `availableWhen.surface` keeps from the caller's surface is answered as an unknown one. */
   @Stage('checkAvailability')
   async checkAvailability() {
-    const { event } = this.state.required;
-    if (!isOfferedOnSurface(event.metadata.availableWhen, callSurfaceOf(this.input.ctx))) {
-      throw new EventNotFoundError(this.codes, 'event', event.name);
-    }
+    assertEventAvailable(this.state.required.event, this.input.ctx, this.codes);
   }
 
   /** Refuse a delivery mode other than webhook, and an event that is not offered by webhook. */
   @Stage('requireWebhookMode')
   async requireWebhookMode() {
     const requestedMode = this.input.request.params.delivery.mode ?? 'webhook';
-    const subscribableModes = this.events
-      .deliveryModesOf(this.state.required.event)
-      .filter((mode) => mode === 'webhook');
-    if (requestedMode !== 'webhook' || subscribableModes.length === 0) {
-      throw new EventUnsupportedError(this.codes, 'deliveryMode', requestedMode, subscribableModes);
-    }
+    assertWebhookOffered(this.events, this.state.required.event, requestedMode, this.codes);
   }
 
   /** A webhook subscription has an owner: an anonymous caller cannot create one. */
