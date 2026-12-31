@@ -2,6 +2,7 @@
  * E2E of the events client over HTTP, as an application uses it for a remote server: `EventsClient` with
  * `httpEventsTransport()` against a server in another process, through a proxy that breaks and freezes connections.
  */
+import * as http from 'node:http';
 import * as net from 'node:net';
 
 import {
@@ -62,6 +63,48 @@ class BreakableProxy {
 
   async stop(): Promise<void> {
     this.cut();
+    await new Promise((resolve) => this.server.close(resolve));
+  }
+}
+
+/** A remote server that announces changes of its event types, which a FrontMCP server does not. */
+class ChangingRemote {
+  readonly types = ['order.created'];
+  /** The filter of each `subscriptions/listen` that is or was open. */
+  readonly listened: unknown[] = [];
+  private listener?: http.ServerResponse;
+  private readonly server = http.createServer(async (request, response) => {
+    let text = '';
+    for await (const chunk of request) text += chunk;
+    const { id, method, params } = JSON.parse(text);
+    if (method === 'subscriptions/listen') {
+      this.listened.push(params.notifications);
+      this.listener = response.writeHead(200, { 'content-type': 'text/event-stream' });
+      return this.send('notifications/subscriptions/acknowledged', { notifications: params.notifications });
+    }
+    const events = this.types.map((name) => ({ name, delivery: ['poll'], inputSchema: {}, payloadSchema: {} }));
+    const capabilities = { extensions: { 'io.modelcontextprotocol/events': { listChanged: true } } };
+    const result = method === 'events/list' ? { events } : { supportedVersions: ['2026-07-28'], capabilities };
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
+  });
+
+  async start(): Promise<string> {
+    await new Promise<void>((resolve) => this.server.listen(0, '127.0.0.1', resolve));
+    return `http://127.0.0.1:${(this.server.address() as net.AddressInfo).port}/`;
+  }
+
+  send(method: string, params: Record<string, unknown> = {}): void {
+    this.listener?.write(`data: ${JSON.stringify({ jsonrpc: '2.0', method, params })}\n\n`);
+  }
+
+  /** Break the connection the client listens on. */
+  cut(): void {
+    this.listener?.destroy();
+  }
+
+  async stop(): Promise<void> {
+    this.server.closeAllConnections();
     await new Promise((resolve) => this.server.close(resolve));
   }
 }
@@ -200,6 +243,33 @@ describe('The events client over HTTP', () => {
     await waitUntil(() => seqs.length === 1);
 
     expect(proxy.streams).toBe(1);
+  });
+
+  it('is told of new event types, also of those that came while the connection was broken', async () => {
+    const remote = new ChangingRemote();
+    const told: string[][] = [];
+    try {
+      const onListChanged: EventsClientOptions['onListChanged'] = (types) => told.push(types.map(({ name }) => name));
+      const client = await clientOf('ada', { onListChanged }, await remote.start());
+      await client.list();
+      await waitUntil(() => remote.listened.length === 1);
+
+      remote.types.push('order.shipped');
+      remote.send('notifications/events/list_changed');
+      await waitUntil(() => told.length === 1);
+      remote.types.push('order.returned');
+      remote.cut();
+      await waitUntil(() => told.length === 2);
+
+      expect(told).toEqual([
+        ['order.created', 'order.shipped'],
+        ['order.created', 'order.shipped', 'order.returned'],
+      ]);
+      expect(remote.listened[0]).toEqual({ eventsListChanged: true });
+      await client.close();
+    } finally {
+      await remote.stop();
+    }
   });
 
   it('sends no events request to a server without the extension', async () => {
