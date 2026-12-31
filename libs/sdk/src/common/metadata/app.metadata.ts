@@ -2,6 +2,7 @@ import type { JWK, SignClientAssertion, TokenEndpointAuthMethod } from '@frontmc
 import {
   authOptionsSchema,
   clientCredentialsProblem,
+  isCimdClientId,
   isSecureIdJagUrl,
   TOKEN_ENDPOINT_AUTH_METHODS,
 } from '@frontmcp/auth/schemas';
@@ -874,9 +875,9 @@ const remoteAuthConfigSchema = z.discriminatedUnion('mode', [
       maxSessions: z.number().int().positive().optional(),
     })
     .refine(fitTogether, whyNotTogether)
-    .refine((auth) => hasCredential(auth) || auth.clientId.startsWith('https:'), {
+    .refine((auth) => hasCredential(auth) || isCimdClientId(auth.clientId), {
       message:
-        'remoteAuth enterprise needs clientSecret, clientKey or signClientAssertion, or a clientId that is the https URL of its metadata document',
+        'remoteAuth enterprise needs clientSecret, clientKey or signClientAssertion, or a clientId that is the https URL of its metadata document, with a path',
     }),
 ]);
 

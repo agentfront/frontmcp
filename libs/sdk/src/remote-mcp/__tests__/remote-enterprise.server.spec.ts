@@ -31,6 +31,7 @@ import {
   redirectParams,
   runProviderCallback,
 } from '../../__test-utils__/helpers/oauth-flow.helpers';
+import type { AppRemoteInstance } from '../../app/instances/app.remote.instance';
 import { findPersonResource, findPersonTool, personEntriesOf } from '../../app/person-entries.utils';
 import type { LocalPrimaryAuth } from '../../auth/instances/instance.local-primary-auth';
 import {
@@ -363,6 +364,20 @@ describe('a remote app that signs in the person who calls', () => {
     expect(world.issuedTo(ada)).toBe(2);
   });
 
+  it('lists anew for each person after refreshCapabilities()', async () => {
+    const server = await serverWith();
+    const [a, g] = [await signIn(server, ada), await signIn(server, grace)].map((person) => clientOf(server, person));
+    const listed = () => world.sent.filter((request) => request.startsWith('remote tools/list')).sort();
+    await Promise.all([a.tools(), g.tools()]);
+    await Promise.all([a.tools(), g.tools()]);
+    expect(listed()).toEqual(['remote tools/list ada', 'remote tools/list grace']);
+
+    const apps = (server.instance.getScopes()[0] as Scope).apps.getApps();
+    await (apps.find(({ id }) => id === 'mail') as AppRemoteInstance).refreshCapabilities();
+    await Promise.all([a.tools(), g.tools()]);
+    expect(listed()).toHaveLength(4);
+  });
+
   it('is what keeps the ID token of a sign-in: a server without such an app keeps none', async () => {
     for (const [apps, kept] of [
       [[DeskApp, mail()], expect.any(String)],
@@ -404,6 +419,8 @@ describe('the start of a server with such an app', () => {
     ['remoteAuth.idp.issuer', { idp: { issuer: 'http://idp.example', clientId: 'g', clientSecret: 's' } }, 'https URL'],
     ['remoteAuth.issuer', { issuer: 'http://as.example' }, 'https URL'],
     ['remoteAuth', { clientSecret: undefined }, 'https URL of its metadata document'],
+    ['remoteAuth', { clientSecret: undefined, clientId: 'https:x' }, 'https URL of its metadata document'],
+    ['remoteAuth', { clientSecret: undefined, clientId: 'https://desk.example' }, 'https URL of its metadata document'],
     ['remoteAuth.subjectToken', { subjectToken: 'token' }, 'must be a function'],
   ])('names %s when it cannot be used', async (field, remoteAuth, reason) => {
     const started = serverWith([DeskApp, mail(remoteAuth as RemoteAuth)]);
