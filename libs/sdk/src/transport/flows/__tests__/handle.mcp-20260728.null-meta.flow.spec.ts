@@ -32,7 +32,7 @@ describe('a 2026-07-28 request whose _meta is null', () => {
   });
 
   // Served under this revision by default, a request needs no _meta
-  it.each([{}, { 'mcp-name': 'agent.event', 'mcp-param-region': 'eu' }])(
+  it.each<Record<string, string>>([{}, { 'mcp-name': 'agent.event', 'mcp-param-region': 'eu' }])(
     'is answered, not failed, with the headers %j',
     async (headers) => {
       for (const method of ['events/poll', 'events/stream']) {
