@@ -354,6 +354,13 @@ describe('the widget and skill files of a server on Cloudflare Workers (workerd)
     expect(output).not.toContain(os.homedir());
   });
 
+  it('holds no file of a skill whose name, or the name of its folder, begins with a dot', () => {
+    for (const file of ['.notes/todo.md', 'references/.draft.md']) {
+      const text = fs.readFileSync(path.join(SKILLS_DIR, 'handbook', file), 'utf8').trim();
+      expect(contentsOf(workerBuild.outDir)).not.toContain(text);
+    }
+  });
+
   it('holds nothing of the secret the build started the server with', () => expectNoSecretOf(workerBuild));
 
   it.each(['node', 'vercel'])('builds for %s in the same shell, and leaves nothing of its secret', (target) => {
