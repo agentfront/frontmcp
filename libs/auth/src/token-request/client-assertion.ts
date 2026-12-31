@@ -58,7 +58,8 @@ export async function clientAssertionParams(
   const request: ClientAssertionRequest = { ...asked, issuedAt, expiresAt, jwtId: randomUUID() };
   let assertion: unknown;
   try {
-    assertion = await sign(request);
+    // A copy: what it returns is compared with what was asked for
+    assertion = await sign({ ...request, allowedAlgorithms: [...request.allowedAlgorithms] });
   } catch (error) {
     throw new ClientAuthenticationError(`signClientAssertion failed: ${(error as Error)?.message ?? String(error)}`);
   }
@@ -82,8 +83,8 @@ async function assertionProblem(assertion: unknown, request: ClientAssertionRequ
   if (typeof alg !== 'string' || !request.allowedAlgorithms.includes(alg)) {
     return 'a JWT whose alg is not one of allowedAlgorithms';
   }
-  const { clientId, issuer, expiresAt, jwtId } = request;
-  const expected = { iss: clientId, sub: clientId, aud: issuer, exp: expiresAt, jti: jwtId };
+  const { clientId, issuer, issuedAt, expiresAt, jwtId } = request;
+  const expected = { iss: clientId, sub: clientId, aud: issuer, iat: issuedAt, exp: expiresAt, jti: jwtId };
   const wrong = Object.entries(expected).find(([name, value]) => claims[name] !== value);
   return wrong && `a JWT with another ${wrong[0]} than it was asked for`;
 }

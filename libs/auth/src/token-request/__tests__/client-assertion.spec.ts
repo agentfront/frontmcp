@@ -58,6 +58,8 @@ describe('clientAssertionParams', () => {
     ['aud', { aud: 'https://auth.remote.example/token' }],
     ['aud', { aud: [ISSUER, 'https://elsewhere.example'] }],
     ['aud', { aud: `${ISSUER}/` }],
+    ['iat', { iat: undefined }],
+    ['iat', { iat: Math.floor(Date.now() / 1000) - 3600 }],
     ['exp', { exp: Math.floor(Date.now() / 1000) + 3600 }],
     ['jti', { jti: 'always-the-same' }],
   ])('refuses one with another %s: %j', async (name, changes) => {
@@ -66,6 +68,21 @@ describe('clientAssertionParams', () => {
     expect(refusal.message).toBe(
       `signClientAssertion returned a JWT with another ${name} than it was asked for, so it was not sent`,
     );
+  });
+
+  it('compares with what was asked for, also when the callback changes the request', async () => {
+    const longer = await refusalOf((request) =>
+      signer()(Object.assign(request, { expiresAt: request.expiresAt + 3600 })),
+    );
+    expect(longer.message).toContain('another exp');
+
+    const elsewhere = { ...asked, allowedAlgorithms: ['RS256'] };
+    const sign: SignClientAssertion = (request) => {
+      (request.allowedAlgorithms as string[]).push('ES256');
+      return signer()(request);
+    };
+    await expect(clientAssertionParams(sign, elsewhere)).rejects.toThrow('alg is not one of allowedAlgorithms');
+    expect(elsewhere.allowedAlgorithms).toEqual(['RS256']);
   });
 
   it('refuses an algorithm the server does not take, an unsigned JWT and what is no JWT', async () => {
