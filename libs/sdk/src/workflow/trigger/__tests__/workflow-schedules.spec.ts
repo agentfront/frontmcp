@@ -367,6 +367,27 @@ describe('WorkflowSchedules', () => {
       expect([...jobStore]).toEqual([scheduledRunId(leaseKey('digest', 'workspace', 'reports'), nine)]);
     });
 
+    it('goes on from what another process takes over at the same moment', async () => {
+      jest.setSystemTime(nine + MINUTE);
+      const owed = `${nine} ${nine} ${nine}`;
+      await store.set(serverLedger(), owed);
+      const get = store.get.bind(store);
+      const otherTakesOver = jest.spyOn(store, 'get').mockImplementation(async (key) => {
+        const value = await get(key);
+        if (key === `${appKey()}:ran:from-server` && value === null) {
+          otherTakesOver.mockRestore();
+          await store.set(key, owed);
+          await store.set(`${appKey()}:ran`, owed);
+        }
+        return value;
+      });
+      const app = processWith([scheduled('digest', '0 9 * * *')], undefined, 'sales');
+      await app.schedules.onReady();
+      await jest.advanceTimersByTimeAsync(5 * MINUTE);
+
+      expect(app.runIds).toEqual([scheduledRunId(leaseKey('digest', 'workspace', 'reports'), nine)]);
+    });
+
     it('starts its own run for a later time that the server owes at that moment too', async () => {
       await store.set(serverLedger(), `${nine} ${nine} ${nine}`);
       await store.set(`${appKey()}:ran`, `${nine} ${nine} ${nine}`);

@@ -268,9 +268,11 @@ export class WorkflowSchedules implements OnReady {
    */
   private async continueFrom(serverKey: string, key: string, storage: RootStorage): Promise<number | undefined> {
     const takenOverKey = `${ranKeyOf(key)}:from-server`;
+    // The app's ledger is written last, so what was taken over is there when it is
+    const isRecorded = (await storage.get(ranKeyOf(key))) !== null;
     let takenOver = await storage.get(takenOverKey);
     if (takenOver === null) {
-      if ((await storage.get(ranKeyOf(key))) !== null) return undefined;
+      if (isRecorded) return undefined;
       const lastTaken = await storage.get(ranKeyOf(serverKey));
       if (lastTaken === null) return undefined;
       await storage.set(takenOverKey, lastTaken, { ifNotExists: true });

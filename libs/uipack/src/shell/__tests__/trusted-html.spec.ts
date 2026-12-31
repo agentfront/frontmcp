@@ -219,6 +219,27 @@ describe('a value that fills a URL attribute', () => {
       '<svg><![CDATA[<a b="]]><a href="#">x</a></svg>',
     ],
     [
+      'after the same element in a page and in a drawing',
+      asWritten`<textarea><a title="</textarea><svg><textarea><p><a href="${'javascript:go()'}">x</a>`,
+      '<textarea><a title="</textarea><svg><textarea><p><a href="#">x</a>',
+    ],
+    [
+      'after a script that writes another',
+      asWritten`<script><!--<script></script><a title="--></script><a href="${'javascript:go()'}">x</a>`,
+      '<script><!--<script></script><a title="--></script><a href="#">x</a>',
+    ],
+    [
+      'after a comment with an unusual end',
+      asWritten`<!--!><a title="--><a href="${'javascript:go()'}">x</a>`,
+      '<!--!><a title="--><a href="#">x</a>',
+    ],
+    ['in a template of its own', asWritten`<a href="${asWritten`${'javascript:go()'}`}">x</a>`, '<a href="#">x</a>'],
+    [
+      'in parts that are templates of their own',
+      asWritten`<a href="${[asWritten`${'java'}`, asWritten`${'script:go()'}`]}">x</a>`,
+      '<a href="#">x</a>',
+    ],
+    [
       'in a tag that begins once another value is gone',
       asWritten`${'href=javascript:go()'}<a title="<svg ${'href=javascript:go()'}><img alt="x">`,
       'href=# title="<svg href=#><img alt="x">',
@@ -274,7 +295,10 @@ describe('a value that fills a URL attribute', () => {
     html(strings, ...values);
     asWritten`<a ${' href ='.repeat(100_000)} href="${'='.repeat(100_000)}">x</a>`;
     asWritten`${trustedHtml('title="<" '.repeat(100_000))}`;
-    asWritten`${trustedHtml('<!-- <a b="'.repeat(100_000))}`;
+    asWritten`${trustedHtml('<!-- <a b="'.repeat(100_000))}${'x'}`;
+    for (const part of ['<a', '<a ', '<a/b=', '<a href=', '<a b="', '<a b=\'" ']) {
+      asWritten`${trustedHtml(part.repeat(100_000))}${'x'}`;
+    }
 
     expect(performance.now() - start).toBeLessThan(2_000);
   });
