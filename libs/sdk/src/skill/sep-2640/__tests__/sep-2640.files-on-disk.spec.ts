@@ -106,6 +106,27 @@ describe('the files of a skill, as its manifest lists them', () => {
     expect(await read('skill://outer/inner/notes.txt')).toMatchObject({ text: 'inner notes' });
   });
 
+  it('leave out what lies below the path of another skill, with one warning that names both', async () => {
+    const outer = await folderWith('root', { 'child/guide.txt': 'of root', 'child/own.txt': 'x', 'children.txt': 'y' });
+    const inner = await folderWith('child', { 'guide.txt': 'of child' }, 'skillPath: [root, child]\n');
+    const { server, entryOf, read, children } = await serverWith(await skillDir(outer), await skillDir(inner));
+    const warn = jest.spyOn(scopeOf(server).logger as FrontMcpLogger, 'warn');
+
+    const entries = [await entryOf('skill://root/SKILL.md'), await entryOf('skill://root/child/SKILL.md')];
+    await entryOf('skill://root/SKILL.md');
+
+    expect(entries.map(({ resources }) => resources.map(({ uri }) => uri))).toEqual([
+      ['skill://root/SKILL.md', 'skill://root/children.txt'],
+      ['skill://root/child/SKILL.md', 'skill://root/child/guide.txt'],
+    ]);
+    for (const { uri, digest } of entries.flatMap(({ resources }) => resources)) {
+      expect(`sha256:${sha256Hex(bytesOf(await read(uri)))}`).toBe(digest);
+    }
+    expect(await children('skill://root')).toEqual(['SKILL.md', 'children.txt']);
+    const warnings = warn.mock.calls.map(([text]) => String(text)).filter((text) => text.includes('without its files'));
+    expect(warnings).toEqual([expect.stringMatching(/"root".*skill:\/\/root\/child.*"child"/)]);
+  });
+
   it('are the bytes on disk, also for text that is not UTF-8', async () => {
     const latin = Buffer.from([0x63, 0x61, 0x66, 0xe9]);
     const withBom = Buffer.from([0xef, 0xbb, 0xbf, 0x61]);

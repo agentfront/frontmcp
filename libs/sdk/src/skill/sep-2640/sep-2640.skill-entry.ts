@@ -328,6 +328,34 @@ async function otherFilesOf(skill: SkillEntry): Promise<OtherFiles> {
   return files;
 }
 
+/** The skills whose files below another skill's path were reported, as `<outer path> <inner path>`. */
+const reportedOverlaps = new Set<string>();
+
+/**
+ * `others` without what lies at or below the path of another served skill: `findSkillOfFile` gives a URI there to the
+ * skill with the longer path. Each pair of skills is warned about once per process.
+ */
+function withoutFilesOfOthers(scope: ScopeEntry, skill: SkillEntry, others: OtherFiles): OtherFiles {
+  const root = `${skill.getSkillPath()}/`;
+  let { files, folders } = others;
+  for (const inner of getSepServedSkills(scope)) {
+    const innerPath = inner.getSkillPath();
+    if (!innerPath.startsWith(root)) continue;
+    const isOwn = (path: string) => !path.startsWith(`${innerPath.slice(root.length)}/`);
+    const own = { files: files.filter(({ path }) => isOwn(path)), folders: folders.filter(isOwn) };
+    const pair = `${root} ${innerPath}`;
+    if (own.files.length < files.length && !reportedOverlaps.has(pair)) {
+      reportedOverlaps.add(pair);
+      scope.logger.warn(
+        `Skill "${skill.name}" is served without its files below skill://${innerPath}, which is the path of skill ` +
+          `"${inner.name}". Give one of them another skillPath, or move the files.`,
+      );
+    }
+    ({ files, folders } = own);
+  }
+  return { files, folders };
+}
+
 /**
  * A registered skill as this caller reads it: the `SKILL.md` rendered for `authInfo` (a plugin's skill source may
  * list only the actions the caller may run), digested on each request, and its other files from the cache.
@@ -340,7 +368,7 @@ async function servedSkill(
 ): Promise<ServedSkill> {
   const skillMd = await renderServedSkillMd(scope, skill, content, authInfo);
   const skillMdFile = servedFile('SKILL.md', skillMdUriOf(skill), SKILL_MD_MIME_TYPE, textBytes(skillMd));
-  const { files, folders } = await otherFilesOf(skill);
+  const { files, folders } = withoutFilesOfOthers(scope, skill, await otherFilesOf(skill));
   return { skillMd, files: [skillMdFile, ...files], folders };
 }
 
