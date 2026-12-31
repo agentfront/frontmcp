@@ -31,6 +31,7 @@ import { escapeControlCharacters, ReceivedBytes, shownAddress, withoutPathOf, wi
 
 import { listAllPages } from '../../../common/utils/list-all-pages.utils';
 import { fetchWithinOrigin, isRedirect } from '../../../utils/same-origin-fetch.utils';
+import { answerWithin } from '../../../utils/timer.utils';
 import { assertNoReservedHeaders, buildMcpRequestHeaders } from '../request-headers';
 import { clientSupportsTasks, TASKS_EXTENSION_ID, TERMINAL_TASK_STATUSES } from '../tasks-extension';
 import { validateHeaderParams, type HeaderParamValidation } from './header-params';
@@ -103,6 +104,13 @@ export function retryAfterMsOf(header: string | null): number | undefined {
 
 /** How one call is made and waited for. */
 export interface McpStatelessCallOptions extends RemoteTaskWaitOptions {
+  /**
+   * The longest wait for the task the call became, in milliseconds; the client's `maxTaskWaitMs` when not set. The task
+   * goes on after it. Also the longest wait for the answer to each question asked before that; no limit when not set.
+   */
+  maxWaitMs?: number;
+  /** Ends the call: nothing more is sent for it. It does not cancel a task: that is `cancel()`. */
+  signal?: AbortSignal;
   /** Who answers the server's questions during this call, in place of the client's `handlers`. */
   handlers?: McpStatelessInputHandlers;
   /** The most bytes read for one answer to this call or about its task, in place of the client's `maxResponseBytes`. */
@@ -244,7 +252,7 @@ export class McpStatelessClient {
   async startTool(
     name: string,
     args: Record<string, unknown> = {},
-    options: Pick<McpStatelessCallOptions, 'signal' | 'handlers'> = {},
+    options: Pick<McpStatelessCallOptions, 'signal' | 'handlers' | 'maxWaitMs'> = {},
   ): Promise<McpStatelessToolStart> {
     return this.start('tools/call', { name, arguments: args }, options);
   }
@@ -263,7 +271,7 @@ export class McpStatelessClient {
 
   async readResource(
     uri: string,
-    options: Pick<McpStatelessCallOptions, 'signal' | 'handlers'> = {},
+    options: Pick<McpStatelessCallOptions, 'signal' | 'handlers' | 'maxWaitMs'> = {},
   ): Promise<Record<string, unknown>> {
     return this.request('resources/read', { uri }, options);
   }
@@ -286,7 +294,7 @@ export class McpStatelessClient {
   async getPrompt(
     name: string,
     args: Record<string, string> = {},
-    options: Pick<McpStatelessCallOptions, 'signal' | 'handlers'> = {},
+    options: Pick<McpStatelessCallOptions, 'signal' | 'handlers' | 'maxWaitMs'> = {},
   ): Promise<Record<string, unknown>> {
     return this.request('prompts/get', { name, arguments: args }, options);
   }
@@ -313,12 +321,13 @@ export class McpStatelessClient {
   private async start(
     method: string,
     params: Record<string, unknown>,
-    options: Pick<McpStatelessCallOptions, 'signal' | 'handlers' | 'maxResponseBytes'>,
+    options: McpStatelessCallOptions,
   ): Promise<McpStatelessToolStart> {
     let carriedState: string | undefined;
     let inputResponses: Record<string, Record<string, unknown>> | undefined;
 
     for (let round = 0; round <= this.options.maxInputRounds; round++) {
+      options.signal?.throwIfAborted();
       const attemptParams: Record<string, unknown> = { ...params };
       if (inputResponses) attemptParams['inputResponses'] = inputResponses;
       // MUST be echoed back verbatim, and MUST be omitted when the server sent none.
@@ -344,7 +353,7 @@ export class McpStatelessClient {
 
       inputResponses = await this.gatherInputs(
         (result['inputRequests'] as Record<string, InputRequest>) ?? {},
-        options.handlers,
+        options,
       );
       carriedState = typeof result['requestState'] === 'string' ? (result['requestState'] as string) : undefined;
     }
@@ -385,10 +394,10 @@ export class McpStatelessClient {
     };
   }
 
-  /** Fulfil each `inputRequests` entry using the handlers of the call, or the configured ones. */
+  /** Fulfil each `inputRequests` entry using the handlers of the call, or the configured ones, within its limits. */
   private async gatherInputs(
     requests: Record<string, InputRequest>,
-    handlers = this.options.handlers,
+    { handlers = this.options.handlers, signal, maxWaitMs = Number.POSITIVE_INFINITY }: McpStatelessCallOptions,
   ): Promise<Record<string, Record<string, unknown>>> {
     const answers: Record<string, Record<string, unknown>> = {};
     for (const [key, request] of Object.entries(requests)) {
@@ -396,7 +405,10 @@ export class McpStatelessClient {
       if (!answer) {
         throw new McpStatelessError(-32603, `Server requested ${request.method} but no handler is configured`);
       }
-      answers[key] = await answer;
+      answers[key] = await answerWithin(answer, maxWaitMs, signal, {
+        late: () => new McpStatelessError(-32603, `Nobody answered ${request.method} within ${maxWaitMs}ms`),
+        aborted: () => signal?.reason,
+      });
     }
     return answers;
   }

@@ -7813,7 +7813,7 @@ The wait is stricter too. A completed task without a result is an error, where 1
 
 The errors have classes of their own, all of them `McpStatelessError`: `RemoteTaskFailedError` (with the code and data of the server), `RemoteTaskCancelledError`, and `RemoteTaskWaitError` when the wait ends before the task does. The last one has `task`, a reference without credentials: save it, and `client.resumeTask(task).wait()` goes on without a second run. A remote app's errors keep their classes.
 
-New: `startTool()` returns the task without waiting, `callTool()` and `request()` take `signal`, `maxWaitMs`, `handlers`, `onTask` and `listen`. With `listen: true` the client hears of the task over `subscriptions/listen`. FrontMCP servers now grant `taskIds` there, and send `notifications/tasks`.
+New: `startTool()` returns the task without waiting, `callTool()` and `request()` take `signal`, `maxWaitMs`, `handlers`, `onTask` and `listen`. `signal` and `maxWaitMs` also end the wait for an answer to a question that the server asks before the task starts; an answer that comes later is not sent. With `listen: true` the client hears of the task over `subscriptions/listen`. FrontMCP servers now grant `taskIds` there, and send `notifications/tasks`.
 
 To change: add `TASKS_CLIENT_CAPABILITY` to the `capabilities` of a client whose server runs tools as tasks.
 

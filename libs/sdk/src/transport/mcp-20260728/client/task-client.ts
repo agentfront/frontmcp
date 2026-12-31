@@ -4,6 +4,7 @@
  */
 import { canonicalJson } from '@frontmcp/utils';
 
+import { answerWithin, MAX_TIMER_MS, runAfter } from '../../../utils/timer.utils';
 import { McpStatelessError } from './mcp-stateless.error';
 
 const TASK_STATUSES = ['working', 'input_required', 'completed', 'failed', 'cancelled'] as const;
@@ -107,8 +108,6 @@ const DEFAULT_POLL_INTERVAL_MS = 250;
 const DEFAULT_TTL_MS = 60_000;
 /** The pause between polls while the server tells of each change. */
 const LISTENING_POLL_INTERVAL_MS = 15_000;
-/** The longest delay that a timer keeps. */
-const MAX_TIMER_MS = 2_147_483_647;
 /** The answers in a row that no task may have, after which the wait ends. */
 const MAX_INVALID_ANSWERS = 5;
 /** The longest pause that grows while the server gives no answer. */
@@ -291,14 +290,14 @@ export class RemoteTask {
     const ask = async <T>(request: (signal: AbortSignal) => Promise<T>): Promise<T> => {
       const ending = new AbortController();
       const left = timeLeft();
-      const timer = left <= MAX_TIMER_MS ? setTimeout(() => ending.abort(), left) : undefined;
+      const callOff = runAfter(left, () => ending.abort());
       try {
         const answer = await answered(request(signal ? AbortSignal.any([signal, ending.signal]) : ending.signal));
         if (!ending.signal.aborted) return answer;
       } catch (error) {
         if (!ending.signal.aborted) throw error;
       } finally {
-        clearTimeout(timer);
+        callOff();
       }
       throw endOfWait();
     };
@@ -437,23 +436,12 @@ export class RemoteTask {
   }
 
   /** `answer`, given up at `deadline` or once the caller gives up; a person may take longer than the wait. */
-  private async within<T>(answer: Promise<T>, deadline: number, signal: AbortSignal | undefined): Promise<T> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let giveUp: (() => void) | undefined;
-    const startedAt = Date.now();
-    const ended = new Promise<never>((_, reject) => {
-      const left = deadline - startedAt;
-      if (left < MAX_TIMER_MS) timer = setTimeout(() => reject(this.waitedTooLong(left)), Math.max(left, 0));
-      giveUp = () => reject(this.givenUp());
-      if (signal?.aborted) giveUp();
-      signal?.addEventListener('abort', giveUp, { once: true });
+  private within<T>(answer: Promise<T>, deadline: number, signal: AbortSignal | undefined): Promise<T> {
+    const left = Math.max(deadline - Date.now(), 0);
+    return answerWithin(answer, left, signal, {
+      late: () => this.waitedTooLong(left),
+      aborted: () => this.givenUp(),
     });
-    try {
-      return await Promise.race([answer, ended]);
-    } finally {
-      clearTimeout(timer);
-      if (giveUp) signal?.removeEventListener('abort', giveUp);
-    }
   }
 
   private failureOf(state: Record<string, unknown>): RemoteTaskFailedError {

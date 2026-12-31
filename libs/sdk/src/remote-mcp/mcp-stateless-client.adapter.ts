@@ -110,13 +110,11 @@ export class McpStatelessClientAdapter implements RemoteClientLike {
     params: { name: string; arguments?: Record<string, unknown> },
     options: McpRemoteCallOptions = {},
   ): Promise<unknown> {
-    const { signal, onLongWait } = options;
+    const { onLongWait } = options;
     let task: RemoteTask | undefined;
     try {
       return await this.client.callTool(params.name, params.arguments ?? {}, {
-        signal,
-        maxWaitMs: this.remoteOptions.maxWaitMs ?? DEFAULT_REMOTE_MAX_WAIT_MS,
-        handlers: this.handlersFor(options),
+        ...this.limitsOf(options),
         onTask: (started) => {
           task = started;
           onLongWait?.();
@@ -126,6 +124,12 @@ export class McpStatelessClientAdapter implements RemoteClientLike {
       if (task && !hasEnded(error)) await withinMs(CANCEL_WAIT_MS, task.cancel());
       throw error;
     }
+  }
+
+  /** What every call to the remote keeps to, with the configured handlers. */
+  private limitsOf(options: McpRemoteCallOptions) {
+    const maxWaitMs = this.remoteOptions.maxWaitMs ?? DEFAULT_REMOTE_MAX_WAIT_MS;
+    return { signal: options.signal, maxWaitMs, handlers: this.handlersFor(options) };
   }
 
   /** The configured handlers, told for whom they answer. */
@@ -158,7 +162,7 @@ export class McpStatelessClientAdapter implements RemoteClientLike {
   }
 
   async readResource(params: { uri: string }, options: McpRemoteCallOptions = {}): Promise<unknown> {
-    return this.client.readResource(params.uri, { signal: options.signal, handlers: this.handlersFor(options) });
+    return this.client.readResource(params.uri, this.limitsOf(options));
   }
 
   async listPrompts(params?: ListPageParams): Promise<{ prompts: unknown[]; nextCursor?: string }> {
@@ -173,10 +177,7 @@ export class McpStatelessClientAdapter implements RemoteClientLike {
     params: { name: string; arguments?: Record<string, string> },
     options: McpRemoteCallOptions = {},
   ): Promise<unknown> {
-    return this.client.getPrompt(params.name, params.arguments ?? {}, {
-      signal: options.signal,
-      handlers: this.handlersFor(options),
-    });
+    return this.client.getPrompt(params.name, params.arguments ?? {}, this.limitsOf(options));
   }
 
   async close(): Promise<void> {

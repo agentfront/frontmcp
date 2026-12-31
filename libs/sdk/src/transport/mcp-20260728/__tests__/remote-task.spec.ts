@@ -548,3 +548,53 @@ describe('a wait that listens', () => {
     expect(await call).toEqual(RESULT);
   });
 });
+
+describe('a question asked before a task starts', () => {
+  const askingFirst = () =>
+    peer(({ params }) =>
+      params['inputResponses'] ? RESULT : { resultType: 'input_required', inputRequests: { ok: question('Agree?') } },
+    );
+  const answeringAfter = (ms: number) => ({
+    onElicit: () => new Promise<Json>((resolve) => setTimeout(() => resolve({ action: 'accept' }), ms)),
+  });
+
+  it.each<[string, (client: McpStatelessClient, options: Json) => Promise<unknown>]>([
+    ['a tool', (client, options) => client.callTool('report', {}, options)],
+    ['a resource', (client, options) => client.readResource('file:///a', options)],
+    ['a prompt', (client, options) => client.getPrompt('ask', {}, options)],
+  ])('is waited for no longer than maxWaitMs, and a late answer is not sent: %s', async (_name, call) => {
+    const { client, sent } = askingFirst();
+    const options = { maxWaitMs: 1_000, handlers: answeringAfter(2_000) };
+
+    expect(await settled(call(client(), options), 1_100)).toMatchObject({
+      message: 'Nobody answered elicitation/create within 1000ms',
+    });
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('is given up with the call, and a late answer is not sent', async () => {
+    const { client, sent } = askingFirst();
+    const caller = new AbortController();
+    const call = client().callTool('report', {}, { signal: caller.signal, handlers: answeringAfter(2_000) });
+    setTimeout(() => caller.abort(new Error('the caller left')), 500);
+
+    expect(await settled(call, 600)).toMatchObject({ message: 'the caller left' });
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('is not answered when its handler gives up the call, and a call given up before is not sent', async () => {
+    const { client, sent } = askingFirst();
+    const caller = new AbortController();
+    const { signal } = caller;
+    const onElicit = () => {
+      caller.abort(new Error('the caller left'));
+      return { action: 'accept' };
+    };
+
+    expect(await settled(client().callTool('report', {}, { signal, handlers: { onElicit } }))).toBeInstanceOf(Error);
+    expect(await settled(client().callTool('report', {}, { signal }))).toMatchObject({ message: 'the caller left' });
+    expect(sent).toHaveLength(1);
+  });
+});

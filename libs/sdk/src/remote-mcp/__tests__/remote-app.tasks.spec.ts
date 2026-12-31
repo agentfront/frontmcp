@@ -204,6 +204,20 @@ describe('a remote app that answers with tasks', () => {
     expect(await service.callTool('far', 'export', {})).toMatchObject(DONE.result);
   });
 
+  it('sends no answer that comes after maxWaitMs, and does not call the tool again', async () => {
+    const onElicit = () => new Promise<Json>((resolve) => setTimeout(() => resolve({ action: 'decline' }), 300));
+    const { service, called } = await remote(
+      () => ({ resultType: 'input_required', inputRequests: { before: QUESTION }, requestState: 's' }),
+      { input: { onElicit }, maxWaitMs: 100 },
+      {},
+      { idempotentHint: true },
+    );
+
+    await expect(service.callTool('far', 'export', {})).rejects.toThrow('Remote tool "export" on "far" failed');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(called()).toEqual(['tools/call']);
+  });
+
   it('says at the start which key of `client` it does not know', () => {
     const client = { task: false } as RemoteClientOptions;
     expect(() => buildRemoteConnectRequest({ appId: 'far', name: 'far', url: 'http://far.test', client })).toThrow(
