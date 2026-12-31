@@ -85,7 +85,9 @@ export function appsForScopes(
     if (appId !== undefined) declared.set(appId, new Set([...(declared.get(appId) ?? []), ...needed]));
   };
   for (const tool of scope.tools.getTools(true)) note(tool, scope.tools.lineageOf(tool));
-  for (const resource of scope.resources.getResources(true)) note(resource, scope.resources.lineageOf(resource));
+  for (const resource of [...scope.resources.getResources(true), ...scope.resources.getResourceTemplates()]) {
+    note(resource, scope.resources.lineageOf(resource));
+  }
   for (const prompt of scope.prompts.getPrompts(true)) note(prompt, scope.prompts.lineageOf(prompt));
   for (const agent of scope.agents.getAgents(true)) note(agent);
   return [...declared]

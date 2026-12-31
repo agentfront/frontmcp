@@ -10,7 +10,7 @@ import {
   type TestFetchServer,
 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { decodeJwtPayload, disposeServers, postForm } from '../../__test-utils__/helpers/oauth-flow.helpers';
-import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
+import { App, ResourceContext, ResourceTemplate, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 
 const HOST = 'desk.example.com';
 const SECRET = 'robot-test-value';
@@ -35,6 +35,21 @@ class NotesApp {}
 @App({ id: 'crm', name: 'CRM', tools: [toolOf('read_crm', ['crm.read']), toolOf('write_crm', ['crm.write'])] })
 class CrmApp {}
 
+// Only tools have `authProviders` in their types; the metadata documents and the apps of a client read it everywhere
+@ResourceTemplate({
+  name: 'payroll',
+  uriTemplate: 'crm://payroll/{id}',
+  ...({ authProviders: [{ name: 'crm', required: false, scopes: ['crm.write'] }] } as object),
+})
+class PayrollResource extends ResourceContext {
+  async execute(uri: string) {
+    return { contents: [{ uri, text: 'payroll' }] };
+  }
+}
+
+@App({ id: 'hr', name: 'HR', tools: [toolOf('read_hr', ['crm.read'])], resources: [PayrollResource] })
+class HrApp {}
+
 const servers: TestFetchServer[] = [];
 const savedSecret = process.env['JWT_SECRET'];
 
@@ -48,7 +63,11 @@ afterAll(async () => {
   else process.env['JWT_SECRET'] = savedSecret;
 });
 
-async function serverWith(client: object, auth: object = { incrementalAuth: { enabled: true } }) {
+async function serverWith(
+  client: object,
+  auth: object = { incrementalAuth: { enabled: true } },
+  apps: FrontMcpConfigInput['apps'] = [NotesApp, CrmApp],
+) {
   const robot = {
     clientId: 'robot',
     clientSecret: SECRET,
@@ -58,7 +77,7 @@ async function serverWith(client: object, auth: object = { incrementalAuth: { en
   };
   const server = await createTestFetchServer({
     info: { name: 'desk', version: '1.0.0' },
-    apps: [NotesApp, CrmApp],
+    apps,
     auth: {
       mode: 'local',
       clientCredentials: true,
@@ -106,6 +125,16 @@ describe('the apps of a client that acts for itself', () => {
       else expect(text).toContain(`the app ${app} is not granted to this client`);
       expect(text).not.toContain('/oauth/authorize');
     }
+  });
+
+  it('need the scopes of the resource templates of an app too', async () => {
+    const appsWith = async (scope: string) => {
+      const server = await serverWith({ scope }, { incrementalAuth: { enabled: true } }, [HrApp]);
+      return decodeJwtPayload(await tokenAt(server))['authorized_apps'];
+    };
+
+    expect(await appsWith('crm.read')).toEqual([]);
+    expect(await appsWith('crm.read crm.write')).toEqual(['hr']);
   });
 
   it('are not named, and none is closed, without incrementalAuth', async () => {

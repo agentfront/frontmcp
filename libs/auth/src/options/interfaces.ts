@@ -525,7 +525,7 @@ export interface LocalDcrClient {
   /**
    * The ids of the apps the client may use for itself (`client_credentials`), on a server with `incrementalAuth`.
    * Unset, an app is allowed when its entries declare scopes (`authProviders`) and the token has all of them; an app
-   * that declares none is not.
+   * that declares none is not. The whole app is open then, also its entries that declare none.
    */
   apps?: string[];
   /**
