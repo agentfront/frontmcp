@@ -4,6 +4,10 @@
  */
 import 'reflect-metadata';
 
+import { randomUUID } from 'node:crypto';
+
+import { exportJWK, generateKeyPair, SignJWT, type CryptoKey } from 'jose';
+
 import {
   App,
   FrontMcpInstance,
@@ -135,6 +139,82 @@ describe('createEdgeMcp() with several endpoints', () => {
     expect(challenge.status).toBe(401);
     expect(metadata.status).toBe(200);
     await expect(metadata.json()).resolves.toMatchObject({ resource: `${ORIGIN}/console` });
+  });
+
+  describe('with a sign-in of its own for each app', () => {
+    const environment = { ...process.env };
+    beforeAll(() => {
+      process.env['FRONTMCP_PUBLIC_URL'] = ORIGIN;
+      process.env['JWT_SECRET'] = 's'.repeat(64);
+    });
+    afterAll(() => {
+      for (const name of ['FRONTMCP_PUBLIC_URL', 'JWT_SECRET']) {
+        if (environment[name] === undefined) delete process.env[name];
+        else process.env[name] = environment[name];
+      }
+    });
+
+    const assertionFor = (audience: string, key: CryptoKey) =>
+      new SignJWT({ iss: 'robot', sub: 'robot', aud: audience, jti: randomUUID() })
+        .setProtectedHeader({ alg: 'ES256' })
+        .setIssuedAt()
+        .setExpirationTime('60s')
+        .sign(key);
+
+    it('takes the assertion of a client for the issuer of its app only, and announces the grant there', async () => {
+      const { privateKey, publicKey } = await generateKeyPair('ES256');
+      const robot = {
+        clientId: 'robot',
+        tokenEndpointAuthMethod: 'private_key_jwt',
+        jwks: { keys: [await exportJWK(publicKey)] },
+        grantTypes: ['client_credentials'],
+      };
+      const signInOf = (extra: object) => ({ mode: 'local', allowDefaultPublic: false, ...extra }) as never;
+      @App({
+        id: 'reports',
+        name: 'Reports',
+        tools: [namedTool('read_report')],
+        auth: signInOf({ clientCredentials: true, dcr: { clients: [robot] } }),
+      })
+      class ReportsApp {}
+      @App({
+        id: 'desk',
+        name: 'Desk',
+        tools: [namedTool('open_desk')],
+        auth: signInOf({ login: { unverified: true } }),
+      })
+      class DeskApp {}
+      const edge = createEdgeMcp(configOf({ apps: [ReportsApp, DeskApp], splitByApp: true }));
+      const metadataOf = async (path: string) => {
+        const url = `${ORIGIN}/.well-known/oauth-authorization-server${path}`;
+        return (await (await edge.fetch(new Request(url))).json()) as Record<string, string>;
+      };
+      const [reports, desk] = [await metadataOf('/reports'), await metadataOf('/desk')];
+      const answerTo = async (audience: string) => {
+        const form = {
+          grant_type: 'client_credentials',
+          client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+          client_assertion: await assertionFor(audience, privateKey),
+        };
+        const request = new Request(reports['token_endpoint'], { method: 'POST', body: new URLSearchParams(form) });
+        const answer = await edge.fetch(request);
+        return { status: answer.status, body: (await answer.json()) as Record<string, string> };
+      };
+
+      expect([reports['issuer'], desk['issuer']]).toEqual([`${ORIGIN}/reports`, `${ORIGIN}/desk`]);
+      expect((await answerTo(desk['issuer'])).status).toBe(401);
+      expect((await answerTo(ORIGIN)).status).toBe(401);
+      const { status, body } = await answerTo(reports['issuer']);
+      expect(status).toBe(200);
+
+      const initialize = jsonRpc('/reports', 'initialize', INITIALIZE);
+      initialize.headers.set('authorization', `Bearer ${body['access_token']}`);
+      const announced = await (await edge.fetch(initialize)).text();
+      expect(announced).toContain('io.modelcontextprotocol/oauth-client-credentials');
+      const elsewhere = jsonRpc('/desk', 'initialize', INITIALIZE);
+      elsewhere.headers.set('authorization', `Bearer ${body['access_token']}`);
+      expect((await edge.fetch(elsewhere)).status).toBe(401);
+    });
   });
 
   it('opens a session only at the endpoint that has sessions', async () => {
