@@ -22,7 +22,14 @@ function jwt(payload: Record<string, unknown>): string {
 }
 
 function fakeMcpServer(
-  options: { failCallsBeforeSuccess?: number; failWithStatus?: number; hang?: boolean; failMethod?: string } = {},
+  options: {
+    failCallsBeforeSuccess?: number;
+    failWithStatus?: number;
+    retryAfter?: string;
+    hang?: boolean;
+    failMethod?: string;
+    annotations?: Record<string, boolean>;
+  } = {},
 ) {
   const requests: RecordedRequest[] = [];
   let failuresLeft = options.failCallsBeforeSuccess ?? 0;
@@ -41,7 +48,10 @@ function fakeMcpServer(
     if (message.id === undefined) return new Response(null, { status: 202 });
     if (message.method === (options.failMethod ?? 'tools/call') && failuresLeft-- > 0) {
       if (options.hang) return new Promise<Response>(() => undefined);
-      if (options.failWithStatus) return new Response('boom', { status: options.failWithStatus });
+      if (options.failWithStatus) {
+        const headers = options.retryAfter ? { 'retry-after': options.retryAfter } : undefined;
+        return new Response('boom', { status: options.failWithStatus, headers });
+      }
       throw new Error('fetch failed: ECONNRESET');
     }
     const results: Record<string, unknown> = {
@@ -50,7 +60,7 @@ function fakeMcpServer(
         capabilities: { tools: {}, prompts: {}, resources: {} },
         serverInfo: { name: 'u', version: '1' },
       },
-      'tools/list': { tools: [{ name: 'echo', inputSchema: { type: 'object' } }] },
+      'tools/list': { tools: [{ name: 'echo', inputSchema: { type: 'object' }, annotations: options.annotations }] },
       'tools/call': { content: [{ type: 'text', text: 'ok' }] },
       'prompts/list': { prompts: [{ name: 'greet' }] },
       'prompts/get': { messages: [] },
@@ -533,7 +543,7 @@ describe('McpClientService — remoteAuth and retries', () => {
   });
 
   it('retries a call retryAttempts times, waiting retryDelayMs', async () => {
-    const { requests } = fakeMcpServer({ failCallsBeforeSuccess: 2 });
+    const { requests } = fakeMcpServer({ failCallsBeforeSuccess: 2, annotations: { idempotentHint: true } });
     await service.connect(connectRequest({ transportOptions: { retryAttempts: 2, retryDelayMs: 1 } }));
 
     await expect(service.callTool('upstream', 'echo', {})).resolves.toEqual(expect.objectContaining({}));
@@ -541,9 +551,10 @@ describe('McpClientService — remoteAuth and retries', () => {
   });
 
   it.each([503, 429, 408])(
-    'retries a call the remote answered with HTTP %i, whatever the body says',
+    'retries a call of a read-only tool the remote answered with HTTP %i, whatever the body says',
     async (status) => {
-      const { requests } = fakeMcpServer({ failCallsBeforeSuccess: 2, failWithStatus: status });
+      const annotations = { readOnlyHint: true };
+      const { requests } = fakeMcpServer({ failCallsBeforeSuccess: 2, failWithStatus: status, annotations });
       await service.connect(connectRequest({ transportOptions: { retryAttempts: 2, retryDelayMs: 1 } }));
 
       await expect(service.callTool('upstream', 'echo', {})).resolves.toEqual(expect.objectContaining({}));
@@ -551,8 +562,25 @@ describe('McpClientService — remoteAuth and retries', () => {
     },
   );
 
-  it('retries a call that ran past transportOptions.timeout', async () => {
-    const { requests } = fakeMcpServer({ failCallsBeforeSuccess: 1, hang: true });
+  it.each([
+    ['the connection drops', {}, 1],
+    ['HTTP 500', { failWithStatus: 500 }, 1],
+    ['HTTP 503', { failWithStatus: 503 }, 1],
+    ['no answer in time', { hang: true }, 1],
+    ['a tool that says it is not idempotent', { annotations: { idempotentHint: false, readOnlyHint: false } }, 1],
+    ['HTTP 429', { failWithStatus: 429 }, 2],
+    ['HTTP 503 with Retry-After', { failWithStatus: 503, retryAfter: '0' }, 2],
+  ])('calls a tool without a hint again only when it surely did not run: %s', async (_name, failure, calls) => {
+    const { requests } = fakeMcpServer({ failCallsBeforeSuccess: 1, ...failure });
+    await service.connect(connectRequest({ transportOptions: { timeout: 50, retryAttempts: 2, retryDelayMs: 1 } }));
+
+    await service.callTool('upstream', 'echo', {}).catch(() => undefined);
+    expect(requests.filter((request) => request.method === 'tools/call')).toHaveLength(calls);
+  });
+
+  it('retries a call of an idempotent tool that ran past transportOptions.timeout', async () => {
+    const annotations = { idempotentHint: true };
+    const { requests } = fakeMcpServer({ failCallsBeforeSuccess: 1, hang: true, annotations });
     await service.connect(connectRequest({ transportOptions: { timeout: 50, retryAttempts: 2, retryDelayMs: 1 } }));
 
     await expect(service.callTool('upstream', 'echo', {})).resolves.toEqual(expect.objectContaining({}));

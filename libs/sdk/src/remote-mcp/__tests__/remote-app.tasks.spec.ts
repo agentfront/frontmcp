@@ -33,13 +33,14 @@ describe('a remote app that answers with tasks', () => {
     answer: (sent: Sent, nth: number) => Json | Error | Promise<Json>,
     client?: RemoteClientOptions,
     transportOptions: Json = {},
+    annotations: Json = {},
   ) {
     const sent: Sent[] = [];
     globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
       const { id, method, params } = JSON.parse(String(init?.body)) as Sent & { id: number };
       const listed: Record<string, Json> = {
         'server/discover': { supportedVersions: ['2026-07-28'], capabilities: { tools: {} } },
-        'tools/list': { tools: [{ name: 'export', inputSchema: { type: 'object', properties: {} } }] },
+        'tools/list': { tools: [{ name: 'export', inputSchema: { type: 'object', properties: {} }, annotations }] },
         'resources/list': { resources: [] },
         'resources/templates/list': { resourceTemplates: [] },
         'prompts/list': { prompts: [] },
@@ -170,6 +171,23 @@ describe('a remote app that answers with tasks', () => {
       during: { action: 'accept', content: { all: true } },
     });
     expect(declared()).toMatchObject({ elicitation: { form: {}, url: {} } });
+  });
+
+  it('asks a question once, also when the answer of an idempotent tool is lost', async () => {
+    const onElicit = jest.fn(async () => ({ action: 'accept' }));
+    const { service, called } = await remote(
+      ({ params }) =>
+        params['inputResponses']
+          ? new TypeError('fetch failed')
+          : { resultType: 'input_required', inputRequests: { before: QUESTION }, requestState: 's' },
+      { input: { onElicit } },
+      {},
+      { idempotentHint: true },
+    );
+
+    await expect(service.callTool('far', 'export', {})).rejects.toThrow();
+    expect(onElicit).toHaveBeenCalledTimes(1);
+    expect(called()).toEqual(['tools/call', 'tools/call']);
   });
 
   it('waits for the person who answers longer than one request may take', async () => {

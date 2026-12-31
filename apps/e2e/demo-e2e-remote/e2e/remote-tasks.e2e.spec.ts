@@ -83,6 +83,14 @@ test.describe('App.remote() to a server whose tools run as tasks', () => {
     expect(runs).toEqual({ export: 1 });
   });
 
+  test('calls a tool whose answer was lost again only when it changes nothing', async ({ mcp }) => {
+    const runs = await runsDuring(async () => {
+      expect(await mcp.tools.call('waits.pay', {})).toBeError();
+      expect((await mcp.tools.call('waits.look', {})).text()).toBe('look: 2');
+    });
+    expect(runs).toEqual({ pay: 1, look: 2 });
+  });
+
   test('stops the task when its question cannot be answered', async ({ mcp }) => {
     const runs = await runsDuring(async () => {
       expect(await mcp.tools.call('fails-to-answer.confirm', {})).toBeError();

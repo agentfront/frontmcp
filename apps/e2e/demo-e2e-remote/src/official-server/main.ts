@@ -1,8 +1,8 @@
 /**
  * A remote without FrontMCP: the official MCP server package, which is imported here on purpose, as an independent peer.
- * Its tools run as tasks only, except `card`, which has a page. `/runs` counts how often each one ran, and how many tasks were cancelled.
+ * `export` and `confirm` run as tasks, `card` has a page, and the first answer of `pay` and `look` is lost. `/runs` counts how often each one ran, and how many tasks were cancelled.
  */
-import { createServer } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
 
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import { createMcpHandler, McpServer, type ServerContext } from '@modelcontextprotocol/server';
@@ -12,6 +12,7 @@ import { z } from 'zod/v4';
 const port = parseInt(process.env['PORT'] ?? '3123', 10);
 const store = new InMemoryTaskStore();
 const runs: Record<string, number> = {};
+const openAnswers = new Set<ServerResponse>();
 let awayUntil = 0;
 const text = (value: string) => ({ content: [{ type: 'text' as const, text: value }] });
 const question = (message: string) => ({
@@ -52,6 +53,14 @@ const handler = createMcpHandler(() => {
       .catch(() => undefined);
     return handle;
   });
+  // The connection drops after the first run
+  const answerLate = (name: string) => () => {
+    runs[name] = (runs[name] ?? 0) + 1;
+    if (runs[name] === 1) for (const response of openAnswers) response.destroy();
+    return text(`${name}: ${runs[name]}`);
+  };
+  server.registerTool('pay', { inputSchema: z.object({}) }, answerLate('pay'));
+  server.registerTool('look', { inputSchema: z.object({}), annotations: { readOnlyHint: true } }, answerLate('look'));
   // The page of a tool, and what the client of the call declares
   const page = 'ui://official/card.html';
   const _meta = { ui: { resourceUri: page } };
@@ -72,5 +81,7 @@ createServer((request, response) => {
     response.statusCode = 503;
     return void response.end('later');
   }
+  openAnswers.add(response);
+  response.once('close', () => openAnswers.delete(response));
   void answer(request, response);
 }).listen(port, '127.0.0.1');

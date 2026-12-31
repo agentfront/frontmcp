@@ -5523,14 +5523,15 @@ rg -n "tasks/(get|update|cancel)" -g '!node_modules'
 
 **Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-491-a-remote-app-on-2026-07-28-waits-for-the-background-tasks-of-the-remote)
 
-**Applies when:** a remote is called over protocol 2026-07-28:
+**Applies when:** the project has remote apps. The part about tasks counts for those on protocol 2026-07-28, the part
+about repeated calls for all:
 
 ```bash
-rg -n -A8 "\.remote\(" -g '*.{ts,js,mts,mjs}' -g '!node_modules' | rg "protocolVersion"
+rg -n -A8 "\.remote\(" -g '*.{ts,js,mts,mjs}' -g '!node_modules'
 ```
 
 **Change:** nothing for most remotes. Set `client: { maxWaitMs }` to what your callers wait for, or `client: { tasks: false }`
-to have each call answered at once.
+to have each call answered at once. Where a tool of your own remote may run twice, give it `idempotentHint: true`.
 
 **Verify:** call a tool of the remote that runs as a task: the call answers with its result.
 

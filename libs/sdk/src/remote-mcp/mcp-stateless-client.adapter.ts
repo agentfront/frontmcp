@@ -119,7 +119,7 @@ export class McpStatelessClientAdapter implements RemoteClientLike {
         handlers: this.handlersFor(options),
         onTask: (started) => {
           task = started;
-          onLongWait?.({ task: true });
+          onLongWait?.();
         },
       });
     } catch (error) {
@@ -134,7 +134,7 @@ export class McpStatelessClientAdapter implements RemoteClientLike {
     const answering = (handler: typeof onElicit) =>
       handler && call
         ? (params: Record<string, unknown>) => {
-            onLongWait?.({ task: false });
+            onLongWait?.();
             return handler(params, call);
           }
         : undefined;

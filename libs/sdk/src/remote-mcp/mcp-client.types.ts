@@ -71,7 +71,7 @@ export interface McpRemoteCallOptions {
   /** For whom the remote's questions are answered. */
   call?: RemoteInputCall;
   /** Called when the call starts to wait for a task or for an answer, which takes longer than a request. */
-  onLongWait?: (wait: { task: boolean }) => void;
+  onLongWait?: () => void;
 }
 
 /**

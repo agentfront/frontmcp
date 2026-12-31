@@ -7766,15 +7766,22 @@ fetch(url, {
 `App.remote()`, `Tool.remote()`, `Resource.remote()` and `Prompt.remote()` take a new option `client`: what this server does as the client of the remote. It counts for remotes on protocol 2026-07-28 (`'2026-07-28'`, or `'auto'` where the remote speaks it).
 
 - `tasks` (default `true`): the remote is told that this server takes background tasks. When a tool runs as one, the call waits for its result. 1.x tells the remote that it takes none, so a tool that needs a task fails with `-32021`.
-- `maxWaitMs` (default 300000): the longest such a wait, also for answers to questions. `transportOptions.timeout` stays the limit on each request. When the time is up, or the caller gives up, the remote is asked to stop the task.
+- `maxWaitMs` (default 300000): the longest such a wait, also for answers to questions. Each question before the task starts the time anew. `transportOptions.timeout` stays the limit on each request. When the time is up, or the caller gives up, the remote is asked to stop the task.
 - `input: { onElicit, onSample }`: answers the questions of the remote, during a call or its task. A handler gets the params and `{ appId, authInfo }` of the call. Without a handler a question fails the call, as before.
 - `ui: true` tells the remote that its MCP Apps pages can be shown.
 
-An unknown key in `client` stops the start. Once the remote made a task, the tool is not called again: a lost connection repeats the poll. In 1.x it could run the tool twice.
+An unknown key in `client` stops the start. A remote that is away while its task runs is asked again, with longer and longer pauses, until `maxWaitMs` is over. When the call fails for another reason and the task goes on, the remote is asked to stop it.
+
+Failed calls are repeated less often, on every protocol revision. 1.x calls any tool again after a dropped connection, a timeout, HTTP 408, 425, 429 or 5xx, so a tool can run twice. 2.0 calls a tool again only when:
+
+- the remote surely did not run it: it could not be reached (connection refused, unknown host), or it answered HTTP 429, or 503 with `Retry-After`; or
+- the remote lists the tool with `readOnlyHint` or `idempotentHint`, and the failure is one of those of 1.x.
+
+Once the call became a task, or one of its questions was answered, the tool is not called again in any case. `transportOptions.retryAttempts` stays the number of tries, and `0` turns them off.
 
 A call of a remote tool now ends when its caller cancels it, and so does the request to the remote.
 
-To change: set `client: { tasks: false }` for a remote that must answer at once, or a lower `maxWaitMs` when your callers wait less than 5 minutes.
+To change: set `client: { tasks: false }` for a remote that must answer at once, or a lower `maxWaitMs` when your callers wait less than 5 minutes. Give the tools of your own remotes `idempotentHint: true` where a second run does no harm, so that they are still called again.
 
 **Before:**
 
@@ -7802,7 +7809,7 @@ App.remote(url, {
 
 In 1.x `McpStatelessClient` waits for whatever task a server answers with, for any method. In 2.0 a task is accepted only as the answer to `tools/call`, from a client that declared the Tasks extension in `capabilities`. A handle without a valid id, status or times is refused, and so is any other kind of result the client did not ask for. The error is a `RemoteTaskProtocolError`.
 
-The wait is stricter too. A completed task without a result is an error, where 1.x returns `{}`. Each question of a task is asked and answered once. A poll that gets no answer is repeated, and after 5 of them the wait ends.
+The wait is stricter too. A completed task without a result is an error, where 1.x returns `{}`. Each question of a task is asked and answered once. A poll that gets no answer is repeated, with longer and longer pauses, until `maxWaitMs` is over, or without that limit until the server was silent for 5 minutes.
 
 The errors have classes of their own, all of them `McpStatelessError`: `RemoteTaskFailedError` (with the code and data of the server), `RemoteTaskCancelledError`, and `RemoteTaskWaitError` when the wait ends before the task does. The last one has `task`, a reference without credentials: save it, and `client.resumeTask(task).wait()` goes on without a second run. A remote app's errors keep their classes.
 

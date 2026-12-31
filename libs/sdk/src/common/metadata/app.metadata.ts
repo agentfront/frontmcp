@@ -303,8 +303,9 @@ export interface RemoteTransportOptions {
   timeout?: number;
 
   /**
-   * How many times a tool call that failed with a transient error (a dropped
-   * connection, a 5xx) is retried. `0` turns retries off.
+   * How many times a failed tool call is retried. `0` turns retries off. A call is retried when the remote surely did
+   * not run it (never reached, HTTP 429, or 503 with `Retry-After`). A tool with `readOnlyHint` or `idempotentHint` is
+   * also called again after a dropped connection, a timeout or another 5xx.
    * @default 2
    */
   retryAttempts?: number;

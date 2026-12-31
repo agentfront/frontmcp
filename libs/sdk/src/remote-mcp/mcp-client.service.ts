@@ -82,6 +82,7 @@ import {
   isRemoteFailure,
   isTransientError,
   remoteHttpFailureOf,
+  surelyDidNotRun,
   withRetry,
   type CircuitBreaker,
   type CircuitBreakerOptions,
@@ -568,7 +569,7 @@ export class McpClientService {
     }
 
     const callerHeaders = await this.callerHeaders(appId, authContext);
-    let hasTask = false;
+    let hasWaited = false;
 
     const operation = async (): Promise<CallToolResult> => {
       const startedOn = this.getConnection(appId);
@@ -599,9 +600,9 @@ export class McpClientService {
                   { name: toolName, arguments: args },
                   {
                     signal,
-                    ...this.waitingOptions(appId, callerConnection, authContext, (wait) => {
-                      hasTask ||= wait.task;
-                      allowMs(wait.ms);
+                    ...this.waitingOptions(appId, callerConnection, authContext, (ms) => {
+                      hasWaited = true;
+                      allowMs(ms);
                     }),
                   },
                 ),
@@ -652,12 +653,11 @@ export class McpClientService {
       return withRetry(operation, {
         ...this.retryOptionsFor(appId),
         isRetryable: (error) => {
-          // The tool runs, or ran, as a task: calling it again would run it twice
-          if (hasTask || signal?.aborted) return false;
-          // Don't retry non-transient errors
-          if (error instanceof RemoteToolNotFoundError) return false;
-          if (error instanceof CircuitOpenError) return false;
-          return isTransientError(error instanceof RemoteToolExecutionError ? (error.originalError ?? error) : error);
+          // The tool runs as a task, or its question was answered: another call would run it, or ask, a second time
+          if (hasWaited || signal?.aborted) return false;
+          if (error instanceof RemoteToolNotFoundError || error instanceof CircuitOpenError) return false;
+          const failure = error instanceof RemoteToolExecutionError ? (error.originalError ?? error) : error;
+          return surelyDidNotRun(failure) || (this.mayRunTwice(appId, toolName) && isTransientError(failure));
         },
         onRetry: (attempt, error, delayMs) => {
           this.logger.warn(
@@ -694,7 +694,7 @@ export class McpClientService {
             () =>
               callerConnection.client.readResource(
                 { uri },
-                this.waitingOptions(appId, callerConnection, authContext, ({ ms }) => allowMs(ms)),
+                this.waitingOptions(appId, callerConnection, authContext, allowMs),
               ),
             authContext?.authInfo,
           ),
@@ -759,7 +759,7 @@ export class McpClientService {
             () =>
               callerConnection.client.getPrompt(
                 { name: promptName, arguments: args },
-                this.waitingOptions(appId, callerConnection, authContext, ({ ms }) => allowMs(ms)),
+                this.waitingOptions(appId, callerConnection, authContext, allowMs),
               ),
             authContext?.authInfo,
           ),
@@ -1206,14 +1206,20 @@ export class McpClientService {
     appId: string,
     connection: McpClientConnection,
     authContext: McpRemoteAuthContext | undefined,
-    onWait: (wait: { task: boolean; ms: number }) => void,
+    onWait: (ms: number) => void,
   ): McpRemoteCallOptions | undefined {
     if (connection.transport !== undefined) return undefined;
     const maxWaitMs = this.configs.get(appId)?.client?.maxWaitMs ?? DEFAULT_REMOTE_MAX_WAIT_MS;
     return {
       call: { appId, authInfo: authContext?.authInfo },
-      onLongWait: ({ task }) => onWait({ task, ms: maxWaitMs + this.timeoutOf(appId) }),
+      onLongWait: () => onWait(maxWaitMs + this.timeoutOf(appId)),
     };
+  }
+
+  /** Whether the remote says that a second run of its tool does no harm. */
+  private mayRunTwice(appId: string, toolName: string): boolean {
+    const annotations = this.capabilities.get(appId)?.tools.find(({ name }) => name === toolName)?.annotations;
+    return annotations?.readOnlyHint === true || annotations?.idempotentHint === true;
   }
 
   /** Milliseconds one request to `appId` may take: its `transportOptions.timeout`, else 30 seconds. */

@@ -171,7 +171,7 @@ export default class Server {}
 | Field             | Type                                 | Default    | Description                                                                                                                     |
 | ----------------- | ------------------------------------ | ---------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `timeout`         | `number`                             | `30000`    | Limit in ms on each request to the remote: connecting, listing, tool calls, resource reads and prompts (`REMOTE_TIMEOUT_ERROR`) |
-| `retryAttempts`   | `number`                             | `2`        | Retries of a tool call that failed with a transient error (`0` turns retries off)                                               |
+| `retryAttempts`   | `number`                             | `2`        | Retries of a tool call that did not run, or may run twice (`0` turns retries off)                                               |
 | `retryDelayMs`    | `number`                             | `1000`     | Delay before the first retry in ms; each later retry waits twice as long                                                        |
 | `fallbackToSSE`   | `boolean`                            | `true`     | Fallback to SSE if Streamable HTTP fails                                                                                        |
 | `headers`         | `Record<string, string>`             | -          | Additional headers for all requests                                                                                             |
@@ -198,11 +198,11 @@ App.remote('https://crm.example.com/mcp', {
 });
 ```
 
-A task that is not done after `maxWaitMs`, or whose caller gave up, is cancelled at the remote. A tool whose call became a task is never called a second time by a retry. The remote is told the same for all callers, since they share its connection.
+A task that is not done after `maxWaitMs`, or whose caller gave up, is cancelled at the remote. Once a call became a task, or one of its questions was answered, no retry calls the tool again. The remote is told the same for all callers, since they share its connection.
 
 A page that a tool of the remote names (`_meta.ui.resourceUri`) is read through your server, also when the remote leaves it out of `resources/list`. Set `ui: true` only when the clients of your server show pages.
 
-A transient error is a network failure, a call that ran past `timeout`, or an HTTP `408`, `425`, `429` or `5xx` answer other than `501` and `505`, whatever its body says; a `400` or `404` is not retried, and neither is a JSON-RPC error. A call that timed out or got a `5xx` may have run on the remote already, so a retry can run it twice: set `retryAttempts: 0` for a remote whose tools must not run twice. Up to 1.9.2 a call that ran past `timeout` was not retried. A `Retry-After` header on the refused answer sets the wait, up to the backoff's longest one, on every revision (up to 1.11.2, only on a 2026-07-28 remote).
+A failed call is retried when the remote surely did not run it: it could not be reached (connection refused, unknown host), or it answered HTTP `429`, or `503` with `Retry-After`. After any other transient error the tool may have run already, so it is called again only when the remote lists it with `readOnlyHint` or `idempotentHint`: a network failure, a call that ran past `timeout`, or an HTTP `408`, `425` or `5xx` answer other than `501` and `505`, whatever its body says. A `400` or `404` is never retried, and neither is a JSON-RPC error. In 1.x every tool was called again after a transient error. A `Retry-After` header on the refused answer sets the wait, up to the backoff's longest one, on every revision (up to 1.11.2, only on a 2026-07-28 remote).
 
 While a remote's circuit breaker is open (5 failed tries in a row within a minute), its tool calls fail at once for 30 seconds with `REMOTE_CIRCUIT_OPEN` (HTTP 503), whose message the client sees: `Circuit breaker is open for <app>. Retry in <n>s`. Up to 1.11.2 production clients saw `Internal FrontMCP error`.
 
