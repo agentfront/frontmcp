@@ -3,7 +3,7 @@
  * @description Types for MCP client connections to remote servers
  */
 
-import type { JWK } from '@frontmcp/auth';
+import type { JWK, SignClientAssertion, TokenEndpointAuthMethod } from '@frontmcp/auth';
 import {
   type AuthInfo,
   type CallToolRequest,
@@ -235,6 +235,10 @@ export type McpRemoteAuthConfig =
       clientSecret?: string;
       /** The client's private key, which signs a new assertion for each token request (`private_key_jwt`) */
       clientKey?: JWK;
+      /** Signs those assertions with a key FrontMCP never sees, instead of `clientKey` */
+      signClientAssertion?: SignClientAssertion;
+      /** How the client authenticates; default: what its credential and the server's metadata have in common */
+      tokenEndpointAuthMethod?: TokenEndpointAuthMethod;
       /** Space-separated scopes to ask for */
       scope?: string;
       /** Token endpoint; default: the one the remote's authorization server publishes */

@@ -166,7 +166,7 @@ describe('client keys at both token endpoints', () => {
       fetch: fetchMock,
     });
 
-    await expect(redeeming).rejects.toThrow('clientKey needs the issuer');
+    await expect(redeeming).rejects.toThrow('needs the issuer of the authorization server');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

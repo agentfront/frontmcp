@@ -75,7 +75,7 @@ export type {
   BasicClientCredentials,
   BasicCredentialPair,
   ClientParameters,
-  TokenRequestClient,
+  TokenRequestAuthentication,
   TokenRequestRefusal,
 } from './token-request.utils';
 export { ambiguousAudienceHosts, requestChosenAudienceHosts } from './transparent-audience.utils';
@@ -115,3 +115,4 @@ export {
   type IssuerTenants,
 } from './issuer-tenants';
 export { MAX_AUTHORIZE_PARAM_LENGTH } from './authorize-params';
+export { authChallengesOf, type AuthChallenge } from './auth-challenges';

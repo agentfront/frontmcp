@@ -10,7 +10,8 @@ import {
 } from 'jose';
 
 import { verifyClientAssertion } from '../../cimd/cimd-client-assertion';
-import { CLIENT_ASSERTION_JWT_TYPE, ClientAssertionKey } from '../client-assertion-key';
+import { CLIENT_ASSERTION_JWT_TYPE, clientAssertionParams } from '../client-assertion';
+import { ClientAssertionKey } from '../client-assertion-key';
 
 const ISSUER = 'https://auth.remote.example/tenant-1';
 
@@ -20,11 +21,14 @@ async function privateKey(alg: string, extra: Partial<JWK> = {}): Promise<{ key:
   return { key: { ...(await exportJWK(pair.privateKey)), ...extra }, publicKey };
 }
 
+const paramsOf = (key: ClientAssertionKey) =>
+  clientAssertionParams(key.sign, { issuer: ISSUER, clientId: 'help-desk', allowedAlgorithms: [key.algorithm] });
+
 describe('ClientAssertionKey', () => {
   it('signs a typed assertion of the client for the issuer alone, valid for 60 seconds', async () => {
     const { key } = await privateKey('ES256', { kid: 'key-1' });
 
-    const params = await new ClientAssertionKey(key).authenticationParams('help-desk', ISSUER);
+    const params = await paramsOf(new ClientAssertionKey(key));
 
     expect(params['client_assertion_type']).toBe('urn:ietf:params:oauth:client-assertion-type:jwt-bearer');
     const assertion = params['client_assertion'] ?? '';
@@ -45,10 +49,7 @@ describe('ClientAssertionKey', () => {
     const { key } = await privateKey('ES256');
     const clientKey = new ClientAssertionKey(key);
 
-    const [first, second] = [
-      await clientKey.authenticationParams('help-desk', ISSUER),
-      await clientKey.authenticationParams('help-desk', ISSUER),
-    ];
+    const [first, second] = [await paramsOf(clientKey), await paramsOf(clientKey)];
 
     expect(decodeJwt(first['client_assertion'] ?? '').jti).not.toBe(decodeJwt(second['client_assertion'] ?? '').jti);
   });
@@ -58,7 +59,7 @@ describe('ClientAssertionKey', () => {
     async (alg) => {
       const { key, publicKey } = await privateKey(alg, { alg });
 
-      const params = await new ClientAssertionKey(key).authenticationParams('help-desk', ISSUER);
+      const params = await paramsOf(new ClientAssertionKey(key));
 
       const keys = createLocalJWKSet({ keys: [publicKey] });
       const { protectedHeader } = await jwtVerify(params['client_assertion'] ?? '', keys, { audience: ISSUER });
@@ -69,7 +70,7 @@ describe('ClientAssertionKey', () => {
 
   it("passes this server's own check of client assertions", async () => {
     const { key, publicKey } = await privateKey('ES256', { kid: 'key-1' });
-    const params = await new ClientAssertionKey(key).authenticationParams('help-desk', ISSUER);
+    const params = await paramsOf(new ClientAssertionKey(key));
 
     const checked = verifyClientAssertion({
       clientId: 'help-desk',
@@ -80,7 +81,7 @@ describe('ClientAssertionKey', () => {
       keys: async () => ({ keys: [publicKey] }),
     });
 
-    await expect(checked).resolves.toBeUndefined();
+    await expect(checked).resolves.toEqual({ audience: ISSUER });
   });
 
   it('refuses a public, a symmetric and a short key, naming the option and no key material', async () => {
@@ -99,25 +100,5 @@ describe('ClientAssertionKey', () => {
     expect(refusal({ ...key, alg: 'ES512' })).toMatch(/^remoteAuth\.clientKey has curve "P-256" and alg "ES512"/);
     expect(refusal({ ...key, use: 'enc' })).toMatch(/^remoteAuth\.clientKey has use "enc"/);
     expect(refusal({ ...key, alg: 'ES512' })).not.toContain(key.d);
-  });
-
-  it('says why a server cannot check its assertions', async () => {
-    const { key } = await privateKey('ES256');
-    const clientKey = new ClientAssertionKey(key);
-
-    expect(clientKey.unsupportedBy({})).toBeUndefined();
-    expect(
-      clientKey.unsupportedBy({
-        token_endpoint_auth_methods_supported: ['private_key_jwt'],
-        token_endpoint_auth_signing_alg_values_supported: ['RS256', 'ES256'],
-      }),
-    ).toBeUndefined();
-    expect(clientKey.unsupportedBy({ token_endpoint_auth_signing_alg_values_supported: [] })).toBeUndefined();
-    expect(clientKey.unsupportedBy({ token_endpoint_auth_methods_supported: ['client_secret_basic'] })).toMatch(
-      /private_key_jwt is not one of them/,
-    );
-    expect(clientKey.unsupportedBy({ token_endpoint_auth_signing_alg_values_supported: ['RS256'] })).toMatch(
-      /does not list ES256/,
-    );
   });
 });

@@ -123,9 +123,18 @@ export class RemoteAuthError extends PublicMcpError {
   readonly error?: string;
   /** The remote authorization server's `error_description`: untrusted text, cleaned and cut to 200 characters. */
   readonly errorDescription?: string;
+  /**
+   * What is wrong with the caller's own sign-in to this server, for a remote that people sign in at as themselves
+   * (`remoteAuth: { mode: 'enterprise' }`): the caller is no signed-in person, the sign-in has expired, or it was ended.
+   */
+  readonly signIn?: 'missing' | 'expired' | 'ended';
   readonly mcpErrorCode = MCP_ERROR_CODES.UNAUTHORIZED;
 
-  constructor(appId: string, details?: string, remote: { error?: string; errorDescription?: string } = {}) {
+  constructor(
+    appId: string,
+    details?: string,
+    remote: Partial<Pick<RemoteAuthError, 'error' | 'errorDescription' | 'signIn'>> = {},
+  ) {
     super(
       `Authentication failed for remote server "${appId}"${details ? `: ${details}` : ''}`,
       'REMOTE_AUTH_ERROR',
@@ -135,6 +144,7 @@ export class RemoteAuthError extends PublicMcpError {
     this.details = details;
     this.error = remote.error;
     this.errorDescription = remote.errorDescription;
+    this.signIn = remote.signIn;
   }
 }
 

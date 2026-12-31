@@ -67,7 +67,7 @@ describe.each(['legacy', '2026-07-28'] as const)('an enterprise remote on protoc
 
   it('contacts nobody before a person calls', async () => {
     await connect();
-    expect(world.sent).toEqual([]);
+    expect([world.sent, world.unsigned]).toEqual([[], []]);
     expect(service.isConnected('mail')).toBe(true);
     expect(service.getCapabilities('mail')?.tools).toEqual([]);
   });
@@ -236,7 +236,7 @@ describe.each(['legacy', '2026-07-28'] as const)('an enterprise remote on protoc
       RemoteAuthError,
     );
     await expect(service.capabilitiesFor('mail', caller, 0)).rejects.toBeInstanceOf(RemoteAuthError);
-    expect(world.sent).toEqual([]);
+    expect([world.sent, world.unsigned]).toEqual([[], []]);
   });
 
   it('refuses a person whose sign-in kept nothing, and one it was kept from another provider for', async () => {

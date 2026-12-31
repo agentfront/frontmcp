@@ -1,28 +1,27 @@
 import {
+  chooseTokenRequestAuth,
   ID_JAG_GRANT_PROFILE,
   JWT_BEARER_GRANT_TYPE,
-  normalizeIssuer,
   readIdToken,
   redeemIdJag,
   requestIdJag,
-  takesSecretInBody,
   TokenEndpointError,
-  type ClientAssertionKey,
   type ProviderSignInProof,
   type TokenEndpointClient,
   type TokenEndpointResponse,
+  type TokenRequestClient,
 } from '@frontmcp/auth';
 import { isSecureIdJagUrl } from '@frontmcp/auth/schemas';
 import { escapeControlCharacters, redactSecrets, SharedRun, shownAddress } from '@frontmcp/utils';
 
 import type { SignInProofs } from '../auth/provider-sign-in-proofs';
 import type { FrontMcpLogger } from '../common';
-import type { RemoteEnterpriseAuthConfig } from '../common/metadata/app.metadata';
+import type { RemoteClientCredentials, RemoteEnterpriseAuthConfig } from '../common/metadata/app.metadata';
 import { callFailureText, RemoteAuthError } from '../errors/remote.errors';
-import { findIssuerMetadata, findResourceMetadata } from './remote-discovery';
-import { METADATA_TIMEOUT_MS, remoteClientKey } from './remote-oauth';
+import { findIssuerMetadata, findResourceMetadata, METADATA_TIMEOUT_MS } from './remote-discovery';
+import { remoteClientKey } from './remote-oauth';
 import { withHeaders, type RemoteTokenSource } from './remote-request-headers';
-import type { SignedInPerson } from './signed-in-person';
+import { signInEnded, signInExpired, type SignedInPerson } from './signed-in-person';
 
 /** A token is renewed this long before it ends, or a quarter of its life when that is shorter. */
 const EXPIRY_MARGIN_MS = 30_000;
@@ -64,11 +63,11 @@ interface FailedSignIn {
   retryAt: number;
 }
 
-/** Why a sign-in failed, for the log; the caller reads `callerText`. */
+/** Why a sign-in failed, for the log; the caller gets `answer`, or reads only that it failed. */
 class SignInProblem extends Error {
   constructor(
     reason: string,
-    readonly callerText = SIGN_IN_FAILED,
+    readonly answer?: RemoteAuthError,
   ) {
     super(reason);
   }
@@ -83,7 +82,8 @@ export class RemoteEnterpriseTokenSource {
   private readonly servers = new SharedRun<TokenServers>({ keepsResult: true });
   private readonly signIns = new Map<string, RemoteSignIn>();
   private readonly failures = new Map<string, FailedSignIn>();
-  private readonly keys: Record<'idp' | 'remote', ClientAssertionKey | undefined>;
+  /** This server's client at each of the two servers. */
+  private readonly clients: Record<'idp' | 'remote', TokenRequestClient>;
   private warnedOfProfiles = false;
 
   constructor(
@@ -99,11 +99,19 @@ export class RemoteEnterpriseTokenSource {
         `remoteAuth enterprise needs an https URL (http only on a loopback host), not ${address}`,
       );
     }
-    const { idp, clientKey } = config;
-    this.keys = {
-      idp: idp.clientKey && remoteClientKey(appId, idp.clientKey, 'remoteAuth.idp.clientKey'),
-      remote: clientKey && remoteClientKey(appId, clientKey, 'remoteAuth.clientKey'),
+    this.clients = {
+      idp: this.clientOf(config.idp, 'remoteAuth.idp.clientKey'),
+      remote: this.clientOf(config, 'remoteAuth.clientKey'),
     };
+  }
+
+  private clientOf(
+    client: Pick<RemoteEnterpriseAuthConfig, 'clientId' | keyof RemoteClientCredentials>,
+    keyPath: string,
+  ): TokenRequestClient {
+    const { clientId, clientSecret, clientKey, signClientAssertion, tokenEndpointAuthMethod } = client;
+    const key = clientKey && remoteClientKey(this.appId, clientKey, keyPath);
+    return { clientId, clientSecret, clientKey: key, signClientAssertion, tokenEndpointAuthMethod };
   }
 
   /** What sends the requests of one person's connection: each carries that person's token, whoever makes the call. */
@@ -127,9 +135,14 @@ export class RemoteEnterpriseTokenSource {
    * @throws RemoteAuthError once it does not, and their token is dropped
    */
   async assertSignedIn(person: SignedInPerson): Promise<void> {
-    if (this.config.subjectToken || (await this.deps.signInProofs?.stands(this.config.idp, person.token))) return;
+    if (await this.isSignedIn(person)) return;
     this.forget(person.key);
-    throw new RemoteAuthError(this.appId, SIGN_IN_AGAIN);
+    throw signInEnded(this.appId);
+  }
+
+  private async isSignedIn({ token }: SignedInPerson): Promise<boolean> {
+    const { idp, subjectToken } = this.config;
+    return subjectToken !== undefined || (await this.deps.signInProofs?.stands(idp, token)) === true;
   }
 
   /** Drops a person's token, when their sign-in or their session ends. */
@@ -173,7 +186,7 @@ export class RemoteEnterpriseTokenSource {
   private async tokenOf(person: SignedInPerson): Promise<RemoteToken> {
     if (person.endsAt <= Date.now()) {
       this.forget(person.key);
-      throw new RemoteAuthError(this.appId, SIGN_IN_AGAIN);
+      throw signInExpired(this.appId);
     }
     const known = this.signIns.get(person.key);
     if (known) {
@@ -225,6 +238,9 @@ export class RemoteEnterpriseTokenSource {
     // The ID-JAG says the scopes that were granted
     const answer = await redeemIdJag({ ...authorizationServer, assertion, resource });
     secrets.push(answer.access_token);
+    if (!(await this.isSignedIn(person))) {
+      throw new SignInProblem('the sign-in here ended meanwhile, so its token is dropped', signInEnded(this.appId));
+    }
     return this.tokenFrom(answer, person);
   }
 
@@ -245,7 +261,12 @@ export class RemoteEnterpriseTokenSource {
     const proof = subjectToken
       ? await this.askForProof(subjectToken, person)
       : await this.deps.signInProofs?.proofOf(idp, person.token);
-    if (!proof) throw new SignInProblem('nothing proves the sign-in at the identity provider any more', SIGN_IN_AGAIN);
+    if (!proof) {
+      throw new SignInProblem(
+        'nothing proves the sign-in at the identity provider any more',
+        new RemoteAuthError(this.appId, SIGN_IN_AGAIN),
+      );
+    }
     if (proof.subject === undefined && !idp.pairwiseSubjects) {
       throw new SignInProblem('remoteAuth.subjectToken returned no subject, so the ID-JAG could name anybody');
     }
@@ -264,7 +285,7 @@ export class RemoteEnterpriseTokenSource {
     }
     if (type !== 'id_token') return { token, type, subject, tenant };
     const named = readIdToken(token);
-    if (!named || named.issuer !== normalizeIssuer(this.config.idp.issuer)) {
+    if (!named || named.issuer !== this.config.idp.issuer) {
       throw new SignInProblem(
         'remoteAuth.subjectToken returned an ID token of another issuer than remoteAuth.idp.issuer',
       );
@@ -277,7 +298,7 @@ export class RemoteEnterpriseTokenSource {
 
   private async findServers(): Promise<TokenServers> {
     const endsAt = Date.now() + METADATA_TIMEOUT_MS;
-    const { idp, issuer, clientId, clientSecret } = this.config;
+    const { idp, issuer } = this.config;
     const [idpMetadata, remote, metadata] = await Promise.all([
       findIssuerMetadata(idp.issuer, endsAt),
       findResourceMetadata(this.appId, new URL(this.remoteUrl), endsAt),
@@ -288,10 +309,9 @@ export class RemoteEnterpriseTokenSource {
       throw new SignInProblem(`the remote's metadata does not name the authorization server ${issuer}`);
     }
     this.assertRedeemsIdJags(metadata);
-    const idpClient = { clientId: idp.clientId, clientSecret: idp.clientSecret, clientKey: this.keys.idp };
     return {
-      identityProvider: endpointOf(idp.issuer, idpMetadata, idpClient),
-      authorizationServer: endpointOf(issuer, metadata, { clientId, clientSecret, clientKey: this.keys.remote }),
+      identityProvider: endpointOf(idp.issuer, idpMetadata, this.clients.idp),
+      authorizationServer: endpointOf(issuer, metadata, this.clients.remote),
       resource: remote.resource,
     };
   }
@@ -324,7 +344,7 @@ export class RemoteEnterpriseTokenSource {
     this.deps.logger.warn(
       `Remote app "${this.appId}": a person's sign-in failed: ${escapeControlCharacters(why).slice(0, 500)}`,
     );
-    if (error instanceof SignInProblem) return new RemoteAuthError(this.appId, error.callerText);
+    if (error instanceof SignInProblem) return error.answer ?? new RemoteAuthError(this.appId, SIGN_IN_FAILED);
     const code = error instanceof TokenEndpointError && /^[a-z_]{1,64}$/.test(error.error) ? error.error : undefined;
     const text = code && NEEDS_NEW_SIGN_IN.includes(code) ? SIGN_IN_AGAIN : SIGN_IN_FAILED;
     return new RemoteAuthError(this.appId, text, { error: code });
@@ -350,15 +370,20 @@ export class RemoteEnterpriseTokenSource {
 function endpointOf(
   issuer: string,
   metadata: Record<string, unknown> | undefined,
-  client: { clientId: string; clientSecret?: string; clientKey?: ClientAssertionKey },
+  client: TokenRequestClient,
 ): TokenEndpointClient {
   const tokenEndpoint = metadata?.['token_endpoint'];
   if (!metadata || typeof tokenEndpoint !== 'string') {
     throw new SignInProblem(`no metadata names the issuer ${issuer} exactly and publishes a token endpoint`);
   }
-  const unsupported = client.clientKey?.unsupportedBy(metadata);
-  if (unsupported) throw new SignInProblem(`the authorization server ${issuer} ${unsupported}`);
-  return { ...client, tokenEndpoint, issuer, secretInBody: takesSecretInBody(metadata) };
+  const { method, signingAlgorithms } = chooseTokenRequestAuth(client, metadata);
+  return {
+    ...client,
+    tokenEndpoint,
+    issuer,
+    tokenEndpointAuthMethod: method === 'none' ? undefined : method,
+    signingAlgorithms,
+  };
 }
 
 /** Removes the entry added longest ago once `map` is full. */

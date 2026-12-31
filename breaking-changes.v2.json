@@ -3136,6 +3136,17 @@
     "migration": "For a server that a release candidate of 2.0 runs with an `id-jag` entry in `auth.assertionGrants`; 1.x has no such grant. The token of an ID-JAG now has its `acr`, `amr` and `auth_time`, so rules can ask how the provider signed the person in, and its `act`, who acts for them. The provider writes them: a rule that asks for one asks for the provider too, in `claims.id_jag.iss`. For a user that `resolvePerson` names, `acr`, `amr` and `auth_time` are left out unless it answers `keepSignIn: true`. Rules see the current actor only. Each claim that reaches the token or `resolvePerson` has a type and a size: `sub` and `aud_sub` 255 characters, `email` 320, `name` and `acr` 256, `scope` 4096, `amr` a list of at most 16 texts of 128, `auth_time` a number of seconds that is not in the future, `act` at most 4 nested actors with a `sub`, none of them of this server's own issuer. A claim of another type or size, `null` included, answers `invalid_grant`, with `invalid_claim` and its name in the log. So does a non-empty `authorization_details`, which this server cannot grant. The server does not start when `authorities.claimsMapping` reads `roles`, `permissions`, `userId` or `tenantId` from `act`, `acr`, `amr` or `auth_time`, or when `auth.tenant` or `assertionGrants.tenantClaim` names one of them. New: the answer of the token endpoint names this server in `resource`; `resolvePerson` gets `audSub`, and `samlSubject` for an entry with `samlIssuer`."
   },
   {
+    "id": "BC2-397",
+    "title": "A remote app's `oauth` sign-in takes the metadata of exactly its issuer, and a method that server lists",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: metadata that says https://auth.example.com/ (with a slash) is used too\nremoteAuth: { mode: 'oauth', clientId, clientSecret, issuer: 'https://auth.example.com' }",
+    "new": "// 2.0: the issuer as the server's own metadata writes it\nremoteAuth: { mode: 'oauth', clientId, clientSecret, issuer: 'https://auth.example.com/' }",
+    "migration": "For a remote app with `remoteAuth: { mode: 'oauth' }`, FrontMCP reads the metadata of an authorization server: the one `issuer` names, else the one the remote's metadata names, else the remote's origin. In 1.x a trailing slash more or less made no difference, and for an issuer with a path, metadata at the root of its origin was read too. In 2.0 the `issuer` in the metadata must be exactly that text, as RFC 8414 asks, and an issuer with a path is looked up with its path only. Without such metadata no token is asked for, and the app fails with `RemoteAuthError`: `no token endpoint found for ...`. A secret goes only to a server whose metadata lists `client_secret_basic` or `client_secret_post`, or lists no methods. In 1.x it was sent with HTTP Basic to a server that lists neither; in 2.0 the app fails with `RemoteAuthError` before anything is sent. To change: write `issuer` as the `issuer` of the server's metadata, or set `tokenUrl`, which needs no metadata. For a server that takes keys only, use `clientKey` or `signClientAssertion` instead of `clientSecret`."
+  },
+  {
     "id": "BC2-398",
     "title": "A remote app with `remoteAuth` mode `oauth` declares the client credentials extension",
     "package": "@frontmcp/sdk",

@@ -4,7 +4,7 @@
  */
 import { TokenNotAvailableError } from '../errors/auth-internal.errors';
 import type { IdJagSubjectTokenType } from '../id-jag/id-jag.client';
-import { decodeJwtPayloadSafe, normalizeIssuer } from '../jwks/jwks.utils';
+import { decodeJwtPayloadSafe } from '../jwks/jwks.utils';
 import type { TokenRefreshCallback, TokenStore } from './orchestrated.authorization';
 
 /** A token that proves a person's sign-in at an identity provider, and whom it names there. */
@@ -33,11 +33,11 @@ export function readIdToken(
   const { iss, sub, tenant, exp } = decodeJwtPayloadSafe(idToken) ?? {};
   if (typeof iss !== 'string' || typeof sub !== 'string' || !sub || typeof exp !== 'number') return undefined;
   if (tenant !== undefined && typeof tenant !== 'string') return undefined;
-  return { issuer: normalizeIssuer(iss), subject: sub, ...(tenant !== undefined && { tenant }), expiresAt: exp * 1000 };
+  return { issuer: iss, subject: sub, ...(tenant !== undefined && { tenant }), expiresAt: exp * 1000 };
 }
 
 /**
- * What proves the sign-in to `issuer`: its ID token, a renewed one once it is about to expire, or the refresh token
+ * What proves the sign-in to `issuer` (compared as an exact string): its ID token, a renewed one once it is about to expire, or the refresh token
  * when the provider renews without an ID token. Undefined when the person has to sign in again: nothing is kept for
  * the sign-in, it was at another issuer, or `renew` is undefined or fails.
  */
@@ -50,7 +50,7 @@ export async function providerSignInProof(
   const { authorizationId, providerId } = signIn;
   const idToken = await store.getIdToken?.(authorizationId, providerId);
   const named = idToken ? readIdToken(idToken) : undefined;
-  if (!idToken || !named || named.issuer !== normalizeIssuer(issuer)) return undefined;
+  if (!idToken || !named || named.issuer !== issuer) return undefined;
   const person = { subject: named.subject, tenant: named.tenant };
   if (isLive(named)) return { token: idToken, type: 'id_token', ...person };
 
@@ -72,7 +72,8 @@ export async function providerSignInProof(
  * Renew a provider's tokens with their refresh token, and keep the new ones. A provider that does not rotate refresh
  * tokens leaves the current one valid. A kept ID token is replaced only by one of the same person (OpenID Connect
  * Core §12.2).
- * @throws TokenNotAvailableError when the provider answers with the ID token of somebody else
+ * @throws TokenNotAvailableError when the provider answers with the ID token of somebody else, or the sign-in ended
+ *   while the provider was asked; nothing is kept then
  */
 export async function renewProviderTokens(
   store: TokenStore,
@@ -81,6 +82,9 @@ export async function renewProviderTokens(
 ): Promise<Awaited<ReturnType<TokenRefreshCallback>> & { refreshToken: string }> {
   const keptIdToken = (await store.getIdToken?.(authorizationId, providerId)) ?? undefined;
   const answer = await renew(providerId, refreshToken);
+  if (!(await store.hasTokens(authorizationId, providerId))) {
+    throw new TokenNotAvailableError(`The sign-in at provider "${providerId}" ended while it was renewed`);
+  }
   const idToken = keptIdToken && (answer.idToken ?? keptIdToken);
   if (keptIdToken && idToken && !namesSamePerson(keptIdToken, idToken)) {
     throw new TokenNotAvailableError(`Provider "${providerId}" renewed the sign-in with the ID token of somebody else`);

@@ -1,12 +1,20 @@
 export {
   CLIENT_ASSERTION_JWT_TYPE,
-  ClientAssertionKey,
+  ClientAuthenticationError,
   SENT_CLIENT_ASSERTION_LIFETIME_SECONDS,
-  type TokenEndpointAuthMetadata,
-} from './client-assertion-key';
+  type ClientAssertionRequest,
+  type SignClientAssertion,
+} from './client-assertion';
+export { ClientAssertionKey } from './client-assertion-key';
+export {
+  clientCredentialsProblem,
+  TOKEN_ENDPOINT_AUTH_METHODS,
+  type TokenEndpointAuthMethod,
+} from './client-credentials';
 export {
   authenticateTokenRequest,
-  takesSecretInBody,
+  chooseTokenRequestAuth,
+  type TokenEndpointAuthMetadata,
+  type TokenRequestAuth,
   type TokenRequestClient,
-  type TokenRequestServer,
 } from './token-request-auth';

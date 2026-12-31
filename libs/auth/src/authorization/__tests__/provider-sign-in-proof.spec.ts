@@ -39,7 +39,7 @@ describe('what proves a sign-in at the provider', () => {
     const idToken = idTokenOf({ tenant: 'acme' });
     await keep(store, idToken, 'rt-1');
     const renew = provider();
-    await expect(providerSignInProof(store, signIn, `${IDP}/`, renew)).resolves.toEqual({
+    await expect(providerSignInProof(store, signIn, IDP, renew)).resolves.toEqual({
       token: idToken,
       type: 'id_token',
       subject: 'ada',
@@ -56,6 +56,23 @@ describe('what proves a sign-in at the provider', () => {
     expect(renew).toHaveBeenCalledWith('idp', 'rt-1');
     await expect(store.getRefreshToken('sign-in-1', 'idp')).resolves.toBe('rt-2');
     await expect(store.getIdToken('sign-in-1', 'idp')).resolves.toBe(keptId);
+  });
+
+  it('is nothing for an issuer that differs by a trailing slash', async () => {
+    const store = vault();
+    await keep(store, keptId, 'rt-1');
+    await expect(providerSignInProof(store, signIn, `${IDP}/`, provider())).resolves.toBeUndefined();
+  });
+
+  it('is nothing when the sign-in ends while the provider renews it, and nothing is kept again', async () => {
+    const store = vault();
+    await keep(store, endedId, 'rt-1');
+    const renew: TokenRefreshCallback = async () => {
+      await store.deleteTokens(signIn.authorizationId, signIn.providerId);
+      return { accessToken: 'at-2', idToken: keptId, refreshToken: 'rt-2', issuer: IDP };
+    };
+    await expect(providerSignInProof(store, signIn, IDP, renew)).resolves.toBeUndefined();
+    await expect(store.hasTokens(signIn.authorizationId, signIn.providerId)).resolves.toBe(false);
   });
 
   it('is the refresh token for a provider that renews without an ID token', async () => {

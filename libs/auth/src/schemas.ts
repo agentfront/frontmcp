@@ -54,6 +54,7 @@ export * from './assertion-grants/wag/wag.config';
 export * from './assertion-grants/wag/wag.schema';
 export * from './id-jag/id-jag.config';
 export * from './id-jag/id-jag.constants';
+export * from './token-request/client-credentials';
 export * from './utils/redirect-uri.utils';
 export * from './jwks/jwks.service';
 export * from './jwks/jose.loader';

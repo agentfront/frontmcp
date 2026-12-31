@@ -1,5 +1,10 @@
-import type { JWK } from '@frontmcp/auth';
-import { authOptionsSchema, isSecureIdJagUrl } from '@frontmcp/auth/schemas';
+import type { JWK, SignClientAssertion, TokenEndpointAuthMethod } from '@frontmcp/auth';
+import {
+  authOptionsSchema,
+  clientCredentialsProblem,
+  isSecureIdJagUrl,
+  TOKEN_ENDPOINT_AUTH_METHODS,
+} from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import type { AuthInfo } from '@frontmcp/protocol';
 import { isValidMcpUri } from '@frontmcp/utils';
@@ -416,6 +421,29 @@ export interface RemoteWagAuthConfig {
  * Authentication configuration for remote MCP connections.
  * This controls how the gateway authenticates with the remote server.
  */
+/** What this server's client authenticates with at an authorization server's token endpoint: one of the first three. */
+export interface RemoteClientCredentials {
+  /** The client's secret. Read it from the environment, not from source. */
+  clientSecret?: string;
+  /**
+   * The client's private key: an RSA (2048 bits or more), EC or Ed25519 JWK whose public half is registered at that
+   * server. Each token request carries a new JWT signed with it (`private_key_jwt`), valid for 60 seconds at that server
+   * only. The algorithm is the key's `alg`, else the usual one of its type. Read it from a secret store, not from source.
+   */
+  clientKey?: JWK;
+  /**
+   * Signs that JWT with a key FrontMCP never sees, such as one in a KMS, and returns it. It gets the claims to sign and
+   * the algorithms the server takes. A JWT with another `iss`, `sub`, `aud`, `exp`, `jti` or `alg` is not sent.
+   */
+  signClientAssertion?: SignClientAssertion;
+  /**
+   * How the client authenticates. Default: what its credential and the server's metadata have in common, for a secret
+   * `client_secret_basic` first. A server that lists its methods gets no other one. Set `private_key_jwt` for a server
+   * that takes client assertions, but does not list that or their algorithms in its metadata.
+   */
+  tokenEndpointAuthMethod?: TokenEndpointAuthMethod;
+}
+
 /** What proves a person's sign-in at the identity provider, as a `remoteAuth.subjectToken` callback returns it. */
 export interface RemoteSubjectToken {
   token: string;
@@ -440,18 +468,14 @@ export interface RemoteSubjectToken {
  * Tokens stay in memory, one per person, tenant and sign-in, and end with the sign-in. The remote's tools, resources and
  * prompts are listed per person too, so nothing is listed at startup. Needs `auth.mode` `local` or `remote`.
  */
-export interface RemoteEnterpriseAuthConfig {
+export interface RemoteEnterpriseAuthConfig extends RemoteClientCredentials {
   mode: 'enterprise';
-  /** The organization's identity provider, and this server's client there. */
-  idp: {
+  /** The organization's identity provider, and this server's client there, which needs a credential. */
+  idp: RemoteClientCredentials & {
     /** Its issuer, exactly as its metadata names it. An https URL, or http on a loopback host. */
     issuer: string;
     /** The client people sign in to this server with: an identity provider exchanges only its own client's ID tokens. */
     clientId: string;
-    /** The client's secret at the identity provider. Read it from the environment, not from source. */
-    clientSecret?: string;
-    /** The client's private key at the identity provider, instead of a `clientSecret` (see `clientKey`). */
-    clientKey?: JWK;
     /**
      * Set it only for an identity provider that names a person differently to each client (pairwise subjects). The
      * server then can't check that the ID-JAG names the person who signed in, and relies on the provider for it.
@@ -464,15 +488,11 @@ export interface RemoteEnterpriseAuthConfig {
    * metadata (RFC 9728) must name it too: an ID-JAG goes to no other server.
    */
   issuer: string;
-  /** This server's client id at the remote's authorization server. */
-  clientId: string;
-  /** The client's secret there. Read it from the environment, not from source. */
-  clientSecret?: string;
   /**
-   * The client's private key there, instead of a `clientSecret`: an RSA (2048 bits or more), EC or Ed25519 JWK. Without
-   * either, `clientId` must be the https URL of the client's metadata document.
+   * This server's client id at the remote's authorization server. Without a credential it must be the https URL of the
+   * client's metadata document.
    */
-  clientKey?: JWK;
+  clientId: string;
   /** Space-separated scopes to ask the identity provider for. */
   scope?: string;
   /**
@@ -528,7 +548,7 @@ export type RemoteAuthConfig =
        */
       maxSessions?: number;
     }
-  | {
+  | (RemoteClientCredentials & {
       /**
        * OAuth 2.0 client credentials. The gateway gets an access token from the remote's authorization server and
        * sends it as `Authorization: Bearer <token>` with every request to the remote, connecting included. It gets a
@@ -540,22 +560,16 @@ export type RemoteAuthConfig =
        * secret is never sent to a server the remote names elsewhere. The token request names the remote as its
        * `resource` (RFC 8707). A token that can't be had fails with `RemoteAuthError`.
        *
-       * The client authenticates with `clientSecret`, or with `clientKey`: exactly one of them. Without `clientId`, no
-       * credentials are sent, and the server logs a warning.
+       * Metadata comes from where the remote's 401 answer says, else from the well-known addresses. An issuer's metadata
+       * is used only when its `issuer` is exactly that issuer: a trailing slash more or less makes it another one.
+       *
+       * The client authenticates with exactly one of `clientSecret`, `clientKey` and `signClientAssertion`, and in a way
+       * the server's metadata lists. The last two need that metadata, so set `issuer` beside a `tokenUrl`. Without
+       * `clientId`, no credentials are sent, and the server logs a warning.
        */
       mode: 'oauth';
       /** OAuth client id at the remote's authorization server */
       clientId?: string;
-      /** OAuth client secret. Read it from the environment, not from source. */
-      clientSecret?: string;
-      /**
-       * The private key of the client, instead of a `clientSecret`: an RSA (2048 bits or more), EC or Ed25519 JWK whose
-       * public half is registered at the remote's authorization server. Each token request carries a new JWT signed with
-       * it (`private_key_jwt`), valid for 60 seconds at that server only. The algorithm is the key's `alg`, else the
-       * usual one of its type. Needs the server's metadata, so set `issuer` beside a `tokenUrl`. Read it from a secret
-       * store, not from source.
-       */
-      clientKey?: JWK;
       /** Space-separated scopes to ask for */
       scope?: string;
       /** Token endpoint URL; default: the one the remote's authorization server publishes */
@@ -565,7 +579,7 @@ export type RemoteAuthConfig =
        * used. Needed when the remote's authorization server is not on the remote's own origin and `tokenUrl` is not set.
        */
       issuer?: string;
-    }
+    })
   | RemoteWagAuthConfig
   | RemoteEnterpriseAuthConfig;
 
@@ -757,6 +771,25 @@ const clientKeySchema = z.custom<JWK>(
   { message: 'it must be a private RSA, EC or Ed25519 JWK' },
 );
 
+const clientCredentialFields = {
+  clientSecret: z.string().min(1).optional(),
+  clientKey: clientKeySchema.optional(),
+  signClientAssertion: z
+    .custom<SignClientAssertion>((value) => typeof value === 'function', { message: 'it must be a function' })
+    .optional(),
+  tokenEndpointAuthMethod: z.enum(TOKEN_ENDPOINT_AUTH_METHODS).optional(),
+};
+
+/** Credentials and a method that go together, else the message says why not. */
+const fitTogether = (client: RemoteClientCredentials) => clientCredentialsProblem(client) === undefined;
+const whyNotTogether = { error: ({ input }: { input?: unknown }) => clientCredentialsProblem(input as object) };
+
+const hasCredential = ({ clientSecret, clientKey, signClientAssertion }: RemoteClientCredentials) =>
+  (clientSecret ?? clientKey ?? signClientAssertion) !== undefined;
+
+const signsAssertions = ({ clientKey, signClientAssertion }: RemoteClientCredentials) =>
+  clientKey !== undefined || signClientAssertion !== undefined;
+
 const secureIssuerSchema = z.string().refine(isSecureIdJagUrl, {
   message: 'it must be the issuer as an https URL (http only on a loopback host)',
 });
@@ -783,27 +816,18 @@ const remoteAuthConfigSchema = z.discriminatedUnion('mode', [
     .object({
       mode: z.literal('oauth'),
       clientId: z.string().min(1).optional(),
-      clientSecret: z.string().min(1).optional(),
-      clientKey: clientKeySchema.optional(),
+      ...clientCredentialFields,
       scope: z.string().optional(),
       tokenUrl: z.string().url().optional(),
       issuer: z.string().url().optional(),
     })
-    .refine(
-      (auth) => auth.clientKey !== undefined || (auth.clientId === undefined) === (auth.clientSecret === undefined),
-      {
-        message: 'remoteAuth oauth needs both clientId and clientSecret, or neither',
-      },
-    )
-    .refine(
-      (auth) => auth.clientKey === undefined || (auth.clientId !== undefined && auth.clientSecret === undefined),
-      {
-        message: 'remoteAuth oauth takes clientKey with a clientId, instead of a clientSecret',
-      },
-    )
-    .refine((auth) => auth.clientKey === undefined || auth.tokenUrl === undefined || auth.issuer !== undefined, {
+    .refine(fitTogether, whyNotTogether)
+    .refine((auth) => (auth.clientId !== undefined) === hasCredential(auth), {
       message:
-        'remoteAuth oauth needs issuer beside tokenUrl for a clientKey: a client assertion names the issuer it is for',
+        'remoteAuth oauth needs both clientId and clientSecret, or neither; clientKey or signClientAssertion may take the place of clientSecret',
+    })
+    .refine((auth) => !signsAssertions(auth) || auth.tokenUrl === undefined || auth.issuer !== undefined, {
+      message: 'remoteAuth oauth needs issuer beside tokenUrl for a client assertion, which names the issuer it is for',
     }),
   z.object({
     mode: z.literal('wag'),
@@ -832,17 +856,14 @@ const remoteAuthConfigSchema = z.discriminatedUnion('mode', [
         .object({
           issuer: secureIssuerSchema,
           clientId: z.string().min(1),
-          clientSecret: z.string().min(1).optional(),
-          clientKey: clientKeySchema.optional(),
+          ...clientCredentialFields,
           pairwiseSubjects: z.boolean().optional(),
         })
-        .refine((idp) => (idp.clientSecret === undefined) !== (idp.clientKey === undefined), {
-          message: 'it needs exactly one of clientSecret and clientKey',
-        }),
+        .refine(fitTogether, whyNotTogether)
+        .refine(hasCredential, { message: 'it needs one of clientSecret, clientKey and signClientAssertion' }),
       issuer: secureIssuerSchema,
       clientId: z.string().min(1),
-      clientSecret: z.string().min(1).optional(),
-      clientKey: clientKeySchema.optional(),
+      ...clientCredentialFields,
       scope: z.string().min(1).optional(),
       subjectToken: z
         .custom<NonNullable<RemoteEnterpriseAuthConfig['subjectToken']>>((value) => typeof value === 'function', {
@@ -851,16 +872,11 @@ const remoteAuthConfigSchema = z.discriminatedUnion('mode', [
         .optional(),
       maxSessions: z.number().int().positive().optional(),
     })
-    .refine((auth) => auth.clientSecret === undefined || auth.clientKey === undefined, {
-      message: 'remoteAuth enterprise takes clientSecret or clientKey, not both',
-    })
-    .refine(
-      (auth) => auth.clientSecret !== undefined || auth.clientKey !== undefined || /^https:/.test(auth.clientId),
-      {
-        message:
-          'remoteAuth enterprise needs a clientSecret or a clientKey, or a clientId that is the https URL of its metadata document',
-      },
-    ),
+    .refine(fitTogether, whyNotTogether)
+    .refine((auth) => hasCredential(auth) || auth.clientId.startsWith('https:'), {
+      message:
+        'remoteAuth enterprise needs clientSecret, clientKey or signClientAssertion, or a clientId that is the https URL of its metadata document',
+    }),
 ]);
 
 export const frontMcpRemoteAppMetadataSchema = z

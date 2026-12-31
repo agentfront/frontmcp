@@ -1,8 +1,11 @@
 /**
  * `remoteAuth: { mode: 'oauth', clientId, clientKey }`: the client signs a new assertion for each token request, for
- * the issuer that the metadata it verified names. Only `fetch` is replaced.
+ * the issuer that the metadata it verified names, with that key or through `signClientAssertion`. A server gets only
+ * the kind of credential its metadata lists. Only `fetch` is replaced.
  */
 import { decodeJwt, decodeProtectedHeader, exportJWK, generateKeyPair, type JWK } from 'jose';
+
+import { ClientAssertionKey, type SignClientAssertion } from '@frontmcp/auth';
 
 import { frontMcpRemoteAppMetadataSchema } from '../../common';
 import { annotatedFrontMcpAppSchema } from '../../common/schemas';
@@ -26,9 +29,15 @@ function fakeNetwork({ metadata = {}, named = 'http://auth.test', expiresIn = 60
       return json({ resource: 'http://remote.test/mcp', authorization_servers: [named] });
     }
     if (url.pathname.startsWith('/.well-known/oauth-authorization-server')) {
-      return json({ issuer: url.origin, token_endpoint: `${url.origin}/token`, ...metadata });
+      return json({
+        issuer: url.origin,
+        token_endpoint: `${url.origin}/token`,
+        token_endpoint_auth_methods_supported: ['private_key_jwt', 'client_secret_basic'],
+        token_endpoint_auth_signing_alg_values_supported: ['RS256', 'ES256'],
+        ...metadata,
+      });
     }
-    if (init?.method !== 'POST') return json({}, 404);
+    if (init?.method !== 'POST' || url.pathname === '/mcp') return json({}, 404);
     tokenRequests.push({
       url: url.href,
       headers: new Headers(init.headers),
@@ -76,10 +85,10 @@ describe('RemoteOAuthTokenSource with a client key', () => {
     expect(decodeJwt(assertion)).toMatchObject({ iss: 'help-desk', sub: 'help-desk', aud: 'http://auth.test' });
   });
 
-  it('names the issuer as the metadata spells it, not as the option does', async () => {
+  it('names the issuer exactly as the metadata and the option spell it', async () => {
     const tokenRequests = fakeNetwork({ metadata: { issuer: 'http://auth.test/' } });
 
-    await source().authorization();
+    await source({ issuer: 'http://auth.test/' }).authorization();
 
     expect(decodeJwt(tokenRequests[0]?.form['client_assertion'] ?? '').aud).toBe('http://auth.test/');
   });
@@ -119,7 +128,7 @@ describe('RemoteOAuthTokenSource with a client key', () => {
       'no private_key_jwt',
       { metadata: { token_endpoint_auth_methods_supported: ['client_secret_basic'] } },
       {},
-      /private_key_jwt is not one of them/,
+      /does not list private_key_jwt/,
     ],
     [
       'only other algorithms',
@@ -127,6 +136,13 @@ describe('RemoteOAuthTokenSource with a client key', () => {
       {},
       /does not list ES256/,
     ],
+    [
+      'nothing said of client assertions',
+      { metadata: { token_endpoint_auth_methods_supported: undefined } },
+      {},
+      /set tokenEndpointAuthMethod to private_key_jwt/,
+    ],
+    ['an issuer that differs by a trailing slash', { metadata: { issuer: 'http://auth.test/' } }, {}, /exactly that/],
   ] as Array<[string, Server, Partial<RemoteOAuthClientCredentials>, RegExp]>)(
     'sends nothing with %s',
     async (_name, server, extra, reason) => {
@@ -144,8 +160,102 @@ describe('RemoteOAuthTokenSource with a client key', () => {
     const tokenUrl = 'http://tokens.test/issue';
     const { d: _d, ...publicHalf } = clientKey;
 
-    expect(() => source({ issuer: undefined, tokenUrl })).toThrow(/clientKey needs remoteAuth\.issuer/);
+    expect(() => source({ issuer: undefined, tokenUrl })).toThrow(/clientKey and .* need remoteAuth\.issuer/);
     expect(() => source({ clientKey: publicHalf })).toThrow(/remoteAuth\.clientKey is a public key/);
+  });
+});
+
+describe('RemoteOAuthTokenSource with signClientAssertion', () => {
+  const warn = jest.fn();
+  const signedBy = (signClientAssertion: SignClientAssertion, extra: Partial<RemoteOAuthClientCredentials> = {}) =>
+    new RemoteOAuthTokenSource(
+      'status',
+      'http://remote.test/mcp',
+      { clientId: 'help-desk', signClientAssertion, issuer: 'http://auth.test', ...extra },
+      { warn },
+    );
+  const keyStore: SignClientAssertion = (request) => new ClientAssertionKey(clientKey).sign(request);
+
+  beforeEach(() => warn.mockClear());
+
+  it('asks it for each token request, and says which algorithms the server takes', async () => {
+    const tokenRequests = fakeNetwork({ expiresIn: 1 });
+    const sign = jest.fn(keyStore);
+    const tokens = signedBy(sign);
+
+    await tokens.authorization();
+    await tokens.authorization();
+
+    expect(sign).toHaveBeenCalledTimes(2);
+    expect(sign.mock.calls[0]?.[0]).toMatchObject({
+      issuer: 'http://auth.test',
+      clientId: 'help-desk',
+      allowedAlgorithms: ['RS256', 'ES256'],
+    });
+    expect(tokenRequests.map(({ form }) => decodeJwt(form['client_assertion'] ?? '').jti)).toEqual(
+      sign.mock.calls.map(([{ jwtId }]) => jwtId),
+    );
+  });
+
+  it.each([
+    ['fails', () => Promise.reject(new Error('the key store does not answer')), 'the key store does not answer'],
+    ['returns a JWT for another server', (request) => keyStore({ ...request, issuer: 'http://a.test' }), 'another aud'],
+  ] as Array<[string, SignClientAssertion, string]>)(
+    'sends nothing when it %s; the log says why, and the caller only that it failed',
+    async (_name, sign, reason) => {
+      const tokenRequests = fakeNetwork();
+
+      const refusal = (await signedBy(sign)
+        .authorization()
+        .catch((error: Error) => error)) as Error;
+
+      expect(refusal).toBeInstanceOf(RemoteAuthError);
+      expect(refusal.message).toContain('remoteAuth.signClientAssertion gave no client assertion that can be sent');
+      expect(refusal.message).not.toContain(reason);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(reason));
+      expect(tokenRequests).toHaveLength(0);
+    },
+  );
+});
+
+describe('RemoteOAuthTokenSource with a secret, at a server that takes only signed clients', () => {
+  const signedOnly = { metadata: { token_endpoint_auth_methods_supported: ['private_key_jwt'] } };
+  const withSecret = { clientKey: undefined, clientSecret: 's3cret' };
+
+  it.each([
+    ['the issuer', {}],
+    ['a tokenUrl beside the issuer', { tokenUrl: 'http://tokens.test/issue' }],
+    ['tokenEndpointAuthMethod client_secret_post', { tokenEndpointAuthMethod: 'client_secret_post' as const }],
+    ['tokenEndpointAuthMethod client_secret_basic', { tokenEndpointAuthMethod: 'client_secret_basic' as const }],
+  ])('sends the secret nowhere with %s', async (_name, extra) => {
+    const tokenRequests = fakeNetwork(signedOnly);
+
+    const asking = source({ ...withSecret, ...extra }).authorization();
+
+    await expect(asking).rejects.toThrow(/remoteAuth does not fit http:\/\/auth\.test: .* does not list client_secret/);
+    expect(tokenRequests).toHaveLength(0);
+  });
+
+  it("sends it nowhere at the remote's own server", async () => {
+    const tokenRequests = fakeNetwork({ ...signedOnly, named: 'http://remote.test' });
+
+    await expect(source({ ...withSecret, issuer: undefined }).authorization()).rejects.toThrow(RemoteAuthError);
+    expect(tokenRequests).toHaveLength(0);
+  });
+
+  it('sends it in the body to a tokenUrl alone when tokenEndpointAuthMethod says so', async () => {
+    const tokenRequests = fakeNetwork();
+    const tokenUrl = 'http://tokens.test/issue';
+
+    await source({
+      ...withSecret,
+      issuer: undefined,
+      tokenUrl,
+      tokenEndpointAuthMethod: 'client_secret_post',
+    }).authorization();
+
+    expect(tokenRequests[0]?.headers.has('authorization')).toBe(false);
+    expect(tokenRequests[0]?.form).toMatchObject({ client_id: 'help-desk', client_secret: 's3cret' });
   });
 });
 
@@ -173,9 +283,26 @@ describe('remoteAuth.clientKey at start', () => {
     const tokenUrl = 'https://auth.example/token';
 
     expect(refusalOf({ clientId: 'a', clientKey, clientSecret: 's3cret' })).toMatch(/Remote app .*status.*clientKey/);
-    expect(refusalOf({ clientKey })).toMatch(/takes clientKey with a clientId/);
+    expect(refusalOf({ clientKey })).toMatch(/clientKey or signClientAssertion may take the place of clientSecret/);
     expect(refusalOf({ clientId: 'a', clientKey, tokenUrl })).toMatch(/needs issuer beside tokenUrl/);
     expect(refusalOf({ clientId: 'a', clientKey, tokenUrl, issuer: 'https://auth.example' })).toBe('');
+    expect(refusalOf({ tokenUrl })).toBe('');
+  });
+
+  it('refuses a second credential, a signer that is none, and a method that does not fit, by the name of the option', () => {
+    const signClientAssertion = () => 'a JWT';
+
+    expect(refusalOf({ clientId: 'a', signClientAssertion })).toBe('');
+    expect(refusalOf({ clientId: 'a', clientKey, signClientAssertion })).toMatch(/takes only one of clientSecret/);
+    expect(refusalOf({ clientId: 'a', signClientAssertion: 'https://kms.example' })).toMatch(
+      /remoteAuth\.signClientAssertion: it must be a function/,
+    );
+    expect(refusalOf({ clientId: 'a', clientKey, tokenEndpointAuthMethod: 'client_secret_basic' })).toMatch(
+      /client_secret_basic needs clientSecret/,
+    );
+    expect(refusalOf({ clientId: 'a', clientSecret: 'b', tokenEndpointAuthMethod: 'none' })).toMatch(
+      /remoteAuth\.tokenEndpointAuthMethod/,
+    );
   });
 
   it('is refused when it is not a private key, by an error that shows no value', () => {

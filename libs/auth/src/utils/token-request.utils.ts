@@ -41,7 +41,7 @@ export interface ClientParameters {
 }
 
 /** What a token request holds to authenticate its client; at most one method. */
-export interface TokenRequestClient {
+export interface TokenRequestAuthentication {
   /** The request's Basic header. */
   basic?: BasicClientCredentials;
   parameters: ClientParameters;
@@ -89,7 +89,7 @@ export async function resolveBasicClient(
 export function readTokenRequestClient(
   body: Readonly<Record<string, unknown>>,
   authorization: string | undefined,
-): TokenRequestClient | TokenRequestRefusal {
+): TokenRequestAuthentication | TokenRequestRefusal {
   const basic = readBasicClientCredentials(authorization);
   if (basic === 'malformed') return invalidClient('its Basic header has no client id and secret');
   const parameters: ClientParameters = {

@@ -9,14 +9,20 @@ import { fetchWithoutRedirect } from '@frontmcp/utils';
 
 import { JWT_BEARER_GRANT_TYPE, MAX_ASSERTION_LENGTH } from '../assertion-grants/assertion-grants.constants';
 import { loadJose } from '../jwks/jose.loader';
-import { authenticateTokenRequest, ClientAssertionKey } from '../token-request';
+import {
+  authenticateTokenRequest,
+  chooseTokenRequestAuth,
+  ClientAssertionKey,
+  type SignClientAssertion,
+  type TokenEndpointAuthMethod,
+} from '../token-request';
 import { readTokenAnswer, TOKEN_ANSWER_TIMEOUT_MS } from '../utils/token-answer';
 import { isSecureIdJagUrl } from './id-jag.config';
 import { ID_JAG_JWT_TYPE, ID_JAG_TOKEN_TYPE, TOKEN_EXCHANGE_GRANT_TYPE } from './id-jag.constants';
 
 /**
- * How a client authenticates at a token endpoint: with `clientSecret` (`client_secret_basic`), with `clientKey`
- * (`private_key_jwt`), or, with neither, by its `client_id` only.
+ * How a client authenticates at a token endpoint: with `clientSecret` (`client_secret_basic`), with `clientKey` or
+ * `signClientAssertion` (`private_key_jwt`), or, with none of them, by its `client_id` only.
  */
 export interface TokenEndpointClient {
   /** An https URL, or http on a loopback host. Redirects are not followed. */
@@ -25,10 +31,17 @@ export interface TokenEndpointClient {
   clientSecret?: string;
   /** The private key the client signs a new assertion with for each request, instead of a `clientSecret`. */
   clientKey?: JWK | ClientAssertionKey;
-  /** The issuer of the authorization server at `tokenEndpoint`, exactly as its metadata names it; `clientKey` needs it. */
+  /** Signs that assertion with a key FrontMCP never sees, instead of a `clientKey`. */
+  signClientAssertion?: SignClientAssertion;
+  /**
+   * The issuer of the authorization server at `tokenEndpoint`, exactly as its metadata names it; `clientKey` and
+   * `signClientAssertion` need it.
+   */
   issuer?: string;
-  /** Sends `clientSecret` in the body (`client_secret_post`), for a server that does not support Basic. */
-  secretInBody?: boolean;
+  /** Set `client_secret_post` to send `clientSecret` in the body, for a server that does not support Basic. */
+  tokenEndpointAuthMethod?: TokenEndpointAuthMethod;
+  /** The algorithms that server takes for client assertions. Default: every asymmetric one. */
+  signingAlgorithms?: readonly string[];
   /** Replaces the global `fetch`. */
   fetch?: typeof fetch;
 }
@@ -160,7 +173,8 @@ async function idJagAnswerProblem(answer: TokenEndpointResponse, request: IdJagR
     return 'the issued ID-JAG is for another client';
   }
   if (subject !== undefined && claims['sub'] !== subject) return 'the issued ID-JAG names another person (sub)';
-  if (tenant !== undefined && claims['tenant'] !== tenant) return 'the issued ID-JAG is not for the tenant of the person';
+  if (tenant !== undefined && claims['tenant'] !== tenant)
+    return 'the issued ID-JAG is not for the tenant of the person';
   return undefined;
 }
 
@@ -183,7 +197,12 @@ async function postTokenRequest(
     ...extraHeaders,
   };
   const body = new URLSearchParams(params);
-  await authenticateTokenRequest({ headers, body }, { ...client, clientKey: clientKeyOf(client.clientKey) }, client);
+  const { issuer, clientKey } = client;
+  const key = clientKey && !(clientKey instanceof ClientAssertionKey) ? new ClientAssertionKey(clientKey) : clientKey;
+  const sender = { ...client, clientKey: key as ClientAssertionKey | undefined };
+  const { method, signingAlgorithms } = chooseTokenRequestAuth(sender);
+  const auth = { method, issuer, signingAlgorithms: client.signingAlgorithms ?? signingAlgorithms };
+  await authenticateTokenRequest({ headers, body }, sender, auth);
   const signal = AbortSignal.timeout(TOKEN_ANSWER_TIMEOUT_MS);
   const request = { method: 'POST', headers, body, signal };
   const response = await fetchWithoutRedirect(client.tokenEndpoint, request, client.fetch);
@@ -196,8 +215,4 @@ async function postTokenRequest(
     );
   }
   return answer as unknown as TokenEndpointResponse;
-}
-
-function clientKeyOf(key: TokenEndpointClient['clientKey']): ClientAssertionKey | undefined {
-  return key === undefined || key instanceof ClientAssertionKey ? key : new ClientAssertionKey(key);
 }

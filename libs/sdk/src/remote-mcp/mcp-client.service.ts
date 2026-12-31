@@ -5,8 +5,6 @@
 
 import { decodeJwtPayloadSafe } from '@frontmcp/auth/schemas';
 import {
-  ENTERPRISE_MANAGED_AUTHORIZATION_EXTENSION_ID,
-  OAUTH_CLIENT_CREDENTIALS_EXTENSION_ID,
   type AuthInfo,
   type CallToolResult,
   type GetPromptResult,
@@ -96,6 +94,7 @@ import {
   type HealthStatus,
   type RetryOptions,
 } from './resilience';
+import { signInExtensionsOf } from './sign-in-extensions';
 import { signedInPersonOf, type SignedInPerson } from './signed-in-person';
 
 // Default retry options for self-healing
@@ -153,15 +152,12 @@ const DEFAULT_CALLER_SESSIONS = 100;
 /** The longest a caller session's end request may hold a close, before the client closes anyway. */
 const CALLER_SESSION_END_MAX_MS = 5_000;
 
-/** What the client tells a remote it can do: the sign-in extension its `remoteAuth` uses, and nothing else. */
+/** What the client tells a remote it can do: the sign-in extensions its `remoteAuth` uses, and nothing else. */
 function clientCapabilitiesFor(auth: McpRemoteAuthConfig | undefined): {
   extensions?: Record<string, Record<string, never>>;
 } {
-  if (auth?.mode === 'enterprise') return { extensions: { [ENTERPRISE_MANAGED_AUTHORIZATION_EXTENSION_ID]: {} } };
-  if (auth?.mode === 'oauth' && auth.clientId !== undefined) {
-    return { extensions: { [OAUTH_CLIENT_CREDENTIALS_EXTENSION_ID]: {} } };
-  }
-  return {};
+  const ids = signInExtensionsOf(auth);
+  return ids.length > 0 ? { extensions: Object.fromEntries(ids.map((id) => [id, {}])) } : {};
 }
 
 /** What the client tells a remote it can do: what `client` turns on, and the sign-in extensions. */
@@ -1352,13 +1348,13 @@ export class McpClientService {
     const { appId, auth } = request;
     if (auth?.mode === 'wag') return new RemoteWagTokenSource(appId, request.url, auth, { logger: this.logger });
     if (auth?.mode !== 'oauth') return undefined;
-    const { clientId, clientSecret, clientKey, scope, tokenUrl, issuer } = auth;
-    if (clientId === undefined || (clientSecret === undefined && clientKey === undefined)) {
+    const { clientId, clientSecret, clientKey, signClientAssertion } = auth;
+    const credential = clientSecret ?? clientKey ?? signClientAssertion;
+    if (clientId === undefined || credential === undefined) {
       this.logger.warn(`remoteAuth oauth for ${appId} has no clientId and clientSecret, so no credentials are sent`);
       return undefined;
     }
-    const credentials = { clientId, clientSecret, clientKey, scope, tokenUrl, issuer };
-    return new RemoteOAuthTokenSource(appId, request.url, credentials);
+    return new RemoteOAuthTokenSource(appId, request.url, { ...auth, clientId }, this.logger);
   }
 
   /** The `fetch` a transport to the remote sends through, with the connection's access token when it has one. */

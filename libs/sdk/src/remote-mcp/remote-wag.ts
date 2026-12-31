@@ -14,8 +14,7 @@ import { isProduction, SharedRun } from '@frontmcp/utils';
 import type { FrontMcpLogger } from '../common';
 import type { RemoteDpopKey, RemoteWagAuthConfig } from '../common/metadata/app.metadata';
 import { RemoteAuthError } from '../errors/remote.errors';
-import { findIssuerMetadata, findResourceMetadata } from './remote-discovery';
-import { METADATA_TIMEOUT_MS } from './remote-oauth';
+import { findIssuerMetadata, findResourceMetadata, METADATA_TIMEOUT_MS } from './remote-discovery';
 import { withHeaders, type RemoteTokenSource } from './remote-request-headers';
 
 /** The identity a token is cached under when the config names none. */

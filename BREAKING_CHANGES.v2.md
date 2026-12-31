@@ -7488,6 +7488,28 @@ authorities: {
 
 **Automatic fix:** no
 
+## BC2-397: A remote app's `oauth` sign-in takes the metadata of exactly its issuer, and a method that server lists
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+For a remote app with `remoteAuth: { mode: 'oauth' }`, FrontMCP reads the metadata of an authorization server: the one `issuer` names, else the one the remote's metadata names, else the remote's origin. In 1.x a trailing slash more or less made no difference, and for an issuer with a path, metadata at the root of its origin was read too. In 2.0 the `issuer` in the metadata must be exactly that text, as RFC 8414 asks, and an issuer with a path is looked up with its path only. Without such metadata no token is asked for, and the app fails with `RemoteAuthError`: `no token endpoint found for ...`. A secret goes only to a server whose metadata lists `client_secret_basic` or `client_secret_post`, or lists no methods. In 1.x it was sent with HTTP Basic to a server that lists neither; in 2.0 the app fails with `RemoteAuthError` before anything is sent. To change: write `issuer` as the `issuer` of the server's metadata, or set `tokenUrl`, which needs no metadata. For a server that takes keys only, use `clientKey` or `signClientAssertion` instead of `clientSecret`.
+
+**Before:**
+
+```typescript
+// 1.x: metadata that says https://auth.example.com/ (with a slash) is used too
+remoteAuth: { mode: 'oauth', clientId, clientSecret, issuer: 'https://auth.example.com' }
+```
+
+**After:**
+
+```typescript
+// 2.0: the issuer as the server's own metadata writes it
+remoteAuth: { mode: 'oauth', clientId, clientSecret, issuer: 'https://auth.example.com/' }
+```
+
+**Automatic fix:** no
+
 ## BC2-398: A remote app with `remoteAuth` mode `oauth` declares the client credentials extension
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low

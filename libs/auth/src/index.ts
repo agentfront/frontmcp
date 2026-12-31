@@ -649,6 +649,8 @@ export {
   buildInsufficientScopeHeader,
   buildInvalidRequestHeader,
   parseWwwAuthenticate,
+  authChallengesOf,
+  type AuthChallenge,
   // Audience Validation
   validateAudience,
   createAudienceValidator,
@@ -677,7 +679,7 @@ export {
   type BasicClientCredentials,
   type BasicCredentialPair,
   type ClientParameters,
-  type TokenRequestClient,
+  type TokenRequestAuthentication,
   type TokenRequestRefusal,
   // Transparent token audiences
   ambiguousAudienceHosts,

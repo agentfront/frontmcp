@@ -61,6 +61,9 @@ export class EnterpriseWorld {
   /** Changes the authorization server's answer. */
   tokenAnswer: Claims = {};
   tokenSeconds = 600;
+  /** The headers of each request that asked the remote for its challenge, and that challenge. */
+  readonly unsigned: Array<Record<string, string>> = [];
+  challenge?: string;
   /** The remote does not answer. */
   remoteIsDown = false;
   /** The remote refuses every token (HTTP 401). */
@@ -245,6 +248,10 @@ export class EnterpriseWorld {
   private async remote(request: Request): Promise<Response> {
     const token = this.tokens.get(String(request.headers.get('authorization')).replace('Bearer ', ''));
     const message = request.method === 'POST' ? ((await request.json()) as RemoteMessage) : undefined;
+    if (!request.headers.has('authorization') && message?.method === 'ping') {
+      this.unsigned.push(Object.fromEntries(request.headers));
+      return json({}, 401, this.challenge ? { 'www-authenticate': this.challenge } : {});
+    }
     this.sent.push(`remote ${message?.method ?? request.method} ${token ? nameOf(token) : 'nobody'}`);
     if (!token || this.remoteRefuses || token.endsAt <= Date.now()) return json({}, 401);
 

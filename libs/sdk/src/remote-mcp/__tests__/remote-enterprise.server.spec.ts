@@ -396,7 +396,11 @@ describe('the start of a server with such an app', () => {
   });
 
   it.each([
-    ['remoteAuth.idp', { idp: { issuer: IDP, clientId: 'gateway' } }, 'exactly one of clientSecret and clientKey'],
+    [
+      'remoteAuth.idp',
+      { idp: { issuer: IDP, clientId: 'gateway' } },
+      'it needs one of clientSecret, clientKey and signClientAssertion',
+    ],
     ['remoteAuth.idp.issuer', { idp: { issuer: 'http://idp.example', clientId: 'g', clientSecret: 's' } }, 'https URL'],
     ['remoteAuth.issuer', { issuer: 'http://as.example' }, 'https URL'],
     ['remoteAuth', { clientSecret: undefined }, 'https URL of its metadata document'],
