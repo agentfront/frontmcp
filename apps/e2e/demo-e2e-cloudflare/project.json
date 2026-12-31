@@ -33,6 +33,10 @@
           "target": "build"
         },
         {
+          "projects": ["plugin-dashboard"],
+          "target": "build"
+        },
+        {
           "projects": ["testing"],
           "target": "build"
         },
@@ -83,6 +87,10 @@
         },
         {
           "projects": ["plugin-codecall"],
+          "target": "build"
+        },
+        {
+          "projects": ["plugin-dashboard"],
           "target": "build"
         },
         {

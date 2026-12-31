@@ -7766,3 +7766,29 @@ export default createEdgeMcp({
 ```
 
 **Automatic fix:** no
+
+## BC2-360: The dashboard page sends POST to the dashboard path
+
+**Package:** `@frontmcp/plugin-dashboard` | **Category:** change | **Severity:** low
+
+The page of `DashboardApp` reads its graph with one request, a `tools/call` in `POST` to the dashboard's MCP endpoint: `/dashboard`, after the server's `entryPath`. In 1.x it opened an event stream at `/dashboard/sse` and sent its call to `/dashboard/message`, which a Worker does not serve, nor a server whose `transport.protocol` leaves the old SSE transport out. The page now shows its graph there too. A page of your own (`cdn.entrypoint`) keeps its `sseUrl` and its two paths.
+
+To change: nothing, unless something before the server lets requests through by path or adds a credential to them. A proxy, firewall or path rule that knows only the two old paths stops the page's request, and the page shows the refusal instead of its graph. Add `POST` on the dashboard's path. Take `/dashboard/sse` and `/dashboard/message` away, unless a page of your own or an older client uses them. A proxy that adds the credential of the server's sign-in must do so only after it has checked the visitor's own sign-in, because `POST` on this path can call every tool of the dashboard. The two old paths can do the same, so nothing more is reachable than through them.
+
+**Before:**
+
+```nginx
+# The proxy before the server lets the dashboard page's requests through
+location = /dashboard { limit_except GET { deny all; } proxy_pass http://mcp; }
+location = /dashboard/sse { proxy_pass http://mcp; }
+location = /dashboard/message { proxy_pass http://mcp; }
+```
+
+**After:**
+
+```nginx
+# The page and its request use one path
+location = /dashboard { limit_except GET POST { deny all; } proxy_pass http://mcp; }
+```
+
+**Automatic fix:** no
