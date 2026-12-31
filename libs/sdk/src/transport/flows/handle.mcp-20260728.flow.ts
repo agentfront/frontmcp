@@ -366,13 +366,14 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
   private async answerAsUnknown(body: Record<string, unknown>): Promise<UnknownEntryAnswer | undefined> {
     const {
       name,
-      arguments: args = {},
+      arguments: sentArguments,
       _meta: requestMeta,
     } = body['params'] as {
       name: string;
-      arguments?: Record<string, unknown>;
-      _meta?: Record<string, unknown>;
+      arguments?: Record<string, unknown> | null;
+      _meta?: Record<string, unknown> | null;
     };
+    const args = sentArguments ?? {};
     this.identifyClient(requestMeta);
     const ctx = { authInfo: this.callerAuthInfo(), surface: mcpRequestSurface(this.scope) };
     if (body['method'] === 'tools/call') {
@@ -390,7 +391,8 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
   }
 
   /** Record who sends the request; a client that sends no clientInfo still has the platform its capabilities declare. */
-  private identifyClient(meta: Record<string, unknown> = {}): void {
+  private identifyClient(sentMeta: Record<string, unknown> | null | undefined): void {
+    const meta = sentMeta ?? {};
     const clientInfo = toClientInfo(meta[MCP_20260728_META.clientInfo]);
     const clientCapabilities = (meta[MCP_20260728_META.clientCapabilities] ?? {}) as ClientCapabilities;
     const platformDetection = this.scope.metadata.transport?.platformDetection;
@@ -587,7 +589,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       return;
     }
 
-    this.identifyClient((body['params'] as { _meta?: Record<string, unknown> } | undefined)?._meta);
+    this.identifyClient((body['params'] as { _meta?: Record<string, unknown> | null } | undefined)?._meta);
     const authInfo = (request[ServerRequestTokens.auth] && this.callerAuthInfo()) || {};
     const controller = new AbortController();
     const abort = () => controller.abort();
