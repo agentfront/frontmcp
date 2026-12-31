@@ -30,4 +30,24 @@ describe('the host context a page brings along', () => {
       timezone: 'Asia/Tokyo',
     });
   });
+
+  it.each([
+    ['the MCP Apps names', { timeZone: 'Asia/Tokyo', safeAreaInsets: { top: 9 } }],
+    ['the earlier names', { timezone: 'Asia/Tokyo', safeArea: { top: 9 } }],
+  ])('keeps both names in step when a change comes under %s', (_names, change) => {
+    class ChangingAdapter extends GenericAdapter {
+      change = (changes: object) => this._notifyContextChange(changes);
+    }
+    globals.window = { innerWidth: 1, innerHeight: 1 };
+    const adapter = new ChangingAdapter();
+    const heard: unknown[] = [];
+    adapter.onContextChange((changes) => heard.push(changes));
+
+    adapter.change({ timeZone: 'Europe/Berlin', safeAreaInsets: { top: 1 } });
+    adapter.change(change);
+
+    const both = { timeZone: 'Asia/Tokyo', timezone: 'Asia/Tokyo', safeAreaInsets: { top: 9 }, safeArea: { top: 9 } };
+    expect(adapter.getHostContext()).toMatchObject(both);
+    expect(heard.at(-1)).toEqual(both);
+  });
 });

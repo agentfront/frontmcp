@@ -421,9 +421,10 @@ class ClientEventSubscription implements EventSubscription {
       watchdog = setTimeout(() => controller.abort(), silenceMs);
     };
     const takeGrant = (notification: EventsStreamNotification) => {
+      if (heartbeatTimeoutMs !== undefined || notification.method !== EVENTS_NOTIFICATIONS.active) return;
       const active = EventActiveNotificationSchema.safeParse(notification);
       const grantedMs = active.success ? active.data.params.heartbeatMs : undefined;
-      if (grantedMs === undefined || heartbeatTimeoutMs !== undefined) return;
+      if (grantedMs === undefined) return;
       silenceMs = Math.min(Math.max(grantedMs * MISSED_HEARTBEATS, pollFloorMs), MAX_TIMER_MS);
     };
 

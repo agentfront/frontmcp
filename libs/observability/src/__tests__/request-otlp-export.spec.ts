@@ -84,7 +84,8 @@ describe('the OTLP export of a request', () => {
 
   it('sends the sampled spans of the request together, to the endpoint and with the headers of the environment', async () => {
     process.env['OTEL_EXPORTER_OTLP_ENDPOINT'] = 'http://collector:4318//';
-    process.env['OTEL_EXPORTER_OTLP_HEADERS'] = 'x-tenant=desk, authorization=Bearer%20abc=,x-broken=%zz,ignored';
+    process.env['OTEL_EXPORTER_OTLP_HEADERS'] =
+      'x-tenant=desk, authorization=Bearer%20abc=,x-broken=%zz,ignored,=nameless, =also';
     process.env['OTEL_EXPORTER_OTLP_TRACES_HEADERS'] = 'x-tenant=traces';
     process.env['OTEL_SERVICE_NAME'] = 'desk';
     registerOtlpTracerProviderFromEnv(lifetime);

@@ -25,17 +25,19 @@ export async function newClientKey(alg = 'ES256'): Promise<ClientKey> {
   };
 }
 
-/** A client assertion for `audience`, as RFC 10070 shows it. */
+/** A client assertion for `audience`, as RFC 10070 shows it, made at `issuedAt`. */
 export function clientAssertion(
   { key, alg, publicJwk }: ClientKey,
   clientId: string,
   audience: string | string[],
   typ: string | undefined = 'client-authentication+jwt',
+  issuedAt = new Date(),
 ): Promise<string> {
+  const seconds = Math.floor(issuedAt.getTime() / 1000);
   return new SignJWT({ iss: clientId, sub: clientId, aud: audience, jti: randomUUID() })
     .setProtectedHeader({ alg, kid: publicJwk.kid, typ })
-    .setIssuedAt()
-    .setExpirationTime('60s')
+    .setIssuedAt(seconds)
+    .setExpirationTime(seconds + 60)
     .sign(key);
 }
 

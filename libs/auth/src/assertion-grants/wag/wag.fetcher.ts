@@ -32,6 +32,13 @@ export class WagFetchError extends Error {
   }
 }
 
+/** The wait a `Retry-After` header names, in seconds or as a date, which HTTP writes in GMT. */
+function retryAfterSecondsOf(header = ''): number | undefined {
+  if (/^\d{1,9}$/.test(header)) return Number(header);
+  const until = header.endsWith('GMT') ? Date.parse(header) : NaN;
+  return Number.isNaN(until) ? undefined : Math.max(Math.ceil((until - Date.now()) / 1000), 0);
+}
+
 /**
  * The outcome of the private-address check on a hostname.
  * @experimental
@@ -100,10 +107,9 @@ export async function fetchWagJson(url: string, scope: WagFetchScope = {}, deps:
     }
     if (response.status !== 200) {
       await response.body?.cancel().catch(() => undefined);
-      const retryAfter = response.headers.get('retry-after') ?? '';
       throw new WagFetchError(url, `HTTP ${response.status}`, {
         status: response.status,
-        retryAfterSeconds: /^\d{1,9}$/.test(retryAfter) ? Number(retryAfter) : undefined,
+        retryAfterSeconds: retryAfterSecondsOf(response.headers.get('retry-after')?.trim()),
       });
     }
     const mediaType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();

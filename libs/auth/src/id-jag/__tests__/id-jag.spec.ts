@@ -222,6 +222,22 @@ describe('IdJagVerifier with discovery', () => {
     expect(elsewhere.requested).not.toContain(`${local}/jwks.json`);
   });
 
+  it('reads keys on this machine however the scheme of their address is written', async () => {
+    const asked: string[] = [];
+    const verifier = new IdJagVerifier(
+      issuersOf([entry({ jwks: undefined, jwksUri: 'HTTP://127.0.0.1:4000/jwks.json', issuer })]),
+      {
+        fetchFor: () => async (url: string | URL | Request) => {
+          asked.push(String(url));
+          return Response.json({ keys: [jwk] });
+        },
+      },
+    );
+
+    expect(await refusalOf(verifier, await idJag({ iss: issuer }))).toBeUndefined();
+    expect(asked).toHaveLength(1);
+  });
+
   it('asks for nothing for an ID-JAG of another issuer', async () => {
     const { verifier, requested } = discovering({});
     expect(await refusalOf(verifier, await idJag({ iss: 'https://evil.example' }))).toBe('untrusted_issuer');

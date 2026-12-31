@@ -7,6 +7,7 @@ export interface AuthChallenge {
 }
 
 const TOKEN_CHARACTER = /[!#$%&'*+\-.^_`|~0-9A-Za-z]/;
+const TOKEN68_CHARACTER = /[-._~+/0-9A-Za-z]/;
 
 /** The challenges of a `WWW-Authenticate` header, which may hold several, each with any parameters. */
 export function authChallengesOf(header: string | null | undefined): AuthChallenge[] {
@@ -32,6 +33,15 @@ export function authChallengesOf(header: string | null | undefined): AuthChallen
     return value;
   };
 
+  /** Passes over the one value some schemes have in place of parameters, as in `Negotiate YWJj`. */
+  const skipToken68 = () => {
+    const from = at;
+    while (at < text.length && TOKEN68_CHARACTER.test(text[at])) at++;
+    skip('=');
+    skip(' \t');
+    if (at < text.length && text[at] !== ',') at = from;
+  };
+
   while (at < text.length) {
     skip(' \t,');
     const name = token().toLowerCase();
@@ -43,6 +53,7 @@ export function authChallengesOf(header: string | null | undefined): AuthChallen
     if (text[at] !== '=') {
       challenges.push({ scheme: name, parameters: new Map() });
       repeated.clear();
+      skipToken68();
       continue;
     }
     at++;

@@ -547,6 +547,27 @@ describe('createEdgeMcp — managed mode', () => {
     expect(scheduler.refresh).toHaveBeenCalledTimes(1);
   });
 
+  it('scheduled() fails with what went wrong at every endpoint, not only at the first', async () => {
+    const schedulers = [
+      { ...APPLIED, status: 'refused', reason: 'signature is wrong' },
+      APPLIED,
+      { status: 'failed', reason: 'the source answered 503' },
+    ].map((outcome) => ({ start: jest.fn(async () => outcome), refresh: jest.fn(async () => outcome) }));
+    const broken = { start: jest.fn().mockRejectedValue(new Error('no bundle key')), refresh: jest.fn() };
+    createForGraph.mockImplementation(async (cfg: { providers?: Array<{ provide: symbol; useValue: unknown }> }) => {
+      const provider = (cfg.providers ?? []).find((p) => typeof p.provide === 'symbol');
+      const controller = provider?.useValue as { attach: (attached: unknown) => void };
+      [...schedulers, broken].forEach((scheduler) => controller.attach(scheduler));
+      return builtInstance(makeScope());
+    });
+    const edge = createEdgeMcp({ ...BASE, managed: MANAGED } as EdgeMcpConfig);
+
+    const failure = await edge.scheduled?.({}, {}).catch((error: Error) => error.message);
+
+    expect(failure).toMatch(/signature is wrong[\s\S]*the source answered 503[\s\S]*no bundle key/);
+    expect(String(failure).split('\n')).toHaveLength(3);
+  });
+
   it('scheduled() after a request has built the scope refreshes the bundle', async () => {
     const scheduler = attachScheduler();
     const edge = createEdgeMcp({ ...BASE, managed: MANAGED } as EdgeMcpConfig);

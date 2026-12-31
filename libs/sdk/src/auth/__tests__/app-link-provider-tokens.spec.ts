@@ -6,6 +6,8 @@
  */
 import 'reflect-metadata';
 
+import { InMemoryOrchestratedTokenStore } from '@frontmcp/auth';
+
 import {
   createTestFetchServer,
   rpc20260728,
@@ -276,7 +278,10 @@ describe('an "authorize this app" link in local mode with two providers', () => 
     clientId: 'desk-upstream',
   });
 
-  it('adds the app in the browser that signed the user in without going to a provider', async () => {
+  const linked = { code: 'code-access-1', tracker: 'tracker-access-2' };
+
+  /** Sign in for Notes with both providers, and add Tasks through its link. */
+  async function signInAndAddApp(beforeAdding: () => void = () => undefined) {
     const server = await serverWith({
       mode: 'local',
       dcr: { clients: [{ clientId: LOCAL_CLIENT_ID, redirectUris: [REDIRECT_URI] }] },
@@ -296,16 +301,37 @@ describe('an "authorize this app" link in local mode with two providers', () => 
     const toSecond = await returnFromProvider(server, toFirst, browser);
     const signedIn = await returnFromProvider(server, toSecond, browser);
     const first = await tokensFor(server, LOCAL_CLIENT_ID, signedIn);
-    const linked = { code: 'code-access-1', tracker: 'tracker-access-2' };
     expect(await providerTokens(server, first.access)).toMatchObject(linked);
 
     const ticket = await ticketFor(server, first.access);
     const page = await openAuthorize(server, LOCAL_CLIENT_ID, browser, { ticket });
+    beforeAdding();
     const added = await tokensFor(server, LOCAL_CLIENT_ID, await submit(page, {}));
-
     expect(appsOf(added.access)).toEqual(['notes', 'tasks']);
+    return { server, first, added };
+  }
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('adds the app in the browser that signed the user in without going to a provider', async () => {
+    const { server, first, added } = await signInAndAddApp();
+
     expect(issuedByProviders).toBe(2);
     expect(await providerTokens(server, added.access)).toMatchObject(linked);
     expect(await providerTokens(server, first.access)).toMatchObject(linked);
+  });
+
+  it('gives the grant its provider tokens at the next refresh when they could not be copied', async () => {
+    const { server, added } = await signInAndAddApp(() => {
+      jest
+        .spyOn(InMemoryOrchestratedTokenStore.prototype, 'copyTokens')
+        .mockRejectedValueOnce(new Error('store unavailable'));
+    });
+    expect(await providerTokens(server, added.access)).toMatchObject({ code: null, tracker: null });
+
+    const refreshed = await refresh(server, LOCAL_CLIENT_ID, added.refresh);
+
+    expect(issuedByProviders).toBe(2);
+    expect(await providerTokens(server, refreshed.access)).toMatchObject(linked);
   });
 });

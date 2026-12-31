@@ -24,6 +24,21 @@ describe('authChallengesOf', () => {
     ]);
   });
 
+  it('takes the one value some schemes have for no challenge of its own', () => {
+    expect(read('Negotiate YWJj, Bearer realm="api"')).toEqual([
+      ['negotiate', {}],
+      ['bearer', { realm: 'api' }],
+    ]);
+    expect(read('NTLM TlRM+/A==  ,Basic realm=old')).toEqual([
+      ['ntlm', {}],
+      ['basic', { realm: 'old' }],
+    ]);
+    expect(read('Negotiate YWJj==')).toEqual([['negotiate', {}]]);
+    expect(read('Bearer realm=api, error = "invalid_token"')).toEqual([
+      ['bearer', { realm: 'api', error: 'invalid_token' }],
+    ]);
+  });
+
   it('leaves out a parameter that is there twice, also a third time', () => {
     expect(read('Bearer scope="a", x="1", x="2", x="3"')).toEqual([['bearer', { scope: 'a' }]]);
   });

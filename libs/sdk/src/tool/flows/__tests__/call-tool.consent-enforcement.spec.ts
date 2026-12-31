@@ -20,10 +20,16 @@ const outputSchema = { parse: (v: unknown) => v } as any;
 
 function makeFlow(opts: {
   tool: { name: string; fullName: string; owner?: { id: string } };
+  /** The tools of the server; by default the one that is called. */
+  listed?: Array<{ name: string; fullName: string }>;
+  excludedTools?: string[];
   authInfo?: Record<string, unknown>;
   ctx?: Record<string, unknown>;
 }): CallToolFlow {
-  const scope = createMockScopeEntry({ auth: { mode: 'local' } as any });
+  const scope = createMockScopeEntry({
+    auth: { mode: 'local', consent: { enabled: true, excludedTools: opts.excludedTools } } as any,
+  });
+  (scope.tools as any).getTools = () => opts.listed ?? [opts.tool];
   // Provide a minimal metadata object; only inputSchema/outputSchema parsing is
   // used by the constructor, and we invoke checkToolAuthorization directly.
   const metadata = {
@@ -71,6 +77,17 @@ describe('call-tool consent enforcement', () => {
       // app-prefixed fullName — so a bare-name match must be accepted.
       authInfo: { extra: { user: { consent: { enabled: true, selectedTools: ['notes:create'] } } } },
     });
+    await expect(flow.checkToolAuthorization()).resolves.toBeUndefined();
+  });
+
+  it('allows a tool that `excludedTools` names and a remote app lists for one person only', async () => {
+    const flow = makeFlow({
+      tool: TOOL,
+      listed: [],
+      excludedTools: ['notes:create'],
+      authInfo: { extra: { user: { consent: { enabled: true, selectedTools: ['notes:create'] } } } },
+    });
+
     await expect(flow.checkToolAuthorization()).resolves.toBeUndefined();
   });
 

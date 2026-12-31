@@ -118,13 +118,18 @@ export function withRenewalLocks<R>(
     const release = async () => {
       await Promise.all(locks.map((lock) => lock.release()));
     };
-    for (const providerId of providerIds) {
-      const lock = await store.lockRenewal?.(authorizationId, providerId);
-      if (lock === null) {
-        await release();
-        return null;
+    try {
+      for (const providerId of providerIds) {
+        const lock = await store.lockRenewal?.(authorizationId, providerId);
+        if (lock === null) {
+          await release();
+          return null;
+        }
+        if (lock) locks.push(lock);
       }
-      if (lock) locks.push(lock);
+    } catch (error) {
+      await release();
+      throw error;
     }
     return { release };
   };

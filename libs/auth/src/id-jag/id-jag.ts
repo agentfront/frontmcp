@@ -304,7 +304,7 @@ export class IdJagVerifier {
   /** The keys at an address, or the one the issuer's metadata names: only public addresses its hosts resolve to. */
   private fetchedKeysOf(source: Pick<WagKeyEntry, 'issuer' | 'jwksUri' | 'discovery'>, address: string) {
     // A local identity provider is configured by its own http loopback address; no other one reaches this machine
-    const allowLoopback = address.startsWith('http:') && isSecureIdJagUrl(address);
+    const allowLoopback = isSecureIdJagUrl(address) && new URL(address).protocol === 'http:';
     const context = allowLoopback ? { production: false } : {};
     const algorithms = [...WAG_SIGNING_ALGORITHMS];
     return new WagKeySource({ ...source, allowLoopback, algorithms }, context, this.deps).getKey;

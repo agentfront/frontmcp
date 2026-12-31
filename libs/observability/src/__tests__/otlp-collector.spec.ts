@@ -1,5 +1,5 @@
 /** What becomes of an export the collector does not take, how large one is, and what is printed about it. */
-import { OtlpCollector } from '../otlp';
+import { exportAddress, OtlpCollector } from '../otlp';
 import { otlpAttributes, otlpText } from '../otlp/otlp-attributes';
 
 const COLLECTOR = 'http://collector:4318';
@@ -30,6 +30,25 @@ describe('OtlpCollector', () => {
   });
 
   afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    ['http://collector:4318', 'http://collector:4318/v1/logs'],
+    ['http://collector:4318//', 'http://collector:4318/v1/logs'],
+    ['https://collector.example/otlp/', 'https://collector.example/otlp/v1/logs'],
+    ['https://collector.example/otlp?token=abc', 'https://collector.example/otlp/v1/logs?token=abc'],
+    ['https://collector.example?token=a/b', 'https://collector.example/v1/logs?token=a/b'],
+  ])('sends an export for %s to %s', async (endpoint, address) => {
+    await collectorAt(endpoint).send(['one']);
+
+    expect(String(fetchSpy.mock.calls[0][0])).toBe(address);
+  });
+
+  it('leaves an address without a path to add, or one that is none, as it is', () => {
+    expect(exportAddress('https://collector.example/traces/?token=abc', '')).toBe(
+      'https://collector.example/traces/?token=abc',
+    );
+    expect(exportAddress('collector/', '/v1/logs')).toBe('collector/v1/logs');
+  });
 
   it.each([400, 401, 403, 404, 413, 500, 501])('drops an export that is refused with %i', async (status) => {
     fetchSpy.mockResolvedValue(new Response('no', { status }));

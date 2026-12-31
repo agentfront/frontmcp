@@ -45,6 +45,8 @@ async function refusalOf(promise: Promise<unknown>): Promise<string | undefined>
   }
 }
 
+afterEach(() => jest.restoreAllMocks());
+
 beforeEach(() => {
   routes = {};
   requests = [];
@@ -126,6 +128,23 @@ describe('fetchWagJson', () => {
 
   it('refuses a status other than 200', async () => {
     await expect(fetchWagJson(JWKS_URI)).rejects.toThrow('HTTP 404');
+  });
+
+  it.each([
+    ['seconds', '120', 120],
+    ['a date', 'Thu, 31 Dec 2026 10:02:00 GMT', 120],
+    ['a date that has passed', 'Thu, 31 Dec 2026 09:00:00 GMT', 0],
+    ['no time', 'soon', undefined],
+    ['a number below zero', '-5', undefined],
+    ['nothing', undefined, undefined],
+  ])('says how long to wait when the host names %s', async (_label, header, retryAfterSeconds) => {
+    jest.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 31, 10));
+    routes[JWKS_URI] = () => new Response('', { status: 503, headers: header ? { 'retry-after': header } : {} });
+
+    const failure = await fetchWagJson(JWKS_URI).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(WagFetchError);
+    expect(failure).toHaveProperty('retryAfterSeconds', retryAfterSeconds);
   });
 
   it('gives up after the timeout', async () => {

@@ -179,6 +179,20 @@ describe('what proves a sign-in at the provider', () => {
     expect(await store.lockRenewal('sign-in-1', 'first')).not.toBeNull();
   });
 
+  it('gives back the locks it has when the store fails at a later one', async () => {
+    const store = vault();
+    const lockRenewal = store.lockRenewal.bind(store);
+    jest.spyOn(store, 'lockRenewal').mockImplementation(async (id, provider) => {
+      if (provider === 'second') throw new Error('store is away');
+      return lockRenewal(id, provider);
+    });
+
+    await expect(withRenewalLocks(store, 'sign-in-1', ['first', 'second'], async () => 'done')).rejects.toThrow(
+      'store is away',
+    );
+    expect(await lockRenewal('sign-in-1', 'first')).not.toBeNull();
+  });
+
   it('is nothing when the provider refuses the renewal, and an error when it gives no answer', async () => {
     const store = vault();
     await keep(store, endedId, 'rt-1');

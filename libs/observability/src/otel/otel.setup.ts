@@ -13,7 +13,7 @@ import type { SpanProcessor } from '@opentelemetry/sdk-trace';
 
 import { isEdgeRuntime, registerOptionalModule, requireOptionalModule } from '@frontmcp/utils';
 
-import type { RequestLifetime } from '../otlp';
+import { exportAddress, type RequestLifetime } from '../otlp';
 import type { OTelSetupOptions } from './otel.types';
 import { RequestSpanProcessor } from './request-span-processor';
 import { samplerFromEnv } from './sampler-from-env';
@@ -54,7 +54,7 @@ export function setupOTel(options?: OTelSetupOptions): () => Promise<void> {
   if (exporterType === 'otlp') {
     try {
       const { OTLPTraceExporter } = require('@opentelemetry/exporter-trace-otlp-http');
-      traceExporter = new OTLPTraceExporter({ url: `${endpoint}/v1/traces` });
+      traceExporter = new OTLPTraceExporter({ url: exportAddress(endpoint, '/v1/traces') });
     } catch {
       throw new Error(
         'setupOTel: @opentelemetry/exporter-trace-otlp-http is required for OTLP export. ' +
@@ -100,13 +100,13 @@ const SDK_TRACE_PACKAGE = '@opentelemetry/sdk-trace';
 
 /** `key=value` pairs, percent-encoded, as `OTEL_EXPORTER_OTLP_HEADERS` lists them. */
 function headersFromEnv(variable: string): Record<string, string> {
-  const pairs = (process.env[variable] ?? '').split(',').filter((pair) => pair.includes('='));
-  return Object.fromEntries(
-    pairs.map((pair) => {
-      const [name, ...value] = pair.split('=');
-      return [name.trim(), decoded(value.join('=').trim())];
-    }),
-  );
+  const headers: Record<string, string> = {};
+  for (const pair of (process.env[variable] ?? '').split(',')) {
+    const [name, ...value] = pair.split('=');
+    // One header without a name would have every export refused
+    if (name.trim() && value.length > 0) headers[name.trim()] = decoded(value.join('=').trim());
+  }
+  return headers;
 }
 
 function decoded(value: string): string {

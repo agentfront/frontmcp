@@ -70,6 +70,7 @@ import {
   watchRequestCancellation,
   type JsonRpcErrorPayload,
   type LateHeaderCheck,
+  type RequestCancellation,
   type UnknownEntryAnswer,
 } from '../mcp-20260728';
 import { MAX_TASK_SUBSCRIPTIONS, ownTasks } from '../mcp-20260728/task-watch';
@@ -506,7 +507,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     filter: ({ state }) => state.required.requestType === 'subscriptions',
   })
   async handleSubscriptions() {
-    const { request, response } = this.rawInput;
+    const { request } = this.rawInput;
     const body = (request.body ?? {}) as Record<string, unknown>;
 
     // Validate BEFORE committing a response: once the SSE headers are out there
@@ -554,12 +555,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     // The client ends a listen stream by disconnecting (HTTP) or by cancelling
     // the request (stdio); there is no unsubscribe RPC. Tie the registry
     // listeners' lifetime to whichever applies.
-    const controller = new AbortController();
-    const abort = () => controller.abort();
-    (response as unknown as { on?: (event: string, cb: () => void) => void })?.on?.('close', abort);
-    const stdioSignal = this.stdioOrigin?.signal;
-    if (stdioSignal?.aborted) abort();
-    else stdioSignal?.addEventListener('abort', abort, { once: true });
+    const { signal, cancel } = this.watchClient();
 
     const listener = resolvePartitionKey('caller', buildPartitionContext(this.tryGetContext()));
     const refuse = () => {
@@ -571,6 +567,9 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       refuse();
       return;
     }
+    // A client that is gone holds no place while the lookups go on
+    if (signal.aborted) stopCounting();
+    else signal.addEventListener('abort', stopCounting, { once: true });
     const [channels, tasks] = await Promise.all([
       this.listenedChannels(meta),
       this.listenedTasks(parsedParams.data.notifications.taskIds, listenerAuthInfo),
@@ -587,7 +586,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       tasks,
       caller: listeningCaller,
       holder: listener,
-      signal: controller.signal,
+      signal,
       // Not once its credentials expired; an update of a URI no resource names is checked as the URI it sits under
       mayReceiveUpdate: (uri, watchedUri) =>
         listenerMayReceive(
@@ -600,7 +599,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       onEnd: stopCounting,
     });
     if (!(await opened)) {
-      abort();
+      cancel();
       refuse();
       return;
     }
@@ -625,6 +624,13 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     });
   }
 
+  /** Tells when the client of a request that stays open goes away, or cancels it over stdio. */
+  private watchClient(): RequestCancellation {
+    const { request, response } = this.rawInput;
+    const sentWebRequest = request[ServerRequestTokens.sentWebRequest] as Request | undefined;
+    return watchRequestCancellation(response, this.stdioOrigin ?? sentWebRequest);
+  }
+
   /** The tasks among `taskIds` that this caller may ask about with `tasks/get`. */
   private async listenedTasks(taskIds: string[] | undefined, authInfo: Record<string, unknown>) {
     const store = (this.scope as unknown as Scope).taskStore;
@@ -643,7 +649,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     filter: ({ state }) => state.required.requestType === 'eventStream',
   })
   async handleEventStream() {
-    const { request, response } = this.rawInput;
+    const { request } = this.rawInput;
     const body = (request.body ?? {}) as Record<string, unknown>;
     const requestId = requestIdSchema.safeParse(body['id']);
     if (!requestId.success) {
@@ -660,12 +666,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
 
     this.identifyClient((body['params'] as { _meta?: Record<string, unknown> | null } | undefined)?._meta);
     const authInfo = (request[ServerRequestTokens.auth] && this.callerAuthInfo()) || {};
-    const controller = new AbortController();
-    const abort = () => controller.abort();
-    (response as unknown as { on?: (event: string, cb: () => void) => void })?.on?.('close', abort);
-    const stdioSignal = this.stdioOrigin?.signal;
-    if (stdioSignal?.aborted) abort();
-    else stdioSignal?.addEventListener('abort', abort, { once: true });
+    const { signal } = this.watchClient();
 
     let opened;
     const { answerAsUnknown } = this.state;
@@ -675,7 +676,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
         request: streamRequest.data,
         ctx: { authInfo, surface: mcpRequestSurface(this.scope) },
         requestId: requestId.data,
-        signal: controller.signal,
+        signal,
       });
     } catch (failure) {
       const mapped = toJsonRpcError(failure, 'events/stream', this.scope.logger);
@@ -743,7 +744,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     filter: ({ state }) => state.required.requestType === 'message',
   })
   async handleMessage() {
-    const { request, response } = this.rawInput;
+    const { request } = this.rawInput;
     const body = (request.body ?? {}) as Record<string, unknown>;
     const params = (body['params'] as Record<string, unknown> | undefined) ?? {};
     const meta = (params['_meta'] as Record<string, unknown> | undefined) ?? {};
@@ -770,8 +771,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
 
     this.identifyClient(meta);
 
-    const sentWebRequest = request[ServerRequestTokens.sentWebRequest] as Request | undefined;
-    const cancellation = watchRequestCancellation(response, stdio ?? sentWebRequest);
+    const cancellation = this.watchClient();
 
     const dispatchOptions = {
       scope: this.scope as unknown as Scope,

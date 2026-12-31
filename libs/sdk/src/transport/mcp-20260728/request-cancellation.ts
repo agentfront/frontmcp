@@ -14,6 +14,8 @@ interface CancellableRequest {
 export interface RequestCancellation {
   /** Aborts when the client cancels the request, until {@link answered} is called. */
   readonly signal: AbortSignal;
+  /** Ends the request as if its client had cancelled it. */
+  cancel(): void;
   /** The request's work settled: what the client closes from now on cancels nothing. */
   answered(): void;
   /** `frames` of a streamed answer; a reader that leaves them before their end cancels the request. */
@@ -47,6 +49,7 @@ export function watchRequestCancellation(response: unknown, request?: Cancellabl
 
   return {
     signal: controller.signal,
+    cancel,
     answered,
     watch: (frames) => ({
       [Symbol.asyncIterator]() {
