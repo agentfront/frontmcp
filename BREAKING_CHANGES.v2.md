@@ -7869,7 +7869,7 @@ skills / deploy / templates / service.yaml; // 2.0: a name with a dot in front s
 
 What `skills/list` and `skills/get` say of a skill is now what a client reads:
 
-- Two skills at one `skill://` path stop the start, with the ids of both. Clients refuse a listing that has one URI twice.
+- Two skills that MCP serves at one `skill://` path stop the start, with the ids of both. A skill with `visibility: 'http'`, or one whose `availableWhen` does not hold here, takes no path. Clients refuse a listing that has one URI twice.
 - Frontmatter follows YAML 1.2, as other clients of the Skills extension read it: a date stays the text it is (1.x sends `2026-01-01` as `2026-01-01T00:00:00.000Z`), and `<<` is a key and merges nothing.
 - A text file that is not UTF-8 is sent as a `blob` with the bytes on disk. 1.x sends text in which some characters are replaced.
 - `resources/directory/read` lists folders without files, and answers one with an empty page. 1.x answers `-32602`. It also answers for a skill of a read-only external provider.

@@ -13,7 +13,7 @@ import {
   rpc20260728,
   type TestFetchServer,
 } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
-import { App, Skill, type FrontMcpLogger } from '../../../common';
+import { App, Skill, type FrontMcpLogger, type SkillMetadata } from '../../../common';
 import type { Scope } from '../../../scope/scope.instance';
 import { skillEntryProblems } from '../../../skill-client';
 import { ExternalSkillProviderBase } from '../../providers/external-skill.provider';
@@ -198,5 +198,27 @@ describe('two skills at one skill:// path', () => {
     class SecondSkill {}
 
     await expect(serverWith(FirstSkill, SecondSkill)).rejects.toThrow(/"one" and "two" are both at skill:\/\/runbook/);
+  });
+
+  const elsewhere = process.platform === 'linux' ? 'darwin' : 'linux';
+  it.each<[string, Partial<SkillMetadata>, Partial<SkillMetadata>]>([
+    ['one is for HTTP only', { visibility: 'http' }, { visibility: 'mcp' }],
+    [
+      'one is for another system',
+      { availableWhen: { os: [elsewhere] } },
+      { availableWhen: { os: [process.platform] } },
+    ],
+  ])('start when MCP serves one of them alone: %s', async (_name, first, second) => {
+    @Skill({ id: 'one', name: 'runbook', description: 'First', instructions: '1', ...first })
+    class FirstSkill {}
+    @Skill({ id: 'two', name: 'runbook', description: 'Second', instructions: '2', ...second })
+    class SecondSkill {}
+
+    const { server, entryOf, read } = await serverWith(FirstSkill, SecondSkill);
+
+    expect((await entryOf('skill://runbook/SKILL.md')).frontmatter).toMatchObject({ description: 'Second' });
+    expect((await read('skill://runbook/SKILL.md'))?.text).toContain('Second');
+    const third = { id: 'three', name: 'runbook', description: 'Third', instructions: '3', tools: [] };
+    await expect(scopeOf(server).skills.registerSkillContent(third)).rejects.toThrow('are both at skill://runbook');
   });
 });
