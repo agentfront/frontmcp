@@ -171,16 +171,27 @@ interface BundleScheduler {
 }
 
 /** Throw for a Cron run whose bundle was refused or whose pull failed, so the platform records the run as failed. */
-function assertBundleSynced(outcome: BundleSyncOutcome): void {
-  if (outcome.status === 'applied' || outcome.status === 'unchanged') return;
+function bundleProblem(outcome: BundleSyncOutcome): string | undefined {
+  if (outcome.status === 'applied' || outcome.status === 'unchanged') return undefined;
   const fallback = outcome.cacheFallback ? ', so the cached bundle serves' : '';
   if (outcome.status === 'refused') {
-    throw new Error(
-      `[frontmcp/edge] Cron refresh: bundle ${outcome.bundleId}@${outcome.bundleVersion} was not applied${fallback}: ${outcome.reason}`,
-    );
+    return `[frontmcp/edge] Cron refresh: bundle ${outcome.bundleId}@${outcome.bundleVersion} was not applied${fallback}: ${outcome.reason}`;
   }
   const tokenCheck = outcome.tokenFailure ? ` (token check: ${outcome.tokenFailure})` : '';
-  throw new Error(`[frontmcp/edge] Cron refresh: the bundle pull failed${tokenCheck}${fallback}: ${outcome.reason}`);
+  return `[frontmcp/edge] Cron refresh: the bundle pull failed${tokenCheck}${fallback}: ${outcome.reason}`;
+}
+
+/** Fails a Cron run with what went wrong at every endpoint, not only at the first. */
+function assertBundlesSynced(results: ReadonlyArray<PromiseSettledResult<BundleSyncOutcome>>): void {
+  const rejected = results.filter((result) => result.status === 'rejected');
+  if (rejected.length === 1 && results.length === 1) throw rejected[0].reason;
+  const problems = results.map((result) =>
+    result.status === 'rejected'
+      ? `[frontmcp/edge] Cron refresh: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`
+      : bundleProblem(result.value),
+  );
+  const found = problems.filter((problem) => problem !== undefined);
+  if (found.length > 0) throw new Error(found.join('\n'));
 }
 
 /**
@@ -202,12 +213,12 @@ class EdgeRefreshController {
     this.schedulers.push(scheduler);
   }
 
-  start(): Promise<BundleSyncOutcome[]> {
-    return Promise.all(this.attached().map((scheduler) => scheduler.start()));
+  async start(): Promise<Array<PromiseSettledResult<BundleSyncOutcome>>> {
+    return Promise.allSettled(this.attached().map((scheduler) => scheduler.start()));
   }
 
-  refresh(): Promise<BundleSyncOutcome[]> {
-    return Promise.all(this.attached().map((scheduler) => scheduler.refresh()));
+  async refresh(): Promise<Array<PromiseSettledResult<BundleSyncOutcome>>> {
+    return Promise.allSettled(this.attached().map((scheduler) => scheduler.refresh()));
   }
 
   private attached(): BundleScheduler[] {
@@ -640,7 +651,7 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
       const outcomes = await runCancellable(ctx as FetchHandlerCtx | undefined, () =>
         buildsServer ? controller?.start() : controller?.refresh(),
       );
-      outcomes?.forEach(assertBundleSynced);
+      if (outcomes) assertBundlesSynced(outcomes);
     };
   }
 

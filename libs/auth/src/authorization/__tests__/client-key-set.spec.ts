@@ -56,6 +56,13 @@ describe('the keys a client publishes at its jwksUri', () => {
     expect(reads).toBe(2);
   });
 
+  it.each(['http://127.0.0.1:4000/jwks', 'HTTP://127.0.0.1:4000/jwks'])(
+    'are read on this machine at %s',
+    async (uri) => {
+      expect(await kids(keySet(uri))).toEqual(['first']);
+    },
+  );
+
   it('are read again for a key the set lacks, at most every 30 seconds', async () => {
     const set = keySet();
     await set.keys(false);

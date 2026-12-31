@@ -94,6 +94,8 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   private sentCursor: string | null;
   /** `maxAgeMs`, until the replay from the request's cursor is read. */
   private replayMaxAgeMs: number | undefined;
+  /** The moment that replay goes back to, the same for each of its pages. */
+  private replayOldest: number | undefined;
   private lastAuthorizedAt = Date.now();
   /** The last check of the reader's access could not be made: nothing is delivered or dequeued until one is. */
   private accessUnchecked = false;
@@ -283,7 +285,8 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
           this.isCheckHeld = false;
           this.scheduleCheck(undefined, 0);
         }
-        if (typeof head.params['cursor'] === 'string') this.sentCursor = head.params['cursor'];
+        const { cursor } = head.params;
+        if (typeof cursor === 'string' || cursor === null) this.sentCursor = cursor;
         return { value: head, done: false };
       }
       if (this.closed) {
@@ -354,9 +357,11 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     const { context, checkMaxEvents } = this.options;
     const check = context.check as NonNullable<EventContext['check']>;
     const maxAgeMs = this.replayMaxAgeMs;
-    const oldest = maxAgeMs === undefined ? undefined : Date.now() - maxAgeMs;
+    const now = Date.now();
+    // One replay may take several pages: all of them begin at the same moment, however long the pages take
+    const oldest = maxAgeMs === undefined ? undefined : (this.replayOldest ??= now - maxAgeMs);
     const maxEvents = Math.min(checkMaxEvents, CHECK_BELOW_QUEUED);
-    const limits = { maxEvents, ...(maxAgeMs !== undefined && { maxAgeMs }) };
+    const limits = { maxEvents, ...(oldest !== undefined && { maxAgeMs: now - oldest }) };
     try {
       const subscription = subscriptionForCheck(this.subscription);
       const checked = await check.call(context, this.options.arguments, this.cursor, limits, subscription);

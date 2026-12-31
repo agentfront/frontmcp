@@ -6,6 +6,8 @@ export interface UpstreamChange {
   id: string;
   seq: number;
   topic: string;
+  /** When it was made. */
+  at: string;
 }
 
 /**
@@ -27,7 +29,7 @@ class ConformanceState {
   /** Add `count` changes to the upstream for a topic. */
   append(topic: string, count: number): void {
     for (let index = 0; index < count; index++) {
-      this.changes.push({ id: randomUUID(), seq: this.changes.length + 1, topic });
+      this.changes.push({ id: randomUUID(), seq: this.changes.length + 1, topic, at: new Date().toISOString() });
     }
   }
 

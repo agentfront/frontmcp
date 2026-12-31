@@ -965,6 +965,11 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     );
   }
 
+  private isExcludedFromConsent(toolName: string): boolean {
+    const { auth } = this.scope.metadata;
+    return !!auth && isOrchestratedMode(auth) && !!auth.consent?.excludedTools?.includes(toolName);
+  }
+
   @Stage('checkToolAuthorization')
   async checkToolAuthorization() {
     this.logger.verbose('checkToolAuthorization:start');
@@ -997,11 +1002,17 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         // — the same set tool resolution uses — so a hidden same-named tool in
         // another app is still detected as an ambiguity and cannot be reached
         // via the lenient bare-name consent path.
-        const bareNameCount = this.scope.tools.getTools(true).filter((t) => t.name === tool.name).length;
-        const consented =
-          bareNameCount > 1
-            ? isToolConsented(consentedToolIds, tool.fullName)
-            : isToolConsented(consentedToolIds, tool.name, tool.fullName);
+        // A tool that a remote app lists for one person is not in that set, and no consent screen offers it: the bare
+        // name in a claim then means another tool.
+        const sameNamed = this.scope.tools.getTools(true).filter((t) => t.name === tool.name);
+        // With no other tool of that name, `excludedTools` can mean this one: those are always allowed.
+        const isBareNameOfTool =
+          sameNamed.length === 0
+            ? this.isExcludedFromConsent(tool.name)
+            : sameNamed.length === 1 && sameNamed[0].fullName === tool.fullName;
+        const consented = isBareNameOfTool
+          ? isToolConsented(consentedToolIds, tool.name, tool.fullName)
+          : isToolConsented(consentedToolIds, tool.fullName);
         if (!consented) {
           this.logger.info(
             `checkToolAuthorization: tool "${tool.fullName || tool.name}" not in consented set — rejecting`,

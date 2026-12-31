@@ -78,6 +78,17 @@ function retryAfterMsOf(header: string | null): number {
   return Number.isNaN(wait) ? 0 : Math.min(Math.max(wait, 0), MAX_RETRY_AFTER_MS);
 }
 
+/** The address of an export: `path` follows the path the operator set, and a query such as `?token=` stays behind it. */
+export function exportAddress(endpoint: string, path: string): string {
+  if (!path) return endpoint;
+  const url = URL.canParse(endpoint) ? new URL(endpoint) : undefined;
+  let base = url?.pathname ?? endpoint;
+  while (base.endsWith('/')) base = base.slice(0, -1);
+  if (!url) return base + path;
+  url.pathname = base + path;
+  return url.href;
+}
+
 /** Posts OTLP/JSON to the one address the operator set, and prints why an export failed without its credentials. */
 export class OtlpCollector {
   private readonly url: string;
@@ -85,9 +96,7 @@ export class OtlpCollector {
 
   constructor(private readonly options: OtlpCollectorOptions) {
     const { endpoint, path, headers } = options;
-    let base = endpoint;
-    while (path && base.endsWith('/')) base = base.slice(0, -1);
-    this.url = base + path;
+    this.url = exportAddress(endpoint, path);
     this.credentials = [this.url, ...credentialsIn(endpoint), ...credentialsOf(headers)];
     if (credentialsOf(headers).length > 0 && isSentInTheClear(this.url)) {
       console.warn(

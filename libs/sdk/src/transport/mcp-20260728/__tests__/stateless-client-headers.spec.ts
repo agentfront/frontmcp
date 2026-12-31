@@ -122,6 +122,43 @@ describe('McpStatelessClient: headers', () => {
     expect(sent.map(({ method }) => method)).toEqual(['tools/call', 'tools/list', 'tools/call']);
   });
 
+  it('asks for nothing more once the caller gave up while the tools were listed again', async () => {
+    const caller = new AbortController();
+    const { client, sent } = clientOf(({ method, params }) => {
+      if (method !== 'tools/list') return { error: { code: -32020, message: 'Header mismatch' } };
+      caller.abort(new Error('caller gave up'));
+      return { result: { tools: [], nextCursor: `${params['cursor'] ?? ''}+` } };
+    });
+
+    await expect(client.callTool('query', { region: 'west' }, { signal: caller.signal })).rejects.toThrow(
+      'caller gave up',
+    );
+    expect(sent.map(({ method }) => method)).toEqual(['tools/call', 'tools/list']);
+  });
+
+  it('calls the handlers of a class as its methods', async () => {
+    class Desk {
+      private readonly name = 'dana';
+      onElicit() {
+        return { action: 'accept' as const, content: { name: this.name } };
+      }
+    }
+    const { client, sent } = clientOf(({ params }) =>
+      params['inputResponses']
+        ? { result: { content: [] } }
+        : {
+            result: {
+              resultType: 'input_required',
+              inputRequests: { who: { method: 'elicitation/create', params: {} } },
+            },
+          },
+    );
+
+    await client.callTool('query', {}, { handlers: new Desk() });
+
+    expect(sent.at(-1)?.params['inputResponses']).toEqual({ who: { action: 'accept', content: { name: 'dana' } } });
+  });
+
   it('gives the refusal back when the list says nothing new', async () => {
     const { client, sent } = clientOf(({ method }) =>
       method === 'tools/list'

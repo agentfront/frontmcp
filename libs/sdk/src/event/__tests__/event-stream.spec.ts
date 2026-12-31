@@ -823,6 +823,30 @@ describe('EventStream', () => {
       ]);
     });
 
+    it('replays from one moment, however long its pages take', async () => {
+      const startedAt = Date.now();
+      const recent = { data: { status: 'paid' }, timestamp: new Date(startedAt - 500).toISOString() };
+      const check = jest
+        .fn()
+        .mockImplementationOnce(async () => {
+          jest.setSystemTime(startedAt + 1_000);
+          return { events: [{ ...recent, eventId: 'evt_a' }], cursor: '2', hasMore: true };
+        })
+        .mockResolvedValueOnce({ events: [{ ...recent, eventId: 'evt_b' }], cursor: '3' })
+        .mockResolvedValue({ events: [], cursor: '3' });
+      const { stream, received } = openable({ check }, { cursor: '1', maxAgeMs: 1_000 });
+
+      await stream.open();
+      await settle(0);
+      await settle(0);
+
+      expect(received.filter((n) => n.method.endsWith('/event')).map((n) => n.params['eventId'])).toEqual([
+        'evt_a',
+        'evt_b',
+      ]);
+      expect(check.mock.calls.slice(0, 2).map(([, , limits]) => limits.maxAgeMs)).toEqual([1_000, 2_000]);
+    });
+
     it('reports a check() that throws as an error on the stream, which stays open', async () => {
       const check = jest
         .fn()
@@ -914,6 +938,25 @@ describe('EventStream', () => {
         method: 'notifications/events/active',
         params: { cursor: '9', truncated: true },
       });
+    });
+
+    it('tells a client that was too slow of no cursor, once an event came without one', async () => {
+      const paid = (eventId: string) => ({ eventId, timestamp: new Date(NOW).toISOString(), data: { status: 'paid' } });
+      const many = Array.from({ length: MAX_QUEUED_NOTIFICATIONS + 5 }, (_, index) => paid(`evt_${index}`));
+      const check = jest
+        .fn()
+        .mockResolvedValueOnce({ events: [], cursor: '1' })
+        .mockResolvedValueOnce({ events: [paid('evt_first')], cursor: null })
+        .mockResolvedValue({ events: many, cursor: '2' });
+      const { stream, received } = openable({ check }, { heartbeatMs: 600_000 });
+
+      await stream.open();
+      await settle(30_000);
+      await settle(30_000);
+
+      const gap = received.find(({ params }) => params['truncated'] === true);
+      expect(received.find(({ params }) => params['eventId'] === 'evt_first')?.params['cursor']).toBeNull();
+      expect(gap?.params['cursor']).toBeNull();
     });
 
     it('applies maxAgeMs to the replay only, and leaves out older events that check() returns anyway', async () => {
