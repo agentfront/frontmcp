@@ -3,9 +3,11 @@
  * them later: no token is stored, and none is needed.
  */
 import {
+  detectPrincipal,
   detectPrincipalForMode,
   IN_PROCESS_ISSUER,
   isIdJagToken,
+  isOrchestratedMode,
   isStaticMode,
   isTransparentMode,
   principalIssuerOf,
@@ -109,8 +111,11 @@ export function ownerAuthInfoOf(
   const { subscriber } = record;
   const owner = storedOwnerOf(scope, record);
   if (!owner) return undefined;
-  const { sub, principalIssuer, signInIssuer = scope.signInIssuer, userId, tenant, principal, apps } = owner;
+  const { sub, principalIssuer, signInIssuer = scope.signInIssuer, userId, tenant, apps } = owner;
   const user = { ...(owner.claims ?? subscriber.claims), sub, ...(subscriber.iss && { iss: subscriber.iss }) };
+  const { options } = (scope.auth ?? {}) as OwnerAuth;
+  const issuedHere = options !== undefined && isOrchestratedMode(options);
+  const principal = owner.principal ?? (issuedHere ? detectPrincipal(user, { issuedHere }) : undefined);
   const extra = {
     user,
     ...(principalIssuer !== undefined && { principalIssuer }),

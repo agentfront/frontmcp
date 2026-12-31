@@ -5343,6 +5343,7 @@ rg -n "clientCredentials: true" -g '!node_modules'
 ```
 
 **Change:** let a client of your own ask for a new token when it gets 401, and subscribe again once after the update.
+Where `claimsMapping.userId` or a `claimsResolver` renames a client, let its waiting job and workflow runs end before the update.
 
 **Verify:** the client works after the update without a manual step, and the server log has no
 `The client of this token was changed or removed` a minute later.
