@@ -115,6 +115,21 @@ describe.each([
     expect(callTool).not.toHaveBeenCalled();
   });
 
+  it('takes nothing more from window.openai once the host has answered late', async () => {
+    await openWithoutAnswer((win) => Object.assign(win, { openai: { callTool: jest.fn(), toolOutput: { temp: 1 } } }));
+    const setGlobals = (changed: Record<string, unknown>) =>
+      frame.win.dispatchEvent(new frame.win.CustomEvent('openai:set_globals', { detail: { globals: changed } }));
+    setGlobals({ toolOutput: { temp: 2 } });
+    expect(frame.bridge.getToolOutput()).toEqual({ temp: 2 });
+
+    await frame.answer('ui/initialize', { hostCapabilities: {}, hostContext: { theme: 'dark' } });
+    await frame.notify('ui/notifications/tool-result', { structuredContent: { temp: 18 } });
+    setGlobals({ toolOutput: { temp: 3 }, theme: 'light' });
+
+    expect(frame.bridge.getToolOutput()).toEqual({ temp: 18 });
+    expect(frame.bridge.getTheme()).toBe('dark');
+  });
+
   it('keeps window.openai when the host refuses late', async () => {
     const callTool = jest.fn().mockResolvedValue({});
     await openWithoutAnswer((win) => Object.assign(win, { openai: { callTool } }));

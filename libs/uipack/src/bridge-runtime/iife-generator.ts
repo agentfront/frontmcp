@@ -506,6 +506,7 @@ var OpenAIAdapter = {
     takeData(sdk);
     // The Apps SDK re-dispatches the changed globals in an 'openai:set_globals' event.
     window.addEventListener('openai:set_globals', function(event) {
+      if (!context.sdk) return;
       var globals = (event && event.detail && event.detail.globals) || window.openai || {};
       takeData(globals);
       if (globals.theme && globals.theme !== context.hostContext.theme) {
@@ -1294,7 +1295,10 @@ FrontMcpBridge.prototype.initialize = function() {
     // The page of a call may have replaced this one meanwhile, with a bridge of its own
     if (!openAiAdapter || window.FrontMcpBridge !== self) return;
     var extAppsAdapter = self._adapter;
-    self._context.returnToExtApps = function() { self._adapter = extAppsAdapter; };
+    self._context.returnToExtApps = function() {
+      self._adapter = extAppsAdapter;
+      self._context.sdk = null;
+    };
     extAppsAdapter.leave();
     self._adapter = openAiAdapter;
     return openAiAdapter.initialize(self._context);
