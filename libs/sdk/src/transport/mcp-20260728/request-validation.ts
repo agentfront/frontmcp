@@ -13,6 +13,7 @@ import { MCP_20260728_ERROR_CODES, MCP_20260728_META, PROTOCOL_2026_07_28 } from
 
 import { decodeHeaderValue, hasInvalidHeaderChars, headerMatchesBodyValue } from './header-codec';
 import {
+  ARGUMENTS_AS_HEADERS,
   FRONTMCP_SUPPORTED_PROTOCOL_VERSIONS,
   LEGACY_PROTOCOL_VERSIONS,
   MCP_HEADERS,
@@ -180,8 +181,8 @@ function readAtPath(args: unknown, path: string[]): unknown {
 export interface Validate20260728Options {
   headers: Record<string, unknown> | undefined;
   body: Record<string, unknown>;
-  /** Resolves a tool's input JSON Schema so `x-mcp-header` can be validated. */
-  lookupToolSchema?: (toolName: string) => Record<string, unknown> | null | undefined;
+  /** Resolves the input JSON Schema of the tool or event a request names, so `x-mcp-header` can be validated. */
+  lookupInputSchema?: (method: string, name: string) => Record<string, unknown> | null | undefined;
   /**
    * Enforce the mirrored-header contract.
    *
@@ -206,7 +207,7 @@ export interface Validate20260728Options {
  * learns about the version first, which is the actionable one.
  */
 export function validate20260728Request(options: Validate20260728Options): ValidationResult {
-  const { headers, body, lookupToolSchema, strictHeaders = true } = options;
+  const { headers, body, lookupInputSchema, strictHeaders = true } = options;
   const method = typeof body['method'] === 'string' ? (body['method'] as string) : undefined;
 
   if (!method) {
@@ -281,8 +282,9 @@ export function validate20260728Request(options: Validate20260728Options): Valid
     }
   }
 
-  if (method === 'tools/call' && lookupToolSchema) {
-    const failure = validateParamHeaders(headers, params, lookupToolSchema, strictHeaders);
+  const target = params['name'];
+  if (ARGUMENTS_AS_HEADERS.includes(method) && typeof target === 'string') {
+    const failure = validateParamHeaders(headers, params, lookupInputSchema?.(method, target), strictHeaders);
     if (failure) return failure;
   }
 
@@ -318,13 +320,9 @@ function versionSupported(version: string): ValidationFailure | undefined {
 function validateParamHeaders(
   headers: Record<string, unknown> | undefined,
   params: Record<string, unknown>,
-  lookupToolSchema: NonNullable<Validate20260728Options['lookupToolSchema']>,
+  schema: Record<string, unknown> | null | undefined,
   strictHeaders: boolean,
 ): ValidationFailure | undefined {
-  const toolName = typeof params['name'] === 'string' ? (params['name'] as string) : undefined;
-  if (!toolName) return undefined;
-
-  const schema = lookupToolSchema(toolName);
   if (!schema) return undefined;
 
   const annotated = collectHeaderParams(schema);

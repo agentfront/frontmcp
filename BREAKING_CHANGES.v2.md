@@ -7824,6 +7824,44 @@ await unsubscribe({ name: 'order.created', arguments: {}, delivery });
 
 **Automatic fix:** no
 
+## BC2-483: The 2026-07-28 client writes its MCP headers itself, and events have the headers of tools
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Over protocol 2026-07-28 a request repeats parts of its body in HTTP headers, and the two have to agree. A configured header of the same name contradicted the request, or joined it into one value such as `tools/call, tools/list`. So `McpStatelessClient`, and a remote app with `protocolVersion: '2026-07-28'` or `'auto'`, now refuse these names in `headers`: `Accept`, `Content-Type`, `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*` and `Mcp-Session-Id`. A server with such a remote app does not start, and the error names the header. Remote apps on the session transports are not checked.
+
+The client leaves out more tools whose `x-mcp-header` annotations break the rules of the specification, with a warning that names the reason: an annotation has to be a string, on an argument of the type `string`, `integer` or `boolean`, reached from the root of the input schema through `properties` only. One behind `items`, `anyOf` or `$ref`, or on an argument without a type, was ignored before, and the tool was listed.
+
+An argument of an event that is marked with `x-mcp-header` works as one of a tool: under protocol 2026-07-28 the server reads its `Mcp-Param-*` header on `events/poll`, `events/stream`, `events/subscribe` and `events/unsubscribe`, and answers `400` with `-32020` when it is missing or says something else than the body. Clients of FrontMCP send it. A client of your own has to, for events with such a mark.
+
+New: requests about a task name it in `Mcp-Name`, as the tasks extension asks, so the client works with the tasks of other servers. `listEvents()` and `registerInputSchema('events', name, inputSchema)` tell the client the marks of events. A call refused with `-32020` is sent once more when the server lists another schema by now. The client keeps the caller's own `_meta` keys, such as `progressToken` and `traceparent`; the protocol version, client name, capabilities and log level stay its own.
+
+**Before:**
+
+```typescript
+App.remote('https://crm.example.com/mcp', {
+  name: 'crm',
+  transportOptions: {
+    protocolVersion: 'auto',
+    headers: { 'X-Tenant': 'acme', Accept: 'application/json' }, // sent beside the client's own Accept
+  },
+});
+```
+
+**After:**
+
+```typescript
+App.remote('https://crm.example.com/mcp', {
+  name: 'crm',
+  transportOptions: {
+    protocolVersion: 'auto',
+    headers: { 'X-Tenant': 'acme' }, // Accept is refused at the start
+  },
+});
+```
+
+**Automatic fix:** no
+
 ## BC2-359: createEdgeMcp() serves every app at its own path, and /metrics
 
 **Package:** `@frontmcp/edge` | **Category:** change | **Severity:** low

@@ -786,6 +786,7 @@
   "buildEsmShUrl": "function",
   "buildEsmToolRecord": "function",
   "buildManifest": "function",
+  "buildMcpRequestHeaders": "function",
   "buildParamHeaders": "function",
   "buildPartitionContext": "function",
   "buildPersistentWebStandardMcp": "function",

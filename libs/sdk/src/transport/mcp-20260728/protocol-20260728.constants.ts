@@ -55,6 +55,15 @@ export const NAME_FROM_PARAMS_NAME = [
   'events/stream',
 ];
 
+/** Methods whose `arguments` a client repeats as `Mcp-Param-*` headers, where the schema of the tool or event asks for it. */
+export const ARGUMENTS_AS_HEADERS = [
+  'tools/call',
+  'events/subscribe',
+  'events/unsubscribe',
+  'events/poll',
+  'events/stream',
+];
+
 /** Methods whose `Mcp-Name` header is sourced from `params.uri`. */
 export const NAME_FROM_PARAMS_URI = ['resources/read'];
 

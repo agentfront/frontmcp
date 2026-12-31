@@ -1034,7 +1034,7 @@ export type {
 // extensions.
 export { McpStatelessClient, McpStatelessError, TASKS_CLIENT_CAPABILITY } from './transport/mcp-20260728';
 export type { McpStatelessClientOptions, McpStatelessInputHandlers } from './transport/mcp-20260728';
-export { validateHeaderParams, buildParamHeaders } from './transport/mcp-20260728';
+export { validateHeaderParams, buildParamHeaders, buildMcpRequestHeaders } from './transport/mcp-20260728';
 export { FRONTMCP_SUPPORTED_PROTOCOL_VERSIONS, TASKS_EXTENSION_ID } from './transport/mcp-20260728';
 // Remote-proxy adapter so a FrontMCP server can proxy a 2026-07-28 remote.
 export { McpStatelessClientAdapter, negotiateRemoteProtocol } from './subsystems';

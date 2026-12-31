@@ -306,7 +306,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     const result = validate20260728Request({
       headers: request.headers as Record<string, unknown> | undefined,
       body,
-      lookupToolSchema: (toolName) => this.findToolSchema(scope, toolName),
+      lookupInputSchema: (method, name) => this.findInputSchema(scope, method, name),
       strictHeaders: clientDeclaredRevision && !this.stdioOrigin,
     });
 
@@ -344,11 +344,12 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
   }
 
   /**
-   * Resolve a tool's input JSON Schema so `x-mcp-header` annotations can be validated against the call arguments,
-   * with the lookup `tools:call-tool` uses, so the validated call and the executed one mean the same tool.
+   * The input JSON Schema of the tool or event a request names, to validate `x-mcp-header` arguments: found as the flow
+   * that answers finds it, so the validated request and the executed one mean the same entry.
    */
-  private findToolSchema(scope: Scope, toolName: string): Record<string, unknown> | null {
-    return lookupTool(scope, toolName)?.getInputJsonSchema() ?? null;
+  private findInputSchema(scope: Scope, method: string, name: string): Record<string, unknown> | null {
+    const entry = method === 'tools/call' ? lookupTool(scope, name) : scope.events?.findByName(name);
+    return entry?.getInputJsonSchema() ?? null;
   }
 
   @Stage('router')

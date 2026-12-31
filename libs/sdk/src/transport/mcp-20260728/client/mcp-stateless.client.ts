@@ -18,15 +18,19 @@
  *
  * @module transport/mcp-20260728/client
  */
-import { MCP_20260728_META, PROTOCOL_2026_07_28, type Implementation } from '@frontmcp/protocol';
-import { ReceivedBytes, shownAddress, withoutPathOf, withShownAddress } from '@frontmcp/utils';
+import {
+  MCP_20260728_ERROR_CODES,
+  MCP_20260728_META,
+  PROTOCOL_2026_07_28,
+  type Implementation,
+} from '@frontmcp/protocol';
+import { escapeControlCharacters, ReceivedBytes, shownAddress, withoutPathOf, withShownAddress } from '@frontmcp/utils';
 
 import { listAllPages } from '../../../common/utils/list-all-pages.utils';
 import { fetchWithinOrigin, isRedirect } from '../../../utils/same-origin-fetch.utils';
-import { encodeHeaderValue } from '../header-codec';
-import { NAME_FROM_PARAMS_NAME, NAME_FROM_PARAMS_URI } from '../protocol-20260728.constants';
+import { assertNoReservedHeaders, buildMcpRequestHeaders } from '../request-headers';
 import { TASKS_EXTENSION_ID, TERMINAL_TASK_STATUSES } from '../tasks-extension';
-import { buildParamHeaders, validateHeaderParams } from './header-params';
+import { validateHeaderParams, type HeaderParamValidation } from './header-params';
 
 /** Answers the client supplies when a server asks for input via MRTR. */
 export interface McpStatelessInputHandlers {
@@ -45,7 +49,10 @@ export interface McpStatelessClientOptions {
   clientInfo?: Implementation;
   /** Capabilities declared on EVERY request (they are per-request in this revision). */
   capabilities?: Record<string, unknown>;
-  /** Extra headers (e.g. `Authorization`) sent with every request. */
+  /**
+   * Extra headers (e.g. `Authorization`) sent with every request. The headers the client writes itself are refused:
+   * `Accept`, `Content-Type`, `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*` and `Mcp-Session-Id`.
+   */
   headers?: Record<string, string>;
   /** Log level to opt into; omit to receive no `notifications/message`. */
   logLevel?: string;
@@ -124,14 +131,24 @@ function utf8Length(text: string): number {
   return bytes;
 }
 
+/** What has an input schema whose `x-mcp-header` arguments travel as headers. */
+type AnnotatedKind = 'tools' | 'events';
+
+/** The kind of what a request passes arguments to, when its schema can ask for headers. */
+function annotatedKindOf(method: string): AnnotatedKind | undefined {
+  if (method === 'tools/call') return 'tools';
+  return method.startsWith('events/') && method !== 'events/list' ? 'events' : undefined;
+}
+
 export class McpStatelessClient {
   private nextId = 1;
   private readonly options: Required<Pick<McpStatelessClientOptions, 'url' | 'maxInputRounds'>> &
     McpStatelessClientOptions;
-  /** Cached tool input schemas, needed to derive `Mcp-Param-*` headers. */
-  private toolSchemas = new Map<string, unknown>();
+  /** Input schemas by kind and name, needed to derive `Mcp-Param-*` headers. */
+  private readonly inputSchemas = { tools: new Map<string, unknown>(), events: new Map<string, unknown>() };
 
   constructor(options: McpStatelessClientOptions) {
+    assertNoReservedHeaders(options.headers);
     // Normalize AFTER the spread: `{ maxInputRounds: undefined }` is a legal
     // caller shape and spreading it would otherwise wipe out the default.
     this.options = {
@@ -162,29 +179,46 @@ export class McpStatelessClient {
    * schemas cached here are what later `tools/call` headers are derived from.
    */
   async listTools(): Promise<Array<Record<string, unknown>>> {
-    const tools = await listAllPages(
-      'tools/list',
+    return this.listAnnotated('tools');
+  }
+
+  /** List event types as {@link listTools} lists tools: every page, without those whose annotations are invalid. */
+  async listEvents(): Promise<Array<Record<string, unknown>>> {
+    return this.listAnnotated('events');
+  }
+
+  private async listAnnotated(kind: AnnotatedKind): Promise<Array<Record<string, unknown>>> {
+    const method = `${kind}/list`;
+    const listed = await listAllPages(
+      method,
       async (cursor) => {
-        const result = await this.request('tools/list', cursor ? { cursor } : {});
+        const result = await this.request(method, cursor ? { cursor } : {});
         return {
-          items: Array.isArray(result['tools']) ? (result['tools'] as Array<Record<string, unknown>>) : [],
+          items: Array.isArray(result[kind]) ? (result[kind] as Array<Record<string, unknown>>) : [],
           nextCursor: typeof result['nextCursor'] === 'string' ? result['nextCursor'] : undefined,
         };
       },
       (message) => new McpStatelessError(-32603, message),
     );
 
-    const usable: Array<Record<string, unknown>> = [];
-    for (const tool of tools) {
-      const validation = validateHeaderParams(tool['inputSchema']);
-      if (!validation.valid) {
-        this.warn(`Rejecting tool "${String(tool['name'])}": ${validation.reason}`);
-        continue;
-      }
-      this.toolSchemas.set(String(tool['name']), tool['inputSchema']);
-      usable.push(tool);
-    }
-    return usable;
+    return listed.filter((definition) => {
+      const name = String(definition['name']);
+      const { valid, reason } = this.registerInputSchema(kind, name, definition['inputSchema']);
+      if (!valid) this.warn(`Rejecting ${kind === 'tools' ? 'tool' : 'event'} "${name}": ${reason}`);
+      return valid;
+    });
+  }
+
+  /**
+   * Remember the input schema of a tool or an event type: later requests that name it repeat its `x-mcp-header`
+   * arguments as `Mcp-Param-*` headers. `listTools()` and `listEvents()` do this for all they list. A schema with an
+   * invalid annotation is not remembered, and the answer names the reason: the spec wants its tool or event unused.
+   */
+  registerInputSchema(kind: 'tools' | 'events', name: string, inputSchema: unknown): HeaderParamValidation {
+    const validation = validateHeaderParams(inputSchema);
+    if (validation.valid) this.inputSchemas[kind].set(name, inputSchema);
+    else this.inputSchemas[kind].delete(name);
+    return validation;
   }
 
   async callTool(name: string, args: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
@@ -231,7 +265,7 @@ export class McpStatelessClient {
       // MUST be echoed back verbatim, and MUST be omitted when the server sent none.
       if (carriedState !== undefined) attemptParams['requestState'] = carriedState;
 
-      const result = await this.send(method, attemptParams);
+      const result = await this.withListedSchema(method, params, () => this.send(method, attemptParams));
 
       const resultType = result['resultType'];
 
@@ -404,6 +438,93 @@ export class McpStatelessClient {
     return { acknowledged: await acknowledged, close: () => controller.abort() };
   }
 
+  /**
+   * Send a request whose answer stays open, such as `events/stream`: each of its notifications goes to `onNotification`,
+   * and the result comes with its last message, or empty when the server ends it without one. It has no deadline, so
+   * `signal` ends one that went silent, and then rejects.
+   */
+  async stream(
+    method: string,
+    params: Record<string, unknown>,
+    onNotification: (notification: { method: string; params?: Record<string, unknown> }) => void,
+    signal: AbortSignal,
+  ): Promise<Record<string, unknown>> {
+    return this.withListedSchema(method, params, () => this.holdStream(method, params, onNotification, signal));
+  }
+
+  private async holdStream(
+    method: string,
+    params: Record<string, unknown>,
+    onNotification: (notification: { method: string; params?: Record<string, unknown> }) => void,
+    signal: AbortSignal,
+  ): Promise<Record<string, unknown>> {
+    const id = this.nextId++;
+    const { body, headers } = this.buildRequest(method, params, id);
+    // Ends the connection once the answer is there, also when the server leaves it open
+    const answered = new AbortController();
+    let answer: JsonRpcResponse | undefined;
+    try {
+      const response = await fetchWithinOrigin(
+        this.options.url,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+          signal: AbortSignal.any([signal, answered.signal]),
+        },
+        this.fetchImpl,
+      );
+      if (!response.ok) throw await this.httpError(response);
+      const isStream = response.headers.get('content-type')?.includes('text/event-stream');
+      if (!isStream || !response.body) {
+        answer = JSON.parse((await this.readText(response)) || '{}') as JsonRpcResponse;
+      } else {
+        await this.pumpSse(response.body, (message) => {
+          if (answer) return;
+          if (typeof message['method'] === 'string') {
+            onNotification(message as { method: string; params?: Record<string, unknown> });
+          } else if (message['id'] === id) {
+            answer = message as JsonRpcResponse;
+            answered.abort();
+          }
+        });
+      }
+    } catch (error) {
+      if (!answer) throw error;
+    }
+    signal.throwIfAborted();
+    if (answer?.error) throw new McpStatelessError(answer.error.code, answer.error.message, answer.error.data);
+    return answer?.result ?? {};
+  }
+
+  /**
+   * Send a request, and once more when the server refuses its headers and lists another input schema by now: headers made
+   * from an older schema do not match. Such a request was refused before it ran.
+   */
+  private async withListedSchema(
+    method: string,
+    params: Record<string, unknown>,
+    send: () => Promise<Record<string, unknown>>,
+  ): Promise<Record<string, unknown>> {
+    try {
+      return await send();
+    } catch (error) {
+      const kind = annotatedKindOf(method);
+      const refused = error instanceof McpStatelessError && error.code === MCP_20260728_ERROR_CODES.headerMismatch;
+      if (!kind || !refused) throw error;
+
+      const earlier = JSON.stringify(this.inputSchemaOf(method, params));
+      await this.listAnnotated(kind).catch(() => undefined);
+      if (JSON.stringify(this.inputSchemaOf(method, params)) === earlier) throw error;
+      return send();
+    }
+  }
+
+  private inputSchemaOf(method: string, params: Record<string, unknown>): unknown {
+    const kind = annotatedKindOf(method);
+    return kind && this.inputSchemas[kind].get(String(params['name']));
+  }
+
   /** Build and issue one JSON-RPC request, returning its result. */
   private async send(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
     // Each retry MUST use a NEW id — the spec treats the retry as an
@@ -443,40 +564,27 @@ export class McpStatelessClient {
     params: Record<string, unknown>,
     id: number,
   ): { body: Record<string, unknown>; headers: Record<string, string> } {
+    const callerMeta = params['_meta'] as Record<string, unknown> | undefined;
     const meta: Record<string, unknown> = {
+      ...callerMeta,
+      // After the caller's own, which cannot speak for this connection
       [MCP_20260728_META.protocolVersion]: PROTOCOL_2026_07_28,
       [MCP_20260728_META.clientInfo]: this.options.clientInfo ?? DEFAULT_CLIENT_INFO,
       [MCP_20260728_META.clientCapabilities]: this.options.capabilities ?? {},
     };
     if (this.options.logLevel) meta[MCP_20260728_META.logLevel] = this.options.logLevel;
+    else delete meta[MCP_20260728_META.logLevel];
 
     const body = { jsonrpc: '2.0', id, method, params: { ...params, _meta: meta } };
 
-    const headers: Record<string, string> = {
+    const headers = {
+      ...this.options.headers,
       'content-type': 'application/json',
       accept: 'application/json, text/event-stream',
-      'MCP-Protocol-Version': PROTOCOL_2026_07_28,
-      'Mcp-Method': method,
-      ...(this.options.headers ?? {}),
+      ...buildMcpRequestHeaders({ method, params }, this.inputSchemaOf(method, params)),
     };
 
-    const name = this.deriveName(method, params);
-    if (name !== undefined) headers['Mcp-Name'] = encodeHeaderValue(name);
-
-    if (method === 'tools/call' && typeof params['name'] === 'string') {
-      Object.assign(
-        headers,
-        buildParamHeaders(this.toolSchemas.get(params['name'] as string), params['arguments'], encodeHeaderValue),
-      );
-    }
-
     return { body, headers };
-  }
-
-  private deriveName(method: string, params: Record<string, unknown>): string | undefined {
-    if (NAME_FROM_PARAMS_NAME.includes(method) && typeof params['name'] === 'string') return params['name'] as string;
-    if (NAME_FROM_PARAMS_URI.includes(method) && typeof params['uri'] === 'string') return params['uri'] as string;
-    return undefined;
   }
 
   /**
@@ -491,7 +599,11 @@ export class McpStatelessClient {
     const text = await this.readText(response).catch(() => '');
     let rpcError: JsonRpcResponse['error'];
     try {
-      rpcError = (JSON.parse(text) as JsonRpcResponse).error;
+      const { error } = JSON.parse(text) as { error?: Partial<NonNullable<JsonRpcResponse['error']>> | string };
+      // A gateway or an OAuth layer answers an `error` of another shape, which is told as the body
+      if (typeof error === 'object' && typeof error?.code === 'number') {
+        rpcError = { code: error.code, message: String(error.message ?? ''), data: error.data };
+      }
     } catch {
       rpcError = undefined;
     }
@@ -625,7 +737,7 @@ export class McpStatelessClient {
   }
 
   private warn(message: string): void {
-    console.warn(`[McpStatelessClient] ${message}`);
+    console.warn(escapeControlCharacters(`[McpStatelessClient] ${message}`));
   }
 }
 

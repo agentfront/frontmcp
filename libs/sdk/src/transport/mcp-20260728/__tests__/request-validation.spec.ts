@@ -202,7 +202,7 @@ describe('validate20260728Request', () => {
         query: { type: 'string' },
       },
     };
-    const lookupToolSchema = () => schema;
+    const lookupInputSchema = () => schema;
 
     const call = (args: Record<string, unknown>) => request('tools/call', { name: 'q', arguments: args });
     const base = { 'mcp-method': 'tools/call', 'mcp-name': 'q' };
@@ -212,7 +212,7 @@ describe('validate20260728Request', () => {
         validate20260728Request({
           headers: headers({ ...base, 'mcp-param-region': 'us-west1' }),
           body: call({ region: 'us-west1', query: 'x' }),
-          lookupToolSchema,
+          lookupInputSchema,
         }),
       ).toMatchObject({ ok: true });
     });
@@ -222,7 +222,7 @@ describe('validate20260728Request', () => {
         validate20260728Request({
           headers: headers({ ...base, 'mcp-param-region': 'eu-central1' }),
           body: call({ region: 'us-west1', query: 'x' }),
-          lookupToolSchema,
+          lookupInputSchema,
         }),
       ).toMatchObject({ ok: false, error: { code: MCP_20260728_ERROR_CODES.headerMismatch } });
     });
@@ -232,14 +232,14 @@ describe('validate20260728Request', () => {
         validate20260728Request({
           headers: headers(base),
           body: call({ region: 'us-west1', query: 'x' }),
-          lookupToolSchema,
+          lookupInputSchema,
         }),
       ).toMatchObject({ ok: false, error: { code: MCP_20260728_ERROR_CODES.headerMismatch } });
     });
 
     it('expects no header when the argument is absent', () => {
       expect(
-        validate20260728Request({ headers: headers(base), body: call({ query: 'x' }), lookupToolSchema }),
+        validate20260728Request({ headers: headers(base), body: call({ query: 'x' }), lookupInputSchema }),
       ).toMatchObject({ ok: true });
     });
 
@@ -248,7 +248,7 @@ describe('validate20260728Request', () => {
         validate20260728Request({
           headers: headers({ ...base, 'mcp-param-region': 'us-west1' }),
           body: call({ query: 'x' }),
-          lookupToolSchema,
+          lookupInputSchema,
         }),
       ).toMatchObject({ ok: false, error: { code: MCP_20260728_ERROR_CODES.headerMismatch } });
     });
@@ -258,7 +258,7 @@ describe('validate20260728Request', () => {
         validate20260728Request({
           headers: headers(base),
           body: call({ region: 'us-west1' }),
-          lookupToolSchema: () => null,
+          lookupInputSchema: () => null,
         }),
       ).toMatchObject({ ok: true });
     });

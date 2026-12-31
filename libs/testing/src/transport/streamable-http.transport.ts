@@ -70,7 +70,8 @@ export class StreamableHttpTransport implements McpTransport {
   private subscriptionStream?: AbortController;
   private readonly protocolVersion?: string;
   private readonly requestMeta: Record<string, unknown>;
-  private readonly toolInputSchemas = new Map<string, unknown>();
+  /** What `tools/list` and `events/list` said, by method prefix and name. */
+  private readonly inputSchemas = new Map<string, unknown>();
 
   constructor(config: TransportConfig) {
     this.config = {
@@ -270,7 +271,7 @@ export class StreamableHttpTransport implements McpTransport {
         }
       }
 
-      if (stateless && message.method === 'tools/list') this.rememberToolInputSchemas(jsonResponse.result);
+      if (stateless) this.rememberInputSchemas(message.method, jsonResponse.result);
 
       // Process response through interceptors
       if (this.interceptors) {
@@ -648,11 +649,15 @@ export class StreamableHttpTransport implements McpTransport {
     }
   }
 
-  private rememberToolInputSchemas(result: unknown): void {
-    const tools = (result as { tools?: unknown } | undefined)?.tools;
-    if (!Array.isArray(tools)) return;
-    for (const tool of tools as Array<{ name?: unknown; inputSchema?: unknown } | null>) {
-      if (typeof tool?.name === 'string') this.toolInputSchemas.set(tool.name, tool.inputSchema);
+  private rememberInputSchemas(method: string, result: unknown): void {
+    if (method !== 'tools/list' && method !== 'events/list') return;
+    const kind = method === 'tools/list' ? 'tools' : 'events';
+    const listed = (result as Record<string, unknown> | undefined)?.[kind];
+    if (!Array.isArray(listed)) return;
+    for (const definition of listed as Array<{ name?: unknown; inputSchema?: unknown } | null>) {
+      if (typeof definition?.name === 'string') {
+        this.inputSchemas.set(`${kind}/${definition.name}`, definition.inputSchema);
+      }
     }
   }
 
@@ -961,11 +966,9 @@ export class StreamableHttpTransport implements McpTransport {
     }
 
     if (stateless) {
-      const toolName = message?.params?.['name'];
-      Object.assign(
-        headers,
-        revisionHeaders(message, typeof toolName === 'string' ? this.toolInputSchemas.get(toolName) : undefined),
-      );
+      const kind = message?.method.split('/')[0];
+      const inputSchema = this.inputSchemas.get(`${kind}/${String(message?.params?.['name'])}`);
+      Object.assign(headers, revisionHeaders(message, inputSchema));
     }
 
     // Add custom headers from config (allow override even in public mode)
