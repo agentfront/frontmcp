@@ -128,6 +128,46 @@ describe('McpStatelessClient: headers', () => {
     expect(sent.map(({ method }) => method)).toEqual(['tools/list', 'tools/call', 'tools/list']);
   });
 
+  it('calls once more when another listing brought the new schema while the call was under way', async () => {
+    let serverLists = marked('Area');
+    const { client, sent } = clientOf(({ method, headers }) => {
+      if (method === 'tools/list') return { result: { tools: [{ name: 'query', inputSchema: serverLists }] } };
+      if (headers['mcp-param-region']) return { result: { content: [] } };
+      return { error: { code: -32020, message: 'Header mismatch' } };
+    });
+    await client.listTools();
+    serverLists = marked('Region');
+
+    const call = client.callTool('query', { region: 'west' });
+    client.registerInputSchema('tools', 'query', serverLists);
+
+    await expect(call).resolves.toEqual({ content: [] });
+    expect(sent.filter(({ method }) => method === 'tools/call')).toHaveLength(2);
+  });
+
+  it('does not call again once the list has the tool with an invalid annotation', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let serverLists = marked('Region');
+    const { client, sent } = clientOf(({ method }) =>
+      method === 'tools/list'
+        ? { result: { tools: [{ name: 'query', inputSchema: serverLists }] } }
+        : { error: { code: -32020, message: 'Header mismatch' } },
+    );
+    await client.listTools();
+    serverLists = marked('not a token');
+
+    await expect(client.callTool('query', { region: 'west' })).rejects.toMatchObject({ code: -32020 });
+    expect(sent.map(({ method }) => method)).toEqual(['tools/list', 'tools/call', 'tools/list']);
+  });
+
+  it('leaves a name that is no text to the server', async () => {
+    const { client, sent } = clientOf(() => ({ error: { code: -32602, message: 'Invalid name' } }));
+    const name = { toString: null };
+
+    await expect(client.request('tools/call', { name })).rejects.toMatchObject({ code: -32602 });
+    expect(sent[0].params['name']).toEqual(name);
+  });
+
   it('does not send a call again that failed for another reason', async () => {
     const { client, sent } = clientOf(() => ({ error: { code: -32603, message: 'Failed' } }));
     await expect(client.callTool('query')).rejects.toBeInstanceOf(McpStatelessError);

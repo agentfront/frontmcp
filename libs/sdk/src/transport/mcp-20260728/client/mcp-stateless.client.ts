@@ -506,6 +506,8 @@ export class McpStatelessClient {
     params: Record<string, unknown>,
     send: () => Promise<Record<string, unknown>>,
   ): Promise<Record<string, unknown>> {
+    // Read now: another listing can replace it before the answer comes
+    const sentWith = JSON.stringify(this.inputSchemaOf(method, params));
     try {
       return await send();
     } catch (error) {
@@ -513,16 +515,18 @@ export class McpStatelessClient {
       const refused = error instanceof McpStatelessError && error.code === MCP_20260728_ERROR_CODES.headerMismatch;
       if (!kind || !refused) throw error;
 
-      const earlier = JSON.stringify(this.inputSchemaOf(method, params));
       await this.listAnnotated(kind).catch(() => undefined);
-      if (JSON.stringify(this.inputSchemaOf(method, params)) === earlier) throw error;
+      const listed = this.inputSchemaOf(method, params);
+      // None is known of one the client does not use, as its annotations are invalid
+      if (listed === undefined || JSON.stringify(listed) === sentWith) throw error;
       return send();
     }
   }
 
   private inputSchemaOf(method: string, params: Record<string, unknown>): unknown {
     const kind = annotatedKindOf(method);
-    return kind && this.inputSchemas[kind].get(String(params['name']));
+    const { name } = params;
+    return kind && typeof name === 'string' ? this.inputSchemas[kind].get(name) : undefined;
   }
 
   /** Build and issue one JSON-RPC request, returning its result. */
