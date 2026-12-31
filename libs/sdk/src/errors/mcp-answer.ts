@@ -19,12 +19,7 @@
  * @module errors/mcp-answer
  */
 
-import {
-  MCP_20260728_ERROR_CODES,
-  type CallToolResult,
-  type InputRequests,
-  type UploadTarget,
-} from '@frontmcp/protocol';
+import type { CallToolResult, InputRequests, UploadTarget } from '@frontmcp/protocol';
 import {
   escapeControlCharacters,
   isFrameworkProtocolError,
@@ -349,8 +344,8 @@ function withProtocolCode(code: number, protocolVersion: string | undefined): nu
 
 /** HTTP 400 for a missing client capability and for headers that disagree with the body (2026-07-28), else 200. */
 function httpStatusOf(code: number): number {
-  const { missingRequiredClientCapability, headerMismatch } = MCP_20260728_ERROR_CODES;
-  return code === missingRequiredClientCapability || code === headerMismatch ? 400 : 200;
+  const { MISSING_REQUIRED_CLIENT_CAPABILITY, HEADER_MISMATCH } = MCP_ERROR_CODES;
+  return code === MISSING_REQUIRED_CLIENT_CAPABILITY || code === HEADER_MISMATCH ? 400 : 200;
 }
 
 /**
