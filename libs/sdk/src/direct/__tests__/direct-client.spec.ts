@@ -1274,6 +1274,17 @@ describe('DirectClientImpl', () => {
       expect(entry.resources).toEqual({ assets: join(baseDir, 'docs') });
     });
 
+    it('keeps a folder that the skill declares outside its own, whatever the names above it', async () => {
+      const [baseDir, outside] = [join(workDir, 'skill'), join(workDir, '.local', 'docs')];
+      for (const dir of [baseDir, outside]) await ensureDir(dir);
+      await symlink(outside, join(baseDir, 'linked'));
+      const resources = { references: outside, examples: '../.local/docs', assets: './linked' };
+
+      const [entry] = await collect([skillStub({ name: 'greeting', instructions: 'Hi', baseDir, resources })]);
+
+      expect(entry.resources).toEqual({ references: outside, examples: outside });
+    });
+
     it('leaves content unset when a non-file skill fails to load, instead of throwing', async () => {
       const skill = skillStub({
         name: 'remote',

@@ -23,6 +23,7 @@ import { createSkillEntryResolver } from '../skill-entry.resolver';
 import { externalSkillEntry } from '../skill-external-entry';
 import { skillFiles } from '../skill-files';
 import { isSkillServable } from '../skill-filter.helper';
+import { isInside } from '../skill-hidden-files';
 import { parseSkillMdFrontmatter } from '../skill-md-parser';
 import type { SkillInstance } from '../skill.instance';
 import { serializeSkillMd } from './sep-2640.builders';
@@ -619,19 +620,4 @@ function guessMimeType(filePath: string): string {
   if (lower.endsWith('.png')) return 'image/png';
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
   return 'application/octet-stream';
-}
-
-/**
- * Path-traversal guard: returns true iff `child` is inside `parent`.
- *
- * Normalises both sides to POSIX separators before the prefix check so
- * the guard works on Windows where `pathResolve()` returns
- * `C:\skill\assets\logo.png` and a hard-coded `/` separator would
- * mis-classify legitimate child paths as escapes.
- */
-function isInside(child: string, parent: string): boolean {
-  const normChild = child.replace(/\\/g, '/');
-  const normParent = parent.replace(/\\/g, '/');
-  const parentPrefix = normParent.endsWith('/') ? normParent : `${normParent}/`;
-  return normChild === normParent || normChild.startsWith(parentPrefix);
 }

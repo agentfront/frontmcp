@@ -287,7 +287,7 @@ A relative path resolves against the directory of the file that calls `skillDir(
 
 What clients get of the folder (since 2.0):
 
-- Names that begin with a dot are not published, in no folder of the skill, and neither is a link that leads to one (BC2-493). The start warns with their number. Builds and installs leave them out too.
+- Names that begin with a dot are not published, in no folder of the skill, and neither is a link that leads to one (BC2-493). A folder that `resources` names outside the skill is published, whatever the names above it. The start warns with their number. Builds and installs leave them out too.
 - Each other file is sent as it is on disk, and the entry in `skills/list` has the digest of those bytes. Text that is not UTF-8 is sent as a `blob`.
 - Frontmatter follows YAML 1.2: a date stays text. `metadata` maps strings to strings, so quote a version: `version: '1.0'`. The log warns about an entry that clients refuse.
 - Clients need only accept 512 files and 16 MiB per skill.

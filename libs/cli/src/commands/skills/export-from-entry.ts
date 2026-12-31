@@ -94,11 +94,17 @@ async function filesUnder(root: string): Promise<{ files: Array<{ name: string; 
   return { files, outside };
 }
 
-/** Whether a name in the path from the skill folder `skillDir` to `dir`, links followed, begins with a dot. */
+/**
+ * Whether a name in the path from the skill folder `skillDir` to `dir`, links followed, begins with a dot. A folder
+ * outside `skillDir` is one that the author named in the declaration, so its path hides nothing.
+ */
 async function isHiddenFolder(skillDir: string, dir: string): Promise<boolean> {
-  if (isHiddenBelow(path.resolve(skillDir), path.resolve(dir))) return true;
+  const isInSkill = isWithin(path.resolve(dir), path.resolve(skillDir));
+  if (isInSkill && isHiddenBelow(path.resolve(skillDir), path.resolve(dir))) return true;
   const realSkillDir = await realpath(skillDir).catch(() => undefined);
-  return realSkillDir !== undefined && isHiddenBelow(realSkillDir, await realpath(dir));
+  if (realSkillDir === undefined) return false;
+  const realDir = await realpath(dir);
+  return (isInSkill || isWithin(realDir, realSkillDir)) && isHiddenBelow(realSkillDir, realDir);
 }
 
 /** `copy` with the entry named `to` in its marker, where it was rendered with `from`. */

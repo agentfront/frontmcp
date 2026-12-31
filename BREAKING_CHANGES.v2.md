@@ -7841,7 +7841,7 @@ await client.callTool('export', {}, { maxWaitMs: 60_000 });
 
 **Package:** `@frontmcp/sdk, @frontmcp/skill-bundles, frontmcp` | **Category:** change | **Severity:** medium
 
-In 2.0 a file or folder whose name begins with a dot stays out of a skill: of its entry in `skills/list` and `skills/get`, of `resources/read` and `resources/directory/read`, of the references and examples that `skills/load` names, of a Worker's bundle, and of what `frontmcp build`, `<bin> install`, `frontmcp skills install` and `frontmcp skills export` copy. So does a link that leads to one. The official MCP server package leaves them out too.
+In 2.0 a file or folder whose name begins with a dot stays out of a skill: of its entry in `skills/list` and `skills/get`, of `resources/read` and `resources/directory/read`, of the references and examples that `skills/load` names, of a Worker's bundle, and of what `frontmcp build`, `<bin> install`, `frontmcp skills install` and `frontmcp skills export` copy. So does a link that leads to one. The names above a folder that a skill declares outside its own do not count: the author named that folder. The official MCP server package leaves them out too.
 
 The start warns with the folder and the number of names left out. There is no option to publish them.
 
