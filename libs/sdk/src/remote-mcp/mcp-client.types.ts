@@ -3,6 +3,7 @@
  * @description Types for MCP client connections to remote servers
  */
 
+import type { JWK } from '@frontmcp/auth';
 import {
   type AuthInfo,
   type CallToolRequest,
@@ -229,8 +230,10 @@ export type McpRemoteAuthConfig =
       mode: 'oauth';
       /** OAuth client id at the remote's authorization server */
       clientId?: string;
-      /** OAuth client secret, required with `clientId` */
+      /** OAuth client secret; a `clientId` needs this or `clientKey` */
       clientSecret?: string;
+      /** The client's private key, which signs a new assertion for each token request (`private_key_jwt`) */
+      clientKey?: JWK;
       /** Space-separated scopes to ask for */
       scope?: string;
       /** Token endpoint; default: the one the remote's authorization server publishes */

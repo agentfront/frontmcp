@@ -599,6 +599,8 @@ export {
 export * from './options';
 export * from './assertion-grants';
 export * from './id-jag';
+export type { IdJagSubjectTokenType } from './id-jag/id-jag.client';
+export * from './token-request';
 export * from './dpop';
 
 // ============================================

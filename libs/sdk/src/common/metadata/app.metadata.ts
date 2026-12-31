@@ -1,3 +1,4 @@
+import type { JWK } from '@frontmcp/auth';
 import { authOptionsSchema } from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import type { AuthInfo } from '@frontmcp/protocol';
@@ -470,13 +471,22 @@ export type RemoteAuthConfig =
        * secret is never sent to a server the remote names elsewhere. The token request names the remote as its
        * `resource` (RFC 8707). A token that can't be had fails with `RemoteAuthError`.
        *
-       * Without `clientId` and `clientSecret`, no credentials are sent, and the server logs a warning.
+       * The client authenticates with `clientSecret`, or with `clientKey`: exactly one of them. Without `clientId`, no
+       * credentials are sent, and the server logs a warning.
        */
       mode: 'oauth';
       /** OAuth client id at the remote's authorization server */
       clientId?: string;
-      /** OAuth client secret, required with `clientId`. Read it from the environment, not from source. */
+      /** OAuth client secret. Read it from the environment, not from source. */
       clientSecret?: string;
+      /**
+       * The private key of the client, instead of a `clientSecret`: an RSA (2048 bits or more), EC or Ed25519 JWK whose
+       * public half is registered at the remote's authorization server. Each token request carries a new JWT signed with
+       * it (`private_key_jwt`), valid for 60 seconds at that server only. The algorithm is the key's `alg`, else the
+       * usual one of its type. Needs the server's metadata, so set `issuer` beside a `tokenUrl`. Read it from a secret
+       * store, not from source.
+       */
+      clientKey?: JWK;
       /** Space-separated scopes to ask for */
       scope?: string;
       /** Token endpoint URL; default: the one the remote's authorization server publishes */
@@ -668,6 +678,15 @@ const remoteStaticCredentialsSchema = z.object({
   headerName: z.string().optional(),
 });
 
+/** A private RSA, EC or OKP JWK; the connection checks the rest of the key when the server starts. */
+const clientKeySchema = z.custom<JWK>(
+  (value) => {
+    const { kty, d } = (value ?? {}) as Partial<JWK>;
+    return (kty === 'RSA' || kty === 'EC' || kty === 'OKP') && typeof d === 'string' && d.length > 0;
+  },
+  { message: 'it must be a private RSA, EC or Ed25519 JWK' },
+);
+
 const remoteAuthConfigSchema = z.discriminatedUnion('mode', [
   z.object({
     mode: z.literal('static'),
@@ -691,12 +710,26 @@ const remoteAuthConfigSchema = z.discriminatedUnion('mode', [
       mode: z.literal('oauth'),
       clientId: z.string().min(1).optional(),
       clientSecret: z.string().min(1).optional(),
+      clientKey: clientKeySchema.optional(),
       scope: z.string().optional(),
       tokenUrl: z.string().url().optional(),
       issuer: z.string().url().optional(),
     })
-    .refine((auth) => (auth.clientId === undefined) === (auth.clientSecret === undefined), {
-      message: 'remoteAuth oauth needs both clientId and clientSecret, or neither',
+    .refine(
+      (auth) => auth.clientKey !== undefined || (auth.clientId === undefined) === (auth.clientSecret === undefined),
+      {
+        message: 'remoteAuth oauth needs both clientId and clientSecret, or neither',
+      },
+    )
+    .refine(
+      (auth) => auth.clientKey === undefined || (auth.clientId !== undefined && auth.clientSecret === undefined),
+      {
+        message: 'remoteAuth oauth takes clientKey with a clientId, instead of a clientSecret',
+      },
+    )
+    .refine((auth) => auth.clientKey === undefined || auth.tokenUrl === undefined || auth.issuer !== undefined, {
+      message:
+        'remoteAuth oauth needs issuer beside tokenUrl for a clientKey: a client assertion names the issuer it is for',
     }),
   z.object({
     mode: z.literal('wag'),

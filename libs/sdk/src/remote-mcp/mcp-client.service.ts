@@ -1194,12 +1194,13 @@ export class McpClientService {
     const { appId, auth } = request;
     if (auth?.mode === 'wag') return new RemoteWagTokenSource(appId, request.url, auth, { logger: this.logger });
     if (auth?.mode !== 'oauth') return undefined;
-    if (auth.clientId === undefined || auth.clientSecret === undefined) {
+    const { clientId, clientSecret, clientKey, scope, tokenUrl, issuer } = auth;
+    if (clientId === undefined || (clientSecret === undefined && clientKey === undefined)) {
       this.logger.warn(`remoteAuth oauth for ${appId} has no clientId and clientSecret, so no credentials are sent`);
       return undefined;
     }
-    const { clientId, clientSecret, scope, tokenUrl, issuer } = auth;
-    return new RemoteOAuthTokenSource(appId, request.url, { clientId, clientSecret, scope, tokenUrl, issuer });
+    const credentials = { clientId, clientSecret, clientKey, scope, tokenUrl, issuer };
+    return new RemoteOAuthTokenSource(appId, request.url, credentials);
   }
 
   /** The `fetch` a transport to the remote sends through, with the connection's access token when it has one. */

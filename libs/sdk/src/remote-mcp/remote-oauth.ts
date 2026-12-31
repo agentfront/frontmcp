@@ -1,6 +1,12 @@
-import { providerAddressProblem } from '@frontmcp/auth';
+import {
+  authenticateTokenRequest,
+  ClientAssertionKey,
+  providerAddressProblem,
+  takesSecretInBody,
+  type JWK,
+} from '@frontmcp/auth';
 import { type AuthInfo } from '@frontmcp/protocol';
-import { base64Encode, fetchWithoutRedirect, readTextWithLimit, SharedRun, shownAddress } from '@frontmcp/utils';
+import { fetchWithoutRedirect, readTextWithLimit, SharedRun, shownAddress } from '@frontmcp/utils';
 
 import { RemoteAuthError } from '../errors/remote.errors';
 import { DEFAULT_MAX_RESPONSE_BYTES } from '../transport/mcp-20260728/client/mcp-stateless.client';
@@ -10,7 +16,9 @@ import { withHeaders, type RemoteTokenSource } from './remote-request-headers';
 /** The client credentials a remote app authenticates with (`remoteAuth: { mode: 'oauth', clientId, clientSecret }`). */
 export interface RemoteOAuthClientCredentials {
   clientId: string;
-  clientSecret: string;
+  clientSecret?: string;
+  /** The private key the client signs its assertions with, instead of a `clientSecret`. */
+  clientKey?: JWK;
   scope?: string;
   tokenUrl?: string;
   issuer?: string;
@@ -24,6 +32,10 @@ const ANSWER_TIMEOUT_MS = 30_000;
 /** How long finding the token endpoint may take, over all addresses that are tried. */
 export const METADATA_TIMEOUT_MS = 60_000;
 
+/** Why `clientKey` with `tokenUrl` alone is refused: the assertion's audience would be a guess. */
+export const CLIENT_KEY_NEEDS_ISSUER =
+  'remoteAuth.clientKey needs remoteAuth.issuer beside remoteAuth.tokenUrl: a client assertion names the issuer it is for';
+
 interface CachedToken {
   accessToken: string;
   expiresAt?: number;
@@ -32,7 +44,9 @@ interface CachedToken {
 interface TokenEndpoint {
   url: string;
   resource: string;
-  postsSecret: boolean;
+  secretInBody: boolean;
+  /** The authorization server's issuer as its metadata names it; unknown behind a `tokenUrl` alone. */
+  issuer?: string;
 }
 
 /**
@@ -43,17 +57,23 @@ interface TokenEndpoint {
  * remote as its `resource` (RFC 8707): the remote's URL, or its origin when the remote's metadata names that.
  * Metadata requests follow redirects only within the origin they were sent to. In production the remote, the issuer and
  * the token endpoint must be https, or http on a loopback address.
+ * With a `clientKey`, each token request carries a new assertion for the issuer the metadata names (RFC 7523, RFC 10070).
  */
 export class RemoteOAuthTokenSource implements RemoteTokenSource {
   private endpoint?: TokenEndpoint;
   private token?: CachedToken;
   private tokenRequest = new SharedRun<CachedToken>();
+  private readonly clientKey?: ClientAssertionKey;
 
   constructor(
     private readonly appId: string,
     private readonly remoteUrl: string,
     private readonly credentials: RemoteOAuthClientCredentials,
-  ) {}
+  ) {
+    const { clientKey, issuer, tokenUrl } = credentials;
+    if (clientKey && tokenUrl && !issuer) throw new RemoteAuthError(appId, CLIENT_KEY_NEEDS_ISSUER);
+    this.clientKey = clientKey && remoteClientKey(appId, clientKey, 'remoteAuth.clientKey');
+  }
 
   /** The `Authorization` header value for the next request: the cached token, or a new one once it is about to expire. */
   async authorization(): Promise<string> {
@@ -104,13 +124,7 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
       'content-type': 'application/x-www-form-urlencoded',
       accept: 'application/json',
     };
-    if (endpoint.postsSecret) {
-      body.set('client_id', clientId);
-      body.set('client_secret', clientSecret);
-    } else {
-      const pair = `${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret)}`;
-      headers['authorization'] = `Basic ${base64Encode(new TextEncoder().encode(pair))}`;
-    }
+    await authenticateTokenRequest({ headers, body }, { clientId, clientSecret, clientKey: this.clientKey }, endpoint);
 
     const response = await fetchWithoutRedirect(endpoint.url, {
       method: 'POST',
@@ -140,6 +154,9 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
     this.assertAddress('the remote URL', this.remoteUrl);
     if (configuredTokenUrl) this.assertAddress('remoteAuth.tokenUrl', configuredTokenUrl);
     else if (configuredIssuer) this.assertAddress('remoteAuth.issuer', configuredIssuer);
+    const notSentElsewhere = this.clientKey
+      ? 'no client assertion goes there; set remoteAuth.issuer to the server your client key is for'
+      : 'the client secret is not sent there; set remoteAuth.issuer (or remoteAuth.tokenUrl) to the server your client credentials are for';
     const remote = new URL(this.remoteUrl);
     const endsAt = Date.now() + METADATA_TIMEOUT_MS;
     const resourceMetadata = await firstJson(wellKnownUrls(remote, 'oauth-protected-resource'), undefined, endsAt);
@@ -150,7 +167,7 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
         `the remote's protected resource metadata names the resource ${resource}, which is not the configured address or ${remote.origin}, so no token is asked for it`,
       );
     }
-    if (configuredTokenUrl) return { url: configuredTokenUrl, resource, postsSecret: false };
+    if (configuredTokenUrl && !this.clientKey) return { url: configuredTokenUrl, resource, secretInBody: false };
 
     const servers = resourceMetadata?.['authorization_servers'];
     const namedByRemote = Array.isArray(servers) && typeof servers[0] === 'string' ? servers[0] : undefined;
@@ -158,7 +175,7 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
     if (!configuredIssuer && !isOnOrigin(named, remote.origin)) {
       throw new RemoteAuthError(
         this.appId,
-        `the remote names the authorization server ${named}, which is not on ${remote.origin}, so the client secret is not sent there; set remoteAuth.issuer (or remoteAuth.tokenUrl) to the server your client credentials are for`,
+        `the remote names the authorization server ${named}, which is not on ${remote.origin}, so ${notSentElsewhere}`,
       );
     }
     const issuer = new URL(configuredIssuer ?? named);
@@ -172,24 +189,40 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
       (metadata) => isSameUrl(metadata['issuer'], expectedIssuer),
       endsAt,
     );
-    const tokenUrl = serverMetadata?.['token_endpoint'];
+    const unsupported = serverMetadata && this.clientKey?.unsupportedBy(serverMetadata);
+    if (unsupported) {
+      throw new RemoteAuthError(this.appId, `the authorization server ${expectedIssuer} ${unsupported}`);
+    }
+    const tokenUrl = (serverMetadata && configuredTokenUrl) ?? serverMetadata?.['token_endpoint'];
     if (typeof tokenUrl !== 'string') {
+      const remedy = this.clientKey ? '' : '; set remoteAuth.tokenUrl';
       throw new RemoteAuthError(
         this.appId,
-        `no token endpoint found for ${issuer.href} (metadata whose issuer is another one is not used); set remoteAuth.tokenUrl`,
+        `no token endpoint found for ${issuer.href} (metadata whose issuer is another one is not used)${remedy}`,
       );
     }
     if (!configuredIssuer && !isOnOrigin(tokenUrl, remote.origin)) {
       throw new RemoteAuthError(
         this.appId,
-        `the authorization server of ${remote.origin} publishes the token endpoint ${tokenUrl}, which is not on that origin, so the client secret is not sent there; set remoteAuth.issuer (or remoteAuth.tokenUrl) to the server your client credentials are for`,
+        `the authorization server of ${remote.origin} publishes the token endpoint ${tokenUrl}, which is not on that origin, so ${notSentElsewhere}`,
       );
     }
     this.assertAddress('the published token endpoint', tokenUrl);
-    const methods = serverMetadata?.['token_endpoint_auth_methods_supported'];
-    const postsSecret =
-      Array.isArray(methods) && !methods.includes('client_secret_basic') && methods.includes('client_secret_post');
-    return { url: tokenUrl, resource, postsSecret };
+    return {
+      url: tokenUrl,
+      resource,
+      secretInBody: takesSecretInBody(serverMetadata),
+      issuer: String(serverMetadata?.['issuer']),
+    };
+  }
+}
+
+/** The key that signs the client assertions of a remote app, from the option at `optionPath`. */
+export function remoteClientKey(appId: string, key: JWK, optionPath: string): ClientAssertionKey {
+  try {
+    return new ClientAssertionKey(key, optionPath);
+  } catch (error) {
+    throw new RemoteAuthError(appId, (error as Error).message);
   }
 }
 
