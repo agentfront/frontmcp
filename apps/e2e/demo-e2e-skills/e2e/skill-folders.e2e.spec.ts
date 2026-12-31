@@ -2,7 +2,7 @@
  * The same skill folders served by FrontMCP and by the official MCP server package, each in a process of its own, and
  * read by FrontMCP's skills client and by the official one, which are independent of each other.
  */
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -110,6 +110,28 @@ describe.each(['FrontMCP', 'the official server'])('skill folders served by %s',
       await expect(client.readResource(`skill://deploy/${path}`)).rejects.toMatchObject({ code: -32602 });
     }
   });
+});
+
+// root reads a file whatever its mode
+const itUnlessRoot = process.getuid?.() === 0 ? it.skip : it;
+
+itUnlessRoot('a skill with a file that FrontMCP cannot read is not listed, and skills/get answers -32603', async () => {
+  const path = 'acme/billing/refunds/references/limits.md';
+  const file = join(folders, path);
+  const client = await frontMcpClient(servers['FrontMCP'].info.baseUrl);
+  const uris = async () => (await client.list()).skills.map((skill) => skill.uri).sort();
+  const uri = 'skill://acme/billing/refunds/SKILL.md';
+  // New content, so that the server reads the file again
+  await writeFile(file, 'Up to 200, for now.');
+  await chmod(file, 0o000);
+  try {
+    expect(await uris()).toEqual(['skill://deploy/SKILL.md']);
+    await expect(client.get(uri)).rejects.toMatchObject({ code: -32603 });
+  } finally {
+    await chmod(file, 0o600);
+    await writeFile(file, FILES[path]);
+  }
+  expect(await uris()).toEqual([uri, 'skill://deploy/SKILL.md']);
 });
 
 it('skill folders served by FrontMCP are listed, read and checked by the official client', async () => {

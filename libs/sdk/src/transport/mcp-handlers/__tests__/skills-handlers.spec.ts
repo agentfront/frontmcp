@@ -42,17 +42,22 @@ describe('Skills MCP Handlers', () => {
     bundleVersionOf: jest.fn(),
   };
 
-  // A registered skill whose files this mock can't read, so skills/list lists it at its path with "dynamic" files
-  const unreadableSkill = (name: string) => ({
+  const registeredSkill = (name: string) => ({
     name,
     metadata: { id: name, name },
     getSkillPathSegments: () => [name],
+    load: async () => ({ name }),
+    getResources: () => undefined,
+    getBaseDir: () => undefined,
+    getPublishedDir: () => undefined,
   });
-  const registerUnreadableSkills = (dropped?: { name: string }) => {
+  const registerSkills = (dropped?: { name: string }) => {
     mockSkillRegistry.findByName.mockImplementation((id: string) =>
-      dropped?.name === id ? dropped : unreadableSkill(id),
+      dropped?.name === id ? dropped : registeredSkill(id),
     );
-    mockSkillRegistry.loadSkill.mockRejectedValue(new Error('no files in this mock'));
+    mockSkillRegistry.loadSkill.mockImplementation(async (id: string) => ({
+      skill: { id, name: id, description: 'd', instructions: 'Steps', tools: [] },
+    }));
   };
 
   // The `skills:filter` flow, which every handler runs registered skills through
@@ -434,7 +439,7 @@ describe('Skills MCP Handlers', () => {
     const nameOf = (entry: { frontmatter: Record<string, unknown> }) => entry.frontmatter['name'];
 
     beforeEach(() => {
-      registerUnreadableSkills();
+      registerSkills();
     });
 
     afterEach(() => {
@@ -586,7 +591,7 @@ describe('Skills MCP Handlers', () => {
     const droppedSkill = { name: 'skill-1', metadata: { id: 'skill-1', name: 'skill-1' } };
 
     beforeEach(() => {
-      registerUnreadableSkills(droppedSkill);
+      registerSkills(droppedSkill);
       mockRunFlowForOutput.mockImplementation(async (_flow: string, input: { skills: Array<{ name: string }> }) => ({
         skills: input.skills.filter((skill) => skill.name !== 'skill-1'),
       }));
@@ -860,7 +865,7 @@ describe('Skills MCP Handlers', () => {
 
     it('lists the skills once they have loaded', async () => {
       notLoadedReason = undefined;
-      registerUnreadableSkills();
+      registerSkills();
       mockSkillRegistry.listSkills.mockResolvedValueOnce({
         skills: [bundleSkill, { id: 'local', name: 'local', description: 'A local skill.' }],
         total: 2,

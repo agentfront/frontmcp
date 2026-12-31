@@ -7,7 +7,7 @@ import 'reflect-metadata';
 
 import { tmpdir } from 'node:os';
 
-import { chmod, joinPath, mkdir, mkdtemp, sha256Hex, writeFile } from '@frontmcp/utils';
+import { joinPath, mkdir, mkdtemp, sha256Hex, writeFile } from '@frontmcp/utils';
 
 import {
   createTestFetchServer,
@@ -20,6 +20,7 @@ import { type Scope } from '../../../scope/scope.instance';
 import { createInMemoryServer } from '../../../transport/in-memory-server';
 import { encodeOffsetCursor } from '../../../transport/mcp-handlers/skills-cursor';
 import { skillDir } from '../../skill-directory-loader';
+import { readSkillFilesWith, skillFiles } from '../../skill-files';
 import { parseSkillMdFrontmatter } from '../../skill-md-parser';
 
 const SKILLS_EXTENSION_ID = 'io.modelcontextprotocol/skills';
@@ -277,39 +278,39 @@ describe('a server with skillsConfig.mcpResources: false', () => {
   });
 });
 
-describe('skills/list with a skill whose files cannot be read', () => {
-  // root reads a file whatever its mode, so the unreadable file can't be made there
-  const itUnlessRoot = process.getuid?.() === 0 ? it.skip : it;
+describe('a skill whose files cannot be read', () => {
+  afterEach(() => readSkillFilesWith());
 
-  itUnlessRoot('lists it with "dynamic" files beside the full entries of the others', async () => {
+  it('is left out of skills/list with a warning, and is an internal error of skills/get', async () => {
     const dir = joinPath(await mkdtemp(joinPath(tmpdir(), 'unreadable-')), 'locked-skill');
     await mkdir(joinPath(dir, 'assets'), { recursive: true });
-    await writeFile(
-      joinPath(dir, 'SKILL.md'),
-      '---\nname: locked-skill\ndescription: One file is unreadable\n---\n\nBody.',
-    );
+    await writeFile(joinPath(dir, 'SKILL.md'), '---\nname: locked-skill\ndescription: One bad file\n---\n\nBody.');
     await writeFile(joinPath(dir, 'assets', 'locked.txt'), 'secret');
-    // Not missing but unreadable: reading it fails with EACCES, which is not a not-found
-    await chmod(joinPath(dir, 'assets', 'locked.txt'), 0o000);
 
     @App({ id: 'desk', name: 'Desk', skills: [ReviewPrSkill, await skillDir(dir)] })
     class DeskApp {}
     const server = await createTestFetchServer({ info: { name: 'locked-skill', version: '1.0.0' }, apps: [DeskApp] });
     const session = await openSession(server);
-
-    const reply = await session.client.request('skills/list', {});
-    const skills = reply.result?.['skills'] as Entry[] | undefined;
-
-    expect(reply.error).toBeUndefined();
-    expect(skills?.find((skill) => skill.frontmatter['name'] === 'locked-skill')).toMatchObject({
-      uri: 'skill://locked-skill/SKILL.md',
-      frontmatter: { name: 'locked-skill', description: 'One file is unreadable' },
-      resources: 'dynamic',
+    const warn = jest.spyOn(scopeOf(server).logger, 'warn');
+    const disk = skillFiles;
+    readSkillFilesWith({
+      ...disk,
+      readFileBuffer: async (path) => {
+        if (path.endsWith('locked.txt')) throw Object.assign(new Error(`EIO: i/o error, ${path}`), { code: 'EIO' });
+        return disk.readFileBuffer(path);
+      },
     });
-    expect(skills?.find((skill) => skill.frontmatter['name'] === 'review-pr')?.resources).toEqual([
-      expect.objectContaining({ uri: 'skill://review-pr/SKILL.md' }),
-    ]);
-    await chmod(joinPath(dir, 'assets', 'locked.txt'), 0o600);
+
+    const listed = await session.client.request('skills/list', {});
+    const got = await session.client.request('skills/get', { uri: 'skill://locked-skill/SKILL.md' });
+
+    expect((listed.result?.['skills'] as Entry[]).map(({ uri }) => uri)).toEqual(['skill://review-pr/SKILL.md']);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('left out skill "locked-skill"'), expect.anything());
+    expect(got.error?.code).toBe(-32603);
+
+    readSkillFilesWith();
+    const back = await session.client.request('skills/get', { uri: 'skill://locked-skill/SKILL.md' });
+    expect((back.result?.['skill'] as Entry).resources).toHaveLength(2);
     await session.close();
     await scopeOf(server).dispose();
   });

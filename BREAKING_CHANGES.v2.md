@@ -7873,6 +7873,7 @@ What `skills/list` and `skills/get` say of a skill is now what a client reads:
 - Frontmatter follows YAML 1.2, as other clients of the Skills extension read it: a date stays the text it is (1.x sends `2026-01-01` as `2026-01-01T00:00:00.000Z`), and `<<` is a key and merges nothing.
 - A text file that is not UTF-8 is sent as a `blob` with the bytes on disk. 1.x sends text in which some characters are replaced.
 - `resources/directory/read` lists folders without files, and answers one with an empty page. 1.x answers `-32602`. It also answers for a skill of a read-only external provider.
+- A skill whose files cannot be read is left out of `skills/list`, with a warning in the log, and `skills/get` answers `-32603` for it. 1.x lists it with `resources: "dynamic"`, which tells a client to check no digest. FrontMCP itself no longer sends `"dynamic"`.
 - The files of a skill whose `skillPath` has several segments can be read. 1.x lists them and answers `-32602`.
 - The log warns once about an entry that clients refuse, such as one with a number in `metadata`.
 

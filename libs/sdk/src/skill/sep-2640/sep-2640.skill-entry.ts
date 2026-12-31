@@ -379,22 +379,6 @@ export async function registeredSkillEntry(
 }
 
 /**
- * The entry of a listed skill whose files could not be read: its `SKILL.md` URI, the frontmatter its metadata gives,
- * and `"dynamic"` files, which a host reads without a manifest to check them against.
- */
-export function degradedSkillEntry(
-  skill: SkillEntry | undefined,
-  metadata: { name: string; description?: string },
-): SkillsExtensionEntry {
-  const segments = skill?.getSkillPathSegments() ?? [metadata.name];
-  return {
-    uri: buildSkillUri(segments, 'SKILL.md'),
-    frontmatter: { name: segments[segments.length - 1], description: metadata.description ?? '' },
-    resources: 'dynamic',
-  };
-}
-
-/**
  * The entry for a skill a read-only external provider serves at `skill://<name>/SKILL.md`, its only file;
  * undefined when the provider serves no skill by that name there, or the caller may not see it.
  */
