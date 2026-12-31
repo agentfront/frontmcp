@@ -26,11 +26,6 @@ on:
         required: false
         type: boolean
         default: false
-      starters_ref:
-        description: "Branch of agentfront/frontmcp-templates whose starters must pass before publish"
-        required: false
-        type: string
-        default: "main"
       footprint_gate:
         description: "Fail the release when a footprint size grows more than 10% over the previous release (off: report only)"
         required: false
@@ -531,7 +526,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: agentfront/frontmcp-templates
-          ref: ${{ inputs.starters_ref || 'main' }}
+          ref: main
           path: starters
           persist-credentials: false
 
