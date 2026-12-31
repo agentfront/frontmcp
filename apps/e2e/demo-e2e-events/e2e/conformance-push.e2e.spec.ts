@@ -2,6 +2,8 @@
  * Conformance of push delivery (MCP Events, SEP-3415): `events/stream` under 2026-07-28, read frame by frame from its
  * SSE body. Push over an `initialize` session is covered by `events-client.e2e.spec.ts`. See CONFORMANCE.md for rows.
  */
+import * as net from 'node:net';
+
 import { expect, type McpTestClient } from '@frontmcp/testing';
 
 import { eventStreamProblems } from '../../../../libs/sdk/src/__test-utils__/helpers/events-schema.helpers';
@@ -9,7 +11,9 @@ import {
   ConformanceServer,
   delay,
   ISO_TIMESTAMP,
+  PROTOCOL_20260728,
   SUBSCRIPTION_ID_META,
+  waitUntil,
   type OpenStream,
   type WireMessage,
 } from './conformance.helpers';
@@ -290,4 +294,54 @@ describe('Events conformance: push', () => {
       await delay(20);
     }
   }
+
+  it('loses nothing of a long backlog for a client that begins to read late', async () => {
+    const total = 40_000;
+    await conformance.control(operator, 'conformance_upstream', { action: 'append', count: total });
+    const { hostname, port } = new URL(conformance.baseUrl);
+    const params = {
+      name: 'conformance.replayed',
+      cursor: '0',
+      _meta: { 'io.modelcontextprotocol/protocolVersion': PROTOCOL_20260728 },
+    };
+    const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'events/stream', params });
+    const headers = {
+      host: `${hostname}:${port}`,
+      authorization: `Bearer ${await conformance.token('late')}`,
+      'content-type': 'application/json',
+      'content-length': body.length,
+      accept: 'application/json, text/event-stream',
+      'mcp-protocol-version': PROTOCOL_20260728,
+      'mcp-method': 'events/stream',
+      'mcp-name': 'conformance.replayed',
+    };
+    const head = Object.entries(headers).map(([name, value]) => `${name}: ${value}\r\n`);
+    // A plain socket leaves unread what the server sends, which fetch() would take
+    const socket = net.connect(Number(port), hostname);
+    socket.pause();
+    socket.write(`POST / HTTP/1.1\r\n${head.join('')}\r\n${body}`);
+    try {
+      await delay(3_000);
+
+      let text = '';
+      const seqs: number[] = [];
+      let gaps = 0;
+      socket.on('data', (chunk: Buffer) => {
+        const lines = (text + chunk.toString('utf8')).split('\n');
+        text = lines.pop() ?? '';
+        for (const line of lines.filter((candidate) => candidate.startsWith('data:'))) {
+          const { method, params: sent } = JSON.parse(line.slice('data:'.length)) as WireMessage;
+          if (method === EVENT) seqs.push((sent?.['data'] as { seq: number }).seq);
+          if (sent?.['truncated'] === true) gaps += 1;
+        }
+      });
+      socket.resume();
+      await waitUntil(() => gaps > 0 || seqs.length >= total, 60_000);
+
+      expect(gaps).toBe(0);
+      expect(seqs).toEqual(Array.from({ length: total }, (_, index) => index + 1));
+    } finally {
+      socket.destroy();
+    }
+  }, 90_000);
 });

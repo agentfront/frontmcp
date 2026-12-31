@@ -1227,4 +1227,62 @@ describe('EventStream', () => {
     });
     expect(queued[2].params['eventId']).toBe(`evt_${MAX_QUEUED_NOTIFICATIONS}`);
   });
+
+  describe('with check() and a client that does not read', () => {
+    const TOTAL = 3 * MAX_QUEUED_NOTIFICATIONS;
+
+    /** A stream nobody reads yet, over an upstream of `TOTAL` events. */
+    async function unreadBacklog(checkMaxEvents: number) {
+      const check = jest.fn(async (_args: unknown, cursor: string | null, limits?: { maxEvents?: number }) => {
+        const from = Number(cursor);
+        const events = Array.from({ length: Math.min(limits?.maxEvents ?? TOTAL, TOTAL - from) }, (_, index) => ({
+          eventId: `evt_${from + index + 1}`,
+          data: { status: 'paid' },
+          cursor: String(from + index + 1),
+        }));
+        const end = from + events.length;
+        return { events, cursor: String(end), hasMore: end < TOTAL };
+      });
+      const { stream } = openable({ check } as never);
+      const { options } = stream as unknown as { options: EventStreamOptions };
+      const unread = new EventStream({ ...options, cursor: '0', checkMaxEvents, signal: undefined });
+      stream.close();
+      await unread.open();
+      await settle(1_000);
+      return { unread, check };
+    }
+
+    it.each([100, 2 * MAX_QUEUED_NOTIFICATIONS])(
+      'leaves the rest upstream, and loses none (%s a check)',
+      async (max) => {
+        const { unread, check } = await unreadBacklog(max);
+        const checksUnread = check.mock.calls.length;
+        await settle(60_000);
+        expect(check).toHaveBeenCalledTimes(checksUnread);
+
+        const received: EventStreamNotification[] = [];
+        void (async () => {
+          for await (const notification of unread) received.push(notification);
+        })();
+        await settle(1_000);
+        unread.close();
+
+        const ids = received.filter(({ method }) => method.endsWith('/event')).map(({ params }) => params['eventId']);
+        expect(ids).toEqual(Array.from({ length: TOTAL }, (_, index) => `evt_${index + 1}`));
+        expect(received.filter(({ params }) => params['truncated'] === true)).toEqual([]);
+      },
+    );
+
+    it('keeps one heartbeat behind them, however long the client does not read', async () => {
+      const { unread } = await unreadBacklog(100);
+
+      await settle(MAX_QUEUED_NOTIFICATIONS * HEARTBEAT_MS);
+      unread.close();
+      const received: EventStreamNotification[] = [];
+      for await (const notification of unread) received.push(notification);
+
+      expect(methodsOf(received).filter((method) => method !== 'event')).toEqual(['active', 'heartbeat']);
+      expect(received.at(-1)?.params['cursor']).toBe('500');
+    });
+  });
 });

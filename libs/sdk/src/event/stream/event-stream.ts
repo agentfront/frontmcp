@@ -76,6 +76,8 @@ const MAX_TIMER_MS = 2_147_483_647;
 
 /** Notifications waiting for a slow client, and events of other places for their turn; past it the stream reports a gap. */
 export const MAX_QUEUED_NOTIFICATIONS = 1000;
+/** `check()` is not called while this many wait: its upstream keeps the rest until the client has read. */
+const CHECK_BELOW_QUEUED = MAX_QUEUED_NOTIFICATIONS / 2;
 
 /**
  * One open `events/stream` request: `active` first, then an `event` for each occurrence its reader may receive, a
@@ -104,6 +106,8 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   private heartbeatTimer?: ReturnType<typeof setInterval>;
   private checkTimer?: ReturnType<typeof setTimeout>;
   private expiryTimer?: ReturnType<typeof setTimeout>;
+  /** A `check()` was due while the queue was too long: it runs once the client has read. */
+  private isCheckHeld = false;
   /** Offers are delivered one after the other, in the order they came; behind the replay while the stream opens. */
   private delivering: Promise<void>;
   private releaseDelivery: () => void = () => undefined;
@@ -275,6 +279,10 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
         if (isEvent && !this.closed && !(await this.ownerAllows())) continue;
         if (this.queue[0] !== head) continue;
         this.queue.shift();
+        if (this.isCheckHeld && this.queue.length < CHECK_BELOW_QUEUED) {
+          this.isCheckHeld = false;
+          this.scheduleCheck(undefined, 0);
+        }
         if (typeof head.params['cursor'] === 'string') this.sentCursor = head.params['cursor'];
         return { value: head, done: false };
       }
@@ -347,7 +355,8 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     const check = context.check as NonNullable<EventContext['check']>;
     const maxAgeMs = this.replayMaxAgeMs;
     const oldest = maxAgeMs === undefined ? undefined : Date.now() - maxAgeMs;
-    const limits = { maxEvents: checkMaxEvents, ...(maxAgeMs !== undefined && { maxAgeMs }) };
+    const maxEvents = Math.min(checkMaxEvents, CHECK_BELOW_QUEUED);
+    const limits = { maxEvents, ...(maxAgeMs !== undefined && { maxAgeMs }) };
     try {
       const subscription = subscriptionForCheck(this.subscription);
       const checked = await check.call(context, this.options.arguments, this.cursor, limits, subscription);
@@ -360,9 +369,11 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   }
 
   /** Call `check()` again after its interval, or at once when it has more, for as long as the stream is open. */
-  private scheduleCheck(checked: CheckedEvents | undefined): void {
+  private scheduleCheck(
+    checked: CheckedEvents | undefined,
+    waitMs = checked?.hasMore ? 0 : (checked?.nextPollMs ?? this.options.checkIntervalMs),
+  ): void {
     if (this.closed) return;
-    const waitMs = checked?.hasMore ? 0 : (checked?.nextPollMs ?? this.options.checkIntervalMs);
     this.checkTimer = setTimeout(() => this.start(() => this.runCheck()), waitMs);
     this.checkTimer.unref?.();
   }
@@ -370,6 +381,10 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   /** One turn of the `check()` loop: deliver what it found, report a gap, and schedule the next turn. */
   private async runCheck(): Promise<void> {
     if (this.closed) return;
+    if (this.queue.length >= CHECK_BELOW_QUEUED) {
+      this.isCheckHeld = true;
+      return;
+    }
     if (this.accessUnchecked || !(await this.ownerAllows())) {
       this.scheduleCheck(undefined);
       return;
@@ -460,6 +475,8 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
         this.resumeAfterCheck();
       }
     }
+    // For a client that does not read, the latest heartbeat takes the place of the one before
+    if (this.queue.at(-1)?.method === EVENTS_NOTIFICATIONS.heartbeat) this.queue.pop();
     this.push(EVENTS_NOTIFICATIONS.heartbeat, { cursor: this.cursor });
   }
 
