@@ -115,6 +115,8 @@ export interface IdJagTokenResponse {
   token_type: 'Bearer' | 'DPoP';
   expires_in: number;
   scope?: string;
+  /** The resource the token is for (draft §4.4.1): this server, whether the ID-JAG names it or no resource. */
+  resource: string;
 }
 
 const INVALID_CLIENT: IdJagTokenError = {
@@ -214,7 +216,7 @@ export class IdJagRedeemer {
     const tokenClaims = this.tokenClaimsOf(verified, request, scopes, person);
     await this.recordUse(entry, claims);
     this.refuseExpired(claims);
-    return this.issue(entry, tokenClaims, scopes, request.dpopJkt);
+    return this.issue(entry, tokenClaims, scopes, request);
   }
 
   /** A client that did not authenticate yet is not told whether an issuer has an entry here: any may send any text. */
@@ -301,14 +303,14 @@ export class IdJagRedeemer {
 
   /** The user of this server the host names for the person; undefined when they stay a user of their provider. */
   private async personOf(
-    { entry, claims, tenant }: IdJagVerification,
+    { entry, claims, tenant, asserted }: IdJagVerification,
     { clientId }: IdJagRedemptionRequest,
     scopes: readonly string[],
   ): Promise<ResolvedPerson | undefined> {
     const { grants, signInIssuer = () => undefined } = this.options;
     if (!grants.resolvePerson) return undefined;
     const named = tenant ?? claims.tenant;
-    const question = { entry, claims, tenant: named, clientId, scopes };
+    const question = { entry, claims, asserted, tenant: named, clientId, scopes };
     try {
       const answer = await askForPerson(grants.resolvePerson, question, {
         // A tenant named already is only confirmed; else the entry's own tenants limit the answer
@@ -337,7 +339,7 @@ export class IdJagRedeemer {
    * not have.
    */
   private tokenClaimsOf(
-    { entry, key: entryKey, claims, tenant }: IdJagVerification,
+    { entry, key: entryKey, claims, tenant, asserted }: IdJagVerification,
     request: IdJagRedemptionRequest,
     scopes: readonly string[],
     person: ResolvedPerson | undefined,
@@ -355,7 +357,10 @@ export class IdJagRedeemer {
       ...idJagAccessTokenClaims({
         entry,
         entryKey,
-        person: person ? hostsPerson(person, ownIssuer?.(), claims) : providersPerson(entry, subject, claims),
+        person: person
+          ? hostsPerson(person, ownIssuer?.(), claims, asserted.signIn)
+          : providersPerson(entry, subject, claims, asserted.signIn),
+        ...(asserted.actor && { actor: asserted.actor }),
         clientId: request.clientId,
         scopes,
         ...(chosenTenant !== undefined && { tenant: { claim: this.tenantClaim(), value: chosenTenant } }),
@@ -443,7 +448,7 @@ export class IdJagRedeemer {
     entry: IdJagGrantEntry,
     tokenClaims: Record<string, unknown>,
     scopes: readonly string[],
-    dpopJkt: string | undefined,
+    { audience, dpopJkt }: IdJagRedemptionRequest,
   ): Promise<IdJagTokenResponse> {
     const issuedAt = Math.floor(this.now() / 1000);
     const ttlSeconds = ttlSecondsOf(entry);
@@ -457,6 +462,7 @@ export class IdJagRedeemer {
       token_type: dpopJkt === undefined ? 'Bearer' : 'DPoP',
       expires_in: ttlSeconds,
       ...(scopes.length > 0 && { scope: scopes.join(' ') }),
+      resource: audience,
     };
   }
 

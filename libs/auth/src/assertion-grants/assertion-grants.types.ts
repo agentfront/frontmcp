@@ -10,7 +10,12 @@ export interface AssertionGrantKeySource {
   jwksUri?: string;
 }
 
-/** An enterprise identity provider whose ID-JAGs (SEP-990) the token endpoint redeems. */
+/**
+ * An enterprise identity provider whose ID-JAGs (SEP-990) the token endpoint redeems. It writes every claim of them, so
+ * each holds for its own people only: `sub`, `email`, `name`, `scope`, how it signed them in (`acr`, `amr`, `auth_time`)
+ * and who acts for them (`act`) go into the token, each of a set type and size. Rules find the provider beside them in
+ * `claims.id_jag.iss`.
+ */
 export interface IdJagGrantEntry extends AssertionGrantKeySource {
   profile: 'id-jag';
   /** Names the entry in logs and caches: `[a-z0-9-]{1,64}`, unique across entries. */
@@ -48,6 +53,13 @@ export interface IdJagGrantEntry extends AssertionGrantKeySource {
    * name any in such a claim.
    */
   tenants?: string[];
+  /**
+   * For people your server knows by the NameID of a SAML sign-in at this provider: the entity ID of the SAML issuer. Each
+   * ID-JAG must then name its person in `sub_id` too, as a `saml-nameid` of exactly this issuer, and `resolvePerson`,
+   * which is needed, is given it as `samlSubject`. The provider writes it, as everything in an ID-JAG. Unset, a `sub_id`
+   * is ignored. Like a tenant, a SAML issuer belongs to one organization.
+   */
+  samlIssuer?: string;
   /**
    * The customer this provider belongs to, in your own words. A tenant belongs to one organization: two `id-jag`
    * entries that name the same tenant fail startup unless both have the same `organization`.
@@ -159,22 +171,46 @@ export interface AssertionGrantEntryFields extends AssertionGrantKeySource {
   audTenants?: Readonly<Record<string, string>>;
   /** The customer an `id-jag` entry's provider belongs to. */
   organization?: string;
+  /** The SAML issuer whose people an `id-jag` entry's provider names. */
+  samlIssuer?: string;
   /** The claim that tells apart the entries of one profile on one issuer. */
   match?: unknown;
 }
 
 /**
  * An entry `assertionGrants.resolveIssuer` answers. Its people are the provider's, and `subjectPrefix` tells them from
- * those of every other entry. With a tenant it names the `organization` that tenant belongs to.
+ * those of every other entry. With a tenant or a `samlIssuer` it names the `organization` that they belong to.
  */
 export type IdJagResolvedEntry = IdJagGrantEntry & { subjects?: 'provider'; subjectPrefix: string } & (
-    { organization: string } | { tenant?: undefined; audTenants?: undefined; tenants?: undefined }
+    | { organization: string }
+    | { tenant?: undefined; audTenants?: undefined; tenants?: undefined; samlIssuer?: undefined }
   );
 
 /** What `assertionGrants.resolveIssuer` answers: the issuer's entry, or nothing for an issuer it does not know. */
 export type IdJagEntryAnswer = IdJagResolvedEntry | null | undefined;
 
-/** The person of a verified ID-JAG, as `assertionGrants.resolvePerson` is asked about them. */
+/**
+ * The NameID a person has at a SAML sign-in, with all that qualifies it: `nameId` alone names nobody (SAML 2.0 core
+ * §2.2.2, and §3.2.2 of the ID-JAG draft). Compare every member your own SAML sign-in stores.
+ */
+export interface SamlSubject {
+  /** The entity ID of the SAML issuer: the entry's `samlIssuer`. */
+  readonly issuer: string;
+  readonly nameId: string;
+  /** The `Format` of the NameID. */
+  readonly nameIdFormat?: string;
+  /** The `NameQualifier` of the NameID. */
+  readonly nameQualifier?: string;
+  /** The `SPNameQualifier` of the NameID: the service provider that the name is for. */
+  readonly spNameQualifier?: string;
+  /** The `SPProvidedID` of the NameID. */
+  readonly spProvidedId?: string;
+}
+
+/**
+ * The person of a verified ID-JAG, as `assertionGrants.resolvePerson` is asked about them. The identity provider of the
+ * entry says all of it, so it holds for people of that provider only.
+ */
 export interface AssertedPerson {
   /** The identity provider that named them: the entry's `issuer`. */
   readonly issuer: string;
@@ -194,6 +230,13 @@ export interface AssertedPerson {
   readonly tenant?: string;
   /** The ID-JAG's `aud_tenant`, as the provider names the tenant: one the entry maps, or its own `tenant`. */
   readonly audTenant?: string;
+  /**
+   * Your own identifier of the person, as the provider has it (`aud_sub`). It may write anybody's: use it only to look
+   * among the people of this provider or `organization`, never as the answer's `sub` by itself.
+   */
+  readonly audSub?: string;
+  /** The person as the provider names them at a SAML sign-in, for an entry with `samlIssuer`. */
+  readonly samlSubject?: SamlSubject;
   /** The client that redeems the ID-JAG. */
   readonly clientId: string;
   /** The scopes the token gets, unless the answer names fewer. */
@@ -221,6 +264,12 @@ export interface ResolvedPerson {
   /** The email of your own user record, never the one you were asked with: rules may tell your users apart by it. */
   email?: string;
   name?: string;
+  /**
+   * Whether the token says how the provider signed them in (`acr`, `amr`, `auth_time`), so that a rule which asks for
+   * `mfa` takes this provider's word for your user. Unset, it says nothing of it and such a rule refuses.
+   * @default false
+   */
+  keepSignIn?: boolean;
 }
 
 /** `false`: this server has no account for them, the client gets `access_denied`. Undefined: as without the callback. */

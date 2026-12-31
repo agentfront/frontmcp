@@ -171,6 +171,7 @@ describe('ID-JAG grant (SEP-990)', () => {
       token_type: 'Bearer',
       expires_in: 3600,
       scope: 'chat.read chat.history',
+      resource: ISSUER,
     });
     const accessToken = issued.body['access_token'] as string;
     expect(decodeJwtPayload(accessToken)).toMatchObject({

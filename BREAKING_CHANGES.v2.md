@@ -7455,6 +7455,39 @@ auth: {
 
 **Automatic fix:** no
 
+## BC2-395: Each claim of an ID-JAG has a type and a size, and the token says how a person signed in and who acts for them
+
+**Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+For a server that a release candidate of 2.0 runs with an `id-jag` entry in `auth.assertionGrants`; 1.x has no such grant. The token of an ID-JAG now has its `acr`, `amr` and `auth_time`, so rules can ask how the provider signed the person in, and its `act`, who acts for them. The provider writes them: a rule that asks for one asks for the provider too, in `claims.id_jag.iss`. For a user that `resolvePerson` names, `acr`, `amr` and `auth_time` are left out unless it answers `keepSignIn: true`. Rules see the current actor only. Each claim that reaches the token or `resolvePerson` has a type and a size: `sub` and `aud_sub` 255 characters, `email` 320, `name` and `acr` 256, `scope` 4096, `amr` a list of at most 16 texts of 128, `auth_time` a number of seconds that is not in the future, `act` at most 4 nested actors with a `sub`, none of them of this server's own issuer. A claim of another type or size, `null` included, answers `invalid_grant`, with `invalid_claim` and its name in the log. So does a non-empty `authorization_details`, which this server cannot grant. The server does not start when `authorities.claimsMapping` reads `roles`, `permissions`, `userId` or `tenantId` from `act`, `acr`, `amr` or `auth_time`, or when `auth.tenant` or `assertionGrants.tenantClaim` names one of them. New: the answer of the token endpoint names this server in `resource`; `resolvePerson` gets `audSub`, and `samlSubject` for an entry with `samlIssuer`.
+
+**Before:**
+
+```typescript
+// 2.0 release candidate: `mfa` was no claim of the token, whatever the ID-JAG said
+authorities: {
+  attributes: {
+    conditions: [{ path: 'claims.amr', op: 'contains', value: 'mfa' }];
+  }
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: `amr` is in the token; what `mfa` means is for the provider to say, so name it too
+authorities: {
+  attributes: {
+    conditions: [
+      { path: 'claims.id_jag.iss', op: 'eq', value: 'https://acme.okta.example' },
+      { path: 'claims.amr', op: 'contains', value: 'mfa' },
+    ],
+  },
+}
+```
+
+**Automatic fix:** no
+
 ## BC2-434: Shown HTML and Markdown keep no style elements, forms or frames
 
 **Package:** `@frontmcp/ui` | **Category:** change | **Severity:** low

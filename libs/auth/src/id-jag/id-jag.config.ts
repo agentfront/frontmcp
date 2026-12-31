@@ -14,7 +14,12 @@ export function isSecureIdJagUrl(url: string): boolean {
 
 /** Every reason an `id-jag` entry cannot be used, beyond its field types; empty when it can. */
 export function idJagEntryProblems(entry: IdJagGrantEntry): string[] {
-  return [...keySourceProblems(entry), ...tenantProblems(entry)];
+  // SAML people have another subject here than at the provider, which 'server' says is the same
+  const samlProblems =
+    entry.samlIssuer !== undefined && entry.subjects === 'server'
+      ? ["samlIssuer and subjects: 'server' contradict each other"]
+      : [];
+  return [...keySourceProblems(entry), ...tenantProblems(entry), ...samlProblems];
 }
 
 /** The tenants that more than one `aud_tenant` value of an entry stands for. */
@@ -33,6 +38,9 @@ export function isSharedAudTenant(entry: Pick<IdJagGrantEntry, 'audTenants'>, te
 
 /** Why an entry cannot be used without `assertionGrants.resolvePerson`; undefined when it can. */
 export function idJagPersonProblem(entry: IdJagGrantEntry): string | undefined {
+  if (entry.samlIssuer !== undefined) {
+    return 'samlIssuer needs auth.assertionGrants.resolvePerson, which says who the person of a SAML NameID is';
+  }
   const [shared] = sharedAudTenants(entry);
   if (shared === undefined) return undefined;
   return (

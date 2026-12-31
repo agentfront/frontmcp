@@ -112,6 +112,24 @@ describe('idJagTenantSetupProblem', () => {
     },
   );
 
+  it.each(['act', 'act.sub', 'acr', 'amr', 'auth_time'])(
+    'lets `%s`, which the provider fills, say neither a tenant nor what a person may do',
+    (claim) => {
+      for (const entry of [{ tenant: 'acme' }, {}]) {
+        expect(idJagTenantSetupProblem(grants(entry), claim, NAMED)).toContain(
+          `cannot carry their tenant in '${claim}', a claim the identity provider fills`,
+        );
+      }
+      for (const name of ['roles', 'permissions', 'userId', 'tenantId']) {
+        const problem = `authorities.claimsMapping.${name} reads '${claim}'`;
+        expect(idJagTenantSetupProblem(grants({}), undefined, NAMED, { [name]: claim })).toContain(problem);
+        const answered = { issuers: [], resolveIssuer: () => undefined };
+        expect(idJagTenantSetupProblem(answered, undefined, NAMED, { [name]: claim })).toContain(problem);
+        expect(idJagTenantSetupProblem({ issuers: [] }, undefined, NAMED, { [name]: claim })).toBeUndefined();
+      }
+    },
+  );
+
   it('keeps a tenant out of a claim that roles, permissions or the user are read from', () => {
     const chosen = grants({ tenant: 'acme' });
     expect(idJagTenantSetupProblem(chosen, 'org', NAMED, { roles: 'org' })).toContain('claimsMapping.roles reads');

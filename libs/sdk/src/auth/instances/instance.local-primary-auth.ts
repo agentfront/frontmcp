@@ -265,6 +265,8 @@ export interface TokenResponse {
   expires_in: number;
   refresh_token?: string;
   scope?: string;
+  /** The resource the token is for, where the answer names it: for an ID-JAG (draft §4.4.1). */
+  resource?: string;
 }
 
 /**

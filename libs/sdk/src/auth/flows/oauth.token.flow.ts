@@ -270,6 +270,7 @@ const stateSchema = z.object({
       expires_in: z.number(),
       refresh_token: z.string().optional(),
       scope: z.string().optional(),
+      resource: z.string().optional(),
     })
     .optional(),
   // The thumbprint of the DPoP key the request proved (RFC 9449 §5): the issued token is bound to it

@@ -7,6 +7,7 @@ import type {
 } from '../assertion-grants/assertion-grants.types';
 import { isUnverifiedEmail } from '../utils/sign-in-claims';
 import type { IdJagClaims } from './id-jag';
+import type { AssertedClaims } from './id-jag.claims';
 import { ID_JAG_RESOLVER_TIMEOUT_MS } from './id-jag.constants';
 
 /** Thrown when `resolvePerson` failed, took too long, or answered what names nobody. */
@@ -20,6 +21,7 @@ export class PersonResolverError extends Error {
 export interface PersonQuestion {
   entry: IdJagGrantEntry;
   claims: IdJagClaims;
+  asserted: Pick<AssertedClaims, 'audSub' | 'samlSubject'>;
   /** The tenant the entry or the ID-JAG names. */
   tenant?: string;
   clientId: string;
@@ -39,6 +41,7 @@ export interface PersonLimits {
 export function assertedPersonOf({
   entry,
   claims,
+  asserted: { audSub, samlSubject },
   tenant,
   clientId,
   scopes,
@@ -54,6 +57,8 @@ export function assertedPersonOf({
     ...(typeof name === 'string' && { name }),
     ...(tenant !== undefined && { tenant }),
     ...(typeof audTenant === 'string' && { audTenant }),
+    ...(audSub !== undefined && { audSub }),
+    ...(samlSubject !== undefined && { samlSubject }),
     clientId,
     scopes: Object.freeze([...scopes]),
   });
@@ -79,7 +84,7 @@ export async function askForPerson(
   if (answer === false) return 'no account';
   const problem = answerProblem(answer, limits);
   if (problem !== undefined) throw new PersonResolverError(`auth.assertionGrants.resolvePerson answered ${problem}`);
-  const { sub, issuer, tenant, scopes, email, name } = answer as ResolvedPerson;
+  const { sub, issuer, tenant, scopes, email, name, keepSignIn } = answer as ResolvedPerson;
   return {
     sub,
     ...(issuer !== undefined && { issuer: limits.signInIssuer(issuer) }),
@@ -87,6 +92,7 @@ export async function askForPerson(
     ...(scopes !== undefined && { scopes: [...scopes] }),
     ...(email !== undefined && { email }),
     ...(name !== undefined && { name }),
+    ...(keepSignIn !== undefined && { keepSignIn }),
   };
 }
 
@@ -94,7 +100,7 @@ function answerProblem(answer: unknown, { tenants, signInIssuer }: PersonLimits)
   if (typeof answer !== 'object' || answer === null || Array.isArray(answer)) {
     return 'no { sub }, no false and no undefined';
   }
-  const { sub, issuer, tenant, scopes, email, name } = answer as Record<string, unknown>;
+  const { sub, issuer, tenant, scopes, email, name, keepSignIn } = answer as Record<string, unknown>;
   if (!isText(sub)) return 'a user without a sub';
   if (issuer !== undefined && !(isText(issuer) && signInIssuer(issuer) !== undefined)) {
     return 'an issuer that no provider people sign in through here names them with';
@@ -108,6 +114,7 @@ function answerProblem(answer: unknown, { tenants, signInIssuer }: PersonLimits)
   if ((email !== undefined && !isText(email)) || (name !== undefined && !isText(name))) {
     return 'an email or a name that is no text';
   }
+  if (keepSignIn !== undefined && typeof keepSignIn !== 'boolean') return 'a keepSignIn that is no boolean';
   return undefined;
 }
 

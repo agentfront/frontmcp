@@ -17,7 +17,11 @@ import { jsonWebKeySetSchema, jwkSchema } from '../common/jwt.types';
 import type { RawZodShape } from '../common/zod-utils';
 import { DPOP_PROOF_MAX_AGE_SECONDS, DPOP_SIGNING_ALGORITHMS } from '../dpop/dpop.constants';
 import { idJagEntryProblems, idJagPersonProblem, isSecureIdJagUrl } from '../id-jag/id-jag.config';
-import { ID_JAG_MAX_ACCESS_TOKEN_TTL_SECONDS, ID_JAG_MAX_ASSERTION_LIFETIME_SECONDS } from '../id-jag/id-jag.constants';
+import {
+  ID_JAG_MAX_ACCESS_TOKEN_TTL_SECONDS,
+  ID_JAG_MAX_ASSERTION_LIFETIME_SECONDS,
+  ID_JAG_MAX_SAML_LENGTH,
+} from '../id-jag/id-jag.constants';
 import { redisConfigSchema, type RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
 import type { IssuerTenants } from '../utils/issuer-tenants';
@@ -1010,6 +1014,7 @@ export const idJagGrantEntrySchema = z
     tenant: z.string().min(1).optional(),
     audTenants: z.record(z.string(), z.string()).optional(),
     tenants: z.array(z.string().min(1)).optional(),
+    samlIssuer: z.string().min(1).max(ID_JAG_MAX_SAML_LENGTH).optional(),
     organization: z.string().min(1).optional(),
     apps: z.array(z.string().min(1)).optional(),
     accessTokenTtlSeconds: z.number().int().min(1).max(ID_JAG_MAX_ACCESS_TOKEN_TTL_SECONDS).optional(),

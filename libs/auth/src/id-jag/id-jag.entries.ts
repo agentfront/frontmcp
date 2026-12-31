@@ -6,6 +6,7 @@ import { SharedRuns } from '@frontmcp/utils';
 import {
   assertionGrantIdConflict,
   assertionGrantKeySource,
+  assertionGrantSamlConflict,
   assertionGrantsConfigProblem,
   assertionGrantTenantConflict,
 } from '../assertion-grants/assertion-grants.config';
@@ -290,6 +291,9 @@ export class IdJagIssuers {
     if (entry.organization === undefined && assertionGrantTenantsOf(entry) !== undefined) {
       return 'it names a tenant, so it needs the organization that tenant belongs to';
     }
+    if (entry.organization === undefined && entry.samlIssuer !== undefined) {
+      return 'it has a samlIssuer, so it needs the organization that SAML issuer belongs to';
+    }
     const personProblem = this.options.resolvePerson ? undefined : idJagPersonProblem(entry);
     if (personProblem !== undefined) return personProblem;
     return assertionGrantsConfigProblem([...this.options.issuers, entry]) ?? this.deps.tenantSetupProblem?.(entry);
@@ -333,5 +337,6 @@ function conflictBetween(entry: IdJagGrantEntry, other: IdJagGrantEntry): string
   if (taken.startsWith(prefix) || prefix.startsWith(taken)) {
     return `subjectPrefix '${prefix}' and the '${taken}' of issuer '${other.issuer}' overlap`;
   }
-  return assertionGrantIdConflict([other, entry]) ?? assertionGrantTenantConflict([other, entry]);
+  const both = [other, entry];
+  return assertionGrantIdConflict(both) ?? assertionGrantTenantConflict(both) ?? assertionGrantSamlConflict(both);
 }

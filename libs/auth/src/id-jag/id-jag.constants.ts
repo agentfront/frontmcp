@@ -19,6 +19,8 @@ export const ID_JAG_DEFAULT_MAX_ASSERTION_LIFETIME_SECONDS = 600;
 export const ID_JAG_MAX_ASSERTION_LIFETIME_SECONDS = 3600;
 /** The longest `iss` that `assertionGrants.resolveIssuer` is asked about. */
 export const ID_JAG_MAX_ISSUER_LENGTH = 512;
+/** The longest entity ID of a SAML issuer (SAML 2.0 core §8.3.6), and the longest of any other member of a NameID. */
+export const ID_JAG_MAX_SAML_LENGTH = 1024;
 /** How long an entry `assertionGrants.resolveIssuer` answered is kept, so when a removed one ends. */
 export const ID_JAG_KNOWN_ISSUER_TTL_MS = 60_000;
 /** How long an issuer `assertionGrants.resolveIssuer` does not know is not asked for again. */

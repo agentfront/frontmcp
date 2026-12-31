@@ -149,6 +149,7 @@ describe('IdJagRedeemer', () => {
       token_type: 'Bearer',
       expires_in: 3600,
       scope: 'read write',
+      resource: AS,
     });
     expect(signed).toEqual([
       {
@@ -168,6 +169,56 @@ describe('IdJagRedeemer', () => {
         jti: expect.any(String),
       },
     ]);
+  });
+
+  describe('claims', () => {
+    const SIGN_IN = { acr: 'urn:acme:gold', amr: ['mfa', 'hwk'], auth_time: NOW - 60 };
+    const ACTOR = { sub: 'agent-1', iss: 'https://agents.example', name: 'Agent' };
+
+    it('names in its answer the resource the token is for, whether the ID-JAG names one or not', async () => {
+      const { redeemer } = await setup();
+      for (const claims of [{ jti: 'a' }, { jti: 'b', resource: `${AS}/` }, { jti: 'c', resource: [AS] }]) {
+        expect(await redeemer.redeem(request(await idJag(claims)), registered)).toMatchObject({ resource: AS });
+      }
+    });
+
+    it('puts how the provider signed the person in, and who acts for them, in the token', async () => {
+      const { redeemer, signed } = await setup({ entry: { subjectPrefix: 'acme:' } });
+
+      await redeemer.redeem(request(await idJag({ ...SIGN_IN, act: ACTOR })), registered);
+
+      expect(signed[0]).toMatchObject({
+        ...SIGN_IN,
+        act: { sub: 'agent-1', iss: 'https://agents.example' },
+        sub: 'acme:U1',
+        sub_id: { format: 'iss_sub', iss: IDP, sub: 'acme:U1' },
+      });
+      expect(signed[0]['act']).not.toHaveProperty('name');
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ['an acr that is a number', { acr: 2 }],
+      ['an amr that is one text', { amr: 'mfa' }],
+      ['an actor without a subject', { act: {} }],
+    ])('refuses %s with the neutral text, names the claim in the log and uses up nothing', async (_case, claims) => {
+      const { redeemer, signed, lines } = await setup();
+
+      expect(await redeemer.redeem(request(await idJag({ jti: 'same', ...claims })), registered)).toEqual(NEUTRAL);
+
+      expect(reasonIn(lines)).toBe('invalid_claim');
+      expect(JSON.stringify(lines)).toContain(`'${Object.keys(claims)[0]}'`);
+      expect(signed).toEqual([]);
+      expect(await redeemer.redeem(request(await idJag({ jti: 'same' })), registered)).toHaveProperty('access_token');
+    });
+
+    it('ignores a sub_id without samlIssuer, and never puts it in the token', async () => {
+      const { redeemer, signed } = await setup();
+      const claims = { sub_id: { format: 'iss_sub', iss: 'https://login.example.com', sub: 'user-7' } };
+
+      await redeemer.redeem(request(await idJag(claims)), registered);
+
+      expect(signed[0]['sub_id']).toEqual({ format: 'iss_sub', iss: IDP, sub: 'U1' });
+    });
   });
 
   describe('single use', () => {
@@ -792,6 +843,47 @@ describe('IdJagRedeemer', () => {
       });
     });
 
+    it('says whether the token keeps how the provider signed its user in; who acts for them stays', async () => {
+      const SIGN_IN = { acr: 'urn:acme:gold', amr: ['mfa'], auth_time: NOW - 60 };
+      const act = { sub: 'agent-1', iss: IDP };
+      const tokenFor = async (answer: unknown) => {
+        const { redeemer, signed } = await resolving(answer);
+        await redeemer.redeem(request(await idJag({ ...SIGN_IN, act })), registered);
+        return signed[0];
+      };
+
+      expect(await tokenFor({ sub: 'user-7', keepSignIn: true })).toMatchObject({ sub: 'user-7', ...SIGN_IN, act });
+      for (const answer of [{ sub: 'user-7' }, { sub: 'user-7', keepSignIn: false }]) {
+        const token = await tokenFor(answer);
+        expect(token).toMatchObject({ sub: 'user-7', act });
+        for (const claim of Object.keys(SIGN_IN)) expect(token).not.toHaveProperty(claim);
+      }
+    });
+
+    it("is given the provider's name for your user, and the SAML subject of an entry with samlIssuer", async () => {
+      const samlIssuer = 'https://saml.acme.example/entity';
+      const subId = { format: 'saml-nameid', issuer: samlIssuer, nameid: 'dana', sp_name_qualifier: AS };
+      const { redeemer, resolvePerson, signed } = await resolving({ sub: 'user-7' }, { entry: { samlIssuer } });
+
+      await redeemer.redeem(request(await idJag({ sub_id: subId, aud_sub: 'user-9' })), registered);
+
+      expect(resolvePerson.mock.calls[0][0]).toMatchObject({
+        audSub: 'user-9',
+        samlSubject: { issuer: samlIssuer, nameId: 'dana', spNameQualifier: AS },
+      });
+      expect(signed[0]).toMatchObject({ sub: 'user-7', sub_id: { format: 'opaque', id: 'user-7' } });
+    });
+
+    it('is not asked for a person an entry with samlIssuer cannot name', async () => {
+      const entry = { samlIssuer: 'https://saml.acme.example/entity' };
+      const { redeemer, resolvePerson, lines } = await resolving({ sub: 'user-7' }, { entry });
+
+      expect(await redeemer.redeem(request(await idJag()), registered)).toEqual(NEUTRAL);
+
+      expect(reasonIn(lines)).toBe('invalid_claim');
+      expect(resolvePerson).not.toHaveBeenCalled();
+    });
+
     it('says who a person is where two aud_tenant values stand for one tenant', async () => {
       const entry = { audTenants: { 'ws-1': 'acme', 'ws-2': 'acme' } };
       const options = { tenant: 'tenant' };
@@ -842,6 +934,7 @@ describe('IdJagRedeemer', () => {
       ['scopes that are no list', { sub: 'user-7', scopes: 'read' }],
       ['an email that is no text', { sub: 'user-7', email: 7 }],
       ['a name that is no text', { sub: 'user-7', name: {} }],
+      ['a keepSignIn that is no boolean', { sub: 'user-7', keepSignIn: 'yes' }],
     ])('refuses when it answers %s, and logs an error', async (_case, answer) => {
       const { redeemer, signed, lines } = await resolving(answer);
       expect(await redeemer.redeem(request(await idJag()), registered)).toEqual(NEUTRAL);

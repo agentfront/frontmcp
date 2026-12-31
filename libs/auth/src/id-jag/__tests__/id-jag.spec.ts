@@ -387,6 +387,19 @@ describe('auth.assertionGrants options', () => {
     expect(parse([{ issuer: IDP, jwks: keys, audTenants: { a: 'acme', b: 'globex' } }]).success).toBe(true);
   });
 
+  it('takes samlIssuer with resolvePerson, for people of the provider, and for one organization', () => {
+    const entry = { profile: 'id-jag', issuer: IDP, jwks: keys, samlIssuer: 'https://saml.acme.example' };
+    const other = { ...entry, issuer: 'https://other.idp.example', subjectPrefix: 'other:' };
+    const problemsOf = (issuers: unknown[], rest: Record<string, unknown> = { resolvePerson: () => false }) =>
+      messagesOf(assertionGrantsConfigSchema.safeParse({ issuers, ...rest }));
+
+    expect(problemsOf([entry])).toBe('');
+    expect(problemsOf([entry], {})).toContain('samlIssuer needs auth.assertionGrants.resolvePerson');
+    expect(problemsOf([{ ...entry, subjects: 'server' }])).toContain("samlIssuer and subjects: 'server' contradict");
+    expect(problemsOf([entry, other])).toContain("samlIssuer 'https://saml.acme.example' is set by both");
+    expect(problemsOf([entry, other].map((each) => ({ ...each, organization: 'acme' })))).toBe('');
+  });
+
   it('needs a profile on every entry', () => {
     const result = assertionGrantsConfigSchema.safeParse({ issuers: [{ issuer: IDP, jwks: keys }] });
     expect(result.success).toBe(false);

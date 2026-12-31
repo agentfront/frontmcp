@@ -52,6 +52,7 @@ describe('the tokens issued under an entry', () => {
     ['another organization', { organization: 'acme' }],
     ['other apps', { apps: ['crm'] }],
     ['public clients', { allowPublicClients: true }],
+    ['a SAML issuer', { samlIssuer: 'https://saml.acme.example' }],
   ])('ends a token of an entry that got %s, and still knows its issuer', async (_case, fields) => {
     const entries = issuersOf(entry(fields));
     expect(await entries.check(tokenOf(entry()))).toMatchObject({ state: 'ended' });
@@ -343,6 +344,30 @@ describe('resolveIssuer', () => {
     const { issuers, logger } = setup({ deps: { tenantSetupProblem: () => problem } });
     expect(await issuers.find(CUSTOMER)).toBeUndefined();
     expect(logger.warn.mock.calls[0][1]).toEqual({ issuer: CUSTOMER, problem });
+  });
+
+  it('takes a samlIssuer with the organization it belongs to, which no other customer may name', async () => {
+    const OTHER = 'https://other.idp.example';
+    const samlIssuer = 'https://saml.customer.example';
+    const stored = new Map([
+      [CUSTOMER, customer({ samlIssuer, organization: 'customer' })],
+      [OTHER, customer({ issuer: OTHER, subjectPrefix: 'other:', samlIssuer, organization: 'other' })],
+    ]);
+    const logger = { info: jest.fn(), warn: jest.fn(), debug: jest.fn(), error: jest.fn() } satisfies AuthLogger;
+    const issuers = new IdJagIssuers(
+      { issuers: [], resolveIssuer: (issuer) => stored.get(issuer), resolvePerson: () => false },
+      entryKey,
+      { logger },
+    );
+
+    expect(await issuers.find(CUSTOMER)).toBeDefined();
+    expect(await issuers.find(OTHER)).toBeUndefined();
+    expect(logger.warn.mock.calls[0][1].problem).toContain(`samlIssuer '${samlIssuer}' is set by both`);
+
+    const unnamed = { ...customer({ samlIssuer }), organization: undefined } as unknown as IdJagResolvedEntry;
+    const alone = { issuers: [], resolveIssuer: () => unnamed, resolvePerson: () => false as const };
+    expect(await new IdJagIssuers(alone, entryKey, { logger }).find(CUSTOMER)).toBeUndefined();
+    expect(logger.warn.mock.calls[1][1].problem).toContain('needs the organization');
   });
 
   it('refuses two aud_tenant values with one tenant, unless resolvePerson says who a person is', async () => {

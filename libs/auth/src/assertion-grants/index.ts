@@ -14,6 +14,7 @@ export {
   assertionGrantKeySource,
   assertionGrantKeySourceConflict,
   assertionGrantProfileUrns,
+  assertionGrantSamlConflict,
   assertionGrantsConfigProblem,
   assertionGrantSubjectConflict,
   assertionGrantTenantConflict,
@@ -71,6 +72,7 @@ export type {
   IdJagGrantEntry,
   IdJagResolvedEntry,
   ResolvedPerson,
+  SamlSubject,
 } from './assertion-grants.types';
 export {
   WAG_CLOCK_TOLERANCE_SECONDS,
