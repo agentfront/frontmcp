@@ -44,8 +44,8 @@ class CheckFailure extends Error {
 }
 
 // Cloudflare's own answers from a server that does not know the new Worker yet; the request never reached the Worker.
-function isWorkerUnknown({ status, text }) {
-  return (status === 404 && text.includes('"error_code":1042')) || (status === 500 && text.includes('Script not found'));
+function isWorkerUnknown({ status, text, json }) {
+  return (status === 404 && json?.error_code === 1042) || (status === 500 && text.includes('Script not found'));
 }
 
 // One such server is enough to fail a check, also after others answered, so ask again for up to a minute.
