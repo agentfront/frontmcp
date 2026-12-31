@@ -578,12 +578,12 @@ export class McpClientService {
       if (!session?.person) throw new RemoteNotConnectedError(appId);
       const { capabilities } = session;
       if (capabilities && Date.now() - capabilities.fetchedAt.getTime() < maxAgeMs) return capabilities;
-      session.discovery ??= new SharedRun({ inRequest: true });
-      return await session.discovery.join(async () => {
+      const discovery = (session.discovery ??= new SharedRun({ inRequest: true }));
+      return await discovery.join(async () => {
         const listed = await withRemoteRequestHeaders(connection.requestScopes, {}, () =>
           this.listEverything(appId, connection),
         );
-        session.capabilities = listed;
+        if (session.discovery === discovery) session.capabilities = listed;
         return listed;
       });
     } catch (error) {
@@ -594,12 +594,22 @@ export class McpClientService {
     }
   }
 
+  /** Drops what an enterprise remote listed for each person, so their next request asks it again. */
+  forgetCapabilitiesOfPeople(appId: string): void {
+    for (const session of this.callerSessions.get(appId)?.values() ?? []) {
+      session.capabilities = undefined;
+      session.discovery = undefined;
+    }
+  }
+
   /** Ends the upstream sessions, and drops the tokens, of the person whose client session ended here. */
   endClientSession(clientSessionId: string): void {
     for (const [appId, source] of this.enterpriseSources) {
       for (const [key, session] of this.callerSessions.get(appId) ?? []) {
         if (session.clientSessionId === clientSessionId) this.endPersonSession(appId, key, source);
       }
+      // Also those of a person whose upstream session was closed before
+      source.endClientSession(clientSessionId);
     }
   }
 

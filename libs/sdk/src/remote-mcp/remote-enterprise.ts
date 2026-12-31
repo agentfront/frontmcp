@@ -97,6 +97,8 @@ export class RemoteEnterpriseTokenSource {
   private serversAskedAt = Number.NEGATIVE_INFINITY;
   private readonly signIns = new Map<string, RemoteSignIn>();
   private readonly failures = new Map<string, FailedSignIn>();
+  /** The client session each person used last. */
+  private readonly clientSessions = new Map<string, string>();
   /** This server's client at each of the two servers. */
   private readonly clients: Record<'idp' | 'remote', TokenRequestClient>;
   private warnedOfProfiles = false;
@@ -151,6 +153,7 @@ export class RemoteEnterpriseTokenSource {
    * @throws RemoteAuthError once they are not, or the callback cannot say; their token is dropped
    */
   async assertSignedIn(person: SignedInPerson): Promise<void> {
+    this.keepClientSession(person);
     const isSignedIn = await this.isSignedIn(person).catch((error: unknown) => {
       this.forget(person.key);
       throw this.failureOf(error, []);
@@ -168,14 +171,28 @@ export class RemoteEnterpriseTokenSource {
     return (await this.deps.signInProofs?.stands(idp, person.token)) === true;
   }
 
+  private keepClientSession({ key, authInfo }: SignedInPerson): void {
+    if (!authInfo.sessionId) return;
+    this.clientSessions.delete(key);
+    makeRoom(this.clientSessions);
+    this.clientSessions.set(key, authInfo.sessionId);
+  }
+
+  /** Drops the tokens of the people who used this client session last. */
+  endClientSession(clientSessionId: string): void {
+    for (const [key, sessionId] of this.clientSessions) if (sessionId === clientSessionId) this.forget(key);
+  }
+
   /** Drops a person's token, when their sign-in or their session ends. */
   forget(key: string): void {
+    this.clientSessions.delete(key);
     this.signIns.delete(key);
     this.failures.delete(key);
   }
 
   /** Drops every token. */
   clear(): void {
+    this.clientSessions.clear();
     this.signIns.clear();
     this.failures.clear();
   }
@@ -263,8 +280,11 @@ export class RemoteEnterpriseTokenSource {
     // The ID-JAG says the scopes that were granted
     const answer = await redeemIdJag({ ...authorizationServer, assertion, resource });
     secrets.push(answer.access_token);
-    if (!(await this.isSignedIn(person))) {
-      throw new SignInProblem('the sign-in here ended meanwhile, so its token is dropped', signInEnded(this.appId));
+    const isSignedIn = await this.isSignedIn(person);
+    const isOver = person.endsAt <= Date.now();
+    if (!isSignedIn || isOver) {
+      const answer = isOver ? signInExpired(this.appId) : signInEnded(this.appId);
+      throw new SignInProblem('the sign-in here ended meanwhile, so its token is dropped', answer);
     }
     return this.tokenFrom(answer, person);
   }

@@ -142,6 +142,30 @@ describe.each(['legacy', '2026-07-28'] as const)('an enterprise remote on protoc
     expect([world.issuedTo(ada), world.issuedTo(grace)]).toEqual([2, 1]);
   });
 
+  it('forgets the token when the client ends its session, also after the session at the remote was closed', async () => {
+    await connect({ maxSessions: 1 });
+    const [a, g] = [await world.signIn(ada), await world.signIn(grace)];
+    await call(a);
+    await call(g);
+    service.endClientSession(a.sessionId);
+    await call(a);
+    expect([world.issuedTo(ada), world.issuedTo(grace)]).toEqual([2, 1]);
+  });
+
+  it('uses no token that arrives after the sign-in here has ended', async () => {
+    await connect();
+    const caller = await world.signIn(ada, 'one', { endsIn: 30 });
+    const now = Date.now.bind(Date);
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const answer = await world.fetch(input, init);
+      if (world.sent.includes('as')) jest.spyOn(Date, 'now').mockImplementation(() => now() + 31_000);
+      return answer;
+    });
+
+    await expect(call(caller)).rejects.toMatchObject({ signIn: 'expired' });
+    expect(world.sent).toEqual(['idp', 'as']);
+  });
+
   it('asks once for a new token when it ends while two calls run, and repeats each call once', async () => {
     await connect();
     const caller = await world.signIn(ada);
