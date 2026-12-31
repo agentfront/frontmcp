@@ -320,7 +320,7 @@ function versionSupported(version: string): ValidationFailure | undefined {
  * the spec requires the server to reject — otherwise an intermediary routing on
  * the header and the server executing on the body could disagree.
  */
-function validateParamHeaders(
+export function validateParamHeaders(
   headers: Record<string, unknown> | undefined,
   params: Record<string, unknown>,
   schema: Record<string, unknown> | null | undefined,

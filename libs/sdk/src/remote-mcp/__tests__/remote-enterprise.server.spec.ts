@@ -348,6 +348,49 @@ describe('a remote app that signs in the person who calls', () => {
     expect(health.getProbeCount()).toBe(before);
   });
 
+  describe('whose lists could not be read a moment ago', () => {
+    /** Lets the app fail for the next `times` requests for its lists. */
+    const failNext = ({ instance }: TestFetchServer, times: number) => {
+      const apps = (instance.getScopes()[0] as Scope).apps.getApps();
+      const entriesFor = jest.spyOn(apps.find(({ id }) => id === 'mail') as AppRemoteInstance, 'entriesFor');
+      for (let time = 0; time < times; time++) entriesFor.mockRejectedValueOnce(new Error('it did not answer'));
+    };
+
+    it('compares the headers of a call with its arguments when the call finds the tool', async () => {
+      world.toolSchema = { type: 'object', properties: { region: { type: 'string', 'x-mcp-header': 'Region' } } };
+      const server = await serverWith();
+      const { token } = await signIn(server, ada);
+      const called = (headers: Record<string, string>) => {
+        failNext(server, 1);
+        const params = { name: 'mail.whoami', arguments: { region: 'eu' } };
+        return rpc20260728(server.handler, 'tools/call', params, {
+          headers: { host: HOST, authorization: `Bearer ${token}`, ...headers },
+        });
+      };
+      const mismatch = { status: 400, message: { error: { code: -32020 } } };
+
+      await expect(called({ 'mcp-param-region': 'us' })).resolves.toMatchObject(mismatch);
+      await expect(called({})).resolves.toMatchObject(mismatch);
+      expect(world.sent).not.toContain('remote tools/call ada');
+      await expect(called({ 'mcp-param-region': 'eu' })).resolves.toMatchObject({
+        status: 200,
+        message: { result: { content: [{ text: 'ada reads whoami' }] } },
+      });
+    });
+
+    it.each([
+      ['tool', 3, 'tools/call', { name: 'mail.whoami', arguments: {} }],
+      ['prompt', 1, 'prompts/get', { name: 'mail.greet-ada' }],
+      ['resource', 1, 'resources/read', { uri: 'mail://ada/inbox' }],
+    ])('answers with the %s the last lookup finds', async (_kind, times, method, params) => {
+      const server = await serverWith();
+      const a = clientOf(server, await signIn(server, ada));
+      failNext(server, times);
+
+      await expect(a.text(method, params)).resolves.toMatch(/^ada reads /);
+    });
+  });
+
   it('forgets the token there when the client session that used it last ends', async () => {
     const server = await serverWith();
     const { token } = await signIn(server, ada);

@@ -8,7 +8,7 @@ import {
   type SemaphoreTicket,
 } from '@frontmcp/guard';
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import { CallToolRequestSchema, CallToolResultSchema, type AuthInfo } from '@frontmcp/protocol';
+import { CallToolRequestSchema, CallToolResultSchema, frameworkMcpError, type AuthInfo } from '@frontmcp/protocol';
 import type { ToolResponseContent } from '@frontmcp/uipack/adapters';
 import {
   awaitOutsideRequest,
@@ -125,6 +125,7 @@ import {
 } from '../../task/helpers/task-run-context';
 import { taskOwnerOf } from '../../task/task-owner';
 import { TASK_DEFAULTS, toWireShape, type TaskRecord } from '../../task/task.types';
+import type { LateHeaderCheck } from '../../transport/mcp-20260728/dispatcher';
 import { linkedAbortController } from '../../utils/abort.utils';
 import { hookOwnerIdOf } from '../../utils/lineage.utils';
 import { idempotencyOwner, resolveIdempotencyKey } from '../idempotency/idempotency-key';
@@ -581,7 +582,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const { name } = this.state.required.input;
     // Agent invocations (use-agent:*) are routed to agents:call-agent flow
     // by the call-tool-request handler, so they won't reach here
-    const tool = resolvedTools.find(this.rawInput, name, () => lookupTool(this.scope, name));
+    let tool = resolvedTools.find(this.rawInput, name, () => lookupTool(this.scope, name));
 
     // When the resolution came through the alias rather than the original
     // request name, log a one-time deprecation hint so callers can migrate
@@ -625,9 +626,11 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         throw error;
       }
       // Throws when the tool is of a remote app this person could not be signed in at
-      await findPersonTool(this.scope, name, this.state.authInfo);
-      this.logger.warn(`findTool: tool "${escapeControlCharacters(name)}" not found`);
-      throw new ToolNotFoundError(name);
+      tool = await findPersonTool(this.scope, name, this.state.authInfo);
+      if (!tool) {
+        this.logger.warn(`findTool: tool "${escapeControlCharacters(name)}" not found`);
+        throw new ToolNotFoundError(name);
+      }
     }
 
     // `availableWhen.surface` is per call: a tool offered only to agents or the CLI answers an MCP
@@ -667,10 +670,23 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       throw new ToolNotFoundError(name);
     }
 
+    await this.compareHeadersOf(tool);
     this.logger = this.logger.child(`CallToolFlow(${name})`);
     this.state.set('tool', tool);
     this.logger.verbose(`findTool: tool "${name}" found`);
     this.logger.verbose('findTool:done');
+  }
+
+  /** Refuses a call whose headers disagree with its arguments, when its tool was not known as the request arrived. */
+  private async compareHeadersOf(tool: ToolEntry): Promise<void> {
+    const { lateHeaderCheck } = this.input.ctx as { lateHeaderCheck?: LateHeaderCheck };
+    const mismatch = lateHeaderCheck?.(tool.getInputJsonSchema());
+    if (!mismatch) return;
+    // The error tells of an argument of the tool
+    const context = { ctx: this.input.ctx, args: this.toolInput };
+    const hidden = await hiddenToolReason(this.scope as Scope, tool, context);
+    if (hidden !== undefined) throw new ToolNotFoundError(this.state.required.input.name, hidden);
+    throw frameworkMcpError(mismatch.code, mismatch.message);
   }
 
   /** The settled tool's hooks run from here on, in place of the requested one's when a hook switched it. */

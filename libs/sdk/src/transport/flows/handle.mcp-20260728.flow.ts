@@ -66,8 +66,10 @@ import {
   resolveTaskPrincipal,
   toJsonRpcError,
   validate20260728Request,
+  validateParamHeaders,
   watchRequestCancellation,
   type JsonRpcErrorPayload,
+  type LateHeaderCheck,
   type UnknownEntryAnswer,
 } from '../mcp-20260728';
 import { MAX_TASK_SUBSCRIPTIONS, ownTasks } from '../mcp-20260728/task-watch';
@@ -133,6 +135,7 @@ export const stateSchema = z.object({
   clientDeclaredRevision: z.boolean().optional(),
   /** Set for a caller who may not know the tool or event the request names: the answer in place of running it. */
   answerAsUnknown: (z.any() as z.ZodType<UnknownEntryAnswer>).optional(),
+  lateHeaderCheck: (z.any() as z.ZodType<LateHeaderCheck>).optional(),
 });
 
 const name = 'handle:mcp-202607280728' as const;
@@ -327,12 +330,17 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     // the caller never agreed to mirror headers — holding it to SEP-2243 would
     // turn a previously-working call into a 400. stdio has no header layer at all.
     const personToolSchema = await this.findPersonToolSchema(scope, body);
+    const strictHeaders = clientDeclaredRevision && !this.stdioOrigin;
+    let isToolKnown = body['method'] !== 'tools/call';
     const result = validate20260728Request({
       headers: request.headers as Record<string, unknown> | undefined,
       body,
-      lookupInputSchema: (method, name) =>
-        this.findInputSchema(scope, method, name) ?? (method === 'tools/call' ? personToolSchema : null),
-      strictHeaders: clientDeclaredRevision && !this.stdioOrigin,
+      lookupInputSchema: (method, name) => {
+        const schema = this.findInputSchema(scope, method, name) ?? (method === 'tools/call' ? personToolSchema : null);
+        isToolKnown ||= schema !== null;
+        return schema;
+      },
+      strictHeaders,
     });
 
     const answerAsUnknown = !result.ok && result.tellsOfEntry ? await this.answerAsUnknown(body) : undefined;
@@ -343,6 +351,14 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     }
 
     this.state.set('answerAsUnknown', answerAsUnknown);
+    if (!isToolKnown) {
+      const headers = request.headers as Record<string, unknown> | undefined;
+      const params = (body['params'] ?? {}) as Record<string, unknown>;
+      this.state.set(
+        'lateHeaderCheck',
+        (inputSchema) => validateParamHeaders(headers, params, inputSchema, strictHeaders)?.error,
+      );
+    }
     this.state.set('version', result.ok ? result.version : PROTOCOL_2026_07_28);
     this.state.set('clientDeclaredRevision', clientDeclaredRevision);
   }
@@ -435,7 +451,10 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     return this.stdioOrigin && { sessionId };
   }
 
-  /** The schema of the called tool when only the caller is listed it; the call itself answers a sign-in that failed. */
+  /**
+   * The schema of the called tool when only the caller is listed it. The call itself answers a sign-in that failed, and
+   * compares the headers when it finds the tool all the same.
+   */
   private async findPersonToolSchema(
     scope: Scope,
     body: Record<string, unknown>,
@@ -775,6 +794,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       notificationSink: sink,
       traceContext: extractTraceContext(meta),
       answerAsUnknown: this.state.answerAsUnknown,
+      lateHeaderCheck: this.state.lateHeaderCheck,
     } satisfies Parameters<typeof dispatch20260728>[0];
 
     // When the client opted into request-scoped notifications AND accepts SSE

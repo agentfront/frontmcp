@@ -268,15 +268,17 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
 
     // Try to find a resource that matches this URI
     // First try exact URI match, then template matching
-    const match = await resolvedResources.find(this.rawInput, uri, () =>
+    let match = await resolvedResources.find(this.rawInput, uri, () =>
       resolveResourceForUri(this.scope.resources, uri),
     );
 
     if (!match) {
       // Throws when the resource may be of a remote app this person could not be signed in at
-      await findPersonResource(this.scope, uri, this.state.authInfo);
-      this.logger.warn(`findResource: resource for URI "${loggedUri}" not found`);
-      throw resourceNotFound(this.scope, uri);
+      match = await findPersonResource(this.scope, uri, this.state.authInfo);
+      if (!match) {
+        this.logger.warn(`findResource: resource for URI "${loggedUri}" not found`);
+        throw resourceNotFound(this.scope, uri);
+      }
     }
 
     const { resources } = this.scope;
