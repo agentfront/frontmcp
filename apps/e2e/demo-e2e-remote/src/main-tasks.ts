@@ -16,6 +16,7 @@ const remote = (name: string, client?: RemoteClientOptions) =>
     }),
     remote('hurries', { maxWaitMs: 400 }),
     remote('declares-none', { tasks: false }),
+    remote('shows-pages', { ui: true }),
   ],
   logging: { level: LogLevel.Warn },
   http: { port },

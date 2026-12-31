@@ -7940,6 +7940,64 @@ auth: { mode: 'public', publicAccess: { tools: [], prompts: [], resources: ['ski
 
 **Automatic fix:** no
 
+## BC2-497: A page does not call a tool whose visibility leaves out the page
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+MCP Apps says who a tool is for in `_meta.ui.visibility`: `'model'`, `'app'` (a page), or both, which is the default. In 2.0 a call that a FrontMCP widget makes (`callTool()` of the bridge, or `ui/callServerTool`) to a tool without `'app'` is answered as one to an unknown tool. The model's calls did not change.
+
+Three more points follow the specification:
+
+- `ui.resourceUri` of a tool has to begin with `ui://`. Another address stops the start.
+- A client that names page types in the MCP Apps extension (`mimeTypes`) counts as an MCP Apps host only when `text/html;profile=mcp-app` is one of them. A client that names none counts, as before.
+- The page that a tool of a remote app names can be read through your server when the remote leaves it out of its lists of resources. It is then listed. The `_meta` of a remote's resources, such as the domains of a page, is passed on.
+
+To change: add `'app'` to the tools that your widgets call.
+
+**Before:**
+
+```typescript
+// 1.x: the widget of another tool can call it too
+@Tool({ name: 'delete_order', _meta: { ui: { visibility: ['model'] } }, … })
+```
+
+**After:**
+
+```typescript
+// 2.0: a tool that both the model and a page call names both, or leaves `visibility` out
+@Tool({ name: 'delete_order', _meta: { ui: { visibility: ['model', 'app'] } }, … })
+```
+
+**Automatic fix:** no
+
+## BC2-498: The widget bridge uses the names of MCP Apps for the host context and answers its host
+
+**Package:** `@frontmcp/ui, @frontmcp/uipack` | **Category:** change | **Severity:** low
+
+The host context has the names of the specification: `timeZone`, `safeAreaInsets` and `containerDimensions`. The names FrontMCP had before, `timezone`, `safeArea` and `viewport`, hold the same values. A change of the context now brings every field that the host sends, where the class in `@frontmcp/ui/bridge` left out those it did not know.
+
+The bridge script and the class also do this now:
+
+- They answer `ping`, and a method that they do not know with `-32601`. 1.x answers neither.
+- The script takes an answer to the handshake that comes after its wait (10 seconds, 1 second beside `window.openai`), says that it is ready, and uses the host from then on.
+- The event `tool:result` of the class has `isError` and `_meta`.
+
+To change: nothing at run time. In TypeScript `ExtAppsHostContextChangeParams` is now `Partial<HostContext>`.
+
+**Before:**
+
+```typescript
+bridge.getHostContext().safeArea; // 1.x: zeros in a host that sends `safeAreaInsets`
+```
+
+**After:**
+
+```typescript
+bridge.getHostContext().safeAreaInsets; // 2.0: what the host sent; `safeArea` has it too
+```
+
+**Automatic fix:** no
+
 ## BC2-480: No cursor of an event stream or of the events client passes an event that was not received
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low

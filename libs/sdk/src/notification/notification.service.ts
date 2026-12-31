@@ -92,16 +92,22 @@ export interface ClientInfo {
  */
 export const MCP_APPS_EXTENSION_KEY = 'io.modelcontextprotocol/ui' as const;
 
+/** The type of an MCP Apps page. */
+export const MCP_APPS_MIME_TYPE = 'text/html;profile=mcp-app' as const;
+
 /**
  * Check if client capabilities include MCP Apps extension, under either
- * `capabilities.experimental` or `capabilities.extensions`.
+ * `capabilities.experimental` or `capabilities.extensions`. A client that names the types of pages it shows has to name
+ * the one of MCP Apps.
  * @param capabilities - Client capabilities from initialize request
  * @returns true if the client supports MCP Apps
  */
 export function hasMcpAppsExtension(capabilities?: ClientCapabilities): boolean {
   const declared =
     capabilities?.experimental?.[MCP_APPS_EXTENSION_KEY] ?? capabilities?.extensions?.[MCP_APPS_EXTENSION_KEY];
-  return declared !== undefined && declared !== null;
+  if (declared === undefined || declared === null) return false;
+  const mimeTypes: unknown = Reflect.get(declared, 'mimeTypes');
+  return !Array.isArray(mimeTypes) || mimeTypes.includes(MCP_APPS_MIME_TYPE);
 }
 
 /**

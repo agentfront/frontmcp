@@ -20,6 +20,13 @@ import type { WidgetUrlSource } from './widget-serving';
 /** The `tools/call` `_meta` key a widget's bridge sets on its own calls, as `@frontmcp/uipack/bridge-runtime` names it. */
 export const WIDGET_CALL_META_KEY = 'frontmcp/widgetCall';
 
+/** Whether a `tools/call`'s `_meta` marks it as a widget's own call. */
+export function isWidgetCall(requestMeta: unknown): boolean {
+  return (
+    typeof requestMeta === 'object' && requestMeta !== null && Reflect.get(requestMeta, WIDGET_CALL_META_KEY) === true
+  );
+}
+
 export function hasUIConfig(tool: unknown): boolean {
   if (typeof tool !== 'object' || tool === null) return false;
   const metadata = (tool as Record<string, unknown>)['ui'];

@@ -1,6 +1,6 @@
 /**
  * A remote without FrontMCP: the official MCP server package, which is imported here on purpose, as an independent peer.
- * Its tools run as tasks only. `/runs` counts how often each one ran, and how many tasks were cancelled.
+ * Its tools run as tasks only, except `card`, which has a page. `/runs` counts how often each one ran, and how many tasks were cancelled.
  */
 import { createServer } from 'node:http';
 
@@ -48,6 +48,15 @@ const handler = createMcpHandler(() => {
       .catch(() => undefined);
     return handle;
   });
+  // The page of a tool, and what the client of the call declares
+  const page = 'ui://official/card.html';
+  const _meta = { ui: { resourceUri: page } };
+  server.registerTool('card', { inputSchema: z.object({}), _meta }, () => {
+    return text(JSON.stringify(server.server.getClientCapabilities() ?? {}));
+  });
+  server.registerResource('card page', page, { mimeType: 'text/html;profile=mcp-app' }, () => ({
+    contents: [{ uri: page, mimeType: 'text/html;profile=mcp-app', text: '<p>Card</p>' }],
+  }));
   return server;
 });
 

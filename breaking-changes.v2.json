@@ -3312,6 +3312,28 @@
     "migration": "The rules for skills decide who sees and reads the files of skills. In 2.0 a resource of your own, or of a remote app, whose URI begins with `skill://` follows `publicAccess.resources` like any other resource, for anonymous callers.\n\nTo change: list such a resource in `publicAccess.resources` when anonymous callers may read it."
   },
   {
+    "id": "BC2-497",
+    "title": "A page does not call a tool whose visibility leaves out the page",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: the widget of another tool can call it too\n@Tool({ name: 'delete_order', _meta: { ui: { visibility: ['model'] } }, … })",
+    "new": "// 2.0: a tool that both the model and a page call names both, or leaves `visibility` out\n@Tool({ name: 'delete_order', _meta: { ui: { visibility: ['model', 'app'] } }, … })",
+    "migration": "MCP Apps says who a tool is for in `_meta.ui.visibility`: `'model'`, `'app'` (a page), or both, which is the default. In 2.0 a call that a FrontMCP widget makes (`callTool()` of the bridge, or `ui/callServerTool`) to a tool without `'app'` is answered as one to an unknown tool. The model's calls did not change.\n\nThree more points follow the specification:\n\n- `ui.resourceUri` of a tool has to begin with `ui://`. Another address stops the start.\n- A client that names page types in the MCP Apps extension (`mimeTypes`) counts as an MCP Apps host only when `text/html;profile=mcp-app` is one of them. A client that names none counts, as before.\n- The page that a tool of a remote app names can be read through your server when the remote leaves it out of its lists of resources. It is then listed. The `_meta` of a remote's resources, such as the domains of a page, is passed on.\n\nTo change: add `'app'` to the tools that your widgets call."
+  },
+  {
+    "id": "BC2-498",
+    "title": "The widget bridge uses the names of MCP Apps for the host context and answers its host",
+    "package": "@frontmcp/ui, @frontmcp/uipack",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "bridge.getHostContext().safeArea; // 1.x: zeros in a host that sends `safeAreaInsets`",
+    "new": "bridge.getHostContext().safeAreaInsets; // 2.0: what the host sent; `safeArea` has it too",
+    "migration": "The host context has the names of the specification: `timeZone`, `safeAreaInsets` and `containerDimensions`. The names FrontMCP had before, `timezone`, `safeArea` and `viewport`, hold the same values. A change of the context now brings every field that the host sends, where the class in `@frontmcp/ui/bridge` left out those it did not know.\n\nThe bridge script and the class also do this now:\n\n- They answer `ping`, and a method that they do not know with `-32601`. 1.x answers neither.\n- The script takes an answer to the handshake that comes after its wait (10 seconds, 1 second beside `window.openai`), says that it is ready, and uses the host from then on.\n- The event `tool:result` of the class has `isError` and `_meta`.\n\nTo change: nothing at run time. In TypeScript `ExtAppsHostContextChangeParams` is now `Partial<HostContext>`."
+  },
+  {
     "id": "BC2-480",
     "title": "No cursor of an event stream or of the events client passes an event that was not received",
     "package": "@frontmcp/sdk",

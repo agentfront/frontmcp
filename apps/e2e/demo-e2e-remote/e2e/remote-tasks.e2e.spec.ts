@@ -53,6 +53,17 @@ test.describe('App.remote() to a server whose tools run as tasks', () => {
     expect(runs).toEqual({ export: 1 });
   });
 
+  test('tells the remote that pages are shown only with client.ui, and serves its page', async ({ mcp }) => {
+    const declaredBy = async (app: string) => {
+      const declared = JSON.parse((await mcp.tools.call(`${app}.card`, {})).text() ?? '{}');
+      return declared.extensions?.['io.modelcontextprotocol/ui'];
+    };
+
+    expect(await declaredBy('shows-pages')).toEqual({ mimeTypes: ['text/html;profile=mcp-app'] });
+    expect(await declaredBy('waits')).toBeUndefined();
+    expect((await mcp.resources.read('ui://official/card.html')).text()).toBe('<p>Card</p>');
+  });
+
   test('answers the questions of a task through client.input', async ({ mcp }) => {
     const runs = await runsDuring(async () => {
       const result = await mcp.tools.call('answers.confirm', {});

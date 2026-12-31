@@ -107,3 +107,20 @@ describe('a widget calling a tool that has a widget', () => {
     expect(message.result?.['_meta']).toHaveProperty('ui/html');
   });
 });
+
+describe('the address of a page', () => {
+  it('has to begin with ui://, or the start stops', async () => {
+    @Tool({ name: 'card', inputSchema: {}, ui: { template: '<p>Card</p>', resourceUri: 'https://desk.test/card' } })
+    class CardTool extends ToolContext {
+      async execute() {
+        return {};
+      }
+    }
+    @App({ id: 'cards', name: 'Cards', tools: [CardTool] })
+    class CardsApp {}
+
+    await expect(
+      createTestFetchServer({ info: { name: 'cards', version: '1.0.0' }, apps: [CardsApp] }),
+    ).rejects.toThrow('Tool "card": ui.resourceUri "https://desk.test/card" has to begin with "ui://".');
+  });
+});

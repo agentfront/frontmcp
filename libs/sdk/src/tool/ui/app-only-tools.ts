@@ -2,9 +2,18 @@
 
 /** Whether a tool is for its MCP Apps page only: its `_meta.ui.visibility` (SEP-1865) leaves out `'model'`. */
 export function isAppOnlyTool(metadata: { _meta?: Record<string, unknown> }): boolean {
+  return visibilityOf(metadata)?.includes('model') === false;
+}
+
+/** Whether a tool is not for a page to call: its `_meta.ui.visibility` leaves out `'app'`. */
+export function isModelOnlyTool(metadata: { _meta?: Record<string, unknown> }): boolean {
+  return visibilityOf(metadata)?.includes('app') === false;
+}
+
+function visibilityOf(metadata: { _meta?: Record<string, unknown> }): unknown[] | undefined {
   const ui = metadata._meta?.['ui'];
-  const visibility = typeof ui === 'object' && ui !== null ? Reflect.get(ui, 'visibility') : undefined;
-  return Array.isArray(visibility) && !visibility.includes('model');
+  const visibility: unknown = typeof ui === 'object' && ui !== null ? Reflect.get(ui, 'visibility') : undefined;
+  return Array.isArray(visibility) ? visibility : undefined;
 }
 
 /** The first platform known for the caller, in the order given: what it negotiated before a user-agent guess. */

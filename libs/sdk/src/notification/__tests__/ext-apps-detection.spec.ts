@@ -46,6 +46,14 @@ describe('MCP Apps Platform Detection', () => {
       expect(detectPlatformFromCapabilities(capabilities)).toBe('ext-apps');
     });
 
+    it('should return false for a client that names other types of pages only', () => {
+      const declare = (mimeTypes: string[]) => ({ extensions: { 'io.modelcontextprotocol/ui': { mimeTypes } } });
+
+      expect(hasMcpAppsExtension(declare(['text/uri-list']))).toBe(false);
+      expect(hasMcpAppsExtension(declare([]))).toBe(false);
+      expect(hasMcpAppsExtension(declare(['text/uri-list', 'text/html;profile=mcp-app']))).toBe(true);
+    });
+
     it('should return false when capabilities.extensions has no MCP Apps entry', () => {
       const capabilities: ClientCapabilities = { extensions: { 'some-other-extension': {} } };
       expect(hasMcpAppsExtension(capabilities)).toBe(false);

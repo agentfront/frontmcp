@@ -200,6 +200,8 @@ App.remote('https://crm.example.com/mcp', {
 
 A task that is not done after `maxWaitMs`, or whose caller gave up, is cancelled at the remote. A tool whose call became a task is never called a second time by a retry. The remote is told the same for all callers, since they share its connection.
 
+A page that a tool of the remote names (`_meta.ui.resourceUri`) is read through your server, also when the remote leaves it out of `resources/list`. Set `ui: true` only when the clients of your server show pages.
+
 A transient error is a network failure, a call that ran past `timeout`, or an HTTP `408`, `425`, `429` or `5xx` answer other than `501` and `505`, whatever its body says; a `400` or `404` is not retried, and neither is a JSON-RPC error. A call that timed out or got a `5xx` may have run on the remote already, so a retry can run it twice: set `retryAttempts: 0` for a remote whose tools must not run twice. Up to 1.9.2 a call that ran past `timeout` was not retried. A `Retry-After` header on the refused answer sets the wait, up to the backoff's longest one, on every revision (up to 1.11.2, only on a 2026-07-28 remote).
 
 While a remote's circuit breaker is open (5 failed tries in a row within a minute), its tool calls fail at once for 30 seconds with `REMOTE_CIRCUIT_OPEN` (HTTP 503), whose message the client sees: `Circuit breaker is open for <app>. Retry in <n>s`. Up to 1.11.2 production clients saw `Internal FrontMCP error`.
