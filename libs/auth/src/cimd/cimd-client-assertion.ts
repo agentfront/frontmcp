@@ -70,11 +70,15 @@ export interface ClientAssertionCheck extends ClientAssertionInput {
 
 interface ClientAssertionContext extends ClientAssertionCheck {
   clientId: string;
-  /** The client's keys; `refresh` asks for a fresh copy when the assertion names a key the cached one lacks. */
+  /** The client's keys; `refresh` asks for a fresh copy when the cached ones have none for the assertion. */
   keys(refresh: boolean): Promise<JSONWebKeySet>;
 }
 
 type Jose = Awaited<ReturnType<typeof loadJose>>;
+
+const SIGNATURE_FAILED = 'ERR_JWS_SIGNATURE_VERIFICATION_FAILED';
+/** How many keys are tried for an assertion that does not say which one signed it. */
+const MAX_KEYS_TRIED = 20;
 
 /**
  * Verify a client assertion: a `typ` that is absent, `JWT` or `client-authentication+jwt`; an asymmetric signature by
@@ -93,7 +97,7 @@ export async function verifyClientAssertion(context: ClientAssertionContext): Pr
   if (assertion.length > MAX_CLIENT_ASSERTION_LENGTH) throw refuse('malformed');
 
   const jose = await loadJose();
-  let header: { typ?: unknown; alg?: unknown };
+  let header: { typ?: unknown; alg?: unknown; kid?: unknown };
   try {
     header = jose.decodeProtectedHeader(assertion);
   } catch {
@@ -107,7 +111,7 @@ export async function verifyClientAssertion(context: ClientAssertionContext): Pr
 
   let payload: JWTPayload;
   try {
-    payload = await verifySignedClaims(jose, context);
+    payload = await verifySignedClaims(jose, context, header.kid !== undefined);
   } catch (error) {
     if (error instanceof CimdError) throw error;
     throw refuse(refusalFor(error));
@@ -146,8 +150,11 @@ function checkAudience(
   return { refusal: namesTokenEndpoint ? 'token_endpoint_audience' : 'wrong_audience' };
 }
 
-/** Verify the signature and the registered claims except `aud`, fetching the keys again once when none matches the header. */
-async function verifySignedClaims(jose: Jose, context: ClientAssertionContext): Promise<JWTPayload> {
+/**
+ * Verify the signature and the registered claims except `aud`. The keys are fetched again once when none matches the
+ * header, or when the assertion names no key (`kid`) and none of them signed it: a client may be replacing its key.
+ */
+async function verifySignedClaims(jose: Jose, context: ClientAssertionContext, hasKid: boolean): Promise<JWTPayload> {
   const options = {
     algorithms: CLIENT_ASSERTION_SIGNING_ALGORITHMS,
     issuer: context.clientId,
@@ -157,14 +164,43 @@ async function verifySignedClaims(jose: Jose, context: ClientAssertionContext): 
   };
   const verifyWith = async (refresh: boolean) => {
     const keys = jose.createLocalJWKSet(await context.keys(refresh));
-    return (await jose.jwtVerify(context.assertion ?? '', keys, options)).payload;
+    const assertion = context.assertion ?? '';
+    try {
+      return (await jose.jwtVerify(assertion, keys, options)).payload;
+    } catch (error) {
+      if (errorCode(error) !== 'ERR_JWKS_MULTIPLE_MATCHING_KEYS') throw error;
+      const signer = await signerAmong(jose, assertion, error as AsyncIterable<CryptoKey>);
+      return (await jose.jwtVerify(assertion, signer, options)).payload;
+    }
   };
   try {
     return await verifyWith(false);
   } catch (error) {
-    if (errorCode(error) !== 'ERR_JWKS_NO_MATCHING_KEY') throw error;
+    const code = errorCode(error);
+    const mayHaveNewKey = code === 'ERR_JWKS_NO_MATCHING_KEY' || (!hasKid && code === SIGNATURE_FAILED);
+    if (!mayHaveNewKey) throw error;
     return verifyWith(true);
   }
+}
+
+/**
+ * Which of the keys that fit the header signed the assertion.
+ * @throws the signature error of `jose` when none of the first {@link MAX_KEYS_TRIED} did
+ */
+async function signerAmong(jose: Jose, assertion: string, candidates: AsyncIterable<CryptoKey>): Promise<CryptoKey> {
+  let failure: unknown = Object.assign(new Error('No key could be used'), { code: 'ERR_JWKS_NO_MATCHING_KEY' });
+  let tried = 0;
+  for await (const key of candidates) {
+    if (++tried > MAX_KEYS_TRIED) break;
+    try {
+      await jose.compactVerify(assertion, key, { algorithms: CLIENT_ASSERTION_SIGNING_ALGORITHMS });
+      return key;
+    } catch (error) {
+      if (errorCode(error) !== SIGNATURE_FAILED) throw error;
+      failure = error;
+    }
+  }
+  throw failure;
 }
 
 /** The refusal a `jose` error stands for, read from its `code` (the class may come from either module build). */
@@ -174,11 +210,10 @@ function refusalFor(error: unknown): ClientAssertionRefusal {
     case 'ERR_JOSE_ALG_NOT_ALLOWED':
       return 'unsupported_algorithm';
     case 'ERR_JWKS_NO_MATCHING_KEY':
-    case 'ERR_JWKS_MULTIPLE_MATCHING_KEYS':
     case 'ERR_JWKS_INVALID':
     case 'ERR_JWK_INVALID':
       return 'unknown_key';
-    case 'ERR_JWS_SIGNATURE_VERIFICATION_FAILED':
+    case SIGNATURE_FAILED:
       return 'bad_signature';
     case 'ERR_JWT_EXPIRED':
       return 'expired';

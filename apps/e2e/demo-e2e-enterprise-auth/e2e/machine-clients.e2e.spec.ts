@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
+import { PrivateKeyJwtProvider } from '@modelcontextprotocol/client';
 import type { JWK } from 'jose';
 
 import { IdentityProvider } from '../src/idp';
@@ -50,6 +51,23 @@ describe('replacing what a client signs in with', () => {
     expect(await statusWith(server, next)).toBe(200);
     expect(await statusWith(server, old)).toBe(200);
     expect(await statusWith(server, randomUUID())).toBe(401);
+  });
+
+  ruleTest('2.3', 'takes the new and the old key from the official client, which does not name its key', async () => {
+    const keys = [await newClientKey(), await newClientKey()];
+    const jwks = { keys: keys.map(({ publicJwk }) => publicJwk) };
+    const server = await serverWith({
+      dcr: { clients: [machine({ tokenEndpointAuthMethod: 'private_key_jwt', jwks })] },
+    });
+    for (const { pem } of keys) {
+      const provider = new PrivateKeyJwtProvider({
+        clientId: 'robot',
+        privateKey: pem,
+        algorithm: 'ES256',
+        expectedIssuer: server.issuer,
+      });
+      expect(await whoami(server.url, provider)).toMatchObject({ sub: 'client:robot', principal: 'machine' });
+    }
   });
 
   ruleTest('2.3', 'reads the keys of a client from its address, and again for a new key', async () => {

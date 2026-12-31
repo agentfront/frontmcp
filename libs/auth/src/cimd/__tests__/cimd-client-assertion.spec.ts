@@ -61,7 +61,8 @@ function document(overrides: Partial<ClientMetadataDocument> = {}): ClientMetada
 }
 
 interface AssertionOptions {
-  kid?: string;
+  /** `null` leaves it out, as the official MCP SDK does. */
+  kid?: string | null;
   alg?: string;
   iss?: string;
   sub?: string;
@@ -88,7 +89,11 @@ function assertion(key: SigningKey, options: AssertionOptions = {}): Promise<str
   if (options.nbf !== undefined) claims['nbf'] = options.nbf;
   if (options.jti !== null) claims['jti'] = options.jti ?? `jti-${Math.random()}`;
   return new SignJWT(claims)
-    .setProtectedHeader({ alg: options.alg ?? key.alg, kid: options.kid ?? key.kid, typ: options.typ })
+    .setProtectedHeader({
+      alg: options.alg ?? key.alg,
+      ...(options.kid !== null && { kid: options.kid ?? key.kid }),
+      typ: options.typ,
+    })
     .sign(key.privateKey);
 }
 
@@ -234,6 +239,31 @@ describe('CimdService.verifyClientAssertion', () => {
       await expect(refusal(service.verifyClientAssertion(inline(), check(await sign())))).resolves.toBe(expected);
     });
 
+    it('accepts an assertion without a kid from each of two keys of one type, and from no other', async () => {
+      const [old, next] = [await signingKey('ES256', 'old'), await signingKey('ES256', 'next')];
+      const replacing = document({ jwks: { keys: [old.publicJwk, next.publicJwk] } });
+      const outcomeOf = async (key: SigningKey, options: AssertionOptions = {}) =>
+        refusal(service.verifyClientAssertion(replacing, check(await assertion(key, { kid: null, ...options }))));
+
+      expect([await outcomeOf(old), await outcomeOf(next)]).toEqual(['accepted', 'accepted']);
+      expect(await outcomeOf(ecKey)).toBe('bad_signature');
+      expect(await outcomeOf(next, { sub: 'somebody' })).toBe('wrong_subject');
+      expect(await outcomeOf(next, { kid: 'old' })).toBe('bad_signature');
+    });
+
+    it('tries at most 20 keys for an assertion without a kid', async () => {
+      const signer = await signingKey('ES256', 'signer');
+      const others = await Promise.all(Array.from({ length: 20 }, (_, index) => signingKey('ES256', `other-${index}`)));
+      const outcomeWith = async (before: SigningKey[]) => {
+        const keys = [...before, signer].map(({ publicJwk }) => publicJwk);
+        const signed = check(await assertion(signer, { kid: null }));
+        return refusal(service.verifyClientAssertion(document({ jwks: { keys } }), signed));
+      };
+
+      expect(await outcomeWith(others.slice(1))).toBe('accepted');
+      expect(await outcomeWith(others)).toBe('bad_signature');
+    });
+
     it('refuses alg none', async () => {
       const unsigned = new UnsecuredJWT({ jti: 'j1', aud: ISSUER })
         .setIssuer(CLIENT_ID)
@@ -347,6 +377,23 @@ describe('CimdService.verifyClientAssertion', () => {
 
       expect(tooSoon).toBe('unknown_key');
       expect(afterCooldown).toBe('accepted');
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('fetches it again for an assertion without a kid that no known key signed, under the same limit', async () => {
+      const next = await signingKey('RS256', 'desk-rsa-2');
+      const start = Date.now();
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(start);
+      const outcomeOf = async (key: SigningKey, kid: string | null = null) =>
+        refusal(service.verifyClientAssertion(remote(), check(await assertion(key, { kid }))));
+
+      expect(await outcomeOf(rsaKey)).toBe('accepted');
+      publishedKeys = [next.publicJwk];
+      expect(await outcomeOf(next)).toBe('bad_signature');
+      clock.mockReturnValue(start + 31_000);
+      expect(await outcomeOf(otherKey, 'desk-rsa')).toBe('bad_signature');
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(await outcomeOf(next)).toBe('accepted');
       expect(mockFetch).toHaveBeenCalledTimes(2);
     });
 
