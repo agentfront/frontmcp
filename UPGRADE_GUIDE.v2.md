@@ -5540,7 +5540,8 @@ rg -n "ApprovalPlugin|approval\.requested|approval\.status|alwaysPrompt" -g '!no
 ```
 
 **Change:** allow the fields `arguments`, `argumentsDigest` and `argumentsOmitted` in the approval system, and show `arguments` to
-the people who decide. Where they must not leave the server, set `includeArguments: false`. Raise
+the people who decide. Where they must not leave the server, set `includeArguments: false`: a
+request then has the digest and `argumentsOmitted: true`, as one whose arguments are over 16 KiB. Raise
 `webhook.maxPendingRequests` if more than 50 requests of one user wait at a time.
 
 **Verify:** the approval system gets the arguments of a call, and an approved call of an `alwaysPrompt` tool runs when it is
