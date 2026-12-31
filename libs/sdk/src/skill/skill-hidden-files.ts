@@ -1,17 +1,21 @@
 import { isHiddenBelow, pathResolve } from '@frontmcp/utils';
 
-import { skillFiles } from './skill-files';
+import { skillFiles, type SkillFileReader } from './skill-files';
 
 /**
  * Whether a skill keeps a file or folder to itself: a name below `root` begins with a dot, or a link there leads to
  * such a name. A folder outside `root` is one that the author named in the declaration, so its path hides nothing.
  */
-export async function isHiddenFile(root: string, path: string): Promise<boolean> {
+export async function isHiddenFile(
+  root: string,
+  path: string,
+  reader: Pick<SkillFileReader, 'realpath'> = skillFiles,
+): Promise<boolean> {
   const [skillRoot, named] = [pathResolve(root), pathResolve(path)];
   const isInSkill = isInside(named, skillRoot);
   if (isInSkill && isHiddenBelow(skillRoot, named)) return true;
   try {
-    const [realRoot, realFile] = await Promise.all([skillFiles.realpath(root), skillFiles.realpath(path)]);
+    const [realRoot, realFile] = await Promise.all([reader.realpath(root), reader.realpath(path)]);
     return (isInSkill || isInside(realFile, realRoot)) && isHiddenBelow(realRoot, realFile);
   } catch {
     // A link that leads nowhere

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { ensureDir, mkdtemp, rm, symlink, writeFile } from '@frontmcp/utils';
 
 import type { Scope } from '../../scope/scope.instance';
+import { readSkillFilesWith, type SkillFileReader } from '../../skill/skill-files';
 import {
   SkillsListResultSchema,
   SkillsLoadResultSchema,
@@ -1272,6 +1273,23 @@ describe('DirectClientImpl', () => {
       const [entry] = await collect([skillStub({ name: 'greeting', instructions: 'Hi', baseDir, resources })]);
 
       expect(entry.resources).toEqual({ assets: join(baseDir, 'docs') });
+    });
+
+    it('looks at the disk, not at the files that a Worker build reads', async () => {
+      const baseDir = join(workDir, 'review');
+      for (const name of ['.private', 'docs']) await ensureDir(join(baseDir, name));
+      await symlink('.private', join(baseDir, 'linked'));
+      const resources = { references: './docs', scripts: './linked' };
+      const bundled = { realpath: jest.fn().mockRejectedValue(new Error('not in the bundle')) };
+      readSkillFilesWith(bundled as unknown as SkillFileReader);
+      try {
+        const [entry] = await collect([skillStub({ name: 'review', instructions: 'Read.', baseDir, resources })]);
+
+        expect(entry.resources).toEqual({ references: join(baseDir, 'docs') });
+        expect(bundled.realpath).not.toHaveBeenCalled();
+      } finally {
+        readSkillFilesWith();
+      }
     });
 
     it('keeps a folder that the skill declares outside its own, whatever the names above it', async () => {
