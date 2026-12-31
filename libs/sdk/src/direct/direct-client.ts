@@ -34,6 +34,7 @@ import type { Scope } from '../scope/scope.instance';
 import { SkillsExtensionClient, type SkillDirectoryResource, type SkillFile } from '../skill-client';
 import { isSkillUri, SKILL_URI_SCHEME } from '../skill/sep-2640/sep-2640.constants';
 import type { SkillsExtensionEntry } from '../skill/sep-2640/sep-2640.skill-entry';
+import { isHiddenFile } from '../skill/skill-hidden-files';
 import { newInProcessSessionId } from '../transport/in-process-session-id';
 import {
   SkillsListResultSchema,
@@ -748,7 +749,12 @@ export class DirectClientImpl implements DirectClient {
           if (p) {
             const base = entry.baseDir || baseDir;
             const resolved = p.startsWith('/') ? p : base ? pathResolve(base, p) : undefined;
-            if (resolved && (await fileExists(resolved))) {
+            if (!resolved || !(await fileExists(resolved))) continue;
+            if (base && (await isHiddenFile(base, resolved))) {
+              scope.logger.warn(
+                `Left out ${key}/ of skill "${meta.name}": a name in the path of ${resolved} begins with a dot`,
+              );
+            } else {
               entry.resources[key] = resolved;
             }
           }

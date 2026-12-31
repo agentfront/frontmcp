@@ -5,7 +5,7 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { ensureDir, mkdtemp, rm, writeFile } from '@frontmcp/utils';
+import { ensureDir, mkdtemp, rm, symlink, writeFile } from '@frontmcp/utils';
 
 import type { Scope } from '../../scope/scope.instance';
 import {
@@ -1197,8 +1197,9 @@ describe('DirectClientImpl', () => {
 
     const collect = async (skills: ReturnType<typeof skillStub>[], bundleVersions: Record<string, string> = {}) => {
       const loadSkill = async (id: string) => ({ skill: { bundleVersion: bundleVersions[id] } });
-      const scope = { ...createMockScope(), skills: { getSkills: () => skills, loadSkill } } as unknown as Scope;
-      const client = await DirectClientImpl.create(scope);
+      const logger = { warn: jest.fn() };
+      const scope = { ...createMockScope(), logger, skills: { getSkills: () => skills, loadSkill } };
+      const client = await DirectClientImpl.create(scope as unknown as Scope);
       return (await client.collectSkillAssets()).entries;
     };
 
@@ -1260,6 +1261,17 @@ describe('DirectClientImpl', () => {
       expect(entry.instructionFile).toBe(join(skillDir, 'SKILL.md'));
       expect(entry.instructionContent).toBeUndefined();
       expect(skill.loadInstructions).not.toHaveBeenCalled();
+    });
+
+    it('leaves out a resource folder that is hidden in the folder of the skill, itself or behind a link', async () => {
+      const baseDir = join(workDir, '.agents', 'skill');
+      for (const name of ['.private', 'docs']) await ensureDir(join(baseDir, name));
+      await symlink('.private', join(baseDir, 'linked'));
+      const resources = { references: './linked', examples: './.private', assets: './docs' };
+
+      const [entry] = await collect([skillStub({ name: 'greeting', instructions: 'Hi', baseDir, resources })]);
+
+      expect(entry.resources).toEqual({ assets: join(baseDir, 'docs') });
     });
 
     it('leaves content unset when a non-file skill fails to load, instead of throwing', async () => {

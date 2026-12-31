@@ -6,7 +6,7 @@ import 'reflect-metadata';
 
 import { tmpdir } from 'node:os';
 
-import { joinPath, mkdir, mkdtemp, sha256Hex, writeFile } from '@frontmcp/utils';
+import { joinPath, mkdir, mkdtemp, sha256Hex, symlink, writeFile } from '@frontmcp/utils';
 
 import {
   createTestFetchServer,
@@ -133,6 +133,19 @@ describe('the files of a skill, as its manifest lists them', () => {
     expect(await children('skill://deploy/assets')).toEqual(['empty']);
     expect(await children('skill://deploy/missing')).toBe(-32602);
     expect(await children('skill://deploy/docs/a.md')).toBe(-32602);
+  });
+
+  it.each([
+    ['without files', {}],
+    ['with files', { '.private/a.sh': 'a' }],
+  ])('leave out a resource folder that is a link to a hidden folder %s', async (_name, files) => {
+    const folder = await folderWith('deploy', { '.private/': '', 'docs/a.md': 'a', ...files });
+    await symlink('.private', joinPath(folder, 'scripts'));
+    const { entryOf, children } = await serverWith(await skillDir(folder));
+
+    expect(await children('skill://deploy')).toEqual(['SKILL.md', 'docs']);
+    expect(await children('skill://deploy/scripts')).toBe(-32602);
+    expect((await entryOf('skill://deploy/SKILL.md')).resources).toHaveLength(2);
   });
 
   it('are the SKILL.md alone for a skill of an external provider', async () => {

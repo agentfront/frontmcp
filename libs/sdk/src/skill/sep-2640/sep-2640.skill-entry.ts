@@ -222,13 +222,13 @@ async function listSkillPaths(
   watched: Map<string, string>,
 ): Promise<string[]> {
   const paths = new Set<string>();
+  const publishedDir = instance.getPublishedDir();
   for (const kind of RESOURCE_DIRECTORIES) {
     const dir = resourceDirectoryOf(instance, kind);
-    if (!dir) continue;
+    if (!dir || (publishedDir && (await isHiddenFile(publishedDir, dir)))) continue;
     const below = await pathsBelow(dir, watched);
     if (below) for (const path of ['', ...below]) paths.add(`${kind}/${path}`);
   }
-  const publishedDir = instance.getPublishedDir();
   if (publishedDir) {
     for (const path of (await pathsBelow(publishedDir, watched)) ?? []) {
       const top = path.split('/')[0];

@@ -282,6 +282,21 @@ describe('frontmcp skills export --from-entry', () => {
     expect(await run({ check: true, providers: ['claude'] })).toBe(0);
   });
 
+  it.each(['.private', 'linked'])('leaves out a declared folder that is hidden in the skill: %s', async (name) => {
+    const src = path.join(project, 'src');
+    await ensureDir(path.join(src, '.private'));
+    await writeFile(path.join(src, '.private', 'draft.md'), 'not for agents');
+    symlinkSync('.private', path.join(src, 'linked'));
+    const declared = schema();
+    Object.assign(declared.skillAssets[0], { baseDir: src, resourceDirs: { references: path.join(src, name) } });
+    mockExtract.mockResolvedValue(declared);
+
+    expect(await run({ providers: ['claude'] })).toBe(0);
+    expect(await fileExists(path.join(project, '.claude/skills/greeting/references'))).toBe(false);
+    const logs = (console.log as jest.Mock).mock.calls.map((call) => String(call[0])).join('\n');
+    expect(logs).toContain('left out references/ of greeting');
+  });
+
   it('reports a broken link in a copy as drift instead of failing', async () => {
     await run({ providers: ['claude'] });
     symlinkSync(path.join(project, 'gone.md'), path.join(project, '.claude/skills/greeting/references/gone.md'));

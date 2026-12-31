@@ -94,6 +94,13 @@ async function filesUnder(root: string): Promise<{ files: Array<{ name: string; 
   return { files, outside };
 }
 
+/** Whether a name in the path from the skill folder `skillDir` to `dir`, links followed, begins with a dot. */
+async function isHiddenFolder(skillDir: string, dir: string): Promise<boolean> {
+  if (isHiddenBelow(path.resolve(skillDir), path.resolve(dir))) return true;
+  const realSkillDir = await realpath(skillDir).catch(() => undefined);
+  return realSkillDir !== undefined && isHiddenBelow(realSkillDir, await realpath(dir));
+}
+
 /** `copy` with the entry named `to` in its marker, where it was rendered with `from`. */
 function withMarkerSource(copy: SkillCopy, from: string, to: string): SkillCopy {
   if (from === to) return copy;
@@ -166,6 +173,10 @@ async function renderCopy(
   for (const kind of RESOURCE_KINDS) {
     const dir = asset.resourceDirs?.[kind];
     if (!dir || !(await fileExists(dir))) continue;
+    if (asset.baseDir && (await isHiddenFolder(asset.baseDir, dir))) {
+      leftOut.push(`${kind}/`);
+      continue;
+    }
     await copyFolder(kind, dir);
     declared.push(await realpath(dir));
   }

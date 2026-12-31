@@ -225,20 +225,13 @@ export class FilesystemSkillsSource {
     } catch {
       exists = false;
     }
-    if (!exists) {
-      const prev = this.known.get(absDir);
-      if (prev) {
-        this.known.delete(absDir);
-        this.emit({ op: 'delete', skillId: prev.id, absPath: absDir });
-      }
-      return;
-    }
+    if (!exists) return this.forget(absDir);
 
     if (!(await this.staysInsideRoot(absDir)) || !(await this.staysInsideRoot(joinPath(absDir, 'SKILL.md')))) {
       this.logger.warn(
         `[fs-skills] skipping ${absDir}: it or its SKILL.md resolves outside skillsDir or to a hidden folder`,
       );
-      return;
+      return this.forget(absDir);
     }
 
     let content: FilesystemSkillContent;
@@ -258,6 +251,14 @@ export class FilesystemSkillsSource {
     }
     this.known.set(absDir, content);
     this.emit({ op: 'upsert', skill: content, absPath: absDir });
+  }
+
+  /** Tells the end of a skill that was served. */
+  private forget(absDir: string): void {
+    const prev = this.known.get(absDir);
+    if (!prev) return;
+    this.known.delete(absDir);
+    this.emit({ op: 'delete', skillId: prev.id, absPath: absDir });
   }
 
   /** The skill without the resource directories (scripts/, references/, ...) that resolve outside skillsDir. */
