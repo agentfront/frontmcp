@@ -107,6 +107,11 @@ export class EventSubscriptions {
     return this.options.settings;
   }
 
+  /** Whether the subscriptions outlive the process. */
+  get isDurable(): boolean {
+    return this.options.durable;
+  }
+
   /** Whether subscriptions stored now are marked `tenantKeyed`: `auth.tenant` is set. */
   get keysByTenant(): boolean {
     return this.options.keysByTenant === true;

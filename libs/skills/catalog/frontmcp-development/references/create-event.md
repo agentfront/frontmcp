@@ -447,7 +447,8 @@ answered `Forbidden`.
 
 ### Where subscriptions are kept
 
-In memory by default: they end with the process. With `events.store.sqlite: { path }` or `events.store.redis` they
+In memory by default: they end with the process, and a production server that offers events by webhook says so in its
+startup warning about state kept in memory (`storage.memory`). With `events.store.sqlite: { path }` or `events.store.redis` they
 are kept, and shared by every process of the server. A kept store holds webhook secrets, so it needs a secret to
 encrypt them with: `MCP_EVENTS_SECRET`, else `MCP_SESSION_SECRET`, else `MCP_SERVER_SECRET`. Without one the server
 refuses to start. Upstash is refused: it has no atomic compare-and-set.

@@ -60,11 +60,11 @@ describe('Events delivery across a restart E2E', () => {
     if (directory) await rm(directory, { recursive: true, force: true });
   });
 
-  function startServer(): Promise<TestServer> {
+  function startServer(env = serverEnv): Promise<TestServer> {
     return TestServer.start({
       project: 'demo-e2e-events',
       command: 'npx tsx apps/e2e/demo-e2e-events/src/main.ts',
-      env: serverEnv,
+      env,
       startupTimeout: 30000,
       debug: false,
     });
@@ -124,4 +124,23 @@ describe('Events delivery across a restart E2E', () => {
     expect(refreshed.result?.['deliveryStatus']).toMatchObject({ active: true, lastDeliveryAt: expect.any(String) });
     expect(receiver.verifications()).toHaveLength(1);
   }, 150_000);
+
+  it('names the subscriptions among the state a production server loses, unless they are in a store', async () => {
+    const { EVENTS_SQLITE_PATH, ...inMemory } = serverEnv;
+    const production = {
+      ...inMemory,
+      NODE_ENV: 'production',
+      MCP_SESSION_SECRET: base64urlEncode(randomBytes(32)),
+    };
+    const listed = async (env: Record<string, string>) => {
+      const started = await startServer(env);
+      const logs = started.getLogs().join('\n');
+      await started.stop();
+      expect(logs).toContain('This production server keeps this state in memory');
+      return logs.split('webhook subscriptions to events, and their deliveries (set events.store)').length - 1;
+    };
+
+    expect(await listed(production)).toBe(1);
+    expect(await listed({ ...production, EVENTS_SQLITE_PATH })).toBe(0);
+  }, 90_000);
 });

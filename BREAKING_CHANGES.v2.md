@@ -7892,6 +7892,32 @@ const events = await client.events
 
 **Automatic fix:** no
 
+## BC2-485: The startup list of state kept in memory names webhook subscriptions
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A production server lists at startup what it keeps in memory. The list now has the webhook subscriptions to events and their deliveries, when the server offers an event by webhook and `events.store` is not set. They end with the process, and clients get no events until they subscribe again. With `storage: { memory: 'error' }` such a server does not start any more.
+
+**Before:**
+
+```typescript
+@FrontMcp({
+  // webhook subscriptions in memory, which the startup did not mention
+  storage: { memory: 'error' },
+})
+```
+
+**After:**
+
+```typescript
+@FrontMcp({
+  storage: { memory: 'error' },
+  events: { store: { redis: { host: 'redis.internal' } } },
+})
+```
+
+**Automatic fix:** no
+
 ## BC2-359: createEdgeMcp() serves every app at its own path, and /metrics
 
 **Package:** `@frontmcp/edge` | **Category:** change | **Severity:** low

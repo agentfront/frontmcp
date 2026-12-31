@@ -3290,6 +3290,17 @@
     "migration": "`client.events` of `connect()` and of `McpTestClient` sends no `events/*` request to a server whose capabilities do not name `io.modelcontextprotocol/events`: `list()` and `subscribe()` reject with `EventsNotSupportedError` (`EVENTS_NOT_SUPPORTED`). In 1.x the request is sent, and the server refuses it with `-32601`. A transport of your own is asked as before, unless it has the new method `serverSettings()`.\n\nA push stream is opened again when it was silent for three of the heartbeat intervals that the server granted. In 1.x it is after 60 seconds, whatever the interval; this stays for a server that grants none, and `heartbeatTimeoutMs` still sets a fixed time. The waits before a retry have a random part: between once and twice the time of 1.x, up to 60 seconds. An event whose `x-mcp-header` marks break the rules is left out of `list()`, with a warning.\n\nNew: `httpEventsTransport(client)` subscribes to a remote server over HTTP, on a `McpStatelessClient`. `heartbeatMs` asks the server for an interval. `onListChanged` is told of the event types when the server says they changed."
   },
   {
+    "id": "BC2-485",
+    "title": "The startup list of state kept in memory names webhook subscriptions",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "@FrontMcp({\n  // webhook subscriptions in memory, which the startup did not mention\n  storage: { memory: 'error' },\n})",
+    "new": "@FrontMcp({\n  storage: { memory: 'error' },\n  events: { store: { redis: { host: 'redis.internal' } } },\n})",
+    "migration": "A production server lists at startup what it keeps in memory. The list now has the webhook subscriptions to events and their deliveries, when the server offers an event by webhook and `events.store` is not set. They end with the process, and clients get no events until they subscribe again. With `storage: { memory: 'error' }` such a server does not start any more."
+  },
+  {
     "id": "BC2-359",
     "title": "createEdgeMcp() serves every app at its own path, and /metrics",
     "package": "@frontmcp/edge",
