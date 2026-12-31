@@ -8,6 +8,7 @@ import {
   RequestSchema,
   type RequestId,
 } from '@frontmcp/protocol';
+import { sha256Hex } from '@frontmcp/utils';
 
 import { publicSessionExpiresAt } from '../../auth/flows/session.verify.flow';
 import { createSessionId } from '../../auth/session/utils/session-id.utils';
@@ -477,7 +478,6 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
     logger.info('onInitialize: creating transport', {
       sessionId: session.id?.slice(0, 20),
       hasToken: !!token,
-      tokenPrefix: token?.slice(0, 10),
     });
 
     try {
@@ -673,7 +673,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
         // Session existed but was terminated/evicted → HTTP 404 (client should re-initialize)
         logger.info('Session expired - client should re-initialize', {
           sessionId: session.id?.slice(0, 20),
-          tokenHash: token.slice(0, 8),
+          tokenHash: sha256Hex(token).slice(0, 12),
           method: body?.['method'],
           requestId: body?.['id'],
           mcpSessionId: sessionIdForLog(request.headers?.['mcp-session-id']),
@@ -683,7 +683,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
         // Session was never created → HTTP 404 (per user requirement: invalid/missing session = 404)
         logger.warn('Session not initialized - client attempted request without initializing', {
           sessionId: session.id?.slice(0, 20),
-          tokenHash: token.slice(0, 8),
+          tokenHash: sha256Hex(token).slice(0, 12),
           method: body?.['method'],
           requestId: body?.['id'],
           mcpSessionId: sessionIdForLog(request.headers?.['mcp-session-id']),

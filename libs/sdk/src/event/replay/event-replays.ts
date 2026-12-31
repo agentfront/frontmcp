@@ -538,9 +538,13 @@ export class EventReplays {
     const pending: EventReplayState['pending'] = [];
     let { watermark } = replay;
     for (const batch of replay.pending) {
-      const stillPending = await Promise.all(batch.deliveryIds.map((id) => this.options.outbox.isPending(id)));
+      // The last one mostly ends last, so while it waits the store is asked for it alone
+      const [last, others] = [batch.deliveryIds.at(-1), batch.deliveryIds.slice(0, -1)];
+      const isPending = (id: string) => this.options.outbox.isPending(id);
+      const isUnfinished =
+        (last !== undefined && (await isPending(last))) || (await Promise.all(others.map(isPending))).some(Boolean);
       const unfinished = pending.at(-1);
-      if (stillPending.some(Boolean)) pending.push(batch);
+      if (isUnfinished) pending.push(batch);
       else if (unfinished) pending[pending.length - 1] = { ...unfinished, cursor: batch.cursor };
       else watermark = batch.cursor;
     }

@@ -85,6 +85,26 @@ describe('createSecureStore', () => {
     );
   });
 
+  it('keeps values under the default keys, or alone under the keyPrefix of the config', async () => {
+    const adapter = new MemoryStorageAdapter();
+    await adapter.connect();
+    const defaultKeys = { keyPrefix: 'mcp:secret:desk:', earlierKeyPrefix: 'mcp:secret:' };
+    const storeWith = (config: object) =>
+      createSecureStore({ config, pepper: 'p-32-bytes-minimum-aaaaaaaaaaaa', storage: adapter, defaultKeys });
+    const byDefault = await storeWith({});
+    const chosen = await storeWith({ keyPrefix: 'acme:' });
+
+    await chosen.backend.set('ns', 'token', 'chosen');
+    await (await storeWith({ keyPrefix: 'mcp:secret:' })).backend.set('ns', 'token', 'earlier');
+
+    expect(await byDefault.backend.get('ns', 'token')).toBe('earlier');
+    expect(await chosen.backend.get('ns', 'token')).toBe('chosen');
+    await chosen.backend.delete('ns', 'token');
+    expect(await chosen.backend.get('ns', 'token')).toBeNull();
+    expect((await adapter.keys('*')).filter((key) => key.startsWith('acme:data'))).toEqual([]);
+    await adapter.disconnect();
+  });
+
   it('refuses a config that names more than one backing', async () => {
     await expect(
       createSecureStore({ config: { sqlite: { path: '/tmp/secrets.sqlite' }, backend: {} } as never }),

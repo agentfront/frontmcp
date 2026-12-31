@@ -8,21 +8,21 @@ export const cdnConfigSchema = z.object({
   /** Base URL for the dashboard UI bundle (e.g., https://esm.sh/@frontmcp/dashboard-ui@1.0.0) */
   entrypoint: z.string().optional(),
   /** React CDN URL */
-  react: z.string().default('https://esm.sh/react@19'),
+  react: z.string().default('https://esm.sh/react@19.3.1'),
   /** React DOM CDN URL */
-  reactDom: z.string().default('https://esm.sh/react-dom@19'),
+  reactDom: z.string().default('https://esm.sh/react-dom@19.3.1?external=react'),
   /** React DOM client CDN URL */
-  reactDomClient: z.string().default('https://esm.sh/react-dom@19/client'),
+  reactDomClient: z.string().default('https://esm.sh/react-dom@19.3.1/client?external=react'),
   /** React JSX runtime CDN URL */
-  reactJsxRuntime: z.string().default('https://esm.sh/react@19/jsx-runtime'),
+  reactJsxRuntime: z.string().default('https://esm.sh/react@19.3.1/jsx-runtime'),
   /** React Router CDN URL */
-  reactRouter: z.string().default('https://esm.sh/react-router-dom@7'),
+  reactRouter: z.string().default('https://esm.sh/react-router-dom@7.18.8?external=react,react-dom'),
   /** XYFlow (React Flow) CDN URL */
-  xyflow: z.string().default('https://esm.sh/@xyflow/react@13?external=react,react-dom'),
+  xyflow: z.string().default('https://esm.sh/@xyflow/react@13.1.0?external=react,react-dom'),
   /** Dagre layout library CDN URL */
   dagre: z.string().default('https://esm.sh/dagre@0.8.5'),
   /** XYFlow CSS URL */
-  xyflowCss: z.string().default('https://esm.sh/@xyflow/react@13/dist/style.css'),
+  xyflowCss: z.string().default('https://esm.sh/@xyflow/react@13.1.0/dist/style.css'),
 });
 
 /** CDN config type */

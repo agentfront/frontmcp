@@ -23,7 +23,7 @@ import { InvalidInputError, InvalidMethodError, ResourceNotFoundError } from '..
 import type { Scope } from '../../scope';
 import { assertEntryEnabled, switchesOf } from '../../surface';
 import { isUIResourceUri } from '../../tool/ui/ui-shared';
-import { isWidgetServed } from '../../tool/ui/widget-access';
+import { isRemotePage, isWidgetServed } from '../../tool/ui/widget-access';
 import { mcpRequestConnection, mcpRequestSessionId } from '../../transport/mcp-handlers/mcp-surface';
 import { assertResourceKeyParams } from '../materialized/resource-store';
 import { resolveResourceForUri } from '../resource-precedence';
@@ -124,7 +124,7 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
     const { uri } = this.state.required.input;
     const toolUI = this.scope.toolUI;
     // As resources/read answers: a tool's widget has no `availableWhen` of its own, and nothing else is in its namespace
-    if (isUIResourceUri(uri) && toolUI?.holdsWidgetUri(uri)) {
+    if (isUIResourceUri(uri) && toolUI?.holdsWidgetUri(uri) && !isRemotePage(this.scope, uri)) {
       const served = await isWidgetServed(this.scope as Scope, toolUI, uri, this.input.ctx, this.tryGetContext());
       if (toolUI.hasWidget(uri) && served) return;
       throw new ResourceNotFoundError(uri);

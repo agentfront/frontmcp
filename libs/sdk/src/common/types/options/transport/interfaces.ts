@@ -322,9 +322,10 @@ export interface EventStoreConfig {
    * Storage provider type.
    * - 'memory': In-memory storage (single-node only)
    * - 'redis': Redis-backed storage (distributed)
+   * - 'sqlite': SQLite-backed storage (single-node, survives a restart)
    * @default 'memory'
    */
-  provider?: 'memory' | 'redis';
+  provider?: 'memory' | 'redis' | 'sqlite';
 
   /**
    * Maximum number of events to store before eviction.
@@ -340,8 +341,14 @@ export interface EventStoreConfig {
 
   /**
    * Redis configuration (required if provider is 'redis').
+   * Its `keyPrefix` (default `mcp:`) comes before `events:` in the keys.
    */
   redis?: RedisOptionsInput;
+
+  /**
+   * SQLite configuration (required if provider is 'sqlite').
+   */
+  sqlite?: SqliteOptionsInput;
 }
 
 // ============================================

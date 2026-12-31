@@ -19,10 +19,9 @@
  * session's data did not arrive" assertion below would pass just as happily when
  * the stream never opened at all.
  *
- * Because the stores now implement the optional `getStreamIdForEventId`, the
- * upstream transport's dormant guard is live again: a `Last-Event-ID` it cannot
- * resolve is REFUSED with 400 rather than silently replaying nothing. That is
- * the stronger outcome, and it is what these tests pin.
+ * An id that is not this session's opens the session's own stream from now on, as
+ * a GET without the header does, so a client goes on listening after a restart
+ * that emptied the store. Nothing is replayed on it: these tests pin that.
  */
 import * as http from 'node:http';
 
@@ -182,11 +181,10 @@ describe('Cross-session SSE replay (GHSA-84j6-jc92-77jm)', () => {
     const attacker = await openSession(baseUrl, 'attacker');
     const replayed = await readStream(baseUrl, attacker, borrowed);
 
-    // Refused outright: the store cannot resolve an id that is not this
-    // session's, so the transport rejects the resume instead of replaying.
-    expect(replayed.status).toBe(400);
+    // The store cannot resolve an id that is not this session's: its own stream, with nothing on it.
+    expect(replayed.status).toBe(200);
     expect(replayed.raw).not.toContain('"result"');
-    expect(replayed.eventIds.filter((id) => id.includes(victim))).toEqual([]);
+    expect(replayed.eventIds).toEqual([]);
   });
 
   it('replays nothing for the publicly-guessable event id', async () => {
@@ -196,7 +194,8 @@ describe('Cross-session SSE replay (GHSA-84j6-jc92-77jm)', () => {
     const attacker = await openSession(baseUrl, 'attacker-2');
     const replayed = await readStream(baseUrl, attacker, '_GET_stream:1');
 
-    expect(replayed.status).toBe(400);
+    expect(replayed.status).toBe(200);
+    expect(replayed.eventIds).toEqual([]);
     expect(replayed.raw).not.toContain('"result"');
     expect(replayed.eventIds.filter((id) => id.includes(victim))).toEqual([]);
   });

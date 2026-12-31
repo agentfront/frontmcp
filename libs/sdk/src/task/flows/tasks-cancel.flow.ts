@@ -86,7 +86,7 @@ export default class TasksCancelFlow extends FlowBase<typeof name> {
       throw new InvalidMethodError(method, 'tasks/cancel');
     }
     const authInfo = ctx?.authInfo;
-    const owner = taskOwnerOf(authInfo);
+    const owner = taskOwnerOf(authInfo, this.scope.metadata.info.name);
     if (!owner) {
       throw new InternalMcpError('Session ID missing in authorized flow', 'AUTH_INFO_MISSING');
     }

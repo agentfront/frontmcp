@@ -13,6 +13,8 @@ export interface InstallerScriptContext {
   target: 'node' | 'cli';
   /** True when a SEA binary was emitted, which the runner starts instead of a bundle. */
   seaEnabled: boolean;
+  /** The file of the build that becomes the `package.json` of the installed copy. */
+  packageFile?: string;
 }
 
 export function generateInstallerScript(
@@ -49,7 +51,8 @@ fi`;
   const cli = context.target === 'cli';
   const singleExecutable = context.seaEnabled ? [cli ? `${name}-cli-bin` : `${name}-bin`] : [];
   const programFiles = [`${name}.bundle.js`, `${name}.manifest.json`, name, ...singleExecutable];
-  const besideProgram = ['package.json', ...(cli ? [`${name}-cli.bundle.js`, 'bin-meta.json'] : [])];
+  const besideProgram = cli ? [`${name}-cli.bundle.js`, 'bin-meta.json'] : [];
+  const packageFile = sanitizeShellLiteral(context.packageFile ?? 'package.json');
 
   return `#!/usr/bin/env bash
 set -euo pipefail
@@ -79,9 +82,10 @@ mkdir -p "\${INSTALL_DIR}"
 
 # Copy files
 ${programFiles.map((file) => `cp "\${SCRIPT_DIR}/${file}" "\${INSTALL_DIR}/"`).join('\n')}
-for FILE in ${besideProgram.map((file) => `"\${SCRIPT_DIR}/${file}"`).join(' ')} "\${SCRIPT_DIR}"/*.widget.[jt]sx; do
+for FILE in ${besideProgram.map((file) => `"\${SCRIPT_DIR}/${file}" `).join('')}"\${SCRIPT_DIR}"/*.widget.[jt]sx; do
   if [ -f "\${FILE}" ]; then cp "\${FILE}" "\${INSTALL_DIR}/"; fi
 done
+if [ -f "\${SCRIPT_DIR}/${packageFile}" ]; then cp "\${SCRIPT_DIR}/${packageFile}" "\${INSTALL_DIR}/package.json"; fi
 if [ -d "\${SCRIPT_DIR}/_skills" ]; then cp -R "\${SCRIPT_DIR}/_skills" "\${INSTALL_DIR}/"; fi
 ${[name, ...singleExecutable].map((file) => `chmod +x "\${INSTALL_DIR}/${file}"`).join('\n')}
 
@@ -112,8 +116,6 @@ echo ""
 const INSTALL_PACKAGES = `# Install the packages the program loads, which package.json lists
 if [ -f "\${INSTALL_DIR}/package.json" ]; then
   echo "Installing packages..."
-  # The scripts of a project's own package.json need files that are not here
-  (cd "\${INSTALL_DIR}" && node -e "const fs=require('fs');const {scripts,...own}=JSON.parse(fs.readFileSync('package.json','utf8'));fs.writeFileSync('package.json',JSON.stringify(own,null,2))")
   if ! (cd "\${INSTALL_DIR}" && npm install --omit=dev --no-audit --no-fund --loglevel=error); then
     echo "Error: npm could not install the packages of \${INSTALL_DIR}/package.json. Run 'npm install' there." >&2
     exit 1

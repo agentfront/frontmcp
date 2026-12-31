@@ -88,6 +88,12 @@ export interface GrantApprovalOptions {
 
   /** Additional metadata */
   metadata?: Record<string, unknown>;
+
+  /**
+   * The digest of the arguments of the one call an approval of an `alwaysPrompt` tool was asked for: it admits a call
+   * with these arguments only. An approval without it admits any call of the tool.
+   */
+  argumentsDigest?: string;
 }
 
 /**
@@ -140,14 +146,22 @@ export interface ApprovalStore {
   /**
    * Every unexpired record of a tool that applies to the caller (session, user, time-limited and,
    * with `context`, context-specific). The approval gate uses it to find an approval the tool's
-   * policy accepts; stores without it are read through `getApproval()`.
+   * policy accepts; stores without it are read through `getApproval()`. With `argumentsDigest`, the approvals granted
+   * for a call with these arguments come first; without it they are left out.
    */
   getApprovals?(
     toolId: string,
     sessionId: string,
     userId?: string,
     context?: ApprovalContext,
+    argumentsDigest?: string,
   ): Promise<ApprovalRecord[]>;
+
+  /**
+   * Whether the caller was denied the tool where the store kept its records before (`earlierNamespace`). The approval
+   * gate then asks, also in a pre-approved context.
+   */
+  wasDeniedEarlier?(toolId: string, sessionId: string, userId?: string, context?: ApprovalContext): Promise<boolean>;
 
   /**
    * Get all approvals matching a query.

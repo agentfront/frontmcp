@@ -847,6 +847,16 @@ describe('runCreate', () => {
       expect(toml).toContain('nodejs_compat_populate_process_env');
       expect(toml).toContain('MCP_SESSION_SECRET');
     });
+
+    it.each([
+      ['orders-desk', 'orders-desk'],
+      ["@acme/Orders 'Desk'", 'orders-desk'],
+    ])('names the server of the project %s after it', async (projectName, serverName) => {
+      await runCreate(projectName, { yes: true, target: 'node' });
+
+      const main = readFileSync(path.join(tempDir, serverName, 'src', 'main.ts'), 'utf8');
+      expect(main).toContain(`info: { name: '${serverName}', version: '0.1.0' }`);
+    });
   });
 
   describe('package manager support', () => {

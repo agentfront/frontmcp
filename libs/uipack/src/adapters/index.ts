@@ -56,7 +56,13 @@ export { loadCodeHighlighter, type CodeHighlighter } from './code-highlight';
 // Content Detection & Rendering
 // ============================================
 export { detectContentType, type DetectedContentType } from './content-detector';
-export { buildChartHtml, buildMermaidHtml, buildPdfHtml, wrapDetectedContent } from './content-renderers';
+export {
+  buildChartHtml,
+  buildMermaidHtml,
+  buildPdfHtml,
+  wrapDetectedContent,
+  type ContentPageOwner,
+} from './content-renderers';
 
 // ============================================
 // Base Template

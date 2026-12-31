@@ -18,11 +18,12 @@ const storage = sqlitePath ? { type: 'sqlite' as const, sqlite: { path: sqlitePa
     CodeCallPlugin.init({
       mode: 'codecall_only',
       vm: { preset: 'secure', runtime: 'interpreter', timeoutMs: 20000 },
-      keep: { ttlSeconds: 60, maxBytes: 1024 * 1024, storage },
+      keep: { ttlSeconds: 60, maxBytes: 1024 * 1024, storage, namespace: 'codecall-kept' },
       ...(sqlitePath && {
         budgets: {
           limits: [{ name: 'calls', counts: 'toolCalls', limit: 5, windowSeconds: 3600, onExceeded: 'denied' }],
           storage,
+          namespace: 'codecall-budgets',
         },
       }),
     }),

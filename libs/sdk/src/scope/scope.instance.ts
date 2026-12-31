@@ -789,7 +789,11 @@ export class Scope extends ScopeEntry {
     const rateLimitPromise =
       throttleConfig?.enabled && this.holdsLimits
         ? createGuardManager({
-            config: { ...throttleConfig, storage: this.guardStorage(throttleConfig.storage) },
+            config: {
+              ...throttleConfig,
+              keyPrefix: this.guardKeyPrefix,
+              storage: this.guardStorage(throttleConfig.storage),
+            },
             logger: this.logger,
           }).then((mgr) => {
             this._rateLimitManager = mgr;
@@ -811,7 +815,10 @@ export class Scope extends ScopeEntry {
       const { registerAuthProvidersVault } = await import('../auth/vault/auth-providers.providers.js');
       const closeVaultStorage = await registerAuthProvidersVault(
         scopeProviders,
-        this.metadata.authProvidersVault,
+        {
+          ...this.metadata.authProvidersVault,
+          namespace: this.metadata.authProvidersVault.namespace ?? `authproviders:${this.serverPart}:`,
+        },
         this.auth.tokenStorageAdapter,
         this.logger,
         userStoreIssuerOf(this.globalProviders.get(FrontMcpConfig), layoutScopeOf(this), this.auth.issuer),
@@ -987,6 +994,7 @@ export class Scope extends ScopeEntry {
     this.toolUIRegistry = new ToolUIRegistry(uiResolver, {
       escapeStringResults: this.metadata.ui?.escapeStringResults,
       logger: this.logger,
+      serverName: this.metadata.info?.name,
     });
 
     // Register UI resource templates if any tools have UI configs
@@ -1407,6 +1415,7 @@ export class Scope extends ScopeEntry {
         typeof resourceUri === 'string' ? resourceUri : undefined,
         [listedNameOf(tool), plainNameOf(tool), tool.fullName],
         tool.fullName,
+        tool.metadata.availableWhen,
       );
     }
     for (const tool of uiTools) {
@@ -2357,10 +2366,21 @@ export class Scope extends ScopeEntry {
       config: {
         ...throttleConfig,
         enabled: true,
+        keyPrefix: this.guardKeyPrefix,
         storage: this.guardStorage(throttleConfig?.storage),
       },
       logger: this.logger,
     });
+  }
+
+  /** The part of a store key that names this server. */
+  private get serverPart(): string {
+    return serverKeyPart(this.metadata.info.name);
+  }
+
+  /** What the keys of the server's limits start with: `throttle.keyPrefix`, else a prefix that names the server. */
+  private get guardKeyPrefix(): string {
+    return this.metadata.throttle?.keyPrefix ?? `mcp:guard:${this.serverPart}:`;
   }
 
   /**
@@ -2371,7 +2391,7 @@ export class Scope extends ScopeEntry {
     const publicAccess = (this.auth.options as { publicAccess?: { rateLimit?: number } } | undefined)?.publicAccess;
     if (!publicAccess?.rateLimit || this._publicAccessGuard) return;
     this._publicAccessGuard = await createGuardManager({
-      config: { enabled: true, storage: this.guardStorage(storage) },
+      config: { enabled: true, keyPrefix: this.guardKeyPrefix, storage: this.guardStorage(storage) },
       logger: this.logger,
     });
   }

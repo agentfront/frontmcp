@@ -12,6 +12,7 @@ import React, { useMemo } from 'react';
 import { sanitizeHtml } from '@frontmcp/uipack/shell';
 
 import { createLazyImport, esmShUrl, runtimeImportWithFallback } from '../common/lazy-import';
+import { FORBIDDEN_OUTPUT_ATTRIBUTES, FORBIDDEN_OUTPUT_TAGS, OUTPUT_BOX_STYLES } from '../common/output-policy';
 import { useLazyModule } from '../common/use-lazy-module';
 import type { ContentRenderer, RenderOptions } from '../types';
 
@@ -54,6 +55,8 @@ const lazyRehypeRaw = createLazyImport<{ default: unknown }>('rehype-raw', async
 
 interface HastNode {
   type: string;
+  tagName?: string;
+  properties?: Record<string, unknown>;
   value?: string;
   children?: HastNode[];
 }
@@ -72,6 +75,34 @@ function rehypeSanitizeRawHtml(): (tree: HastNode) => void {
   };
 }
 
+/** A form gives way to what it holds; the other forbidden elements go with their content. */
+function withoutForbiddenElements(children: HastNode[]): HastNode[] {
+  return children.flatMap((child) => {
+    if (!FORBIDDEN_OUTPUT_TAGS.includes(child.tagName ?? '')) return [child];
+    return child.tagName === 'form' ? withoutForbiddenElements(child.children ?? []) : [];
+  });
+}
+
+/** The forbidden attributes as the parsed document names them: `dataToolCall`, `formAction`, and `htmlFor` for `for`. */
+const FORBIDDEN_PROPERTIES = new Set(
+  FORBIDDEN_OUTPUT_ATTRIBUTES.map((name) => (name === 'for' ? 'htmlfor' : name.replaceAll('-', ''))),
+);
+
+/** A rehype plugin for the parsed document: leaves out what would act outside the output's own box. */
+function rehypeKeepInsideBox(): (tree: HastNode) => void {
+  return (tree) => {
+    const pending: HastNode[] = [tree];
+    for (let node = pending.pop(); node; node = pending.pop()) {
+      for (const name of Object.keys(node.properties ?? {})) {
+        if (FORBIDDEN_PROPERTIES.has(name.toLowerCase())) delete node.properties?.[name];
+      }
+      if (!node.children) continue;
+      node.children = withoutForbiddenElements(node.children);
+      pending.push(...node.children);
+    }
+  };
+}
+
 // ============================================
 // Styled Components
 // ============================================
@@ -80,6 +111,7 @@ const MarkdownRoot = styled(Box, {
   name: 'FrontMcpMarkdown',
   slot: 'Root',
 })(() => ({
+  ...OUTPUT_BOX_STYLES,
   lineHeight: 1.7,
   '& > *:first-of-type': { marginTop: 0 },
   '& > *:last-child': { marginBottom: 0 },
@@ -199,7 +231,7 @@ function MarkdownView({ content, className }: MarkdownViewProps): React.ReactEle
 
     if (remarkGfmMod) remarkPlugins.push(remarkGfmMod.default);
     if (rehypeHighlightMod) rehypePlugins.push(rehypeHighlightMod.default);
-    if (rehypeRawMod) rehypePlugins.push(rehypeSanitizeRawHtml, rehypeRawMod.default);
+    if (rehypeRawMod) rehypePlugins.push(rehypeSanitizeRawHtml, rehypeRawMod.default, rehypeKeepInsideBox);
 
     return React.createElement(
       MarkdownRoot,

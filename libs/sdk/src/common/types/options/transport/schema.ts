@@ -250,6 +250,7 @@ export const eventStoreConfigSchema = z.object({
   maxEvents: z.number().int().positive().optional().default(10000),
   ttlMs: z.number().int().positive().optional().default(300000),
   redis: redisOptionsSchema.optional(),
+  sqlite: sqliteOptionsSchema.optional(),
 });
 
 // ============================================

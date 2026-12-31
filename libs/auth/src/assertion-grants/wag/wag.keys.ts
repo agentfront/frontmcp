@@ -1,5 +1,7 @@
 import type { CompactJWSHeaderParameters, FlattenedJWSInput, JSONWebKeySet, JWK, JWTVerifyGetKey } from 'jose';
 
+import { SharedRun } from '@frontmcp/utils';
+
 import { loadJose } from '../../jwks/jose.loader';
 import { type WagEntryContext } from './wag.config';
 import {
@@ -51,8 +53,8 @@ interface LoadedMetadata {
 export class WagKeySource {
   private keySet?: LoadedKeySet;
   private metadata?: LoadedMetadata;
-  private pendingKeySet?: Promise<LoadedKeySet>;
-  private pendingMetadata?: Promise<LoadedMetadata>;
+  private readonly keySetFetch = new SharedRun<LoadedKeySet>();
+  private readonly metadataFetch = new SharedRun<LoadedMetadata>();
   private lastFetchAt = Number.NEGATIVE_INFINITY;
   private readonly algorithms: readonly string[];
   private readonly scope: WagFetchScope;
@@ -129,17 +131,14 @@ export class WagKeySource {
   private async currentKeySet(): Promise<LoadedKeySet> {
     const { keySet } = this;
     if (keySet && this.now() - keySet.loadedAt < WAG_KEY_SET_MAX_AGE_MS) return keySet;
-    if (this.pendingKeySet) return this.pendingKeySet;
+    if (this.keySetFetch.isRunning) return this.loadKeySet();
     // Here the last fetch failed or the set expired; a failed fetch is retried at most once per cooldown.
     if (this.now() - this.lastFetchAt < WAG_UNKNOWN_KID_COOLDOWN_MS) throw new WagError('key_fetch_failed');
     return this.loadKeySet();
   }
 
   private loadKeySet(): Promise<LoadedKeySet> {
-    this.pendingKeySet ??= this.fetchKeySet().finally(() => {
-      this.pendingKeySet = undefined;
-    });
-    return this.pendingKeySet;
+    return this.keySetFetch.join(() => this.fetchKeySet());
   }
 
   private async fetchKeySet(): Promise<LoadedKeySet> {
@@ -158,10 +157,7 @@ export class WagKeySource {
   private async currentMetadata(): Promise<LoadedMetadata> {
     const { metadata } = this;
     if (metadata && this.now() - metadata.loadedAt < WAG_METADATA_MAX_AGE_MS) return metadata;
-    this.pendingMetadata ??= this.fetchMetadata().finally(() => {
-      this.pendingMetadata = undefined;
-    });
-    return this.pendingMetadata;
+    return this.metadataFetch.join(() => this.fetchMetadata());
   }
 
   private async fetchMetadata(): Promise<LoadedMetadata> {

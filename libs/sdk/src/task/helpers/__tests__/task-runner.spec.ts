@@ -81,6 +81,21 @@ describe('the status of a task', () => {
       ['cancelled', desk],
     ]);
   });
+
+  it('does not run the tool of a task that was cancelled before its start', async () => {
+    await store.update(record.taskId, OWNER, { status: 'cancelled' });
+    const tool = jest.fn(async () => undefined);
+
+    expect(await toldOf(tool)).toEqual([]);
+    expect(tool).not.toHaveBeenCalled();
+    expect((await store.get(record.taskId, OWNER))?.status).toBe('cancelled');
+  });
+
+  it('runs a task whose record can not be read just before its start', async () => {
+    jest.spyOn(store, 'get').mockRejectedValueOnce(new Error('The store is away'));
+
+    expect(await toldOf(async () => undefined)).toEqual([['completed', desk]]);
+  });
 });
 
 describe('runTaskInBackground when its own bookkeeping fails', () => {

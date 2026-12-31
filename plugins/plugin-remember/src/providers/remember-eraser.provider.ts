@@ -1,11 +1,12 @@
 import { type OnSessionEnd } from '@frontmcp/sdk';
 
 import { RememberIdentityError } from '../remember.errors';
-import type { RememberOwner, RememberPluginOptions, RememberScope } from '../remember.types';
+import type { RememberOwner, RememberScope, RememberServerOptions } from '../remember.types';
 import { signedInIdentityOf, userIdentity, verifiedSessionIdOf, type RememberAuthInfo } from './remember-identity';
 import {
   encodeKeyPart,
   keysUnder,
+  leftKey,
   ownerIndex,
   ownerIndexKey,
   STORAGE_LAYOUT_VERSION,
@@ -78,15 +79,25 @@ export function erasuresOf(owner: RememberOwner): RememberErasure[] {
  */
 export class RememberEraser implements OnSessionEnd {
   private readonly keyPrefix: string;
+  /** Erases the values under the earlier prefix, with this server's marks that they no longer count. */
+  private readonly earlier: RememberEraser | undefined;
 
   constructor(
     private readonly store: RememberStoreInterface,
-    config: Pick<RememberPluginOptions, 'keyPrefix'>,
+    config: Pick<RememberServerOptions, 'keyPrefix' | 'earlierKeyPrefix'>,
+    private readonly marksPrefix?: string,
   ) {
     this.keyPrefix = config.keyPrefix ?? 'remember:';
+    this.earlier =
+      config.earlierKeyPrefix === undefined
+        ? undefined
+        : new RememberEraser(store, { keyPrefix: config.earlierKeyPrefix }, this.keyPrefix);
   }
 
-  /** Erase every value `owner` stored; resolves to how many values were deleted. */
+  /**
+   * Erase every value `owner` stored under this server's prefix and before 2.0; resolves to how many values were
+   * deleted. Servers with another prefix on the store keep theirs: call it at each of them.
+   */
   async eraseOwner(owner: RememberOwner): Promise<number> {
     let erased = 0;
     for (const erasure of erasuresOf(owner)) erased += await this.erase(erasure);
@@ -103,6 +114,7 @@ export class RememberEraser implements OnSessionEnd {
    * signed-in user's session values are indexed under the user). Resolves to how many values were deleted.
    */
   async eraseSession(sessionId: string): Promise<number> {
+    const erasedEarlier = (await this.earlier?.eraseSession(sessionId)) ?? 0;
     const sessionPrefix = `${this.keyPrefix}${STORAGE_LAYOUT_VERSION}:session:${encodeKeyPart(sessionId)}:`;
     const ownersPrefix = `${this.keyPrefix}${STORAGE_LAYOUT_VERSION}:owner:`;
     const encodedSessionPrefix = encodeKeyPart(sessionPrefix);
@@ -110,20 +122,41 @@ export class RememberEraser implements OnSessionEnd {
     // and matched here. An index key is `<owners prefix><encoded owner>:<encoded value key>`; the encoded owner holds
     // no `:`.
     const [valueKeys, indexCandidates] = await Promise.all([
-      keysUnder(this.store, this.keyPrefix, sessionPrefix),
+      this.valueKeysUnder(sessionPrefix),
       keysUnder(this.store, this.keyPrefix, ownersPrefix),
     ]);
     const indexKeys = indexCandidates.filter((indexKey) => {
       const rest = indexKey.slice(ownersPrefix.length);
       return rest.slice(rest.indexOf(':') + 1).startsWith(encodedSessionPrefix);
     });
-    if (valueKeys.length === 0 && indexKeys.length === 0) return 0;
+    if (valueKeys.length === 0 && indexKeys.length === 0) return erasedEarlier;
+    return (await this.deleteValues(valueKeys, indexKeys)) + erasedEarlier;
+  }
+
+  /** The keys of the values under `prefix`, and those a mark names whose value another server has erased. */
+  private async valueKeysUnder(prefix: string): Promise<string[]> {
+    const keys = await keysUnder(this.store, this.keyPrefix, prefix);
+    const { marksPrefix } = this;
+    if (marksPrefix === undefined) return keys;
+    const marks = await keysUnder(this.store, marksPrefix, leftKey(marksPrefix, prefix));
+    const encodedKeysAt = leftKey(marksPrefix, '').length;
+    return [...new Set([...keys, ...marks.map((mark) => decodeURIComponent(mark.slice(encodedKeysAt)))])];
+  }
+
+  /** Deletes values and their index entries, and then the marks of the values; resolves to how many values there were. */
+  private async deleteValues(valueKeys: string[], indexKeys: string[]): Promise<number> {
+    const existing = await Promise.all(valueKeys.map((key) => this.store.exists(key)));
     await Promise.all([...valueKeys, ...indexKeys].map((key) => this.store.delete(key)));
-    return valueKeys.length;
+    const { marksPrefix } = this;
+    if (marksPrefix !== undefined) {
+      await Promise.all(valueKeys.map((key) => this.store.delete(leftKey(marksPrefix, key))));
+    }
+    return existing.filter(Boolean).length;
   }
 
   /** Erase the values an erasure names; resolves to how many values were deleted. */
   async erase(erasure: RememberErasure): Promise<number> {
+    const erasedEarlier = (await this.earlier?.erase(erasure)) ?? 0;
     const index = await ownerIndex(this.store, this.keyPrefix, erasure.owner);
     const indexed = [...index].filter(([, entry]) => matchesScope(entry, erasure.scope));
     const valueKeys = new Set([...indexed.map(([, entry]) => entry.key), ...(await this.namedKeys(erasure))]);
@@ -132,9 +165,7 @@ export class RememberEraser implements OnSessionEnd {
       ...[...valueKeys].map((key) => ownerIndexKey(this.keyPrefix, erasure.owner, key)),
     ]);
 
-    const existing = await Promise.all([...valueKeys].map((key) => this.store.exists(key)));
-    await Promise.all([...valueKeys, ...indexKeys].map((key) => this.store.delete(key)));
-    return existing.filter(Boolean).length;
+    return (await this.deleteValues([...valueKeys], [...indexKeys])) + erasedEarlier;
   }
 
   /** The value keys the erasure's identities name, found by prefix. */
@@ -145,7 +176,7 @@ export class RememberEraser implements OnSessionEnd {
     if (!scope || scope === 'session') {
       prefixes.push(...sessionIdentities.map((identity) => `${base}session:${encodeKeyPart(identity)}:`));
     }
-    const found = await Promise.all(prefixes.map((prefix) => keysUnder(this.store, this.keyPrefix, prefix)));
+    const found = await Promise.all(prefixes.map((prefix) => this.valueKeysUnder(prefix)));
     const toolKeys = !scope || scope === 'tool' ? await this.toolKeys(sessionIdentities) : [];
     return [...found.flat(), ...toolKeys];
   }
@@ -154,7 +185,7 @@ export class RememberEraser implements OnSessionEnd {
   private async toolKeys(identities: string[]): Promise<string[]> {
     const toolBase = `${this.keyPrefix}${STORAGE_LAYOUT_VERSION}:tool:`;
     const encoded = new Set(identities.map(encodeKeyPart));
-    return (await keysUnder(this.store, this.keyPrefix, toolBase)).filter((key) => {
+    return (await this.valueKeysUnder(toolBase)).filter((key) => {
       const [, identity] = key.slice(toolBase.length).split(':');
       return identity !== undefined && encoded.has(identity);
     });

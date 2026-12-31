@@ -452,6 +452,25 @@ describe('EnclaveService host functions and tool calls', () => {
     expect(result).toMatchObject({ success: false, timedOut: true, stats: { toolCallCount: 1, pendingToolCalls: 1 } });
   });
 
+  it.each([
+    ['Execution aborted', 10, true],
+    ['Execution ended', 12, true],
+    ['Execution aborted', 9, false],
+    ['Execution aborted: the enclave was disposed', 12, false],
+  ])('reads "%s" after %d ms of 10 as a time limit: %s', async (message, duration, timedOut) => {
+    const runtime = fakeRuntime('interpreter', async () => ({
+      success: false,
+      error: { name: 'Error', message },
+      stats: { ...okResult(null, 0).stats, duration },
+    }));
+    const service = new EnclaveService(configWith({ runtime: 'interpreter', timeoutMs: 10 }), undefined, {
+      interpreter: runtime,
+      'node-vm': unusedRuntime('node-vm'),
+    });
+
+    expect(await service.execute('return 1;', environment())).toMatchObject({ success: false, timedOut });
+  });
+
   it('journals each call the tool handler is entered with, and closes the journal when the run returns', async () => {
     const env = environment({
       callTool: jest.fn((name: string) =>
@@ -573,6 +592,26 @@ describe('EnclaveService node-vm preload', () => {
 const REAL_ENCLAVE_TIMEOUT_MS = 30000;
 
 describe('EnclaveService on the real node-vm runtime', () => {
+  it(
+    'answers a time limit that passes between two calls of a loop as one',
+    async () => {
+      const callTool = () => new Promise((resolve) => setTimeout(() => resolve({ ok: true }), 20));
+      const service = new EnclaveService(
+        new CodeCallConfig({ vm: { preset: 'secure', allowLoops: true, timeoutMs: 300, maxToolCalls: 10_000 } }),
+        undefined,
+        createDefaultRuntimes(),
+      );
+
+      const result = await service.execute(
+        "for (let i = 0; i < 2000; i += 1) { await callTool('step', { i }); }\nreturn 'done';",
+        environment({ callTool: callTool as CodeCallVmEnvironment['callTool'] }),
+      );
+
+      expect(result).toMatchObject({ success: false, timedOut: true });
+    },
+    REAL_ENCLAVE_TIMEOUT_MS,
+  );
+
   it(
     'lets no continuation of a timed-out script call a tool after the run returned',
     async () => {

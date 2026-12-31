@@ -12,6 +12,7 @@ import {
   ProviderScope,
   resolveToolVisibility,
   ScopeEntry,
+  serverKeyPart,
   storeProvider,
   ToolHook,
   ToolNotFoundError,
@@ -92,6 +93,11 @@ function auditLogFields(event: AuditEvent): Record<string, unknown> {
   return durationMs === undefined ? { executionId, ...data } : { executionId, durationMs, ...data };
 }
 
+/** The namespace of a store: the one its options set, else `name` with the part that names the server. */
+function namespaceOf(chosen: string | undefined, name: string, scope: ScopeEntry): string {
+  return chosen ?? `${name}:${serverKeyPart(scope.metadata.info.name)}`;
+}
+
 /**
  * Opens a store's storage: in memory, `memory.maxEntries` bounds what the store keeps rather than the adapter, so no
  * caller's entry is ever dropped to make room for another's.
@@ -154,9 +160,10 @@ function runStoreProvider(runs: CodeCallRunsOptions): ProviderType {
     name: 'codecall:runs',
     provide: CodeCallRunStoreToken,
     scope: ProviderScope.GLOBAL,
-    inject: () => [FrontMcpLogger] as const,
-    useFactory: async (logger: FrontMcpLogger) => {
-      const { records, maxEntries } = await openStore(storage, namespace, 'run records', logger);
+    inject: () => [FrontMcpLogger, ScopeEntry] as const,
+    useFactory: async (logger: FrontMcpLogger, scope: ScopeEntry) => {
+      const ownNamespace = namespaceOf(namespace, 'codecall-runs', scope);
+      const { records, maxEntries } = await openStore(storage, ownNamespace, 'run records', logger);
       return new CodeCallRunStore(new ResultHandleStore(records, ttlSeconds), {
         maxRecordBytes,
         resume,
@@ -186,9 +193,10 @@ function keptValueStoreProvider(keep: CodeCallKeepOptions): ProviderType {
     name: 'codecall:kept-values',
     provide: KeptValueStoreToken,
     scope: ProviderScope.GLOBAL,
-    inject: () => [FrontMcpLogger] as const,
-    useFactory: async (logger: FrontMcpLogger) => {
-      const { records, maxEntries } = await openStore(storage, namespace, 'kept values', logger);
+    inject: () => [FrontMcpLogger, ScopeEntry] as const,
+    useFactory: async (logger: FrontMcpLogger, scope: ScopeEntry) => {
+      const ownNamespace = namespaceOf(namespace, 'codecall-kept', scope);
+      const { records, maxEntries } = await openStore(storage, ownNamespace, 'kept values', logger);
       return new KeptValueStore(records, { ttlSeconds, maxBytes, maxValues, maxMemoryEntries: maxEntries });
     },
   });
@@ -201,10 +209,13 @@ function budgetStoreProvider(budgets: CodeCallBudgetsOptions, keepsAnswers: bool
     name: 'codecall:budgets',
     provide: CodeCallBudgetStoreToken,
     scope: ProviderScope.GLOBAL,
-    inject: () => [FrontMcpLogger] as const,
-    useFactory: async (logger: FrontMcpLogger) => {
-      const { records, maxEntries } = await openApprovalStorage(storage, namespace, 'budgets', logger, keepsAnswers);
-      return new CodeCallBudgetStore(records, limits, Date.now, maxEntries, storage.type !== 'cloudflare-kv');
+    inject: () => [FrontMcpLogger, ScopeEntry] as const,
+    useFactory: async (logger: FrontMcpLogger, scope: ScopeEntry) => {
+      const sharedNamespace = namespace ?? 'codecall-budgets';
+      const opened = await openApprovalStorage(storage, sharedNamespace, 'budgets', logger, keepsAnswers);
+      const canCount = storage.type !== 'cloudflare-kv';
+      const countsPrefix = namespace === undefined ? `${serverKeyPart(scope.metadata.info.name)}:` : '';
+      return new CodeCallBudgetStore(opened.records, limits, Date.now, opened.maxEntries, canCount, countsPrefix);
     },
   });
 }
@@ -216,6 +227,7 @@ function reviewServiceProvider(review: CodeCallReviewOptions): ProviderType {
 
 /** The ledger of review approvals, opened when the server starts and closed when it stops. */
 function approvalLedgerProvider(review: CodeCallReviewOptions): ProviderType {
+  // Not named after the server: its marks have ids of their own, and one that moved would let an approved run start again
   const { storage, namespace } = review;
   return storeProvider({
     name: 'codecall:approvals',

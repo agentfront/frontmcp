@@ -2,7 +2,7 @@
 
 import { tokenName, type Token } from '@frontmcp/di';
 import { type ServerCapabilities } from '@frontmcp/protocol';
-import { getRuntimeContext, isEntryAvailable } from '@frontmcp/utils';
+import { getRuntimeContext, isEntryAvailable, SharedRun, Turns } from '@frontmcp/utils';
 
 import {
   type EntryLineage,
@@ -425,7 +425,7 @@ export default class SkillRegistry
   private withdrawals = 0;
 
   /** The last storage-provider write queued per skill id ({@link syncProvider}). */
-  private readonly providerWrites = new Map<string, Promise<void>>();
+  private readonly providerWrites = new Turns();
 
   /**
    * Dynamic skills the storage provider holds as registered: their last write to it completed. The index has
@@ -459,7 +459,7 @@ export default class SkillRegistry
 
   /** Internal storage provider for search; see {@link storage} */
   private storageProvider?: SkillStorageProvider;
-  private storageProviderLoad?: Promise<SkillStorageProvider>;
+  private readonly memoryProviderLoad = new SharedRun<SkillStorageProvider>();
 
   /** The search-index snapshot cache the in-memory provider gets ({@link setIndexCache}) */
   private indexCache?: SkillIndexCache;
@@ -1677,16 +1677,7 @@ export default class SkillRegistry
    * promise settles with the write; a failure does not hold back the next one.
    */
   private syncProvider(id: string, write: () => Promise<void>): Promise<void> {
-    const run = (this.providerWrites.get(id) ?? Promise.resolve()).then(write);
-    const settled = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    this.providerWrites.set(id, settled);
-    void settled.then(() => {
-      if (this.providerWrites.get(id) === settled) this.providerWrites.delete(id);
-    });
-    return run;
+    return this.providerWrites.take(id, write);
   }
 
   /**
@@ -1744,16 +1735,8 @@ export default class SkillRegistry
   }
 
   /** The search and storage provider; the in-memory one, with its search index, is built the first time a skill needs it. */
-  private storage(): Promise<SkillStorageProvider> {
-    if (!this.storageProviderLoad) {
-      const load = this.createMemoryProvider().catch((error: unknown) => {
-        // A failed build is retried by the next caller, unless a provider replaced it meanwhile
-        if (this.storageProviderLoad === load) this.storageProviderLoad = undefined;
-        throw error;
-      });
-      this.storageProviderLoad = load;
-    }
-    return this.storageProviderLoad;
+  private async storage(): Promise<SkillStorageProvider> {
+    return this.storageProvider ?? this.memoryProviderLoad.join(() => this.createMemoryProvider());
   }
 
   private async createMemoryProvider(): Promise<SkillStorageProvider> {
@@ -1856,7 +1839,6 @@ export default class SkillRegistry
     // In read-only mode, use external provider as the primary storage
     if (provider.isReadOnly()) {
       this.storageProvider = provider;
-      this.storageProviderLoad = Promise.resolve(provider);
       this.scope.logger.info('[SkillRegistry] Using external provider in read-only mode');
     } else {
       // In persistent mode, keep local storage but enable sync

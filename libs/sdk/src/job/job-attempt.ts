@@ -29,6 +29,7 @@ import {
   WorkloadEntryDisabledError,
 } from '../errors';
 import { answeringErrorOf, failureOf } from '../errors/mcp-answer';
+import { shortenZodMessage } from '../errors/validation-issues';
 import { outlasts } from '../provider/provider.lifecycle';
 import { SkillBundleNotLoadedError } from '../skill/errors/skill-bundle-not-loaded.error';
 import { type JobAdmissionGate, type JobAdmissionSlot } from './job-admission';
@@ -366,6 +367,7 @@ export function retryDelayMs(retry: JobRetryConfig, attempt: number): number {
 
 /** An Error for anything thrown. */
 export function toJobError(error: unknown): Error {
+  shortenZodMessage(error);
   return error instanceof Error ? error : new Error(String(error));
 }
 

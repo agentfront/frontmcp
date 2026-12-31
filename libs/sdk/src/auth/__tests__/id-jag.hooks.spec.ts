@@ -51,7 +51,7 @@ class KeptUnderTool extends ToolContext {
       caller,
       session: principalScopeIdentity(authInfo),
       question: questionSubjectOf(authInfo),
-      task: taskOwnerOf(authInfo),
+      task: taskOwnerOf(authInfo, this.scope.metadata.info.name),
       job: runOwnerOf(authInfo, undefined),
       event: eventSubscriberOf(authInfo)?.principalKey,
       idempotency: idempotencyOwner({ authInfo }),

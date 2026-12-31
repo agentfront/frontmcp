@@ -87,6 +87,8 @@ interface KeyOwner {
   userId?: string;
   context?: ApprovalContext;
   timeLimited?: boolean;
+  /** Set for an approval of one call: the digest of its arguments. */
+  argumentsDigest?: string;
 }
 
 /** A key and the owner a record read from it must name. */
@@ -162,6 +164,12 @@ export interface ApprovalStorageStoreOptions {
   namespace?: string;
 
   /**
+   * A namespace earlier records are in. Of these only the denials count, and only for `wasDeniedEarlier()`; they are
+   * never written or deleted.
+   */
+  earlierNamespace?: string;
+
+  /**
    * Cleanup interval for expired approvals (in seconds).
    * Set to 0 to disable automatic cleanup.
    * @default 60
@@ -199,8 +207,13 @@ export class ApprovalStorageStore implements ApprovalStore {
   private storage!: NamespacedStorage;
   /** Revoked approvals live beside the live ones, in a namespace no live-approval query scans. */
   private revocationStorage?: NamespacedStorage;
-  private readonly options: Required<Omit<ApprovalStorageStoreOptions, 'storageInstance' | 'audit'>> & {
+  /** Records kept under `earlierNamespace`. */
+  private earlierStorage?: NamespacedStorage;
+  private readonly options: Required<
+    Omit<ApprovalStorageStoreOptions, 'storageInstance' | 'earlierNamespace' | 'audit'>
+  > & {
     storageInstance?: RootStorage | NamespacedStorage;
+    earlierNamespace?: string;
     audit?: ApprovalAuditSink;
   };
   private cleanupInterval?: NodeJS.Timeout;
@@ -212,6 +225,7 @@ export class ApprovalStorageStore implements ApprovalStore {
       storage: options.storage ?? { type: 'auto' },
       storageInstance: options.storageInstance,
       namespace: options.namespace ?? 'approval',
+      earlierNamespace: options.earlierNamespace,
       cleanupIntervalSeconds: options.cleanupIntervalSeconds ?? 60,
       maxDelegationDepth: options.maxDelegationDepth ?? DEFAULT_MAX_DELEGATION_DEPTH,
       audit: options.audit,
@@ -226,13 +240,11 @@ export class ApprovalStorageStore implements ApprovalStore {
       return;
     }
 
-    if (this.options.storageInstance) {
-      this.storage = this.options.storageInstance.namespace(this.options.namespace);
-      this.ownedStorage = false;
-    } else {
-      const rootStorage = await createStorage(this.options.storage);
-      this.storage = rootStorage.namespace(this.options.namespace);
-      this.ownedStorage = true;
+    const baseStorage = this.options.storageInstance ?? (await createStorage(this.options.storage));
+    this.storage = baseStorage.namespace(this.options.namespace);
+    this.ownedStorage = !this.options.storageInstance;
+    if (this.options.earlierNamespace !== undefined) {
+      this.earlierStorage = baseStorage.namespace(this.options.earlierNamespace);
     }
 
     if (this.options.cleanupIntervalSeconds > 0) {
@@ -270,6 +282,7 @@ export class ApprovalStorageStore implements ApprovalStore {
     if (owner.userId) parts.push(`${userKeySegmentOf(owner.userId)}:${encode(owner.userId)}`);
     if (owner.context) parts.push(`ctx:${encode(owner.context.type)}:${encode(owner.context.identifier)}`);
     if (owner.timeLimited) parts.push(TIME_LIMITED_KEY_SEGMENT);
+    if (owner.argumentsDigest) parts.push(`args:${encode(owner.argumentsDigest)}`);
     return parts.join(':');
   }
 
@@ -278,12 +291,13 @@ export class ApprovalStorageStore implements ApprovalStore {
    * own, so it never replaces the session or user record, or a denial recorded there.
    */
   private recordKey(options: GrantApprovalOptions): string {
-    const { toolId, scope, sessionId, userId, context } = options;
+    const { toolId, scope, sessionId, userId, context, argumentsDigest } = options;
     return this.buildKey(toolId, {
       sessionId,
       userId,
       context,
       timeLimited: scope === ApprovalScope.TIME_LIMITED && !context,
+      argumentsDigest,
     });
   }
 
@@ -292,12 +306,20 @@ export class ApprovalStorageStore implements ApprovalStore {
     return record.userId === undefined || !isPrincipalFormId(record.userId) || key === this.recordKey(record);
   }
 
+  /**
+   * Whether `key`, which starts with the tool of its record, is one of this namespace: a pattern also matches the keys
+   * of a longer one, as another server has with `approval:<hash>`.
+   */
+  private isInThisNamespace(key: string, record: ApprovalRecord): boolean {
+    return key.startsWith(`${record.toolId}:`);
+  }
+
   /** Whether `record` names exactly the session, user and context of `owner`, the owner of the key it was read from. */
   private isOwnedBy(record: ApprovalRecord, owner: KeyOwner): boolean {
-    const { sessionId, userId, context } = record;
+    const { sessionId, userId, context, argumentsDigest } = record;
     return (
-      this.buildKey(record.toolId, { sessionId, userId, context }) ===
-      this.buildKey(record.toolId, { sessionId: owner.sessionId, userId: owner.userId, context: owner.context })
+      this.buildKey(record.toolId, { sessionId, userId, context, argumentsDigest }) ===
+      this.buildKey(record.toolId, { ...owner, timeLimited: undefined })
     );
   }
 
@@ -354,11 +376,20 @@ export class ApprovalStorageStore implements ApprovalStore {
   /**
    * The keys a caller's records of a tool can be stored under, each with the owner a record read
    * from it must name. Keys written up to 1.12.0, with unencoded ids, are read too, as are records
-   * written by 1.8.2 (a time-limited grant without a user under the session key).
+   * written by 1.8.2 (a time-limited grant without a user under the session key). With `argumentsDigest`, the keys of
+   * approvals for a call with these arguments come first.
    */
-  private callerKeys(toolId: string, sessionId: string, userId?: string, context?: ApprovalContext): OwnedKey[] {
+  private callerKeys(
+    toolId: string,
+    sessionId: string,
+    userId?: string,
+    context?: ApprovalContext,
+    argumentsDigest?: string,
+  ): OwnedKey[] {
     const owners = new Map<string, KeyOwner>();
-    for (const owner of this.callerOwners(sessionId, userId, context)) {
+    const anyCall = this.callerOwners(sessionId, userId, context);
+    const oneCall = argumentsDigest ? anyCall.map((owner) => ({ ...owner, argumentsDigest })) : [];
+    for (const owner of [...oneCall, ...anyCall]) {
       const keys = [this.buildKey(toolId, owner)];
       // A principal-form user id was never in a key written up to 1.12.0.
       if (owner.userId === undefined || !isPrincipalFormId(owner.userId)) {
@@ -382,12 +413,13 @@ export class ApprovalStorageStore implements ApprovalStore {
     sessionId: string,
     userId?: string,
     context?: ApprovalContext,
+    argumentsDigest?: string,
   ): Promise<StoredCallerRecord[]> {
     const ownerKey = (owner: KeyOwner) => this.buildKey('', owner);
     const found: StoredCallerRecord[] = [];
     const ownersFound = new Set<string>();
     const read = async (id: string, skipOwnersFound: boolean) => {
-      for (const { key, owner } of this.callerKeys(id, sessionId, userId, context)) {
+      for (const { key, owner } of this.callerKeys(id, sessionId, userId, context, argumentsDigest)) {
         if (skipOwnersFound && ownersFound.has(ownerKey(owner))) continue;
         const value = await storage.get(key);
         const record = this.parseRecord(value);
@@ -416,6 +448,7 @@ export class ApprovalStorageStore implements ApprovalStore {
       userId: options.userId,
       context: options.context,
       timeLimited: options.scope === ApprovalScope.TIME_LIMITED && !options.context,
+      argumentsDigest: options.argumentsDigest,
     };
     const idOfKey = new Map<string, string>();
     for (const id of legacyToolIdsOf(options.toolId)) {
@@ -443,13 +476,28 @@ export class ApprovalStorageStore implements ApprovalStore {
     sessionId: string,
     userId?: string,
     context?: ApprovalContext,
+    argumentsDigest?: string,
   ): Promise<ApprovalRecord[]> {
     this.ensureInitialized();
 
-    const stored = await this.readCallerRecords(this.storage, toolId, sessionId, userId, context);
+    const stored = await this.readCallerRecords(this.storage, toolId, sessionId, userId, context, argumentsDigest);
     return stored
       .map(({ record }) => record)
       .filter((record) => !this.isExpired(record) && !this.isOverDelegated(record));
+  }
+
+  /** Whether an unexpired denial of the tool under `earlierNamespace` applies to this caller. */
+  async wasDeniedEarlier(
+    toolId: string,
+    sessionId: string,
+    userId?: string,
+    context?: ApprovalContext,
+  ): Promise<boolean> {
+    this.ensureInitialized();
+
+    if (!this.earlierStorage) return false;
+    const stored = await this.readCallerRecords(this.earlierStorage, toolId, sessionId, userId, context);
+    return stored.some(({ record }) => record.state === ApprovalState.DENIED && !this.isExpired(record));
   }
 
   /**
@@ -476,7 +524,8 @@ export class ApprovalStorageStore implements ApprovalStore {
 
     for (let i = 0; i < keys.length; i++) {
       const approval = this.parseRecord(values[i]);
-      if (!approval || !this.isUnderItsOwnKey(keys[i], approval)) continue;
+      if (!approval || !this.isInThisNamespace(keys[i], approval)) continue;
+      if (!this.isUnderItsOwnKey(keys[i], approval)) continue;
 
       if (!query.includeExpired && this.isExpired(approval)) {
         continue;
@@ -542,6 +591,7 @@ export class ApprovalStorageStore implements ApprovalStore {
       grantedBy,
       reason: options.reason,
       metadata: options.metadata,
+      argumentsDigest: options.argumentsDigest,
     };
 
     const key = this.recordKey(options);
@@ -639,7 +689,7 @@ export class ApprovalStorageStore implements ApprovalStore {
     this.ensureInitialized();
 
     // A record getApprovals() read under the tool's 1.x id names that id, so its keys are the ones searched here.
-    for (const { key, owner } of this.callerKeys(record.toolId, sessionId, userId, context)) {
+    for (const { key, owner } of this.callerKeys(record.toolId, sessionId, userId, context, record.argumentsDigest)) {
       const storedValue = await this.storage.get(key);
       const stored = this.parseRecord(storedValue);
       if (storedValue !== null && stored && this.isOwnedBy(stored, owner) && isSameRecord(stored, record)) {
@@ -716,7 +766,9 @@ export class ApprovalStorageStore implements ApprovalStore {
     let count = 0;
     for (let index = 0; index < candidates.length; index++) {
       const value = values[index];
-      if (value === null || this.parseRecord(value)?.sessionId !== sessionId) continue;
+      const record = this.parseRecord(value);
+      if (value === null || record?.sessionId !== sessionId) continue;
+      if (!this.isInThisNamespace(candidates[index], record)) continue;
       if (await this.deleteIfUnchanged(candidates[index], value)) count++;
     }
     this.options.audit?.record({ type: 'approval.revoked', count, reason: 'session approvals cleared' });
@@ -735,6 +787,7 @@ export class ApprovalStorageStore implements ApprovalStore {
       const value = values[i];
       const approval = this.parseRecord(value);
       if (value === null || !approval?.expiresAt || approval.expiresAt > now) continue;
+      if (!this.isInThisNamespace(keys[i], approval)) continue;
       // A record written to the key since it was read is kept.
       if (!(await this.deleteIfUnchanged(keys[i], value))) continue;
       deleted++;
@@ -769,9 +822,9 @@ export class ApprovalStorageStore implements ApprovalStore {
     const values = await this.storage.mget(keys);
 
     let total = 0;
-    for (const value of values) {
-      const approval = this.parseRecord(value);
-      if (approval) {
+    for (let i = 0; i < keys.length; i++) {
+      const approval = this.parseRecord(values[i]);
+      if (approval && this.isInThisNamespace(keys[i], approval)) {
         total++;
         byScope[approval.scope]++;
         byState[approval.state]++;

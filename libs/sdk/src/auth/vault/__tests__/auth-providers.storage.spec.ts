@@ -64,9 +64,9 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-function transparentServer(vault: Record<string, unknown>): FrontMcpConfigInput {
+function transparentServer(vault: Record<string, unknown>, name = 'vault-storage'): FrontMcpConfigInput {
   return {
-    info: { name: 'vault-storage', version: '1.0.0' },
+    info: { name, version: '1.0.0' },
     apps: [DeskApp],
     logging: { level: LogLevel.Off },
     auth: {
@@ -111,15 +111,28 @@ describe('authProvidersVault.storage on a transparent-mode server', () => {
     const tokens = [await aliceTokenOn(config), await aliceTokenOn(config)];
 
     expect(tokens).toEqual(['jira-1-for-alice', 'jira-1-for-alice']);
-    expect(await adapter.keys('authproviders:q:user:*:jira')).toHaveLength(1);
+    expect(await adapter.keys('authproviders:*:q:user:*:jira')).toHaveLength(1);
     expect(disconnect).not.toHaveBeenCalled();
+  });
+
+  it('keeps credentials for each server on one adapter, unless both set one namespace', async () => {
+    const adapter = new MemoryStorageAdapter({ enableSweeper: false });
+    const own = { storage: { adapter } };
+    const shared = { storage: { adapter }, namespace: 'authproviders:' };
+
+    expect([
+      await aliceTokenOn(transparentServer(own, 'desk')),
+      await aliceTokenOn(transparentServer(own, 'support')),
+      await aliceTokenOn(transparentServer(shared, 'desk')),
+      await aliceTokenOn(transparentServer(shared, 'support')),
+    ]).toEqual(['jira-1-for-alice', 'jira-2-for-alice', 'jira-3-for-alice', 'jira-3-for-alice']);
   });
 
   it('stores nothing readable in the adapter: the credential is encrypted', async () => {
     const adapter = new MemoryStorageAdapter({ enableSweeper: false });
     await aliceTokenOn(transparentServer({ storage: { adapter } }));
 
-    const [key] = await adapter.keys('authproviders:q:user:*:jira');
+    const [key] = await adapter.keys('authproviders:*:q:user:*:jira');
     const stored = await adapter.get(key);
 
     expect(stored).not.toContain('jira-1-for-alice');

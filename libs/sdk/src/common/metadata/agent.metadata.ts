@@ -333,8 +333,8 @@ export interface AgentExecutionConfig {
   /**
    * Also offer the agent's model the tools of the scope the agent is registered in (its server's
    * tools, or its parent agent's for a nested agent), other than agents (`swarm` decides which
-   * agents it can call). They run through that scope's `tools:call-tool` flow, with the hooks and
-   * gates that apply there. Only tools whose `availableWhen.surface` offers them to agents are
+   * agents it can call) and tools for an MCP Apps page only (`_meta.ui.visibility: ['app']`). They
+   * run through that scope's `tools:call-tool` flow, with the hooks and gates that apply there. Only tools whose `availableWhen.surface` offers them to agents are
    * offered, and the agent's own tools win a name clash. The agent's own tools may call them with
    * `this.callTool()` too: the tool the model is offered under that name, through the same flow, as the model's own
    * call (agent surface, same caller), so their authorities, `publicAccess` and consent apply.

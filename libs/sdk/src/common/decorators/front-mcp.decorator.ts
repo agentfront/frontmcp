@@ -4,6 +4,7 @@ import { getEnvFlag, getRuntimeContext } from '@frontmcp/utils';
 
 import { InvalidDecoratorMetadataError } from '../../errors/decorator.errors';
 import { InternalMcpError } from '../../errors/mcp.error';
+import { endProcess, FAILED_PROCESS_END_MS, FINISHED_PROCESS_END_MS } from '../../front-mcp/end-process';
 import {
   setServerlessConfig,
   setServerlessHandler,
@@ -20,9 +21,6 @@ import { captureCallerDir } from '../utils/caller-dir.utils';
 
 /** Basenames of THIS decorator file, skipped so the captured frame is the user's server module. */
 const FRONT_MCP_DECORATOR_BASENAMES = ['front-mcp.decorator.ts', 'front-mcp.decorator.js'] as const;
-
-/** How long a stdio server that failed to start may take to end by itself. */
-const FAILED_STDIO_START_EXIT_MS = 2_000;
 
 /**
  * Reflect metadata key under which the @FrontMcp() decorator stores the
@@ -148,10 +146,10 @@ export function FrontMcp(providedMetadata: FrontMcpMetadataInput): ClassDecorato
         try {
           const { executeTaskWorker } = await import('../../task/runtime/execute-task.js');
           const code = await executeTaskWorker(metadata, taskWorkerId);
-          process.exit(code);
+          endProcess(code, FINISHED_PROCESS_END_MS);
         } catch (err) {
           console.error('[FrontMCP] task worker failed:', err);
-          process.exit(2);
+          endProcess(2, FAILED_PROCESS_END_MS);
         }
       })();
       return;
@@ -170,9 +168,7 @@ export function FrontMcp(providedMetadata: FrontMcpMetadataInput): ClassDecorato
           .then((FrontMcpInstance) => FrontMcpInstance.runStdio(metadata))
           .catch((err: unknown) => {
             console.error('[FrontMCP] stdio server failed:', err);
-            // Node 24 can hang in process.exit() (nodejs/node#64274), so it is only the fallback here
-            process.exitCode = 1;
-            setTimeout(() => process.exit(1), FAILED_STDIO_START_EXIT_MS).unref();
+            endProcess(1, FAILED_PROCESS_END_MS);
           });
       }
     } else if (isServerless) {
@@ -201,7 +197,7 @@ export function FrontMcp(providedMetadata: FrontMcpMetadataInput): ClassDecorato
         .then((FrontMcpInstance) => FrontMcpInstance.bootstrap(metadata))
         .catch((err: unknown) => {
           console.error('[FrontMCP] server failed to start:', err);
-          process.exit(1);
+          endProcess(1, FAILED_PROCESS_END_MS);
         });
     }
   };

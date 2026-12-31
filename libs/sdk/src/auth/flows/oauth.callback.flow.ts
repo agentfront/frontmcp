@@ -54,12 +54,14 @@ import {
   httpInputSchema,
   HttpRedirectSchema,
   httpRespond,
+  isRemoteMode,
   StageHookOf,
   type FlowPlan,
   type FlowRunOptions,
   type ServerRequest,
 } from '../../common';
 import { oauthBasePath } from '../../flows/flow.http-path';
+import { signInIdHash } from '../../logger/session-id-hash';
 import {
   authUiExtraPath,
   buildAuthUiPage,
@@ -338,8 +340,10 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     // case where skipping the credential gate is correct.
     const pendingAuth = await localAuth.authorizationStore.getPendingAuthorization(pendingAuthId);
 
-    if (!pendingAuth) {
-      this.logger.warn(`Pending authorization not found or expired: ${pendingAuthId}`);
+    // In remote mode a sign-in finishes at the provider, never here
+    const { auth: authOptions } = this.scope.metadata;
+    if (!pendingAuth || (authOptions && isRemoteMode(authOptions))) {
+      this.logger.warn(`Callback refused: no pending authorization to complete here: ${signInIdHash(pendingAuthId)}`);
       this.respond(
         this.htmlPage(
           this.renderErrorPage('invalid_request', 'Authorization request has expired. Please try again.'),
@@ -1102,7 +1106,9 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
 
     // Store the session
     await sessionStore.store(federatedSession);
-    this.logger.info(`Created federated session: ${federatedSession.id}`);
+    this.logger.info(
+      `Created federated session ${signInIdHash(federatedSession.id)} for sign-in ${signInIdHash(federatedSession.pendingAuthId)}`,
+    );
 
     // Get first provider and start OAuth flow
     const firstProviderId = upstreamProviders[0];
@@ -1373,7 +1379,11 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     // An "authorize this app" grant never names its user in this browser's sign-in cookie
     if (userSub && localAuth.remembersSignedInBrowser && !isIncremental) {
       const owner = userQualified === undefined ? userSub : qualifiedUser(userSub, userQualified);
-      redirect = withCookie(redirect, browserSigninCookie(request, owner, localAuth.signingSecret, cookiePath));
+      const serverName = this.scope.metadata?.info?.name;
+      redirect = withCookie(
+        redirect,
+        browserSigninCookie(request, owner, localAuth.signingSecret, cookiePath, serverName),
+      );
     }
     this.respond(redirect);
   }

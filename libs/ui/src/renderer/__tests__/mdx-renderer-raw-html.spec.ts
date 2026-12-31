@@ -7,6 +7,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 
 interface HastNode {
   type: string;
+  tagName?: string;
+  properties?: Record<string, unknown>;
   value?: string;
   children?: HastNode[];
 }
@@ -21,6 +23,26 @@ interface FakeReactMarkdownProps {
 }
 
 const mockRawHtmlParsed: string[] = [];
+const mockParsedDocument: HastNode = {
+  type: 'root',
+  children: [
+    { type: 'element', tagName: 'style', children: [{ type: 'text', value: 'p { color: red }' }] },
+    {
+      type: 'element',
+      tagName: 'form',
+      children: [
+        { type: 'element', tagName: 'iframe', properties: { src: 'https://example.com/' }, children: [] },
+        {
+          type: 'element',
+          tagName: 'button',
+          properties: { popoverTarget: 'menu', dataToolCall: 'refresh', title: 'Go' },
+          children: [],
+        },
+        { type: 'element', tagName: 'label', properties: { htmlFor: 'search', title: 'Find' }, children: [] },
+      ],
+    },
+  ],
+};
 
 jest.mock('../common/lazy-import', () => ({
   ...jest.requireActual('../common/lazy-import'),
@@ -31,6 +53,7 @@ jest.mock('../common/lazy-import', () => ({
       const ReactMarkdown = ({ children, rehypePlugins, components }: FakeReactMarkdownProps) => {
         const tree: HastNode = { type: 'root', children: [{ type: 'raw', value: children }] };
         for (const plugin of rehypePlugins) plugin()(tree);
+        rehypePlugins[rehypePlugins.length - 1]()(mockParsedDocument);
         return React.createElement(
           'div',
           null,
@@ -66,6 +89,13 @@ describe('MdxRenderer with react-markdown and rehype-raw', () => {
 
   it('sanitizes the raw HTML of the document before rehype-raw parses it', () => {
     expect(mockRawHtmlParsed).toEqual(['<b>Bold</b><img src="x"><iframe></iframe>']);
+  });
+
+  it('leaves style elements, forms, frames and attributes that act on others out of the parsed document', () => {
+    expect(mockParsedDocument.children).toEqual([
+      { type: 'element', tagName: 'button', properties: { title: 'Go' }, children: [] },
+      { type: 'element', tagName: 'label', properties: { title: 'Find' }, children: [] },
+    ]);
   });
 
   it('does not let a component or as attribute choose the element MUI renders', () => {

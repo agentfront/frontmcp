@@ -20,13 +20,12 @@ export async function checkedElicitAnswer<S extends ZodType>(
   const schema = requestedSchema instanceof z.ZodType ? requestedSchema : z.object(requestedSchema as z.ZodRawShape);
   // A form with no fields (a message the user accepts) may be accepted with no content
   const content = answer.content === undefined && hasNoFields(schema) ? {} : answer.content;
+  const mismatch = 'The elicitation answer does not match the requested schema';
+  const { unmatchedAnswerText } = await import('./unmatched-answer-text.js');
+  const unmatched = await unmatchedAnswerText(content, schema);
+  if (unmatched) throw new InvalidInputError(mismatch, [unmatched]);
   const parsedContent = await safeParseGiven(schema, content);
-  if (!parsedContent.success) {
-    throw new InvalidInputError(
-      'The elicitation answer does not match the requested schema',
-      parsedContent.error.issues,
-    );
-  }
+  if (!parsedContent.success) throw new InvalidInputError(mismatch, parsedContent.error.issues);
   return { status: 'accept', content: parsedContent.data } as Result;
 }
 

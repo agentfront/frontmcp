@@ -20,8 +20,13 @@ export interface PendingApprovalCall {
   toolName: string;
   sessionId: string;
   userId?: string;
+  /** Whether the caller is signed in; an anonymous one has a user id too, for its session or call alone. */
+  isSignedIn?: boolean;
   context?: ApprovalContext;
   requirement: ToolApprovalRequirement;
+  /** The arguments as the client sent them, and their digest; without them when they are nested too deep to write. */
+  arguments?: Record<string, unknown>;
+  argumentsDigest?: string;
   /** The caller's access token, sent only where an option asks for it. */
   accessToken?: string;
   signal?: AbortSignal;
@@ -43,6 +48,8 @@ export interface DecisionSubject {
   sessionId: string;
   userId?: string;
   context?: ApprovalContext;
+  /** The digest of the one call's arguments a decision is for; without it, a decision is for any call of the tool. */
+  argumentsDigest?: string;
 }
 
 export interface ExternalDecision {
@@ -52,9 +59,39 @@ export interface ExternalDecision {
   reason?: string;
 }
 
-/** A request's id: the same for every call of one caller to one tool, and naming neither. */
-export function pendingRequestKey(subject: Pick<DecisionSubject, 'toolId' | 'sessionId' | 'userId'>): string {
-  const parts = [subject.toolId, subject.sessionId, subject.userId ?? null];
+/** The most bytes of arguments a request to an external system carries; larger ones are named by their digest alone. */
+const MAX_REQUEST_ARGUMENT_BYTES = 16 * 1024;
+
+/** The arguments of a call as a request names them. */
+export interface RequestedArguments {
+  arguments?: Record<string, unknown>;
+  argumentsDigest?: string;
+  /** `true` when the arguments are left out for their size or depth, or by `includeArguments: false` */
+  argumentsOmitted?: boolean;
+}
+
+export function requestedArgumentsOf(call: PendingApprovalCall, include: boolean): RequestedArguments {
+  const { arguments: sent, argumentsDigest } = call;
+  if (argumentsDigest === undefined) return { argumentsOmitted: true };
+  const fits = new TextEncoder().encode(JSON.stringify(sent)).byteLength <= MAX_REQUEST_ARGUMENT_BYTES;
+  return include && fits ? { arguments: sent, argumentsDigest } : { argumentsDigest, argumentsOmitted: true };
+}
+
+/** What a decision on the call is for: this call alone for an `alwaysPrompt` tool, else any call of the tool. */
+export function decisionSubjectOf(call: PendingApprovalCall): DecisionSubject {
+  const { toolId, sessionId, userId, context, requirement, argumentsDigest } = call;
+  return { toolId, sessionId, userId, context, ...(requirement.alwaysPrompt && { argumentsDigest }) };
+}
+
+/**
+ * A request's id, naming neither caller nor tool: the same for every call of one caller to one tool, or, for an
+ * `alwaysPrompt` tool, for every call with the same arguments.
+ */
+export function pendingRequestKey(
+  subject: Pick<DecisionSubject, 'toolId' | 'sessionId' | 'userId' | 'argumentsDigest'>,
+): string {
+  const { toolId, sessionId, userId, argumentsDigest } = subject;
+  const parts = [toolId, sessionId, userId ?? null, ...(argumentsDigest ? [argumentsDigest] : [])];
   // A principal-form user's request id is tagged, so no request id from before it had that form can equal it.
   const tagged = subject.userId !== undefined && isPrincipalFormId(subject.userId) ? ['caller', ...parts] : parts;
   return sha256Hex(JSON.stringify(tagged));
@@ -109,6 +146,7 @@ export class ApprovalDecisionRecorder {
         ...target,
         grantedBy: { ...(decision.decidedBy ?? { source: 'api', method: 'api' }), origin },
         reason: decision.reason,
+        argumentsDigest: subject.argumentsDigest,
       });
       return true;
     } catch (error) {

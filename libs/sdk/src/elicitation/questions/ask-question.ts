@@ -6,6 +6,7 @@ import { elicitRequestedSchemaOf } from '../../schema/entry-schema';
 import { safeParseGiven } from '../../schema/parse-given';
 import { DEFAULT_ELICIT_TTL, type ElicitOptions, type ElicitResult, type PersistOptions } from '../elicitation.types';
 import { type ElicitHelperDeps } from '../helpers/elicit.helper';
+import { unmatchedAnswerText } from '../helpers/unmatched-answer-text';
 import { questionSubjectOf } from './question-subject';
 import { QuestionPendingError, QuestionSupersededError } from './question.errors';
 import { type QuestionOutcome, type QuestionRequest, type QuestionStore } from './question.store';
@@ -43,10 +44,11 @@ async function delivered<S extends ZodType>(
 ): Promise<ElicitResult<S extends ZodType<infer O> ? O : unknown>> {
   type Result = ElicitResult<S extends ZodType<infer O> ? O : unknown>;
   if (answer.status !== 'accept') return { status: answer.status } as Result;
+  const mismatch = 'The answer does not match the requested schema';
+  const unmatched = await unmatchedAnswerText(answer.content, schema);
+  if (unmatched) throw new InvalidInputError(mismatch, [unmatched]);
   const parsed = await safeParseGiven(schema, answer.content);
-  if (!parsed.success) {
-    throw new InvalidInputError('The answer does not match the requested schema', parsed.error.issues);
-  }
+  if (!parsed.success) throw new InvalidInputError(mismatch, parsed.error.issues);
   return { status: 'accept', content: parsed.data } as Result;
 }
 

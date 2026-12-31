@@ -32,7 +32,7 @@ import {
   type ServiceDescriptor,
   type SignatureVerifyTelemetry,
 } from '@frontmcp/skill-bundles';
-import { escapeControlCharacters, startSharedWork } from '@frontmcp/utils';
+import { escapeControlCharacters, SharedRun, startSharedWork, Turns } from '@frontmcp/utils';
 
 import { slowPatternsOf, uncheckedKeywordsOf } from '../executor/schema-cache';
 import { type HiddenOpEntry, type HiddenOpRegistry } from '../registry/hidden-op.registry';
@@ -114,17 +114,19 @@ export class BundleSyncService {
 
   /** The configured bundle source; wired by the DI factory via {@link attachSource}. */
   private source?: StartableBundleSource;
-  private readyPromise?: Promise<void>;
+  /** The source's start and its first apply, once per service. */
+  private readonly ready = new SharedRun<void>({ keepsResult: true });
+  private stopListening?: () => void;
   /** Why the last load failed, in a form clients may read; cleared when a bundle is applied. */
   private loadFailure?: string;
   /** What the last bundle sync came to: a bundle pulled or pushed, or a pull that failed. */
   private lastSync?: BundleSyncOutcome;
-  /** The last queued apply: the source's bundles and pushed ones apply one at a time, in the order they arrive. */
-  private applyQueue?: Promise<BundleApplyResult>;
+  /** The source's bundles and pushed ones apply one at a time, in the order they arrive. */
+  private readonly applies = new Turns();
   /** The source's last bundle while it is not applied and no bundle serves: the next {@link ensureReady} applies it again. */
   private unappliedBundle?: { bundle: ResolvedBundle; origin?: BundleOrigin };
   /** The apply of {@link unappliedBundle} in progress. */
-  private retryingApply?: Promise<BundleApplyResult>;
+  private readonly retryingApply = new SharedRun<BundleApplyResult>();
 
   constructor(
     private readonly skillRegistry: SkillRegistryInterface,
@@ -163,18 +165,12 @@ export class BundleSyncService {
   async ensureReady(): Promise<void> {
     const source = this.source;
     if (!source) return;
-    const startsSource = this.readyPromise === undefined;
-    this.readyPromise ??= startSharedWork(() => this.bootstrap(source));
-    await this.readyPromise;
+    const startsSource = !this.ready.isStarted;
+    await this.ready.join(() => this.bootstrap(source));
     if (startsSource) return;
     const unapplied = this.unappliedBundle;
     if (!unapplied || this.bundleStore.current()) return;
-    this.retryingApply ??= startSharedWork(() => this.enqueueSourceApply(unapplied.bundle, unapplied.origin)).finally(
-      () => {
-        this.retryingApply = undefined;
-      },
-    );
-    await this.retryingApply;
+    await this.retryingApply.join(() => this.enqueueSourceApply(unapplied.bundle, unapplied.origin));
   }
 
   /**
@@ -207,7 +203,7 @@ export class BundleSyncService {
    * applies and keeps the bundle, so no second pull follows.
    */
   async refresh(): Promise<BundleSyncOutcome> {
-    if (this.readyPromise === undefined) return this.start();
+    if (!this.ready.isStarted) return this.start();
     await this.ensureReady();
     try {
       await startSharedWork(async () => this.source?.refresh?.());
@@ -281,7 +277,8 @@ export class BundleSyncService {
     // Wire onChange HERE (request context). The first emit drives `firstApply`;
     // later emits re-apply in order. The source waits for each apply, so a Cron
     // refresh ends once its bundle is applied and kept.
-    source.onChange(async (bundle, origin) => {
+    this.stopListening?.();
+    const stopChanges = source.onChange(async (bundle, origin) => {
       const applied = this.enqueueSourceApply(bundle, origin);
       if (!firstSettled) {
         firstSettled = true;
@@ -289,16 +286,20 @@ export class BundleSyncService {
       }
       await applied;
     });
-    source.onPullFailure?.((reason, tokenFailure) => this.recordPullFailure(reason, false, tokenFailure));
+    const stopPullFailures = source.onPullFailure?.((reason, tokenFailure) =>
+      this.recordPullFailure(reason, false, tokenFailure),
+    );
+    this.stopListening = () => {
+      stopChanges();
+      stopPullFailures?.();
+    };
     try {
       await source.start();
       // Only await the first apply when the source actually emitted during
       // start() — inline/static/npm and a normal SaaS pull do (start() awaits
-      // the pull + notifies before returning). A source that returns from
-      // start() WITHOUT emitting must NOT hang the request: `SaasPullSource`
-      // short-circuits when a Cron refresh is already in-flight, and that
-      // in-flight pull still applies via the listener above. Worst case this
-      // first request sees an as-yet-unpopulated registry (the pre-fix behavior).
+      // the pull + notifies before returning, also when a Cron refresh started
+      // the pull). A source that returns from start() WITHOUT emitting, such as
+      // one that was stopped, must NOT hang the request.
       if (firstSettled) await firstApply;
     } catch (e) {
       const reason = describeLoadError(e);
@@ -327,10 +328,7 @@ export class BundleSyncService {
    * never breaks. `origin.pullFailure` is set when the bundle is the cached one, served because the pull failed.
    */
   private enqueueApply(bundle: ResolvedBundle, origin?: BundleOrigin): Promise<BundleApplyResult> {
-    const previous = this.applyQueue ?? Promise.resolve(undefined);
-    const applied = previous.then(() => this.applyInTurn(bundle, origin));
-    this.applyQueue = applied;
-    return applied;
+    return this.applies.take('bundle', () => this.applyInTurn(bundle, origin));
   }
 
   /** Apply a bundle in its turn; while none serves, as on a cold start, through {@link applyAtColdStart}. */

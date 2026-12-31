@@ -1,4 +1,4 @@
-import type { ResourceEntry, ScopeEntry } from '../common';
+import type { ResourceEntry, ScopeEntry, ToolEntry } from '../common';
 import type ResourceRegistry from './resource.registry';
 
 type ServesUri<Answer> = (scope: ScopeEntry, uri: string, params: Record<string, string>) => Answer;
@@ -14,12 +14,16 @@ export interface ResourceMatch {
   params: Record<string, string>;
 }
 
-const remoteContexts = new WeakSet<object>();
+/** The remote server that answers for each context class. */
+const remoteContexts = new WeakMap<object, string>();
 const servedUris = new WeakMap<object, ServedUris>();
 
-/** Mark a context class whose reads a remote server answers: its resources serve the URIs that no other one does. */
-export function markRemoteContext<T extends object>(contextClass: T): T {
-  remoteContexts.add(contextClass);
+/**
+ * Mark a context class whose calls or reads the remote server `server` answers: its resources serve the URIs that no
+ * other one does.
+ */
+export function markRemoteContext<T extends object>(contextClass: T, server: string): T {
+  remoteContexts.set(contextClass, server);
   return contextClass;
 }
 
@@ -28,8 +32,13 @@ export function serveOnly(template: object, uris: ServedUris): void {
   servedUris.set(template, uris);
 }
 
+/** The remote server that answers for a tool or a resource, or `undefined` for one of this server. */
+export function remoteServerOf(entry: Pick<ResourceEntry | ToolEntry, 'record'>): string | undefined {
+  return remoteContexts.get(entry.record.provide as object);
+}
+
 export function isRemoteResource(resource: ResourceEntry): boolean {
-  return remoteContexts.has(resource.record.provide as object);
+  return remoteServerOf(resource) !== undefined;
 }
 
 const servedUrisOf = (template: ResourceEntry) => servedUris.get(template.record.provide as object);

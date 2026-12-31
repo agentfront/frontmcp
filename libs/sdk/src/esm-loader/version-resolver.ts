@@ -3,11 +3,16 @@
  * @description Resolves semver ranges to concrete versions using the npm registry API.
  */
 
+import { readTextWithLimit, shownAddress, withShownAddresses } from '@frontmcp/utils';
+
 import { EsmRegistryAuthError, EsmVersionResolutionError } from '../errors/esm.errors';
 import { getRegistryUrl, resolveRegistryToken, type EsmRegistryAuth } from './esm-auth.types';
 import { fetchPackage } from './package-address';
 import { type ParsedPackageSpecifier } from './package-specifier';
 import { isDistTag, isValidVersion, maxSatisfying } from './semver.utils';
+
+/** The largest bundle, or description of a package's versions, that is read from a registry. */
+export const MAX_PACKAGE_ANSWER_BYTES = 64 * 1024 * 1024;
 
 /**
  * Result of a version resolution.
@@ -77,22 +82,30 @@ export class VersionResolver {
     const timeoutId = setTimeout(() => controller.abort(), this.timeout);
 
     let response: Response;
+    let data: NpmRegistryResponse | undefined;
     try {
       response = await fetchPackage(packageUrl, {
         headers,
         signal: controller.signal,
       });
+      data = response.ok
+        ? (JSON.parse(await readTextWithLimit(response, MAX_PACKAGE_ANSWER_BYTES)) as NpmRegistryResponse)
+        : undefined;
     } catch (error) {
       if ((error as Error).name === 'AbortError') {
         throw new Error(`Timeout resolving version for "${specifier.fullName}" after ${this.timeout}ms`, {
           cause: error,
         });
       }
-      throw new Error(`Failed to fetch package info for "${specifier.fullName}": ${(error as Error).message}`, {
-        cause: error,
-      });
+      const { message } = error as Error;
+      const reason = withShownAddresses(message);
+      throw new Error(
+        `Failed to fetch package info for "${specifier.fullName}": ${reason}`,
+        reason === message ? { cause: error } : undefined,
+      );
     } finally {
       clearTimeout(timeoutId);
+      controller.abort();
     }
 
     if (response.status === 401 || response.status === 403) {
@@ -100,14 +113,13 @@ export class VersionResolver {
     }
 
     if (response.status === 404) {
-      throw new Error(`Package "${specifier.fullName}" not found in registry at ${registryUrl}`);
+      throw new Error(`Package "${specifier.fullName}" not found in registry at ${shownAddress(registryUrl)}`);
     }
 
-    if (!response.ok) {
+    if (!data) {
       throw new Error(`Registry returned ${response.status} for "${specifier.fullName}": ${response.statusText}`);
     }
 
-    const data = (await response.json()) as NpmRegistryResponse;
     return this.resolveFromRegistryData(specifier, data);
   }
 

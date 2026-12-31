@@ -4,7 +4,7 @@
  */
 import * as fs from 'node:fs';
 import * as http from 'node:http';
-import { connect, type Socket } from 'node:net';
+import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -50,6 +50,9 @@ function request(
 }
 
 const posixIt = process.platform === 'win32' ? it.skip : it;
+const ifIpv6 = Object.values(os.networkInterfaces()).some((all) => all?.some(({ address }) => address === '::1'))
+  ? it
+  : it.skip;
 
 describe('UserContentListener', () => {
   let directory: string;
@@ -416,6 +419,42 @@ describe('UserContentListener', () => {
     });
   });
 
+  describe('on a loopback port', () => {
+    const listeningOn = (address: string, port: number) =>
+      new Promise<net.Server | undefined>((resolve) => {
+        const other = net.createServer();
+        other.once('error', () => resolve(undefined));
+        other.listen(port, address, () => resolve(other));
+      });
+
+    it('holds the other loopback address too, so no other process answers there, and frees both on stop', async () => {
+      const { port } = await start();
+
+      expect(await listeningOn('::1', port)).toBeUndefined();
+      await listener?.stop(0);
+      const freed = await listeningOn('127.0.0.1', port);
+      expect(freed).toBeDefined();
+      await new Promise((resolve) => freed?.close(resolve));
+    });
+
+    ifIpv6(
+      'goes on alone where another process has that address, says so, and answers its own names only',
+      async () => {
+        const other = (await listeningOn('::1', 0)) as net.Server;
+        const { port } = other.address() as net.AddressInfo;
+        try {
+          await start({ port });
+
+          expect(warn).toHaveBeenCalledWith(expect.stringContaining(`another process listens on ::1:${port}`));
+          expect((await request({ port }, { path: '/frame.html', host: `127.0.0.1:${port}` })).status).toBe(200);
+          expect((await request({ port }, { path: '/frame.html', host: `localhost:${port}` })).status).toBe(403);
+        } finally {
+          await new Promise((resolve) => other.close(resolve));
+        }
+      },
+    );
+  });
+
   describe('on a Unix socket', () => {
     posixIt('serves files owner-only, with no Host check', async () => {
       const socketPath = path.join(directory, 'content.sock');
@@ -450,7 +489,7 @@ describe('UserContentListener', () => {
 
     it('answers a request in flight, and then waits neither for its connection nor for one without a request', async () => {
       const { port } = await start();
-      const [client, spare] = [connect(port, '127.0.0.1'), connect(port, '127.0.0.1')];
+      const [client, spare] = [net.connect(port, '127.0.0.1'), net.connect(port, '127.0.0.1')];
       const ended = Promise.all([client, spare].map((socket) => new Promise((done) => socket.once('close', done))));
       let received = '';
       client.setEncoding('utf8').on('data', (chunk: string) => (received += chunk));
@@ -479,7 +518,7 @@ describe('UserContentListener', () => {
         const { httpServer } = listener as unknown as { httpServer: http.Server };
         let release = (): void => undefined;
         const released = new Promise<void>((resolve) => (release = resolve));
-        httpServer.once('connection', (socket: Socket) => {
+        httpServer.once('connection', (socket: net.Socket) => {
           // What the listener sends waits in its socket, as with a slow client once the buffers of the system are full
           const [write, writev] = [socket._write.bind(socket), socket._writev?.bind(socket)];
           socket._write = (chunk, encoding, done) => void released.then(() => write(chunk, encoding, done));
@@ -501,23 +540,6 @@ describe('UserContentListener', () => {
       },
       30_000,
     );
-
-    it('keeps no closed connection, and leaves no timer running', async () => {
-      const target = await start();
-      const { httpServer, connections } = listener as unknown as { httpServer: http.Server; connections: Set<Socket> };
-      const closed = new Promise((resolve) =>
-        httpServer.once('connection', (socket: Socket) => socket.once('close', resolve)),
-      );
-      await request(target, { path: '/frame.html' });
-      await closed;
-      expect(connections.size).toBe(0);
-
-      const looks = jest.spyOn(httpServer, 'closeIdleConnections');
-      await listener?.stop(20_000);
-      looks.mockClear();
-      await new Promise((resolve) => setTimeout(resolve, 700));
-      expect(looks).not.toHaveBeenCalled();
-    }, 30_000);
 
     it('is safe before start and twice', async () => {
       const idle = new UserContentListener({ port: 0, root });

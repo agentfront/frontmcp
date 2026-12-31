@@ -6,9 +6,10 @@ import type { CodeCallBudget } from '../codecall.types';
 import type { ReviewCallerContext } from '../review/create-run-review';
 import { EffectsOfRun, whatRan } from '../review/effects-of-run';
 import type { CodeCallApprovalReference, ReviewApprovals } from '../review/review-approvals';
-import { NO_APPROVAL_CHANNEL } from '../review/review-rules';
+import { NO_APPROVAL_CHANNEL, shownNameOf } from '../review/review-rules';
 import { needsOwnScript, type PendingApproval } from '../review/run-review';
 import { isBlockedSelfReference } from '../security/self-reference-guard';
+import { ExecutionEndedError } from '../services/runtime/execution-gate';
 import type { CallReservation, CodeCallBudgetStore, ExceededBudget } from './budget-store';
 
 export const BUDGET_EXCEEDED_RULE = 'budget-exceeded';
@@ -31,8 +32,6 @@ const SUGGESTION_BY_DECISION: Record<CodeCallBudget['onExceeded'], string> = {
 /** What a suggestion adds where the run can pause at the call: resuming it stands in for a new script. */
 const IF_PAUSED = '; if the result has "paused", codecall.resume the run then instead of sending a script';
 
-/** A script can name any string as a tool; a finding shows at most this much of it. */
-const MAX_TOOL_NAME_CHARS = 128;
 const UNAVAILABLE_REASON =
   'The budgets could not be checked, so the call did not run; a window reset does not fix this';
 const REFUSED_BY_PERSON = 'a person refused to approve it';
@@ -62,15 +61,26 @@ export function messageOf(decision: Exclude<ReviewDecision, { decision: 'allow' 
   return finding?.suggestion ? `${said} (${finding.suggestion})` : said;
 }
 
-/** Who budgets count for: the signed-in user its auth context names, by issuer and tenant; else the session. */
-export function budgetCallerOf(context: ReviewCallerContext): string {
+/** The tool context budgets read their caller from: the review's, with the address of the request. */
+type BudgetCallerContext = Omit<ReviewCallerContext, 'tryGetContext'> & {
+  tryGetContext():
+    (NonNullable<ReturnType<ReviewCallerContext['tryGetContext']>> & { metadata?: { clientIp?: string } }) | undefined;
+};
+
+/**
+ * Who budgets count for: the signed-in user its auth context names, by issuer and tenant; else the session, or the
+ * address of a caller without one.
+ */
+export function budgetCallerOf(context: BudgetCallerContext): string {
   const request = context.tryGetContext();
   const { auth } = context;
   const caller =
     auth.isAnonymous || !request?.authInfo ? undefined : principalScopeIdentity(request.authInfo, auth.user.sub);
   if (caller) return `caller:${caller}`;
   const session = request?.verifiedSessionId;
-  return session ? `session:${session}` : 'anonymous';
+  if (session) return `session:${session}`;
+  const clientIp = request?.metadata?.clientIp;
+  return clientIp ? `ip:${clientIp}` : 'anonymous';
 }
 
 function exceededDecision(
@@ -80,7 +90,7 @@ function exceededDecision(
   pausable: boolean,
   effects: EffectsOfRun,
 ): BudgetDecision {
-  const shownName = toolName.slice(0, MAX_TOOL_NAME_CHARS);
+  const shownName = shownNameOf(toolName);
   const decision = deniedBecause ? 'denied' : budget.onExceeded;
   const reason =
     `Budget "${budget.name}" is used up: this caller reached ${budget.limit} ${UNIT_BY_COUNT[budget.counts]} ` +
@@ -118,7 +128,7 @@ function unavailableDecision(
         rule: BUDGET_UNAVAILABLE_RULE,
         message: UNAVAILABLE_REASON,
         suggestion,
-        toolName: call.toolName.slice(0, MAX_TOOL_NAME_CHARS),
+        toolName: shownNameOf(call.toolName),
       },
     ],
   };
@@ -156,7 +166,10 @@ export interface BudgetedCall {
   readonly dispatch: {
     /** Throws on a count that is not a non-negative integer; a report after the call ended is counted at once. */
     onRecordsChanged(count: number): void;
-    /** As execute() starts: checks again, spends the grants the call needs and counts it, or throws to stop it. */
+    /**
+     * As execute() starts: checks again, spends the grants the call needs and counts it, or throws to stop it. A call
+     * that ended meanwhile, at its tool's time limit, gives back what it took and stops too.
+     */
     beforeExecute(): Promise<void>;
   };
   /** The budgets' answer when they stopped the call as it entered its tool. */
@@ -235,7 +248,11 @@ export class BudgetMeter {
         beforeExecute: async () => {
           const verdict = await this.admit(call, admission);
           const { decision } = verdict;
-          if (decision.decision === 'allow') return;
+          if (decision.decision === 'allow') {
+            if (!ended) return;
+            await this.giveBack(admission.splice(0));
+            throw new ExecutionEndedError(`tool "${shownNameOf(call.toolName)}"`);
+          }
           budgetedCall.refusal = verdict;
           throw new PublicMcpError(messageOf(decision), STOPPED_AT_DISPATCH_CODE);
         },
@@ -386,7 +403,7 @@ export class BudgetMeter {
 /** The budgets of the caller a CodeCall tool serves, or undefined without `budgets`. */
 export function budgetMeterOf(
   store: CodeCallBudgetStore | undefined,
-  caller: ReviewCallerContext,
+  caller: BudgetCallerContext,
   approval: BudgetApprovals,
   logger?: FrontMcpLogger,
 ): BudgetMeter | undefined {

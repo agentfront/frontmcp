@@ -78,20 +78,24 @@ function sharedPeopleAuth(auth: HttpOptionsInput['auth']): HttpOptionsInput['aut
 
 /**
  * What a shared server keeps of the config's `http`: its MCP path, its routes, how people sign in to its pages (see
- * {@link sharedPeopleAuth}), its body limits and its headers. Where it listens, its CORS and its Host and Origin checks
- * are the shared server's own.
+ * {@link sharedPeopleAuth}), its limits, its headers and its landing page. Where it listens, its CORS and its Host and
+ * Origin checks are the shared server's own.
  */
 export function keptHttpOptions(http: HttpOptionsInput | undefined): HttpOptionsInput {
   if (!http) return {};
-  const { entryPath, routes, auth, bodyLimit, urlencodedLimit, securityHeaders, forwardHeaders } = http;
   const kept: HttpOptionsInput = {
-    entryPath,
-    routes,
-    auth: sharedPeopleAuth(auth),
-    bodyLimit,
-    urlencodedLimit,
-    securityHeaders,
-    forwardHeaders,
+    entryPath: http.entryPath,
+    routes: http.routes,
+    auth: sharedPeopleAuth(http.auth),
+    bodyLimit: http.bodyLimit,
+    urlencodedLimit: http.urlencodedLimit,
+    headersTimeout: http.headersTimeout,
+    requestTimeout: http.requestTimeout,
+    maxConnections: http.maxConnections,
+    maxPendingBodies: http.maxPendingBodies,
+    securityHeaders: http.securityHeaders,
+    forwardHeaders: http.forwardHeaders,
+    landingPage: http.landingPage,
   };
   for (const name of Object.keys(kept) as Array<keyof HttpOptionsInput>) {
     if (kept[name] === undefined) delete kept[name];

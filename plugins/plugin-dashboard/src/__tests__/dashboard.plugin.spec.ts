@@ -105,7 +105,7 @@ describe('DashboardPlugin', () => {
 
       const configProvider = providers[0];
       expect(configProvider.useValue.cdn.react).toBe('https://custom.cdn/react');
-      expect(configProvider.useValue.cdn.reactDom).toBe('https://esm.sh/react-dom@19');
+      expect(configProvider.useValue.cdn.reactDom).toBe('https://esm.sh/react-dom@19.3.1?external=react');
     });
   });
 });

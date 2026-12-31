@@ -139,6 +139,13 @@ describe('reviewResultOf and reviewDecisionOf', () => {
       status: 'review_failed',
       error: { message: 'Review failed: down. Nothing ran, so the same script can be sent again.' },
     });
+    expect(
+      reviewResultOf({ status: 'review_failed', reason: 'down', phase: 'call', toolName: 'users.close' }),
+    ).toMatchObject({
+      error: {
+        message: expect.stringMatching(/^Review failed at the call to users\.close: down\. The calls before it ran/),
+      },
+    });
     expect(reviewResultOf({ status: 'review_failed', reason: 'down', phase: 'call' })).toEqual({
       status: 'review_failed',
       error: { message: 'Review failed: down. The calls before it ran, and their effects are not rolled back.' },
@@ -472,17 +479,34 @@ describe('createRunReview', () => {
     });
   });
 
+  it("names the subject's issuer and tenant, since two issuers can give one subject", () => {
+    const contextFor = (iss: string, tenant?: string) => {
+      const user = { sub: 'u-1', iss };
+      const authInfo = { user, clientId: 'u-1', extra: { ...(tenant && { tenant }) } };
+      return reviewContextOf({ tryGetContext: () => ({ authInfo }), auth: { isAnonymous: false, user } }, 'mcp');
+    };
+
+    expect(contextFor('https://a.example')).toMatchObject({
+      subject: 'u-1',
+      issuer: 'https://a.example',
+      tenant: null,
+    });
+    expect(contextFor('https://b.example', 'north')).toMatchObject({ issuer: 'https://b.example', tenant: 'north' });
+  });
+
   it('passes the hooks the session, the signed-in subject and the surface', () => {
     const verified = { tryGetContext: () => ({ verifiedSessionId: 's-1' }) };
 
     expect(reviewContextOf({ ...verified, auth: { isAnonymous: false, user: { sub: 'u-1' } } }, 'mcp')).toEqual({
       session: 's-1',
       subject: 'u-1',
+      issuer: null,
+      tenant: null,
       surface: 'mcp',
     });
     expect(
       reviewContextOf({ tryGetContext: () => undefined, auth: { isAnonymous: true, user: {} } }, undefined),
-    ).toEqual({ session: null, subject: null, surface: null });
+    ).toEqual({ session: null, subject: null, issuer: null, tenant: null, surface: null });
     expect(reviewContextOf({ ...verified, auth: { isAnonymous: false, user: {} } }, undefined).subject).toBeNull();
   });
 });

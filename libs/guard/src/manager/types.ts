@@ -17,7 +17,7 @@ export interface GuardConfig {
   enabled: boolean;
   /** Storage backend. */
   storage?: StorageConfig;
-  /** Key prefix for all storage keys. @default 'mcp:guard:' */
+  /** Key prefix for all storage keys. @default 'mcp:guard:', and on a FrontMCP server `mcp:guard:<hash of info.name>:` */
   keyPrefix?: string;
   /** Global rate limit applied to ALL requests. */
   global?: GlobalRateLimitConfig;

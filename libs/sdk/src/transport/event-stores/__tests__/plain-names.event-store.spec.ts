@@ -123,14 +123,21 @@ describe('createPlainNamesEventStore', () => {
     expect(await next()).toMatchObject({ data: 'missed' });
   });
 
-  it('refuses an event of another session, and one that it does not know', async () => {
+  it('goes on with the stream of the session after an event of another one, or one it does not know', async () => {
     const other = await transportOf(storeOf(shared, 'session-2'), 'session-2');
     const { next } = await listen(other, undefined, 'session-2');
     await other.send(note('of session 2'));
     const { id } = await next();
-    const transport = await transportOf(storeOf(shared));
 
-    for (const eventId of [String(id), '_GET_stream:1', 'unknown', `${SESSION} _GET_stream:x`])
-      expect(await listen(transport, eventId)).toMatchObject({ status: 400 });
+    for (const eventId of [String(id), '_GET_stream:1', 'unknown', `${SESSION} _GET_stream:x`]) {
+      const transport = await transportOf(storeOf(shared));
+      const resumed = await listen(transport, eventId);
+      await other.send(note('later of session 2'));
+      await transport.send(note('of session 1'));
+
+      expect(resumed.status).toBe(200);
+      expect(await resumed.next()).toMatchObject({ data: 'of session 1' });
+      expect(await listen(transport, eventId)).toMatchObject({ status: 409 });
+    }
   });
 });

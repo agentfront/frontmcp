@@ -13,7 +13,7 @@
  */
 import 'reflect-metadata';
 
-import { STATELESS_SESSION_ID, type FlowCtxOf } from '@frontmcp/sdk';
+import { ScopeEntry, STATELESS_SESSION_ID, type FlowCtxOf } from '@frontmcp/sdk';
 
 import CachePlugin from '../cache.plugin';
 import { CacheStoreToken } from '../cache.symbol';
@@ -29,6 +29,7 @@ function createHarness(options: { keyByIdentity?: boolean } = {}) {
   };
   const resolve = (token: unknown): unknown => {
     if (token === CacheStoreToken) return store;
+    if (token === ScopeEntry) return { metadata: { info: { name: 'desk' } } };
     return { getStore: () => ({ metadata: {} }) };
   };
   (plugin as unknown as { get: (token: unknown) => unknown }).get = resolve;

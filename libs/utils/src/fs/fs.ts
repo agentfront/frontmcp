@@ -306,6 +306,22 @@ export async function rename(oldPath: string, newPath: string): Promise<void> {
 }
 
 /**
+ * Give an existing file a second name, which fails with `EEXIST` where that name is taken.
+ *
+ * **Node.js only** - throws an error if called in browser.
+ *
+ * @param existingPath - The file
+ * @param newPath - Its second name
+ *
+ * @example
+ * await link('/path/to/claim.tmp', '/path/to/claim.json');
+ */
+export async function link(existingPath: string, newPath: string): Promise<void> {
+  const fsp = getFsp();
+  await fsp.link(existingPath, newPath);
+}
+
+/**
  * Delete a file.
  *
  * **Node.js only** - throws an error if called in browser.

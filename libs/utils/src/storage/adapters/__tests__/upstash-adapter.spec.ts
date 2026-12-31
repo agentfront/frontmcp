@@ -621,6 +621,23 @@ describe('UpstashStorageAdapter', () => {
       });
     });
 
+    it('gives the queue of a channel an expiry with each message, and does not fail when that is refused', async () => {
+      const adapter = new UpstashStorageAdapter({
+        url: 'https://example.upstash.io',
+        token: 'token123',
+        keyPrefix: 'test:',
+        enablePubSub: true,
+      });
+      await adapter.connect();
+
+      await adapter.publish('channel', 'one');
+      expect(mockUpstashClient.expire).toHaveBeenCalledWith('test:__pubsub__:channel:queue', 86_400);
+      mockUpstashClient.expire.mockRejectedValueOnce(new Error('try again'));
+      await expect(adapter.publishToQueue('channel', 'two')).resolves.toBeUndefined();
+
+      await adapter.disconnect();
+    });
+
     describe('subscribe()', () => {
       it('should throw when pub/sub not enabled', async () => {
         const adapter = new UpstashStorageAdapter({

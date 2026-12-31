@@ -669,6 +669,15 @@ describe('generated CLI smoke tests', () => {
       ]);
     });
 
+    it("installs the packages of the build's own list, where the project's package.json is next to it", async () => {
+      fs.writeFileSync(path.join(prefix, 'build', 'test-app.package.json'), '{"private":true}');
+      const { exitCode } = await install({ packageFile: 'test-app.package.json' }, jest.fn());
+
+      expect(exitCode).toBe(0);
+      const list = fs.readFileSync(path.join(prefix, 'apps', 'test-app', 'package.json'), 'utf-8');
+      expect(list).toBe('{"private":true}');
+    });
+
     it('fails, and links nothing, when npm cannot install the packages', async () => {
       const execSync = jest.fn(() => {
         throw new Error('npm failed');

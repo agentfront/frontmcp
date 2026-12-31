@@ -391,4 +391,17 @@ describe('StructuredLogTransport', () => {
 
     expect(sink.entries).toHaveLength(1);
   });
+
+  it('closes each sink, or flushes one without close, whatever another one does', async () => {
+    const closing = { write: jest.fn(), flush: jest.fn(), close: jest.fn().mockResolvedValue(undefined) };
+    const failing = { write: jest.fn(), close: jest.fn().mockRejectedValue(new Error('gone')) };
+    const flushing = { write: jest.fn(), flush: jest.fn().mockResolvedValue(undefined) };
+    const transport = new StructuredLogTransport([failing, closing, flushing, createMockSink()]);
+
+    await transport.close();
+
+    expect(closing.close).toHaveBeenCalledTimes(1);
+    expect(closing.flush).not.toHaveBeenCalled();
+    expect(flushing.flush).toHaveBeenCalledTimes(1);
+  });
 });

@@ -20,7 +20,7 @@ import {
 } from '../common';
 import { type SkillContent, type SkillExampleInfo, type SkillReferenceInfo } from '../common/interfaces';
 import { isExternalEntryRecord, unsupportedExternalEntry } from '../common/utils/external-entry.utils';
-import { InvalidInstructionSourceError, InvalidSkillError, SkillInstructionFetchError } from '../errors';
+import { InvalidInstructionSourceError, InvalidSkillError } from '../errors';
 import { refuseClassHooks } from '../hooks/entry-class-hooks';
 import { skillFiles } from './skill-files';
 
@@ -184,16 +184,8 @@ export async function loadInstructions(source: SkillInstructionSource, basePath?
   }
 
   if (isUrlInstructions(source)) {
-    // Fetch from URL
-    const response = await fetch(source.url);
-    if (!response.ok) {
-      throw new SkillInstructionFetchError(source.url, response.status, response.statusText);
-    }
-    // A fetched SKILL.md carries its own front matter. Strip it like the file
-    // branch does, so the served SKILL.md has only the front matter built from
-    // the skill's metadata.
-    const { stripFrontmatter } = await import('./skill-md-parser.js');
-    return stripFrontmatter(await response.text());
+    const { fetchInstructions } = await import('./skill-instructions-url.js');
+    return fetchInstructions(source.url);
   }
 
   throw new InvalidInstructionSourceError();

@@ -428,6 +428,20 @@ describe('correctedCallNotRunOf', () => {
     expect(noteFor(journal, 'timeout')).toBeUndefined();
   });
 
+  it('says that nothing resumes the run when the corrected call used its approval and is not in its tool yet', () => {
+    const journal = resumedJournal();
+    journal.begin('orders.void', { id: 'o2', note: 'corrected' }, 1);
+    journal.markApproved(1);
+
+    expect(noteFor(journal, 'timeout')).toBe(
+      'The run is over, and nothing resumes it: call 2 ("orders.void") used its approval and can still run with the ' +
+        'corrected arguments. Already ran: call 1 ("orders.get"); send only the calls that did not run, in a new script. ' +
+        'Still under way when the run ended: call 2 ("orders.void"); check the effect of each before you send it again',
+    );
+    expect(journal.mayEnterTool(1)).toBe(true);
+    expect(noteFor(journal, 'timeout')).toBeUndefined();
+  });
+
   it('names the values a keep was still writing, each once', () => {
     const journal = resumedJournal();
     journal.refuse('orders.void', { id: 'o1' }, 1, DENIAL);

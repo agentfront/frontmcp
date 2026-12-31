@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { TestServer } from '../test-server';
 
@@ -92,10 +93,14 @@ describe('TestServer.stop() with a server started through a wrapper', () => {
         startupTimeout: 20_000,
         env: { WORKER_PID: workerPidFile },
       });
+      // The health check can pass before the background process has written its file
+      while (!fs.existsSync(workerPidFile) || fs.statSync(workerPidFile).size === 0) await sleep(20);
       const workerPid = Number(fs.readFileSync(workerPidFile, 'utf8'));
       try {
         await testServer.stop();
 
+        // The system takes a moment to clear an ended process away
+        for (let waited = 0; isRunning(workerPid) && waited < 1_000; waited += 20) await sleep(20);
         expect(isRunning(workerPid)).toBe(false);
       } finally {
         if (isRunning(workerPid)) process.kill(workerPid, 'SIGKILL');

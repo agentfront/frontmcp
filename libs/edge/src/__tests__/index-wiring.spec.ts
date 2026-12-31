@@ -11,6 +11,8 @@
  */
 import 'reflect-metadata';
 
+import { startSharedWork } from '@frontmcp/utils';
+
 import {
   buildManagedOpenApiPluginOptions,
   createEdgeMcp,
@@ -410,6 +412,32 @@ describe('createEdgeMcp — clock', () => {
     expect(clocks[0]).toMatchObject({ options: clock });
   });
 
+  it('goes on with its start, and with work that a tick shares, after the Cron run ended', async () => {
+    mockScopeBuild(makeScope());
+    const edge = createEdgeMcp({ ...BASE, clock });
+    let endShared = (): void => undefined;
+    tick.mockImplementationOnce(async () => {
+      void startSharedWork(() => new Promise<void>((resolve) => (endShared = resolve)));
+      return undefined;
+    });
+    const ctx = { waitUntil: jest.fn() };
+    (globalThis as Record<string, unknown>)['EdgeRuntime'] = 'edge-runtime';
+
+    try {
+      await edge.scheduled?.(EVERY_MINUTE, {}, ctx);
+    } finally {
+      delete (globalThis as Record<string, unknown>)['EdgeRuntime'];
+    }
+
+    expect(ctx.waitUntil.mock.calls).toEqual([[expect.any(Promise)], [expect.any(Promise)]]);
+    const ended = jest.fn();
+    const shared = ctx.waitUntil.mock.calls[1][0].then(ended);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(ended).not.toHaveBeenCalled();
+    endShared();
+    await shared;
+  });
+
   it('ticks for no request, whatever it asks for', async () => {
     mockScopeBuild(makeScope());
     const edge = createEdgeMcp({ ...BASE, clock });
@@ -519,6 +547,64 @@ describe('createEdgeMcp — managed mode', () => {
 
     expect(scheduler.start).not.toHaveBeenCalled();
     expect(scheduler.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('scheduled() refreshes the bundle of the server that serves, also when a session object has built its own', async () => {
+    const serving = attachScheduler();
+    const edge = createEdgeMcp({ ...BASE, managed: MANAGED } as EdgeMcpConfig);
+    if (!edge.scheduled) throw new Error('expected scheduled handler in managed mode');
+    await edge.fetch(new Request('https://worker.example.com/healthz'), {});
+    const ofSession = attachScheduler();
+    const buildScope = createEdgeSessionDurableObject.mock.calls[0][0] as (env: unknown) => Promise<unknown>;
+    await buildScope({});
+
+    await edge.scheduled({}, {});
+
+    expect(serving.refresh).toHaveBeenCalledTimes(1);
+    expect(ofSession.refresh).not.toHaveBeenCalled();
+  });
+
+  it('goes on building the server after the request or the Cron run that needed it first ended', async () => {
+    (globalThis as Record<string, unknown>)['EdgeRuntime'] = 'edge-runtime';
+    try {
+      for (const start of ['fetch', 'scheduled'] as const) {
+        attachScheduler();
+        const edge = createEdgeMcp({ ...BASE, managed: MANAGED } as EdgeMcpConfig);
+        if (!edge.scheduled) throw new Error('expected scheduled handler in managed mode');
+        const ctx = { waitUntil: jest.fn() };
+
+        if (start === 'fetch') await edge.fetch(new Request('https://worker.example.com/healthz'), {}, ctx);
+        else await edge.scheduled({}, {}, ctx);
+
+        expect(ctx.waitUntil.mock.calls).toEqual([[expect.any(Promise)]]);
+      }
+    } finally {
+      delete (globalThis as Record<string, unknown>)['EdgeRuntime'];
+    }
+  });
+
+  it('goes on with a pull that requests share after the Cron run that started it ended', async () => {
+    (globalThis as Record<string, unknown>)['EdgeRuntime'] = 'edge-runtime';
+    try {
+      const scheduler = attachScheduler();
+      const pull = async () => {
+        void startSharedWork(async () => undefined);
+        return APPLIED;
+      };
+      scheduler.start.mockImplementation(pull);
+      scheduler.refresh.mockImplementation(pull);
+      const edge = createEdgeMcp({ ...BASE, managed: MANAGED } as EdgeMcpConfig);
+      const [first, next] = [{ waitUntil: jest.fn() }, { waitUntil: jest.fn() }];
+
+      await edge.scheduled?.({}, {}, first);
+      await edge.scheduled?.({}, {}, next);
+
+      // The first run builds the server too
+      expect(first.waitUntil).toHaveBeenCalledTimes(2);
+      expect(next.waitUntil).toHaveBeenCalledTimes(1);
+    } finally {
+      delete (globalThis as Record<string, unknown>)['EdgeRuntime'];
+    }
   });
 
   it.each([

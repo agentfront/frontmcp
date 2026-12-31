@@ -7,6 +7,8 @@
  * get no caller identity, and run outside the caller's request: its credential is the server's.
  */
 
+import { SharedRuns } from '@frontmcp/utils';
+
 import type { AuthLogger } from '../../common/auth-logger.interface';
 import type { Credential } from '../../session';
 import type { NormalizedProviderConfig } from '../auth-providers.registry';
@@ -27,7 +29,7 @@ function inFlightKey(providerName: string, context: CredentialFactoryContext): s
  */
 export class LazyCredentialLoader {
   /** In-flight loading promises for deduplication, by provider and caller */
-  private readonly loading = new Map<string, Promise<ResolvedCredential | null>>();
+  private readonly loading = new SharedRuns<ResolvedCredential | null>({ inRequest: true });
 
   constructor(private readonly logger?: AuthLogger) {}
 
@@ -39,25 +41,13 @@ export class LazyCredentialLoader {
    * @param context - Factory context
    * @returns Resolved credential or null
    */
-  async load<T extends Credential>(
+  load<T extends Credential>(
     config: NormalizedProviderConfig<T>,
     context: CredentialFactoryContext,
   ): Promise<ResolvedCredential<T> | null> {
     const key = inFlightKey(config.name, factoryContextFor(config.scope, context));
-    const existing = this.loading.get(key);
-    if (existing) {
-      this.logger?.debug(`Waiting for in-flight load: ${config.name}`);
-      return existing as Promise<ResolvedCredential<T> | null>;
-    }
-
-    const promise = this.doLoad(config, context);
-    this.loading.set(key, promise as Promise<ResolvedCredential | null>);
-
-    try {
-      return await promise;
-    } finally {
-      this.loading.delete(key);
-    }
+    if (this.loading.has(key)) this.logger?.debug(`Waiting for in-flight load: ${config.name}`);
+    return this.loading.join(key, () => this.doLoad(config, context)) as Promise<ResolvedCredential<T> | null>;
   }
 
   /**

@@ -8,7 +8,11 @@
  */
 import 'reflect-metadata';
 
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { App, FrontMcpInstance, LogLevel, Tool, ToolContext, type DirectMcpServer } from '@frontmcp/sdk';
+import { mkdtemp, rm } from '@frontmcp/utils';
 
 import CachePlugin from '../cache.plugin';
 
@@ -79,5 +83,49 @@ describe.each([
       first: fromFirst._meta?.['cache'],
       second: fromSecond._meta?.['cache'],
     }).toEqual({ executions: 2, first: 'hit', second: 'hit' });
+  });
+});
+
+describe('CachePlugin — servers on one store', () => {
+  const servers: DirectMcpServer[] = [];
+  let directory: string;
+
+  async function serve(name: string): Promise<DirectMcpServer> {
+    const storage = { type: 'sqlite' as const, sqlite: { path: join(directory, 'cache.sqlite') } };
+
+    @App({
+      id: 'quotes',
+      name: 'Quotes',
+      plugins: [CachePlugin.init({ type: 'storage', storage })],
+      tools: [GetQuoteTool],
+    })
+    class SharedStoreQuotesApp {}
+
+    const server = await FrontMcpInstance.createDirect({
+      info: { name, version: '1.0.0' },
+      apps: [SharedStoreQuotesApp],
+      logging: { level: LogLevel.Off },
+    });
+    servers.push(server);
+    return server;
+  }
+
+  beforeAll(async () => {
+    executions = [];
+    directory = await mkdtemp(join(tmpdir(), 'cache-servers-'));
+  });
+
+  afterAll(async () => {
+    for (const server of servers) await server.dispose();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it('serves an entry on each instance of the server that cached it, and on no other server', async () => {
+    await (await serve('desk')).callTool('get_quote', {}, CALLER);
+    await (await serve('desk')).callTool('get_quote', {}, CALLER);
+    expect(executions).toHaveLength(1);
+
+    await (await serve('support')).callTool('get_quote', {}, CALLER);
+    expect(executions).toHaveLength(2);
   });
 });

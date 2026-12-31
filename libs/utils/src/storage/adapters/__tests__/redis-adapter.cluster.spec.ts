@@ -142,7 +142,6 @@ describe('RedisStorageAdapter with a cluster config', () => {
   it('opens the subscriber as a second cluster connection', async () => {
     const adapter = new RedisStorageAdapter({ config: { host: 'cfg', cluster: true } });
     await adapter.connect();
-    mockClusterInstance.duplicate.mockClear();
     const subscriber = { ...mockClusterClient(), subscribe: jest.fn(), unsubscribe: jest.fn() };
     MockCluster.mockReturnValueOnce(subscriber as never);
     await adapter.subscribe('ch', () => undefined);

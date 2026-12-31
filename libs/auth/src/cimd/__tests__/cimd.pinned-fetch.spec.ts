@@ -178,14 +178,10 @@ describe('fetchPinnedTo', () => {
   const checked = ANSWERS['client.example.com'];
   let installedDispatcher: unknown;
   let installedUndici8Dispatcher: unknown;
-  let environment: NodeJS.ProcessEnv;
 
   beforeEach(() => {
     installedDispatcher = globals[DISPATCHER];
     installedUndici8Dispatcher = globals[UNDICI_8_DISPATCHER];
-    environment = process.env;
-    process.env = { ...environment };
-    for (const name of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy']) delete process.env[name];
     mockPinnedFetch.mockReset();
     mockPinnedFetch.mockReturnValue(async () => new Response('{}'));
   });
@@ -193,21 +189,40 @@ describe('fetchPinnedTo', () => {
   afterEach(() => {
     globals[DISPATCHER] = installedDispatcher;
     globals[UNDICI_8_DISPATCHER] = installedUndici8Dispatcher;
-    process.env = environment;
     jest.restoreAllMocks();
   });
 
-  /** A dispatcher shaped as undici's `Agent`: its options under a symbol described `options`. */
-  function agentWith(options: Record<string, unknown>): object {
+  /** A dispatcher shaped as undici's `Agent`: its options, over those its class sets, a client factory and `dispatch`. */
+  function agentWith(options: Record<string, unknown>, classDefaults: Record<string, unknown> = {}): object {
     const optionsKey = Symbol('options');
-    const agent = new (class Agent {})() as Record<symbol, unknown>;
-    agent[optionsKey] = options;
-    return agent;
+    const factoryKey = Symbol('factory');
+    const dispatchKey = Symbol('dispatch');
+    const createClient = () => undefined;
+    class Agent {
+      [optionsKey] = classDefaults;
+      [factoryKey] = createClient;
+      [dispatchKey]() {
+        return true;
+      }
+    }
+    return Object.assign(new Agent(), { [optionsKey]: { ...classDefaults, ...options } });
+  }
+
+  /** A dispatcher shaped as undici's `EnvHttpProxyAgent`: an agent for each route, `proxy` for those that have one. */
+  function envProxyAgentWith(proxy?: object): object {
+    const direct = agentWith({});
+    return {
+      [Symbol('no proxy agent')]: direct,
+      [Symbol('http proxy agent')]: direct,
+      [Symbol('https proxy agent')]: proxy ?? direct,
+    };
   }
 
   /** What undici 8 installs: `dispatcher` for Node's fetch behind a Dispatcher1Wrapper, and under its own symbol. */
   function installWithUndici8(dispatcher: object): void {
-    globals[DISPATCHER] = new (class Dispatcher1Wrapper {})();
+    globals[DISPATCHER] = new (class Dispatcher1Wrapper {
+      static wrapHandler = (handler: object) => handler;
+    })();
     globals[UNDICI_8_DISPATCHER] = dispatcher;
   }
 
@@ -231,7 +246,7 @@ describe('fetchPinnedTo', () => {
     ["the plain Agent Node's fetch creates (undici 7)", agentWith({ maxOrigins: null })],
     [
       "the plain Agent Node's fetch creates (Node 24's undici)",
-      agentWith({ maxOrigins: Infinity, connect: undefined, tls: undefined }),
+      agentWith({}, { maxOrigins: Infinity, connect: undefined, tls: undefined }),
     ],
   ])('pins a direct connection: %s', (_label, dispatcher) => {
     globals[DISPATCHER] = dispatcher;
@@ -253,15 +268,9 @@ describe('fetchPinnedTo', () => {
 
   it.each([
     ['an Agent carrying a CA', () => agentWith({ connect: { ca: 'corporate CA' } })],
-    ['an Agent with a bounded maxOrigins', () => agentWith({ maxOrigins: 10 })],
+    ['an Agent with a bounded maxOrigins', () => agentWith({ maxOrigins: 10 }, { maxOrigins: Infinity })],
     ['a ProxyAgent', () => new (class ProxyAgent {})()],
-    [
-      'NODE_USE_ENV_PROXY with HTTPS_PROXY',
-      () => {
-        process.env['HTTPS_PROXY'] = 'http://proxy.internal:3128';
-        return new (class EnvHttpProxyAgent {})();
-      },
-    ],
+    ['an EnvHttpProxyAgent with a proxy', () => envProxyAgentWith(new (class ProxyAgent {})())],
   ])('keeps plain fetch through %s', (_label, install) => {
     globals[DISPATCHER] = install();
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -271,13 +280,13 @@ describe('fetchPinnedTo', () => {
   });
 
   it('pins when NODE_USE_ENV_PROXY is on but no proxy is set', () => {
-    globals[DISPATCHER] = new (class EnvHttpProxyAgent {})();
+    globals[DISPATCHER] = envProxyAgentWith();
 
     expect(fetchPinnedTo(checked)).not.toBe(fetch);
   });
 
   it('pins through the plain Agent undici 8 installs when it loads before fetch is used', () => {
-    installWithUndici8(agentWith({ maxOrigins: Infinity, connect: undefined, tls: undefined }));
+    installWithUndici8(agentWith({}, { maxOrigins: Infinity, connect: undefined, tls: undefined }));
 
     expect(fetchPinnedTo(checked)).not.toBe(fetch);
     expect(mockPinnedFetch).toHaveBeenCalledWith(checked);

@@ -282,6 +282,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +1,500 and +1,500: the conditions a task handed over to another host is written on, with 512 bytes to spare
   // Then +1,000 and +1,000: work on the clock of a host, and messages for a session that is held elsewhere, with 512
   // bytes to spare
+  // Then +3,354 and +3,396: shared work that is started again when its request is gone, and the state of a retried run,
+  // with 512 bytes to spare
+  // Then +288 and +297: logs and errors that name an address by its host, with 512 bytes to spare
   // Then +1,400 and +1,400: changes that streams in other places hear of, with 512 bytes to spare
   // Then +2,086 and +2,111: a server or a request without sessions, which needs no session secret, with 512 bytes to spare
   // Then +333 and +361: what #2363, #2369, #2371 and #2373 brought, so that 512 bytes are to spare again
@@ -290,8 +293,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +184 and +184: pages of tools that share a name
   // Then +1,560 and +1,561: background tasks that finish or say why, with 512 bytes to spare
   // Then +600 and +600: a widget page belongs to the tool that clients can call, with 512 bytes to spare
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_635_930 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_643_811 },
+  // Then +8,025 and +8,025: the repairs for 2.0.0-rc.4 (state per server name, limits on what the server reads,
+  // approvals per call, remote tools, sessions, jobs and widgets), with 512 bytes to spare
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_643_955 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_651_836 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

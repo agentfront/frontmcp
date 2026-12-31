@@ -61,6 +61,7 @@ const fixtureFiles = [
   'config-input-must-compile.ts',
   'direct-server-must-fail.ts',
   'principal-must-compile.ts',
+  'auth-accessors-must-compile.ts',
 ].map((fileName) => path.join(fixtureDir, fileName));
 
 function compileFixture(withoutExpectErrors?: string): { diagnostics: FixtureDiagnostic[]; sourceFiles: string[] } {
@@ -300,6 +301,10 @@ describe('@frontmcp/sdk declarations in a strict consumer project', () => {
 
   it("types this.auth.principal, the auth options' principal resolver and the typed auth_time, azp and client_id", () => {
     expect(describeEach(inFixtureFile('principal-must-compile.ts'))).toEqual([]);
+  });
+
+  it('types this.orchestration, this.secureStore and this.credentials in a tool', () => {
+    expect(describeEach(inFixtureFile('auth-accessors-must-compile.ts'))).toEqual([]);
   });
 
   it('ships declaration files that type-check with skipLibCheck disabled', () => {

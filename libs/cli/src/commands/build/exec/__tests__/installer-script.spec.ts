@@ -139,10 +139,9 @@ describe('installer-script', () => {
     afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
     /** Installs a build of `files` with an npm that writes down where it ran, or fails. */
-    function install(context: InstallerScriptContext, files: string[], npmExitCode = 0, ownPackage: object = {}) {
-      for (const file of files) fs.writeFileSync(path.join(dir, 'build', file), file.endsWith('.json') ? '{}' : '');
-      if (files.includes('package.json')) {
-        fs.writeFileSync(path.join(dir, 'build', 'package.json'), JSON.stringify(ownPackage));
+    function install(context: InstallerScriptContext, files: string[], npmExitCode = 0) {
+      for (const file of files) {
+        fs.writeFileSync(path.join(dir, 'build', file), file.endsWith('.json') ? JSON.stringify({ file }) : '');
       }
       fs.writeFileSync(path.join(dir, 'build', 'install.sh'), generateInstallerScript({ name: 'demo' }, context));
       const npm = `#!/bin/sh\necho "$PWD: npm $*" >> "${dir}/npm.log"\nexit ${npmExitCode}\n`;
@@ -210,15 +209,15 @@ describe('installer-script', () => {
       expect(install({ target: 'node', seaEnabled: false }, serverFiles, 1).status).toBe(1);
     });
 
-    it("leaves the scripts of a project's own package.json out of the installed copy", () => {
-      const own = { name: 'desk', scripts: { prepare: 'node scripts/prepare.cjs' }, dependencies: { pg: '^8.0.0' } };
-      const { status, appDir } = install({ target: 'node', seaEnabled: false }, serverFiles, 0, own);
+    it("installs the packages of the build's own list, where the project's package.json is next to it", () => {
+      const packageFile = 'demo.package.json';
+      const files = [...serverFiles, packageFile];
+      const { status, appDir, installed } = install({ target: 'node', seaEnabled: false, packageFile }, files);
 
       expect(status).toBe(0);
-      expect(JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf-8'))).toEqual({
-        name: 'desk',
-        dependencies: { pg: '^8.0.0' },
-      });
+      expect(installed).toEqual([...serverFiles, '_skills'].sort());
+      const list = JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf-8'));
+      expect(list).toEqual({ file: packageFile });
     });
   });
 

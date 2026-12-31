@@ -237,6 +237,23 @@ describe('web-fetch handler: health config', () => {
     }
   });
 
+  it('goes on with a readiness check that requests share when the request that started it ends', async () => {
+    const { instance, handler } = await build({ http: { entryPath: '/mcp' }, health: { readyz: { enabled: true } } });
+    const kept: Array<Promise<unknown>> = [];
+    const ctx = { waitUntil: (promise: Promise<unknown>) => void kept.push(promise) };
+    const globals = globalThis as Record<string, unknown>;
+    globals['EdgeRuntime'] = 'edge-runtime';
+    try {
+      const res = await handler(new Request('https://worker.example.com/readyz'), ctx);
+
+      expect(res.status).toBe(200);
+      expect(kept).toEqual([expect.any(Promise)]);
+    } finally {
+      delete globals['EdgeRuntime'];
+      await instance.shutdown();
+    }
+  });
+
   it('runs on /readyz a check the scope registered after the handler was built', async () => {
     const { instance, handler } = await build({
       http: { entryPath: '/mcp' },

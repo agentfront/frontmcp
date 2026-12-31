@@ -8,6 +8,7 @@ import ConfirmationResource from './resources/confirmation.resource';
 import ErrorCodesResource from './resources/error-codes.resource';
 import ConfirmDeleteTool from './tools/confirm-delete.tool';
 import GetTicketTool from './tools/get-ticket.tool';
+import ImportTreeTool from './tools/import-tree.tool';
 import LookupOrdersTool from './tools/lookup-orders.tool';
 import PurgeCacheTool from './tools/purge-cache.tool';
 import RelayCallTool from './tools/relay-call.tool';
@@ -34,6 +35,7 @@ import ThrowValidationErrorTool from './tools/throw-validation-error.tool';
     ReportFailureTool,
     PurgeCacheTool,
     RelayCallTool,
+    ImportTreeTool,
   ],
   resources: [ErrorCodesResource, ConfirmationResource, ArchivedReportResource, BrokenReportResource],
   prompts: [ErrorExplanationPrompt, ConfirmActionPrompt],

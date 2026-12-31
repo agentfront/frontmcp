@@ -2,7 +2,10 @@
 import { McpStatelessClient, McpStatelessError } from '../client/mcp-stateless.client';
 
 /** A remote whose tools/call answers a task handle that never settles, counting the polls it gets. */
-function neverSettlingRemote(handle: Record<string, unknown>): { fetchImpl: typeof fetch; polls: { count: number } } {
+function neverSettlingRemote(
+  handle: Record<string, unknown>,
+  state: Record<string, unknown> = { status: 'working' },
+): { fetchImpl: typeof fetch; polls: { count: number } } {
   const polls = { count: 0 };
   const fetchImpl = (async (_url: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as { id: number; method: string };
@@ -10,7 +13,7 @@ function neverSettlingRemote(handle: Record<string, unknown>): { fetchImpl: type
     const result =
       body.method === 'tools/call'
         ? { resultType: 'task', taskId: 't1', status: 'working', ...handle }
-        : { taskId: 't1', status: 'working' };
+        : { taskId: 't1', ...state };
     return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }), {
       status: 200,
       headers: { 'content-type': 'application/json' },
@@ -60,6 +63,30 @@ describe('McpStatelessClient — task polling', () => {
 
     expect(outcome).toEqual(expect.objectContaining({ message: 'Task t1 did not settle within 1000ms' }));
     expect(polls.count).toBe(pollsAtDeadline);
+  });
+
+  it.each([
+    ['asks for input', { pollIntervalMs: 250 }, { status: 'input_required', inputRequests: {} }, 4],
+    ['states a pause that no timer keeps', { pollIntervalMs: 1e12, ttlMs: null }, { status: 'working' }, 0],
+  ])('waits between polls of a task that %s', async (_name, handle, state, most) => {
+    const { fetchImpl, polls } = neverSettlingRemote(handle, state);
+    const client = new McpStatelessClient({ url: 'http://remote.test/', fetchImpl, maxTaskWaitMs: 10_000 });
+    const call = client.callTool('slow').catch((error: unknown) => error);
+
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(polls.count).toBeLessThanOrEqual(most);
+    await jest.advanceTimersByTimeAsync(10_000);
+    await expect(call).resolves.toBeInstanceOf(McpStatelessError);
+  });
+
+  it('takes a result that is there at the end of the wait', async () => {
+    const done = { status: 'completed', result: { content: [] } };
+    const { fetchImpl, polls } = neverSettlingRemote({ pollIntervalMs: 60_000, ttlMs: 1_000 }, done);
+    const call = new McpStatelessClient({ url: 'http://remote.test/', fetchImpl }).callTool('slow');
+
+    await jest.advanceTimersByTimeAsync(1_000);
+    await expect(call).resolves.toEqual({ content: [] });
+    expect(polls.count).toBe(1);
   });
 });
 

@@ -40,6 +40,7 @@ import {
 } from '../../errors';
 import { entryFailure } from '../../errors/mcp-answer';
 import { invalidOutputFromParseFailure } from '../../errors/mcp.error';
+import { shortenZodMessage } from '../../errors/validation-issues';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
 import { hooksBoundTo } from '../../hooks/hooks.utils';
@@ -443,6 +444,7 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
       this.logger.verbose('createPromptContext:done');
     } catch (error) {
       if (error instanceof FlowControl || isClientFacingError(error)) throw error;
+      shortenZodMessage(error);
       this.logger.error('createPromptContext: failed to create context', error);
       throw new PromptExecutionError(input.name, error instanceof Error ? error : undefined);
     }

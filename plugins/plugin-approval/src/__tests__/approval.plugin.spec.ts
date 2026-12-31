@@ -21,7 +21,6 @@ describe('ApprovalPlugin', () => {
   describe('defaultOptions', () => {
     it('should have correct defaults', () => {
       expect(ApprovalPlugin.defaultOptions).toEqual({
-        namespace: 'approval',
         mode: 'recheck',
         enableAudit: false,
         maxDelegationDepth: 3,

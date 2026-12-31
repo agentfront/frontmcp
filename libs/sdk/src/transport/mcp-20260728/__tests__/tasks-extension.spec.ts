@@ -1,3 +1,4 @@
+import { principalTaskOwner } from '../../../task/task-owner';
 import { type TaskRecord } from '../../../task/task.types';
 import { resolveTaskPrincipal } from '../dispatcher';
 import {
@@ -128,18 +129,21 @@ describe('buildCreateTaskResult', () => {
 
 describe('resolveTaskOwner', () => {
   it('namespaces an identified principal', () => {
-    expect(resolveTaskOwner('user-1')).toEqual({ ok: true, owner: 'principal:user-1' });
+    const owner = principalTaskOwner('desk', 'user-1');
+
+    expect(resolveTaskOwner('user-1', 'desk')).toEqual({ ok: true, owner });
+    expect(resolveTaskOwner('user-1', 'support')).not.toEqual({ ok: true, owner });
   });
 
   it('refuses an anonymous caller', () => {
     // Pooling anonymous callers would let them read each other's task results.
-    const result = resolveTaskOwner('anonymous');
+    const result = resolveTaskOwner('anonymous', 'desk');
     expect(result.ok).toBe(false);
     expect((result as { reason: string }).reason).toContain('authenticated caller');
   });
 
   it('refuses an empty principal', () => {
-    expect(resolveTaskOwner('').ok).toBe(false);
+    expect(resolveTaskOwner('', 'desk').ok).toBe(false);
   });
 });
 
@@ -168,6 +172,6 @@ describe('resolveTaskPrincipal', () => {
 
     expect(first).toBe('aHR0cHM6Ly9hLmV4YW1wbGU:user-9');
     expect(second).not.toBe(first);
-    expect(resolveTaskOwner(second)).not.toEqual(resolveTaskOwner(first));
+    expect(resolveTaskOwner(second, 'desk')).not.toEqual(resolveTaskOwner(first, 'desk'));
   });
 });

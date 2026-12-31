@@ -7,12 +7,13 @@
  * the slot, so the TTL only frees the slots of holders that died.
  */
 
-import { randomUUID, StorageNotSupportedError, type StorageAdapter } from '@frontmcp/utils';
+import { isEdgeRuntime, randomUUID, StorageNotSupportedError, type StorageAdapter } from '@frontmcp/utils';
 
 import { GuardStorageUnsupportedError, QueueTimeoutError } from '../errors';
 import type { SemaphoreTicket } from './types';
 
 const DEFAULT_TICKET_TTL_SECONDS = 300;
+const EDGE_TICKET_TTL_SECONDS = 15;
 const MIN_POLL_INTERVAL_MS = 100;
 const MAX_POLL_INTERVAL_MS = 1000;
 /** A held slot's TTL is renewed this many times per TTL, so one missed renewal doesn't free it. */
@@ -24,7 +25,7 @@ export class DistributedSemaphore {
 
   constructor(
     private readonly storage: StorageAdapter,
-    private readonly ticketTtlSeconds: number = DEFAULT_TICKET_TTL_SECONDS,
+    private readonly ticketTtlSeconds: number = isEdgeRuntime() ? EDGE_TICKET_TTL_SECONDS : DEFAULT_TICKET_TTL_SECONDS,
   ) {}
 
   /**

@@ -152,7 +152,7 @@ export function signedInOwnerOf(
 
 /**
  * The cookie that names `owner` (with their tenant, for a user of a tenant), with the earlier sign-ins of the browser,
- * as signed in to this server there (#1694): HttpOnly and SameSite=Lax, the `__Host-` cookie over https, otherwise
+ * as signed in to this server (`serverName`) there (#1694): HttpOnly and SameSite=Lax, the `__Host-` cookie over https, otherwise
  * scoped to `path`.
  */
 export function browserSigninCookie(
@@ -160,12 +160,13 @@ export function browserSigninCookie(
   owner: UserStoreOwner,
   secret: string,
   path: string,
+  serverName?: string,
 ): HttpCookie {
   const secure = signinOverHttps(request);
   const earlier = readBrowserSignins(cookieHeaderOf(request), secret, { secure });
   return {
     name: browserSigninCookieName({ secure }),
-    value: browserSigninCookieValue(earlier, owner, secret),
+    value: browserSigninCookieValue(earlier, owner, secret, Date.now(), serverName),
     path: secure ? '/' : path,
     httpOnly: true,
     sameSite: 'lax',
@@ -183,11 +184,13 @@ export function requestOpensConnectPage(
   bound: boolean,
   owner: UserStoreOwner | undefined,
   secret: string,
+  serverName?: string,
 ): boolean {
   return connectPageOpensIn({
     bound,
     owner,
     secret,
+    serverName,
     cookieHeader: cookieHeaderOf(request),
     secure: signinOverHttps(request),
   });

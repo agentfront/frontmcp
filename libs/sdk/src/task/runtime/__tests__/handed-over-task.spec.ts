@@ -23,6 +23,9 @@ import { type Scope } from '../../../scope/scope.instance';
 import { TASKS_CLIENT_CAPABILITY } from '../../../transport/mcp-20260728';
 import { StorageTaskStore } from '../../store/storage-task.store';
 
+// The first case starts a server whose code is not compiled yet
+jest.setTimeout(30_000);
+
 const ALICE = 'alice-key';
 const BOB = 'bob-key';
 const MINUTE_MS = 60_000;

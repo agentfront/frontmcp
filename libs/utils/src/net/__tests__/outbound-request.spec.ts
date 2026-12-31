@@ -556,6 +556,7 @@ describe('sendOutboundRequest on Node', () => {
       const one = jest.fn();
       lookup('attacker-controlled.example', { all: true }, every);
       lookup('attacker-controlled.example', {}, one);
+      await new Promise((answered) => process.nextTick(answered));
       expect(every).toHaveBeenCalledWith(null, validated);
       expect(one).toHaveBeenCalledWith(null, '93.184.216.34', 4);
     });

@@ -45,6 +45,7 @@ async function forgetOriginOf(sqlitePath: string, pendingAuthId: string): Promis
   try {
     const store = new StorageAuthorizationStore(storage, {
       keyHashSecret: tokenStorageKeyHashSecret(config, JWT_SECRET),
+      serverName: 'Demo Multi-Provider Orchestrated Auth',
     });
     const pending = await store.getPendingAuthorization(pendingAuthId);
     if (!pending) throw new Error('The pending authorization is not kept');

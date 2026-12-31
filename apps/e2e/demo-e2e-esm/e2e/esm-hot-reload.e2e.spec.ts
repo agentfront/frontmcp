@@ -197,13 +197,15 @@ test.describe('ESM Hot-Reload E2E', () => {
     expect(result).toHaveTextContent('12');
   });
 
-  test('replaces every kind of entry of a package with the new version', async ({ mcp }) => {
+  test('replaces every kind of entry of a package with the new version', async ({ mcp, server }) => {
+    const guestBookPage = () => fetch(`${server.info.baseUrl}/widgets/full.full.guest-book`);
     const greeting = async () => (await mcp.tools.call('full.greet', { name: 'Ada' })).text() ?? '';
     for (let i = 0; i < 15 && !(await greeting()).includes('from 1.0.0'); i++) {
       await new Promise((resolve) => setTimeout(resolve, 2000));
     }
     expect(await greeting()).toContain('Hello, Ada, from 1.0.0');
     expect(await mcp.resources.list()).toContainResource('skill://welcome/SKILL.md');
+    expect(await (await guestBookPage()).text()).toContain('<p>The guest book</p>');
 
     await publish('@test/esm-full', '1.1.0', fullPackageBundle('1.1.0'));
 
@@ -223,5 +225,7 @@ test.describe('ESM Hot-Reload E2E', () => {
     expect(job).toHaveTextContent('1.1.0');
     const workflow = await mcp.tools.call('execute_workflow', { name: 'welcome-flow' });
     expect(workflow).toHaveTextContent('completed');
+    // The tool of the page is gone; the one of its name that jobs call has no page of its own
+    expect((await guestBookPage()).status).toBe(404);
   });
 });

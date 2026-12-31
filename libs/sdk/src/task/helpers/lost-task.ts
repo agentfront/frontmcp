@@ -14,6 +14,7 @@ export async function endIfLost(store: TaskStore, record: TaskRecord): Promise<b
     ifStatus: ['working'],
     ifHandOver: handOver,
     ifStarted: hasStarted(record),
+    ifEndsBy: executor.endsBy,
   });
   if (ended) {
     await store.publishTerminal(ended);

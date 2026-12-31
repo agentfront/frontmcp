@@ -354,7 +354,10 @@ export interface McpClientServiceOptions {
   enableAutoReconnect?: boolean;
   /** Base delay between auto-reconnect attempts in ms (default: 5000) */
   autoReconnectDelayMs?: number;
-  /** Maximum number of auto-reconnect attempts (default: 3) */
+  /**
+   * Number of auto-reconnect attempts after which the delay no longer doubles (default: 3). A remote that stays away is
+   * tried again at that delay; `0` turns auto-reconnect off.
+   */
   maxAutoReconnectAttempts?: number;
 }
 

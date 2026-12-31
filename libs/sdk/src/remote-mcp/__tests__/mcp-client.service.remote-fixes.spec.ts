@@ -6,7 +6,7 @@
  */
 import { createMockLogger } from '../../__test-utils__/fixtures/flow.fixtures';
 import type { FrontMcpLogger } from '../../common';
-import { PublicMcpError, RemoteConnectionError, RemoteTimeoutError } from '../../errors';
+import { PublicMcpError, RemoteConnectionError, RemoteTimeoutError, RemoteToolExecutionError } from '../../errors';
 import { McpClientService } from '../mcp-client.service';
 import type { McpConnectRequest } from '../mcp-client.types';
 import { CircuitOpenError } from '../resilience';
@@ -93,6 +93,30 @@ describe('McpClientService — remote app fixes', () => {
 
     expect(setIntervalSpy).not.toHaveBeenCalled();
   });
+
+  it.each([undefined, '2026-07-28'] as const)(
+    'leaves the path of a remote that no longer serves it out of the log and the health (%s)',
+    async (protocolVersion) => {
+      const url = 'http://remote.test/teams/crm-eu/mcp';
+      let isServed = true;
+      const served = fakeRemote();
+      const serve = served.getMockImplementation();
+      served.mockImplementation(async (...request) => {
+        const answer = isServed ? await serve?.(...request) : undefined;
+        return answer ?? new Response('Cannot POST /teams/crm-eu/mcp', { status: 404 });
+      });
+      service = new McpClientService(logger, { enableHealthCheck: true, enableAutoReconnect: false });
+      await service.connect(connectRequest({ url, transportOptions: { protocolVersion, retryAttempts: 0 } }));
+      isServed = false;
+
+      await expect(service.callTool('upstream', 'echo', {})).rejects.toThrow(RemoteToolExecutionError);
+      await service.forceHealthCheck('upstream');
+
+      const text = expect.stringMatching(/Cannot POST <path>$/);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('echo'), { cause: text });
+      expect(service.getHealthStatus('upstream')?.error).toEqual(text);
+    },
+  );
 
   it('limits connecting to the timeout', async () => {
     fakeRemote({ hang: ['initialize'] });

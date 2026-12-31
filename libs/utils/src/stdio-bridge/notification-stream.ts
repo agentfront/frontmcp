@@ -3,6 +3,7 @@
  * messages it starts itself, such as a channel event, `list_changed`, a log line or a resource update.
  */
 
+import { fetchWithoutRedirect } from '../net/redirect';
 import { relaySseFrames } from './sse-frames';
 import type { JsonRpcFrame } from './stdio-framer';
 import type { BridgeLogger } from './types';
@@ -70,12 +71,8 @@ export function createNotificationStream(options: NotificationStreamOptions): No
     signal: AbortSignal,
   ): Promise<ReadableStream<Uint8Array> | 'failed' | 'unavailable' | 'unknown-session'> {
     try {
-      const response = await (options.fetch ?? fetch)(url, {
-        method: 'GET',
-        redirect: 'error',
-        headers: { ...options.headers, accept: 'text/event-stream', [SESSION_HEADER]: sessionId },
-        signal,
-      });
+      const headers = { ...options.headers, accept: 'text/event-stream', [SESSION_HEADER]: sessionId };
+      const response = await fetchWithoutRedirect(url, { method: 'GET', headers, signal }, options.fetch);
       const streams = (response.headers.get('content-type') ?? '').includes('text/event-stream');
       if (response.ok && streams && response.body) return response.body;
       await response.body?.cancel();
