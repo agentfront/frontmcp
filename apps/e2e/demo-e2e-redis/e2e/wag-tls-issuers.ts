@@ -12,7 +12,7 @@ import { createServer as createHttpsServer, type Server as HttpsServer } from 'n
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createSecureContext } from 'node:tls';
+import { createSecureContext, type SecureContext } from 'node:tls';
 
 import type { JWK } from 'jose';
 
@@ -50,7 +50,7 @@ export async function startTlsIssuers(jwk: JWK): Promise<TlsIssuers> {
     const context = createSecureContext(certificate);
     const options = {
       ...certificate,
-      SNICallback: (servername: string, done: (error: Error | null, context: typeof context) => void) => {
+      SNICallback: (servername: string, done: (error: Error | null, context: SecureContext) => void) => {
         handshakes.push(servername);
         done(null, context);
       },
@@ -112,12 +112,14 @@ interface Ca {
   keyPath: string;
 }
 
-function makeCa(folder: string, name: string): Ca {
+/** A certificate authority of its own, whose files are in `folder`. */
+export function makeCa(folder: string, name: string): Ca {
   const certPath = join(folder, `${name}.pem`);
   const keyPath = join(folder, `${name}-key.pem`);
   openssl([
     'req',
     '-x509',
+    '-sha256',
     ...EC_KEY,
     '-keyout',
     keyPath,
@@ -135,7 +137,8 @@ function makeCa(folder: string, name: string): Ca {
   return { certPath, keyPath };
 }
 
-function makeLeaf(folder: string, name: string, ca: Ca, hostnames: string[]): { key: Buffer; cert: Buffer } {
+/** A server certificate of `ca` for these hostnames. */
+export function makeLeaf(folder: string, name: string, ca: Ca, hostnames: string[]): { key: Buffer; cert: Buffer } {
   const keyPath = join(folder, `${name}-key.pem`);
   const requestPath = join(folder, `${name}.csr`);
   const certPath = join(folder, `${name}.pem`);
@@ -146,6 +149,7 @@ function makeLeaf(folder: string, name: string, ca: Ca, hostnames: string[]): { 
   openssl([
     'x509',
     '-req',
+    '-sha256',
     '-in',
     requestPath,
     '-CA',
@@ -164,7 +168,16 @@ function makeLeaf(folder: string, name: string, ca: Ca, hostnames: string[]): { 
   return { key: readFileSync(keyPath), cert: readFileSync(certPath) };
 }
 
-const EC_KEY = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes'];
+const EC_KEY = [
+  '-newkey',
+  'ec',
+  '-pkeyopt',
+  'ec_paramgen_curve:prime256v1',
+  // LibreSSL writes the curve out otherwise, and Node refuses such a key
+  '-pkeyopt',
+  'ec_param_enc:named_curve',
+  '-nodes',
+];
 
 function openssl(args: string[]): void {
   execFileSync('openssl', args, { stdio: 'pipe' });

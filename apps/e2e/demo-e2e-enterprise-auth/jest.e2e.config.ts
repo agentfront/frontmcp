@@ -12,7 +12,7 @@ export default {
   maxWorkers: 1,
   setupFilesAfterEnv: ['<rootDir>/../../../libs/testing/src/setup.ts'],
   transform: {
-    '^.+\\.[tj]s$': [
+    '^.+\\.[cm]?[tj]s$': [
       '@swc/jest',
       {
         jsc: {
@@ -26,8 +26,9 @@ export default {
       },
     ],
   },
-  moduleFileExtensions: ['ts', 'js', 'html'],
-  transformIgnorePatterns: ['node_modules/(?!(jose|entities)/)'],
+  moduleFileExtensions: ['ts', 'js', 'mjs', 'cjs', 'html'],
+  // The official client loads jose with a dynamic import, which Jest runs only in code it transforms
+  transformIgnorePatterns: ['node_modules/(?!(jose|entities|@modelcontextprotocol/client)/)'],
   moduleNameMapper: {
     '^@frontmcp/testing$': '<rootDir>/../../../libs/testing/src/index.ts',
     '^@frontmcp/sdk$': '<rootDir>/../../../libs/sdk/src/index.ts',

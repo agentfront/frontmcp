@@ -88,6 +88,7 @@ export class IdentityProvider {
   private server: Server | undefined;
   private port: number;
   private readonly faults = new Map<IdpEndpoint, { fault: IdpFault; times: number }>();
+  private readonly holds = new Map<IdpEndpoint, { reached: () => void; released: Promise<void> }>();
   private readonly codes = new Map<string, CodeRecord>();
   private readonly refreshTokens = new Map<string, SignInRecord>();
   private readonly samlAssertions = new Map<string, SignInRecord>();
@@ -148,6 +149,14 @@ export class IdentityProvider {
     this.faults.clear();
   }
 
+  /** Keep the next request to an endpoint waiting: `reached` resolves when it is there, `release` answers it. */
+  hold(endpoint: IdpEndpoint): { reached: Promise<void>; release: () => void } {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const reached = new Promise<void>((resolve) => this.holds.set(endpoint, { reached: resolve, released }));
+    return { reached, release };
+  }
+
   /** Sign with a new key. The old keys stay published unless `dropOld` is set. */
   rotateKeys(dropOld = false): Promise<void> {
     return this.keys.rotate(dropOld);
@@ -203,6 +212,11 @@ export class IdentityProvider {
     const received = { endpoint, method: request.method ?? '', params, authorization: request.headers.authorization };
     this.requests.push(received);
     if (this.requests.length > MAX_REQUESTS_KEPT) this.requests.shift();
+
+    const hold = this.holds.get(endpoint);
+    this.holds.delete(endpoint);
+    hold?.reached();
+    await hold?.released;
 
     const fault = this.nextFault(endpoint);
     if (fault === 'slow') return;
