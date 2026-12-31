@@ -671,13 +671,6 @@ export class McpStatelessClient {
     return { body, headers };
   }
 
-  /**
-   * Read either framing the server may choose.
-   *
-   * A JSON body is the response outright; an SSE body carries this request's
-   * notifications followed by the final response, so notifications are forwarded
-   * as they arrive and the terminating message is returned.
-   */
   /** The error for a response that wasn't a success: its JSON-RPC error, else its body, with the HTTP status. */
   private async httpError(response: Response, maxBytes = this.maxResponseBytes): Promise<McpStatelessError> {
     const text = await this.readText(response, maxBytes).catch(() => '');
@@ -709,6 +702,13 @@ export class McpStatelessClient {
     return new McpStatelessError(-32603, `HTTP ${response.status}${body ? `: ${body}` : ''}`, undefined, http);
   }
 
+  /**
+   * Read either framing the server may choose.
+   *
+   * A JSON body is the response outright; an SSE body carries this request's
+   * notifications followed by the final response, so notifications are forwarded
+   * as they arrive and the terminating message is returned.
+   */
   private async readResponse(response: Response, maxBytes = this.maxResponseBytes): Promise<JsonRpcResponse> {
     const contentType = response.headers.get('content-type') ?? '';
 

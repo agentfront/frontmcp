@@ -107,7 +107,11 @@ describe("CodeCall's node-vm runtime in the browser build", () => {
 
     expect(outcome.result?.structuredContent).toMatchObject({
       status: 'runtime_error',
-      error: { message: 'Suspicious pattern detected: Rapid enumeration of resources [RAPID_ENUMERATION]' },
+      error: {
+        message: expect.stringMatching(
+          /\[RAPID_ENUMERATION\]: more than 3 calls to "users\.get" .*rapidEnumerationThreshold/,
+        ),
+      },
     });
     expect(outcome.result?.structuredContent?.['trace']).toHaveLength(3);
   });
