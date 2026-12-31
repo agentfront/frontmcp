@@ -69,6 +69,17 @@ describe('signIncrementalAuthTicket / verifyIncrementalAuthTicket', () => {
     expect(verifyIncrementalAuthTicket(badClient, SECRET)).toBeNull();
   });
 
+  it('names the grant whose provider tokens it carries over only beside its client, and refuses a malformed one', () => {
+    const grant = { sub: 'u', appId: 'B', authorizationId: 'auth-1' };
+    const bound = signIncrementalAuthTicket({ ...grant, clientId: 'desk' }, SECRET);
+    const withoutClient = signIncrementalAuthTicket(grant, SECRET);
+    const malformed = signIncrementalAuthTicket({ ...grant, clientId: 'desk', authorizationId: 7 as never }, SECRET);
+
+    expect(verifyIncrementalAuthTicket(bound, SECRET)?.authorizationId).toBe('auth-1');
+    expect(verifyIncrementalAuthTicket(withoutClient, SECRET)).not.toHaveProperty('authorizationId');
+    expect(verifyIncrementalAuthTicket(malformed, SECRET)).toBeNull();
+  });
+
   it('carries who named the subject, and refuses a ticket naming anyone else', () => {
     const named = signIncrementalAuthTicket({ sub: 'u', subjectOrigin: 'server', appId: 'B' }, SECRET);
     const unknown = signIncrementalAuthTicket({ sub: 'u', subjectOrigin: 'someone' as never, appId: 'B' }, SECRET);

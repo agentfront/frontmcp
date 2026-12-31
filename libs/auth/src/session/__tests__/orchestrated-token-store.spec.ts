@@ -446,6 +446,39 @@ describe('InMemoryOrchestratedTokenStore', () => {
   });
 
   // -----------------------------------------------------------------------
+  // Binding to the provider's authorization server
+  // -----------------------------------------------------------------------
+  it.each([
+    ['plaintext', undefined],
+    ['encrypted', makeEncryptionKey()],
+  ])('deletes %s tokens of another issuer when a read refuses them', async (_mode, encryptionKey) => {
+    let issuer = 'https://old-idp.example';
+    const store = createStore({ encryptionKey, providerIssuer: () => issuer });
+    await store.storeTokens('auth-1', 'github', { accessToken: 'a', refreshToken: 'r' });
+    expect(await store.getRefreshToken('auth-1', 'github')).toBe('r');
+
+    issuer = 'https://new-idp.example';
+
+    expect(await store.getRefreshToken('auth-1', 'github')).toBeNull();
+    expect(store.size).toBe(0);
+    store.dispose();
+  });
+
+  it('keeps the tokens stored while a read opens the encrypted ones of another issuer', async () => {
+    let issuer = 'https://old-idp.example';
+    const store = createStore({ encryptionKey: makeEncryptionKey(), providerIssuer: () => issuer });
+    await store.storeTokens('auth-1', 'github', { accessToken: 'old' });
+    issuer = 'https://new-idp.example';
+
+    const storing = store.storeTokens('auth-1', 'github', { accessToken: 'new' });
+    expect(await store.getAccessToken('auth-1', 'github')).toBeNull();
+    await storing;
+
+    expect(await store.getAccessToken('auth-1', 'github')).toBe('new');
+    store.dispose();
+  });
+
+  // -----------------------------------------------------------------------
   // cleanup
   // -----------------------------------------------------------------------
   describe('cleanup', () => {

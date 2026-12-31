@@ -45,6 +45,11 @@ export function hasLiveAccessToken(record: ProviderTokenRecord, refreshSkewMs = 
   return record.expiresAt - (record.refreshToken ? refreshSkewMs : 0) > Date.now();
 }
 
+/** Whether the record names another authorization server than `currentIssuer`, the one its provider uses now. */
+export function isFromAnotherIssuer(record: ProviderTokenRecord, currentIssuer: string | undefined): boolean {
+  return record.issuer !== undefined && currentIssuer !== undefined && record.issuer !== currentIssuer;
+}
+
 const HKDF_SALT = new TextEncoder().encode('frontmcp-token-store');
 
 /**

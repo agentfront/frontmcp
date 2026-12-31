@@ -89,6 +89,7 @@ import { parseFormBody } from './form-body.utils';
 import {
   browserSigninCookie,
   clearedSigninBindingCookie,
+  expandedAuthorizationId,
   INCREMENTAL_OTHER_USER,
   requestHoldsSigninBinding,
   SIGNED_IN_ELSEWHERE,
@@ -1121,6 +1122,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       authorizedAppIds,
       // Token migration: pendingAuthId links to tokens stored during provider callbacks
       pendingAuthId: session.pendingAuthId,
+      existingAuthorizationId: expandedAuthorizationId(session.existingGrant, signedInOwner),
       clientAuthMethod: session.clientAuthMethod,
       customClaims,
       grantTimes: session.grantTimes,

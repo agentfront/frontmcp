@@ -46,6 +46,8 @@ export interface IncrementalAuthTicketPayload {
   qualified?: string;
   /** The OAuth client of the session that got the ticket; only that client may present it. */
   clientId?: string;
+  /** The authorization id the provider tokens of the caller's grant are kept under; only beside `clientId`. */
+  authorizationId?: string;
   /** App id the grant is being expanded to include. */
   appId: string;
   /** Tool whose call triggered the authorization requirement. */
@@ -92,6 +94,8 @@ export function signIncrementalAuthTicket(
     owner?: UserStoreOwner;
     /** The OAuth client of the session the ticket is minted for, when its token names one. */
     clientId?: string;
+    /** The authorization id of the caller's token; signed only with `clientId`, so its provider tokens stay with that client. */
+    authorizationId?: string;
     appId: string;
     toolId?: string;
     priorAppIds?: string[];
@@ -118,7 +122,7 @@ export function signIncrementalAuthTicket(
     ...(input.subjectIssuer !== undefined ? { subjectIssuer: input.subjectIssuer } : {}),
     ...(input.subjectOrigin !== undefined ? { subjectOrigin: input.subjectOrigin } : {}),
     ...(typeof input.owner === 'object' ? { qualified: input.owner.qualified } : {}),
-    ...(input.clientId !== undefined ? { clientId: input.clientId } : {}),
+    ...(input.clientId !== undefined ? { clientId: input.clientId, authorizationId: input.authorizationId } : {}),
     appId: input.appId,
     ...(input.toolId !== undefined ? { toolId: input.toolId } : {}),
     ...(input.priorAppIds !== undefined ? { priorAppIds: input.priorAppIds } : {}),
@@ -184,6 +188,7 @@ export function verifyIncrementalAuthTicket(
   if (payload.aud !== undefined && typeof payload.aud !== 'string') return null;
   if (payload.qualified !== undefined && (typeof payload.qualified !== 'string' || !payload.qualified)) return null;
   if (payload.clientId !== undefined && (typeof payload.clientId !== 'string' || !payload.clientId)) return null;
+  if (payload.authorizationId !== undefined && typeof payload.authorizationId !== 'string') return null;
   if (payload.subjectIssuer !== undefined && (typeof payload.subjectIssuer !== 'string' || !payload.subjectIssuer)) {
     return null;
   }

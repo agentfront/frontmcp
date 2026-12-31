@@ -493,10 +493,10 @@ describe('LocalPrimaryAuth — stored provider tokens across a change of issuer'
     await rm(directory, { recursive: true, force: true });
   });
 
-  function serverWithIssuer(issuer: string) {
+  function serverWithIssuer(issuer: string, tokenStorage: unknown = sqliteStorage()) {
     return makeAuth({
       mode: 'local',
-      tokenStorage: { sqlite: { path: path.join(directory, 'tokens.sqlite') } },
+      tokenStorage,
       providers: [
         {
           id: 'idp',
@@ -508,6 +508,28 @@ describe('LocalPrimaryAuth — stored provider tokens across a change of issuer'
       ],
     });
   }
+
+  function sqliteStorage() {
+    return { sqlite: { path: path.join(directory, 'tokens.sqlite') } };
+  }
+
+  it.each([
+    ['memory', () => 'memory'],
+    ['SQLite', sqliteStorage],
+  ])('drops them from %s storage once the provider is registered with another issuer', async (_name, storage) => {
+    const auth = await serverWithIssuer('https://old-idp.example', storage());
+    const store = auth.orchestratedTokenStore;
+    await store.storeTokens('auth-1', 'idp', { accessToken: 'at', refreshToken: 'rt' });
+    const config = auth.getProviderConfig('idp');
+    if (!config) throw new Error('provider not registered');
+
+    auth.registerProvider({ ...config, issuer: 'https://new-idp.example' });
+    const afterChange = await store.getRefreshToken('auth-1', 'idp');
+    auth.registerProvider(config);
+
+    expect(afterChange).toBeNull();
+    expect(await store.getRefreshToken('auth-1', 'idp')).toBeNull();
+  });
 
   it("drops a provider's stored tokens after a restart under another issuer, and keeps them under the same one", async () => {
     const before = await serverWithIssuer('https://old-idp.example');

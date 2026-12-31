@@ -2916,6 +2916,17 @@
     "migration": "The type `StatelessSessionJwtPayload` and the field `tokens` of `StoredSession` (and of `storedSessionSchema`) are removed. No server wrote or read them: the tokens of a user's providers are kept in the token store, each encrypted on its own, and never in a session or its id.\n\nRemove the import and the field. A tool gets a provider's token with `this.orchestration.getToken('<provider>')`."
   },
   {
+    "id": "BC2-374",
+    "title": "The stored tokens of a provider whose issuer changed are deleted",
+    "package": "@frontmcp/auth",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// after a restart with another issuer, an instance still on the old one finds its tokens\nproviders: [{ id: 'crm', issuer: 'https://old-idp.example.com', ... }]",
+    "new": "// the first request of a user on an instance with the new issuer deletes them\nproviders: [{ id: 'crm', issuer: 'https://new-idp.example.com', ... }]",
+    "migration": "The provider tokens kept in `tokenStorage` for `this.orchestration.getToken()` are bound to the authorization server that issued them: the provider's `issuer`, or its token endpoint when it has none. In 1.x, after that server changes in the config, the tokens are no longer used and stay in the store until they expire, for instances that still run with the previous one. In 2.0 the first request of the user deletes them; in a store that cannot compare before it deletes, such as Cloudflare KV, they stay refused until they expire. With the default memory storage, which kept using them after `registerProvider()` with another `issuer`, they are now refused and deleted too.\n\nThe user links the provider again, as in 1.x. While instances with the old and the new issuer run side by side on one store, each deletes what the other one's issuer gave, so a user who moves between them is asked to link the provider more than once: replace all instances at once when you change a provider's issuer."
+  },
+  {
     "id": "BC2-375",
     "title": "On Cloudflare Workers, a call over the limit of a host waits for a free place",
     "package": "@frontmcp/plugin-skilled-openapi, @frontmcp/guard",

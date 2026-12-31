@@ -15,16 +15,18 @@
  * (dev only) — matching the in-memory store's behavior exactly.
  */
 
-import type { NamespacedStorage, StorageAdapter } from '@frontmcp/utils';
+import { StorageNotSupportedError, type NamespacedStorage, type StorageAdapter } from '@frontmcp/utils';
 
 import type { TokenStore } from '../authorization/orchestrated.authorization';
 import { EncryptionKeyNotConfiguredError } from '../errors/auth-internal.errors';
+import { DEFAULT_LOCK_TTL_MS, takeStoreLock, type StoreLock } from '../utils/store-lock';
 import { REFRESH_TOKEN_TTL_MS } from './authorization.store';
 import {
   decryptRecord,
   deriveKeyForRecord,
   encryptRecord,
   hasLiveAccessToken,
+  isFromAnotherIssuer,
   recordDropAt,
   type ProviderTokenRecord,
 } from './orchestrated-token.crypto';
@@ -58,8 +60,8 @@ export interface StorageOrchestratedTokenStoreOptions {
 
   /**
    * The authorization server that issues a provider's tokens now. Stored tokens are bound to it: a
-   * record issued by another one is not returned, so its refresh token is never sent to a server that
-   * did not issue it. A record stored without one is bound at its next write.
+   * record issued by another one is deleted when it is read, so its refresh token is never sent to a server
+   * that did not issue it. A record stored without one is bound at its next write.
    */
   providerIssuer?: (providerId: string) => string | undefined;
 }
@@ -161,6 +163,16 @@ export class StorageOrchestratedTokenStore implements TokenStore {
     await this.copyRecords(fromAuthId, toAuthId);
   }
 
+  async lockRenewal(authorizationId: string, providerId: string): Promise<StoreLock | null | undefined> {
+    // Outside the `<authorization id>:*` pattern its providers are listed by
+    const key = this.storageKey(`${authorizationId}#renewing:${providerId}`);
+    try {
+      return await takeStoreLock(this.storage, key, DEFAULT_LOCK_TTL_MS);
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
    * Delete all tokens for an authorization id.
    */
@@ -230,33 +242,38 @@ export class StorageOrchestratedTokenStore implements TokenStore {
         record = decryptRecord(this.keyFor(compositeKey), stored);
       } catch {
         // Corrupted / undecryptable — drop it.
-        await this.storage.delete(this.storageKey(compositeKey));
+        await this.deleteUnlessReplaced(compositeKey, stored);
         return null;
       }
     } else {
       try {
         record = JSON.parse(stored) as ProviderTokenRecord;
       } catch {
-        await this.storage.delete(this.storageKey(compositeKey));
+        await this.deleteUnlessReplaced(compositeKey, stored);
         return null;
       }
     }
 
     // Defensive expiry check (TTL backends usually handle this themselves).
     const dropAt = recordDropAt(record);
-    if (dropAt && dropAt < Date.now()) {
-      await this.storage.delete(this.storageKey(compositeKey));
+    if ((dropAt && dropAt < Date.now()) || isFromAnotherIssuer(record, this.providerIssuer?.(providerId))) {
+      await this.deleteUnlessReplaced(compositeKey, stored);
       return null;
     }
 
-    // Not deleted: during a rolling issuer change, another instance may still use the issuer that wrote it.
-    return this.issuedByAnotherServer(providerId, record) ? null : record;
+    return record;
   }
 
-  /** Whether the record names an authorization server other than the one the provider uses now. */
-  private issuedByAnotherServer(providerId: string, record: ProviderTokenRecord): boolean {
-    const currentIssuer = this.providerIssuer?.(providerId);
-    return record.issuer !== undefined && currentIssuer !== undefined && record.issuer !== currentIssuer;
+  /**
+   * Tokens stored while the record was read, here or on another instance, stay. A store that cannot compare before it
+   * deletes keeps the record, which every read refuses, until its TTL ends.
+   */
+  private async deleteUnlessReplaced(compositeKey: string, read: string): Promise<void> {
+    try {
+      await this.storage.deleteIfEquals?.(this.storageKey(compositeKey), read);
+    } catch (error) {
+      if (!(error instanceof StorageNotSupportedError)) throw error;
+    }
   }
 
   private keyFor(compositeKey: string): Uint8Array {

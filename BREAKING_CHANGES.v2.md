@@ -6859,6 +6859,30 @@ const token = await this.orchestration.getToken('google');
 
 **Automatic fix:** no
 
+## BC2-374: The stored tokens of a provider whose issuer changed are deleted
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+The provider tokens kept in `tokenStorage` for `this.orchestration.getToken()` are bound to the authorization server that issued them: the provider's `issuer`, or its token endpoint when it has none. In 1.x, after that server changes in the config, the tokens are no longer used and stay in the store until they expire, for instances that still run with the previous one. In 2.0 the first request of the user deletes them; in a store that cannot compare before it deletes, such as Cloudflare KV, they stay refused until they expire. With the default memory storage, which kept using them after `registerProvider()` with another `issuer`, they are now refused and deleted too.
+
+The user links the provider again, as in 1.x. While instances with the old and the new issuer run side by side on one store, each deletes what the other one's issuer gave, so a user who moves between them is asked to link the provider more than once: replace all instances at once when you change a provider's issuer.
+
+**Before:**
+
+```typescript
+// after a restart with another issuer, an instance still on the old one finds its tokens
+providers: [{ id: 'crm', issuer: 'https://old-idp.example.com', ... }]
+```
+
+**After:**
+
+```typescript
+// the first request of a user on an instance with the new issuer deletes them
+providers: [{ id: 'crm', issuer: 'https://new-idp.example.com', ... }]
+```
+
+**Automatic fix:** no
+
 ## BC2-375: On Cloudflare Workers, a call over the limit of a host waits for a free place
 
 **Package:** `@frontmcp/plugin-skilled-openapi`, `@frontmcp/guard` | **Category:** change | **Severity:** low

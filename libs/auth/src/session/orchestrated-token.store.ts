@@ -16,18 +16,12 @@ import { decryptAesGcm, encryptAesGcm, hkdfSha256, randomBytes } from '@frontmcp
 import type { TokenStore } from '../authorization/orchestrated.authorization';
 import { EncryptionKeyNotConfiguredError } from '../errors/auth-internal.errors';
 import { REFRESH_TOKEN_TTL_MS } from './authorization.store';
-import { hasLiveAccessToken, recordDropAt } from './orchestrated-token.crypto';
-
-/**
- * Internal token record structure
- */
-interface ProviderTokenRecord {
-  accessToken: string;
-  refreshToken?: string;
-  expiresAt?: number;
-  createdAt: number;
-  updatedAt: number;
-}
+import {
+  hasLiveAccessToken,
+  isFromAnotherIssuer,
+  recordDropAt,
+  type ProviderTokenRecord,
+} from './orchestrated-token.crypto';
 
 /** When a record is dropped; one without an expiry and a refresh token, 30 days after it was last written. */
 function dropAtOf(record: ProviderTokenRecord): number {
@@ -68,6 +62,12 @@ export interface InMemoryOrchestratedTokenStoreOptions {
    * @default 0
    */
   refreshSkewMs?: number;
+
+  /**
+   * The authorization server that issues a provider's tokens now: a record issued by another one is
+   * deleted when it is read, so its refresh token is never sent to a server that did not issue it.
+   */
+  providerIssuer?: (providerId: string) => string | undefined;
 }
 
 /**
@@ -119,10 +119,14 @@ export class InMemoryOrchestratedTokenStore implements TokenStore {
   /** How long before its expiry a refreshable access token stops being returned */
   private readonly refreshSkewMs: number;
 
+  /** The authorization server a provider uses now */
+  private readonly providerIssuer?: (providerId: string) => string | undefined;
+
   constructor(options: InMemoryOrchestratedTokenStoreOptions = {}) {
     this.encryptionKey = options.encryptionKey;
     this.defaultTtlMs = options.defaultTtlMs;
     this.refreshSkewMs = options.refreshSkewMs ?? 0;
+    this.providerIssuer = options.providerIssuer;
 
     // Start cleanup timer
     const cleanupIntervalMs = options.cleanupIntervalMs ?? 60000;
@@ -224,7 +228,7 @@ export class InMemoryOrchestratedTokenStore implements TokenStore {
         record = await this.decryptRecord(key, stored);
       } catch {
         // Decryption failed, record is corrupted
-        this.tokens.delete(key);
+        this.deleteUnlessReplaced(key, stored);
         return null;
       }
     } else {
@@ -232,12 +236,17 @@ export class InMemoryOrchestratedTokenStore implements TokenStore {
       record = stored as ProviderTokenRecord;
     }
 
-    if (dropAtOf(record) < Date.now()) {
-      this.tokens.delete(key);
+    if (dropAtOf(record) < Date.now() || isFromAnotherIssuer(record, this.providerIssuer?.(providerId))) {
+      this.deleteUnlessReplaced(key, stored);
       return null;
     }
 
     return record;
+  }
+
+  /** Tokens stored while the record was read stay. */
+  private deleteUnlessReplaced(key: string, read: ProviderTokenRecord | string): void {
+    if (this.tokens.get(key) === read) this.tokens.delete(key);
   }
 
   /**
@@ -267,6 +276,7 @@ export class InMemoryOrchestratedTokenStore implements TokenStore {
       accessToken: string;
       refreshToken?: string;
       expiresAt?: number;
+      issuer?: string;
     },
   ): Promise<void> {
     const key = this.buildKey(authorizationId, providerId);
@@ -278,6 +288,7 @@ export class InMemoryOrchestratedTokenStore implements TokenStore {
       expiresAt: tokens.expiresAt ?? (this.defaultTtlMs ? now + this.defaultTtlMs : undefined),
       createdAt: now,
       updatedAt: now,
+      issuer: tokens.issuer ?? this.providerIssuer?.(providerId),
     };
 
     if (this.encryptionKey) {

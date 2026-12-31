@@ -338,6 +338,7 @@ export type {
   GrantSubject,
   GrantSubjectPolicy,
   ProviderIssuers,
+  ExistingGrant,
   PendingAuthorizationRecord,
   PendingLoginState,
   SigninBinding,
