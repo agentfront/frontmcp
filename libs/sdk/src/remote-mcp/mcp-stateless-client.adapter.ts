@@ -13,8 +13,10 @@
 import { type ServerCapabilities } from '@frontmcp/protocol';
 
 import { DEFAULT_REMOTE_MAX_WAIT_MS, type RemoteClientOptions } from '../common';
+import { RemoteAuthError } from '../errors/remote.errors';
 import {
   McpStatelessClient,
+  McpStatelessError,
   RemoteTaskCancelledError,
   RemoteTaskFailedError,
   type McpStatelessClientOptions,
@@ -55,6 +57,12 @@ function hasEnded(error: unknown): boolean {
   return error instanceof RemoteTaskFailedError || error instanceof RemoteTaskCancelledError;
 }
 
+/** Gives a sign-in here that is over as a final answer: no repeat of the request changes it, so no task is waited for. */
+function asFinalWhenSignedOut(error: unknown): never {
+  if (!(error instanceof RemoteAuthError) || error.signIn === undefined) throw error;
+  throw Object.assign(new McpStatelessError(-32001, error.message), { cause: error });
+}
+
 /** Ends with `request` or after `ms`, whichever comes first, also when it fails. */
 async function withinMs(ms: number, request: Promise<unknown>): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -77,7 +85,11 @@ export class McpStatelessClientAdapter implements RemoteClientLike {
     options: McpStatelessClientOptions,
     private readonly remoteOptions: RemoteClientOptions = {},
   ) {
-    this.client = new McpStatelessClient(options);
+    const { fetchImpl } = options;
+    this.client = new McpStatelessClient({
+      ...options,
+      ...(fetchImpl && { fetchImpl: (input, init) => fetchImpl(input, init).catch(asFinalWhenSignedOut) }),
+    });
   }
 
   /**

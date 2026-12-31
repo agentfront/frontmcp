@@ -79,6 +79,10 @@ export class EnterpriseWorld {
   /** How long the ID tokens of a sign-in in a browser live, and whether a renewal gives a new one. */
   idTokenSeconds = 3600;
   renewsIdToken = true;
+  /** The annotations of the remote's tools. */
+  toolAnnotations: Claims = {};
+  /** Answers tool calls and the requests about their tasks, where it gives an answer. */
+  answerCall?: (method: string, params: Claims, person: string) => Claims | undefined;
   /** Holds tool calls at the remote until it resolves. */
   holdCalls?: Promise<void>;
 
@@ -285,6 +289,8 @@ export class EnterpriseWorld {
   }
 
   private answer({ method, params }: RemoteMessage, person: string): unknown {
+    const ofCall = /^(tools\/call|tasks\/)/.test(method) && this.answerCall?.(method, params ?? {}, person);
+    if (ofCall) return ofCall;
     const capabilities = { tools: {}, resources: {}, prompts: {} };
     const text = `${person} reads ${String(params?.['name'] ?? params?.['uri'])}`;
     const file = person.replace('@', '-');
@@ -294,7 +300,13 @@ export class EnterpriseWorld {
       case 'server/discover':
         return this.stateless ? { supportedVersions: ['2026-07-28'], capabilities } : undefined;
       case 'tools/list':
-        return { tools: ['whoami', `only-${file}`].map((name) => ({ name, inputSchema: this.toolSchema })) };
+        return {
+          tools: ['whoami', `only-${file}`].map((name) => ({
+            name,
+            inputSchema: this.toolSchema,
+            annotations: this.toolAnnotations,
+          })),
+        };
       case 'resources/list':
         return { resources: [{ name: `inbox-${file}`, uri: `mail://${file}/inbox` }] };
       case 'resources/templates/list':

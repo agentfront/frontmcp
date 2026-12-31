@@ -170,6 +170,12 @@ function allCapabilitiesFor(
   return Object.keys(extensions).length > 0 ? { ...own, extensions } : own;
 }
 
+/** Whether the remote says, in the list its caller sees, that a second run of its tool does no harm. */
+function mayRunTwice(listed: McpRemoteCapabilities | undefined, toolName: string): boolean {
+  const annotations = listed?.tools.find(({ name }) => name === toolName)?.annotations;
+  return annotations?.readOnlyHint === true || annotations?.idempotentHint === true;
+}
+
 /** Whether `error` is an answer remotes give to a session they no longer have: HTTP 404, and 400 of many. */
 function isSessionRefusal(error: unknown): boolean {
   const status = remoteHttpFailureOf(error)?.status;
@@ -693,6 +699,7 @@ export class McpClientService {
 
     const callerHeaders = await this.callerHeaders(appId, authContext);
     let hasWaited = false;
+    let listed = this.capabilities.get(appId);
 
     const operation = async (): Promise<CallToolResult> => {
       const startedOn = this.getConnection(appId);
@@ -709,6 +716,7 @@ export class McpClientService {
         }
 
         const lease = await this.connectionFor(appId, callerHeaders, authContext?.authInfo);
+        listed = lease.session?.capabilities ?? listed;
         const callerConnection = (connection = lease.connection);
         const result = await this.withinTimeout(
           appId,
@@ -779,7 +787,7 @@ export class McpClientService {
           if (hasWaited || signal?.aborted) return false;
           if (error instanceof RemoteToolNotFoundError || error instanceof CircuitOpenError) return false;
           const failure = error instanceof RemoteToolExecutionError ? (error.originalError ?? error) : error;
-          return surelyDidNotRun(failure) || (this.mayRunTwice(appId, toolName) && isTransientError(failure));
+          return surelyDidNotRun(failure) || (mayRunTwice(listed, toolName) && isTransientError(failure));
         },
         onRetry: (attempt, error, delayMs) => {
           this.logger.warn(
@@ -1044,6 +1052,8 @@ export class McpClientService {
   /** A call whose `remoteAuth` mapper failed, or whose credentials the remote refused (HTTP 401), fails with `RemoteAuthError`. */
   private authFailureOf(appId: string, error: unknown): RemoteAuthError | undefined {
     if (error instanceof RemoteAuthError) return error;
+    const { cause } = (error ?? {}) as { cause?: unknown };
+    if (cause instanceof RemoteAuthError) return cause;
     return remoteHttpFailureOf(error)?.status === 401
       ? new RemoteAuthError(appId, 'the remote server refused the credentials (HTTP 401)')
       : undefined;
@@ -1385,12 +1395,6 @@ export class McpClientService {
       call: { appId, authInfo: authContext?.authInfo },
       onLongWait: () => onWait(maxWaitMs + this.timeoutOf(appId)),
     };
-  }
-
-  /** Whether the remote says that a second run of its tool does no harm. */
-  private mayRunTwice(appId: string, toolName: string): boolean {
-    const annotations = this.capabilities.get(appId)?.tools.find(({ name }) => name === toolName)?.annotations;
-    return annotations?.readOnlyHint === true || annotations?.idempotentHint === true;
   }
 
   /** Milliseconds one request to `appId` may take: its `transportOptions.timeout`, else 30 seconds. */

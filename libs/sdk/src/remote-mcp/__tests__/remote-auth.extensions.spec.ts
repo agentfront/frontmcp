@@ -55,6 +55,7 @@ describe.each(['legacy', '2026-07-28'] as const)('what a remote on protocol %s i
       url: 'https://remote.example/mcp',
       transportOptions: { fallbackToSSE: false, protocolVersion },
       auth,
+      client: { tasks: false },
     });
     expect(told).toEqual([capabilities]);
   });

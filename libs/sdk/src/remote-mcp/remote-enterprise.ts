@@ -32,6 +32,8 @@ const MAX_KEPT = 1_000;
 /** How long a person whose sign-in at the remote failed waits for the next one: 1 s, 2 s, 4 s and so on, up to 60 s. */
 const FIRST_WAIT_MS = 1_000;
 const MAX_WAIT_MS = 60_000;
+/** How old the last check of a sign-in may be while a long call goes on: it polls with a token that still lives. */
+const SIGN_IN_CHECK_MS = 1_000;
 /** How long the metadata of the remote and of its two authorization servers counts. */
 const METADATA_LIFE_MS = 60 * 60_000;
 /** Metadata this old is read again when a token endpoint it names does not work: the endpoint may have moved. */
@@ -59,6 +61,8 @@ interface RemoteToken {
 interface RemoteSignIn {
   run: SharedRun<RemoteToken>;
   token?: RemoteToken;
+  /** When the person was last found signed in here. */
+  checkedAt: number;
 }
 
 interface FailedSignIn {
@@ -128,8 +132,9 @@ export class RemoteEnterpriseTokenSource {
           latest = token;
           return fetch(input, withHeaders(init, { ...extra, authorization: `Bearer ${token.accessToken}` }, sent));
         };
-        // The request that ends the session, also after a sign-out, asks for no other token
-        if (init?.method === 'DELETE' && latest) return sendWith(latest);
+        // A request that ends the session or a task, also after a sign-out, asks for no other token
+        const isLast = init?.method === 'DELETE' || new Headers(init?.headers).get('mcp-method') === 'tasks/cancel';
+        if (isLast && latest) return sendWith(latest);
         return this.send(person, sendWith);
       },
     };
@@ -144,6 +149,8 @@ export class RemoteEnterpriseTokenSource {
       this.forget(person.key);
       throw this.failureOf(error, []);
     });
+    const signIn = this.signIns.get(person.key);
+    if (signIn) signIn.checkedAt = Date.now();
     if (isSignedIn) return;
     this.forget(person.key);
     throw signInEnded(this.appId);
@@ -200,6 +207,7 @@ export class RemoteEnterpriseTokenSource {
     }
     const known = this.signIns.get(person.key);
     if (known) {
+      if (known.token && Date.now() - known.checkedAt >= SIGN_IN_CHECK_MS) await this.assertSignedIn(person);
       const token = known.token ?? (await this.signIn(person, known));
       if (token.freshUntil > Date.now()) return token;
       if (this.signIns.get(person.key) === known) this.signIns.delete(person.key);
@@ -207,7 +215,7 @@ export class RemoteEnterpriseTokenSource {
     }
     const failure = this.failures.get(person.key);
     if (failure && failure.retryAt > Date.now()) throw failure.error;
-    const signIn: RemoteSignIn = { run: new SharedRun({ inRequest: true }) };
+    const signIn: RemoteSignIn = { run: new SharedRun({ inRequest: true }), checkedAt: Date.now() };
     this.keepSignIn(person.key, signIn);
     return this.signIn(person, signIn);
   }
