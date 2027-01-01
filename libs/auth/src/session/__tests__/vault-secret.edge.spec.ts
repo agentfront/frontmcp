@@ -1,9 +1,9 @@
-/** A blank VAULT_SECRET on an edge runtime, which has a process.env that `getEnv()` of its build leaves alone. */
+/** A blank VAULT_SECRET in a page with a `process` of its own, which `getEnv()` of the browser build leaves alone. */
 import { vaultSecretFromEnv } from '../vault-secret';
 
 jest.mock('@frontmcp/utils', () => ({ ...jest.requireActual('@frontmcp/utils'), getEnv: () => undefined }));
 
-describe('vaultSecretFromEnv on an edge runtime', () => {
+describe('vaultSecretFromEnv in a page with a process', () => {
   const saved = process.env['VAULT_SECRET'];
 
   afterEach(() => {

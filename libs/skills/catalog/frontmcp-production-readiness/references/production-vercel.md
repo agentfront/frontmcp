@@ -22,11 +22,13 @@ Target-specific checklist for deploying FrontMCP to Vercel serverless or edge fu
 - [ ] No `node:crypto` direct imports — use `@frontmcp/utils` (cross-platform)
 - [ ] No large npm packages that exceed edge bundle size limits
 - [ ] Streaming responses work correctly on the edge runtime
+- [ ] The project's variables fit the edge runtime too, which reads them as Node does (`FRONTMCP_*`, `JWT_SECRET`, `UPSTASH_REDIS_REST_*`). Up to 1.15 a server there ignored them
 
 ## Session & Storage
 
 - [ ] Session storage uses Upstash (not in-memory or Redis)
 - [ ] Cache uses Upstash or edge-compatible store
+- [ ] On the edge runtime, a plugin store of `type: 'auto'` has `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`, with `@upstash/redis` installed. It passes over `REDIS_URL` and `REDIS_HOST` with one warning, since there is no TCP, and stays in the memory of each instance. With only `KV_REST_API_URL` and `KV_REST_API_TOKEN` it stops the start in production (`VercelKvRemovedError`), as on Node
 - [ ] No file system access (serverless is ephemeral)
 - [ ] SQLite is NOT used (not available on serverless)
 

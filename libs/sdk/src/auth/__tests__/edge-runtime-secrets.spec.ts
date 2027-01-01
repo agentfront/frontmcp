@@ -1,6 +1,6 @@
 /**
  * The server's secrets on Vercel's edge runtime, which gets the browser build of @frontmcp/utils and has a process.env:
- * they are read there, and no server that started without them is refused for what they say.
+ * they are read there, and mean what they mean on Node.
  */
 import 'reflect-metadata';
 
@@ -37,6 +37,7 @@ const local = { mode: 'local', login: { unverified: true } } as const;
 
 describe('the secrets of a server on an edge runtime', () => {
   const saved = new Map(NAMES.map((name) => [name, process.env[name]]));
+  const runtime = globalThis as { EdgeRuntime?: string };
 
   function setEnv(env: Partial<Record<(typeof NAMES)[number], string>>): void {
     for (const name of NAMES) delete process.env[name];
@@ -44,7 +45,14 @@ describe('the secrets of a server on an edge runtime', () => {
     resetRequestStateKey();
   }
 
-  afterEach(() => setEnv(Object.fromEntries([...saved].filter(([, value]) => value !== undefined))));
+  beforeEach(() => {
+    runtime.EdgeRuntime = 'edge-runtime';
+  });
+
+  afterEach(() => {
+    delete runtime.EdgeRuntime;
+    setEnv(Object.fromEntries([...saved].filter(([, value]) => value !== undefined)));
+  });
 
   it.each([
     ['local', local],
@@ -68,16 +76,19 @@ describe('the secrets of a server on an edge runtime', () => {
   it.each([
     ['public', { mode: 'public' }],
     ['static', { mode: 'static', tokens: ['s'.repeat(40)] }],
-  ] as const)(
-    'starts a %s server with a short JWT_SECRET, which is no key of its requestState',
-    async (_mode, auth) => {
-      setEnv({ NODE_ENV: 'production', JWT_SECRET: 'short' });
-      await expect(start(auth as FrontMcpConfigInput['auth'])).resolves.toBeUndefined();
+  ] as const)('starts no %s server in production with a short JWT_SECRET', async (_mode, auth) => {
+    setEnv({ NODE_ENV: 'production', JWT_SECRET: 'short' });
+    await expect(start(auth as FrontMcpConfigInput['auth'])).rejects.toThrow('JWT_SECRET');
 
-      expect(getRequestStateKeySource()).toBe('per-process');
-      expect(getRequestStateKey()).not.toEqual(new TextEncoder().encode('short'));
-    },
-  );
+    setEnv({ NODE_ENV: 'production', JWT_SECRET: LONG_SECRET });
+    await expect(start(auth as FrontMcpConfigInput['auth'])).resolves.toBeUndefined();
+  });
+
+  it('does not sign the state of a call with a short JWT_SECRET', () => {
+    setEnv({ JWT_SECRET: 'short' });
+    expect(getRequestStateKeySource()).toBe('per-process');
+    expect(getRequestStateKey()).not.toEqual(new TextEncoder().encode('short'));
+  });
 
   it('signs the state of a call with a secret that every instance has', () => {
     setEnv({ JWT_SECRET: LONG_SECRET });
@@ -133,10 +144,10 @@ describe('the secrets of a server on an edge runtime', () => {
       await expect(rotated.getCredential('s', 'jira', 'user', 'ada')).resolves.toEqual(token);
     });
 
-    it('starts in development with an earlier secret and no current one, as before', async () => {
-      await vaultWith(storage, { NODE_ENV: 'development', VAULT_SECRET_PREVIOUS: LONG_SECRET });
+    it('needs a current secret beside an earlier one, in development too', async () => {
+      const env = { NODE_ENV: 'development', VAULT_SECRET_PREVIOUS: LONG_SECRET };
 
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('VAULT_SECRET is not set'));
+      await expect(vaultWith(storage, env)).rejects.toThrow('VAULT_SECRET_PREVIOUS needs a current secret');
     });
   });
 });

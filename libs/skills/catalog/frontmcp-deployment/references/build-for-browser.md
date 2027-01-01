@@ -99,6 +99,9 @@ their message. Set `NODE_ENV=production` for production errors (an error ID, no 
 `/readyz` probe details. Up to 1.9.1 the browser build reported `env: 'production'` while formatting
 errors for development.
 
+`getEnv()` and `getEnvFlag()` from `@frontmcp/utils` find no other variable in a page, also with such a shim. Vercel's
+edge runtime resolves the same browser build, but defines `EdgeRuntime`: there they read `process.env`, as on Node.
+
 ### Keys kept in browser storage
 
 `createKeyPersistence()` from `@frontmcp/utils` keeps its key records in IndexedDB in a browser (`type: 'auto'` or

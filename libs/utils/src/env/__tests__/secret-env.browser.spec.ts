@@ -18,7 +18,7 @@ describe('secretFromEnv in the browser build', () => {
     }
   }
 
-  it('finds a secret where the runtime has a process.env, which getEnv() leaves alone', () => {
+  it('finds a secret in a page with a process of its own, which getEnv() leaves alone', () => {
     const shim = { env: { [NAME]: ' a-secret ' } };
 
     expect(withProcess(shim, () => secretFromEnv(NAME))).toBe(' a-secret ');

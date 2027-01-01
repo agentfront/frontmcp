@@ -438,9 +438,7 @@ function connectSiteOf(
 function sharedStoreSecrets(options: AuthProvidersVaultOptions, store: string, logger: FrontMcpLogger): VaultSecrets {
   if (options.keys?.length) return { keys: options.keys };
   const pepper = secretFromEnv('VAULT_SECRET');
-  // Without a current secret an edge runtime starts in development, as it does not see the earlier ones
-  const previous = pepper ? secretFromEnv('VAULT_SECRET_PREVIOUS') : getEnv('VAULT_SECRET_PREVIOUS');
-  const previousPeppers = (previous ?? '')
+  const previousPeppers = (secretFromEnv('VAULT_SECRET_PREVIOUS') ?? '')
     .split(',')
     .map((secret) => secret.trim())
     .filter(Boolean);
