@@ -19,6 +19,7 @@ import {
   withLoadDefaults,
 } from './document-loader';
 import { OpenApiSpecPoller } from './openapi-spec-poller';
+import { HIGHEST_CHECK_STEPS, MAX_CHECK_STEPS } from './openapi.check-work';
 import { assertServersNamed } from './openapi.document-servers';
 import { withoutReservedInputs } from './openapi.header-names';
 import {
@@ -33,6 +34,7 @@ import {
 import type { ToolInputTransform } from './openapi.injected-places';
 import { outputSchemaOf } from './openapi.output-schema';
 import { baseUrlProblem, withoutUserInfo } from './openapi.request-url';
+import { HIGHEST_TOTAL_SCHEMA_NODES, MAX_SCHEMA_PARTS } from './openapi.schema-check';
 import { InputSchemaChecks } from './openapi.schema-parts';
 import {
   cookieKeysOf,
@@ -193,6 +195,25 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
     const problem = options.baseUrl ? baseUrlProblem(options.baseUrl) : undefined;
     if (problem) throw new Error(`[OpenAPI Adapter: ${options.name}] baseUrl ${problem}.`);
 
+    const { maxCheckSteps = MAX_CHECK_STEPS } = options;
+    if (!Number.isInteger(maxCheckSteps) || maxCheckSteps < 1 || maxCheckSteps > HIGHEST_CHECK_STEPS) {
+      throw new Error(
+        `[OpenAPI Adapter: ${options.name}] maxCheckSteps must be a whole number from 1 to ${HIGHEST_CHECK_STEPS}.`,
+      );
+    }
+
+    const { maxTotalSchemaNodes = MAX_SCHEMA_PARTS } = options.generateOptions ?? {};
+    if (
+      !Number.isInteger(maxTotalSchemaNodes) ||
+      maxTotalSchemaNodes < 1 ||
+      maxTotalSchemaNodes > HIGHEST_TOTAL_SCHEMA_NODES
+    ) {
+      throw new Error(
+        `[OpenAPI Adapter: ${options.name}] generateOptions.maxTotalSchemaNodes must be a whole number from 1 to ` +
+          `${HIGHEST_TOTAL_SCHEMA_NODES}.`,
+      );
+    }
+
     // Validate: polling requires URL-based options
     if (options.polling?.enabled && !('url' in options)) {
       throw new Error(
@@ -343,7 +364,7 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
     // Convert OpenAPI tools to FrontMCP tools
     const documentCookies = cookieKeysOf(this.generator.getDocument?.());
     // All input schemas are read before the first one is compiled: what they have in common is compiled once
-    const schemaChecks = new InputSchemaChecks(generateOptions?.maxTotalSchemaNodes);
+    const schemaChecks = new InputSchemaChecks(generateOptions?.maxTotalSchemaNodes, this.options.maxCheckSteps);
     const inputChecks = transformedTools.map((tool) => readInputChecks(tool, this.options, schemaChecks));
     const tools = transformedTools.map((openapiTool, index) =>
       createOpenApiTool(openapiTool, this.options, this.logger, documentCookies, inputChecks[index]),
@@ -698,7 +719,7 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
     }
 
     if (opts.generator) {
-      transforms.push(...opts.generator(tool));
+      for (const transform of opts.generator(tool)) transforms.push(transform);
     }
 
     return transforms;

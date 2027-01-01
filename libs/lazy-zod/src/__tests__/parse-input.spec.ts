@@ -36,6 +36,15 @@ describe('safeParseInput', () => {
     expect((await safeParseInputAsync(texts, list)).error?.issues).toEqual(expected);
   });
 
+  it('names the first problems of a small value too, where the caller asks for no more', () => {
+    const [first] = texts.safeParse([1]).error?.issues ?? [];
+
+    expect(safeParseInput(texts, [1, 2, 3], { firstProblems: true }).error?.issues).toEqual([first]);
+    expect(safeParseInput(texts, ['a', 'b'], { firstProblems: true })).toEqual({ success: true, data: ['a', 'b'] });
+    const large = Array(PARTS_WITH_ALL_PROBLEMS + 1).fill(1);
+    expect(messagesOf(safeParseInput(texts, large, { firstProblems: true }))).toEqual([first?.message, NOTE]);
+  });
+
   it.each([
     ['an object', (item: z.ZodType) => z.object({ list: z.array(item) })],
     ['a union', (item: z.ZodType) => z.object({ list: z.union([z.array(item), z.array(z.boolean())]) })],

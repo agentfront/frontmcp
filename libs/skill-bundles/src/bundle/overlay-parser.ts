@@ -42,8 +42,24 @@ export class OverlayParseError extends Error {
 /** What the parts that stand twice in one schema of an operation may come to: each reader of it writes them out. */
 const SCHEMA_REPEAT_LIMITS: RepeatLimits = { maxValues: 50_000, maxText: 2_000_000 };
 
+/** The parts of a bundle that can repeat much. */
+interface BundleSchemas {
+  operations: Record<string, { inputSchema?: unknown; outputSchema?: unknown }>;
+}
+
+/**
+ * For the loader of a bundle and for the compiler that makes one.
+ *
+ * @throws OverlayParseError when the bundle repeats parts that are too large when they are written out
+ */
+export function assertFewRepeats(bundle: BundleSchemas): void {
+  const repeats = repeatErrors(bundle);
+  if (repeats.length === 0) return;
+  throw new OverlayParseError(`Bundle repeats too much (${repeats.length} issue(s)): ${repeats[0]}`, repeats);
+}
+
 /** Where the bundle repeats parts, by YAML aliases or as shared objects, that are too large when they are written out. */
-function repeatErrors(bundle: ParsedBundle): string[] {
+function repeatErrors(bundle: BundleSchemas): string[] {
   const ofBundle = repeatProblem(bundle, YAML_REPEAT_LIMITS);
   if (ofBundle !== undefined) return [`<root>: ${ofBundle}`];
   return Object.entries(bundle.operations).flatMap(([id, operation]) =>
@@ -112,10 +128,7 @@ export function parseOverlay(input: OverlayInput): ResolvedBundle {
     throw new OverlayParseError(`Bundle schema validation failed (${errors.length} issue(s))`, errors);
   }
 
-  const repeats = repeatErrors(result.data);
-  if (repeats.length > 0) {
-    throw new OverlayParseError(`Bundle repeats too much (${repeats.length} issue(s)): ${repeats[0]}`, repeats);
-  }
+  assertFewRepeats(result.data);
 
   const cross = crossValidate(result.data);
   if (!cross.ok) {

@@ -252,7 +252,7 @@ Find the entries of an area:
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257, BC2-297, BC2-298, BC2-299, BC2-355, BC2-359, BC2-378, BC2-397, BC2-454, BC2-491                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-272, BC2-314, BC2-315, BC2-318, BC2-319, BC2-378, BC2-381, BC2-493, BC2-494, BC2-495, BC2-496, BC2-499, BC2-503, BC2-508                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-237, BC2-244, BC2-272, BC2-295, BC2-316, BC2-383, BC2-384, BC2-385, BC2-434, BC2-435, BC2-436, BC2-454, BC2-497, BC2-498, BC2-506                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-232, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302, BC2-303, BC2-304, BC2-305, BC2-306, BC2-319, BC2-324, BC2-325, BC2-326, BC2-327, BC2-330, BC2-331, BC2-332, BC2-333, BC2-337, BC2-339, BC2-340, BC2-342, BC2-346, BC2-353, BC2-354, BC2-360, BC2-361, BC2-375, BC2-377, BC2-381, BC2-450, BC2-451, BC2-452, BC2-501, BC2-504, BC2-506, BC2-507, BC2-517, BC2-518, BC2-519, BC2-520, BC2-521, BC2-522, BC2-523, BC2-524, BC2-525, BC2-534                                                                                                                                        |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-232, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302, BC2-303, BC2-304, BC2-305, BC2-306, BC2-319, BC2-324, BC2-325, BC2-326, BC2-327, BC2-330, BC2-331, BC2-332, BC2-333, BC2-337, BC2-339, BC2-340, BC2-342, BC2-346, BC2-353, BC2-354, BC2-360, BC2-361, BC2-375, BC2-377, BC2-381, BC2-450, BC2-451, BC2-452, BC2-501, BC2-504, BC2-506, BC2-507, BC2-517, BC2-518, BC2-519, BC2-520, BC2-521, BC2-522, BC2-523, BC2-524, BC2-525, BC2-534, BC2-535                                                                                                                               |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | Jobs and workflows                                             | BC2-035, BC2-050, BC2-235, BC2-253, BC2-283, BC2-322, BC2-339, BC2-357, BC2-369, BC2-388, BC2-457, BC2-505, BC2-529                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313, BC2-317, BC2-366, BC2-367, BC2-433, BC2-500, BC2-530                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -6420,21 +6420,26 @@ rg -n "/sse|/message" -g '*.ts' -g '!node_modules' -g '!dist'
 
 #### BC2-517: The input schemas of an OpenAPI document have a limit for all tools together
 
-**Package:** `@frontmcp/adapter-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-517-the-input-schemas-of-an-openapi-document-have-a-limit-for-all-tools-together)
+**Package:** `@frontmcp/adapter-openapi`, `@frontmcp/plugin-skilled-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-517-the-input-schemas-of-an-openapi-document-have-a-limit-for-all-tools-together)
 
 **Applies when:** the server loads a very large OpenAPI document with `OpenapiAdapter`
 (`rg -n "OpenapiAdapter" -g '!node_modules'`), and its start fails with "The input schemas of the tools have more than
-500000 parts"; or a call of a bundle's operation is refused with "The schema repeats more than 100000 parts".
+250000 parts", or an error says that `generateOptions.maxTotalSchemaNodes` must be a whole number; or the log of
+`SkilledOpenApiPlugin` says that a bundle was not applied, as "the schemas of its operations" have more than 250000 parts,
+or those of one operation more than 40000. In a bundle, what a schema writes counts at least half a part for each schema,
+object and item of a list, equal to another or not: one that writes more than 500,000 is refused by default.
 
 **Change:** choose the operations with `generateOptions.includeTags`, `includePaths` or `includeOperations`, or set
-`generateOptions.maxTotalSchemaNodes` to a number above 500,000. For the operation of a bundle, take
+`generateOptions.maxTotalSchemaNodes` to a whole number above 250,000, up to 100,000,000, which limits the size of all
+generated tools too. Take a value such as `Infinity` out. For a bundle, take operations out, or set
+`maxSchemaParts` of the plugin to a number up to 1,000,000. Where one operation is too large, take
 `additionalProperties: false` out of the schema that its references share, and compile the bundle again.
 
-**Verify:** the server starts, and `tools/list` has the tools of the operations you need.
+**Verify:** the server starts, `tools/list` has the tools of the operations you need, and the log says "applied" for the bundle.
 
-#### BC2-518: With an empty baseUrl, an adapter with credentials calls only the origin of its document
+#### BC2-518: With an empty baseUrl, an adapter calls only public servers, and with credentials only the origin of its document
 
-**Package:** `@frontmcp/adapter-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-518-with-an-empty-baseurl-an-adapter-with-credentials-calls-only-the-origin-of-its-document)
+**Package:** `@frontmcp/adapter-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-518-with-an-empty-baseurl-an-adapter-calls-only-public-servers-and-with-credentials-only-the-origin-of-its-document)
 
 **Applies when:** an `OpenapiAdapter` has an empty `baseUrl`:
 
@@ -6468,14 +6473,17 @@ or `includeMethods` for the operation you mean.
 **Package:** `@frontmcp/utils`, `@frontmcp/sdk`, `@frontmcp/skill-bundles`, `@frontmcp/plugin-skilled-openapi`, `frontmcp` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-520-what-the-aliases-of-a-yaml-file-repeat-has-a-limit)
 
 **Applies when:** a YAML file that FrontMCP reads, or a Skilled OpenAPI bundle, repeats large parts or long texts with
-aliases, or one schema of a bundle has more than 2,000,000 characters and writes many of them more than once:
+aliases, or one schema of a bundle has more than 2,000,000 characters and writes many of them more than once, as a bundle
+does whose OpenAPI document uses one component with long descriptions hundreds of times in one answer:
 
 ```bash
 rg -n "[:-] \*[A-Za-z0-9_-]+\s*$" -g '*.{yml,yaml,md}' -g '!node_modules'
 ```
 
 **Change:** use `$defs` and `$ref` for the parts of a schema that repeat, or split the file. An alias of a small part needs no
-change. `limitAliases: false` is an option of `loadYaml()` and `loadAllYaml()` in your own code; the limits of a bundle have none.
+change. For a bundle that `compileSkilledBundleFromOpenApi()` makes, change the OpenAPI document: the compiler writes each
+`$ref` out. Use the component less often in the operation that the error names, or shorten its descriptions.
+`limitAliases: false` is an option of `loadYaml()` and `loadAllYaml()` in your own code; the limits of a bundle have none.
 
 **Verify:** the server starts, its log has no line with "repeat too much" or "Bundle repeats too much", and `load_skill` answers
 for each skill.
@@ -6731,6 +6739,34 @@ rg -n "name: '(hasOwnProperty|isPrototypeOf|propertyIsEnumerable)\." -g '!node_m
 **Change:** call it by name in stored scripts: `callTool('hasOwnProperty.check', { ... })`.
 
 **Verify:** `codecall.execute` runs a script that calls the tool.
+
+#### BC2-535: The check of a call's arguments has a limit of its work
+
+**Package:** `@frontmcp/adapter-openapi, @frontmcp/plugin-skilled-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-535-the-check-of-a-calls-arguments-has-a-limit-of-its-work)
+
+**Applies when:** a server has the OpenAPI adapter or the Skilled OpenAPI plugin, and its callers send very long lists or very
+large objects (more than about 5,000 rows of 10 fields in one call), or an action answers with one:
+
+```bash
+rg -n "OpenapiAdapter|SkilledOpenApiPlugin|defaultMaxResponseBytes" -g '!node_modules'
+```
+
+**Change:** send fewer items at once, or raise `maxCheckSteps` on the adapter or the plugin. Where a warning at startup says
+that a union is too large (more than about 19,500 branches that are not all constants), raise `maxCheckSteps`, or write the
+constants among its branches as one `enum`. Where one says that an object declares more than 12,480 properties, put some of
+them into objects of their own, or describe equal ones with `additionalProperties` or `patternProperties`. An action whose answer is above
+the limit fails after its request was made, and its error says `the request was sent`: do not repeat one that changes
+something.
+
+```ts
+OpenapiAdapter.init({
+  name: 'desk',
+  url: 'https://api.example.com/openapi.json',
+  maxCheckSteps: 3_000_000, // for calls with very long lists
+});
+```
+
+**Verify:** the largest call your clients make succeeds; a refused one says `too much work to check` and names the argument.
 
 ### Removals
 

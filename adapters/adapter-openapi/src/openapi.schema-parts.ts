@@ -1,14 +1,19 @@
 import { z } from '@frontmcp/lazy-zod';
 import { matchLimitCheck, slowPatternsIn, type MatchLimitCheck, type PatternPlace } from '@frontmcp/utils';
 
+import { CheckWork, isTooWide, MAX_CHECK_STEPS, WorkReader } from './openapi.check-work';
 import {
+  countWritten,
+  limitWork,
   MAX_SCHEMA_PARTS,
   readJsonSchema,
   refuseUnmatched,
   SchemaPartsError,
+  SchemaPartsMeter,
   toZodSchema,
   type SchemaCheck,
 } from './openapi.schema-check';
+import { Definitions, withPrefixedDefinitions } from './openapi.schema-definitions';
 
 type Json = Record<string, unknown>;
 
@@ -24,6 +29,10 @@ export interface PartReading {
 export interface SharedSchemaCheck extends SchemaCheck {
   /** The patterns that can take too long for a text of 1,000 characters. */
   slowPatterns(): PatternPlace[];
+  /** JSON Pointers of the unions that are too large for the limit of steps: no value in their place is checked. */
+  tooLargeUnions: string[];
+  /** JSON Pointers of the objects with more properties than a check can read: no value in their place is checked. */
+  tooWideObjects: string[];
 }
 
 /** An input of a tool, or a whole input schema: once for all tools whose schema has the same text. */
@@ -32,10 +41,20 @@ interface SchemaPart {
   source: unknown;
   /** The schema in the form that Zod reads; undefined once it is compiled and nothing in it needs to be counted. */
   checkable?: Json;
+  /** The same with names for its definitions that no other part has, made for the first count beside others. */
+  beside?: Json;
   unchecked: string[];
+  tooLargeUnions: string[];
+  tooWideObjects: string[];
   isCounted: boolean;
   slowPatterns?: PatternPlace[];
-  compiled?: { schema: z.ZodTypeAny; optional?: z.ZodTypeAny } | { error: unknown };
+  compiled?: CompiledPart | { error: unknown };
+}
+
+interface CompiledPart {
+  schema: z.ZodTypeAny;
+  optional?: z.ZodTypeAny;
+  work: CheckWork;
 }
 
 /** A part of an input schema, and where it is in it. */
@@ -58,19 +77,25 @@ interface ObjectParts {
  * those of `compileSchemaCheck`.
  */
 export class InputSchemaChecks {
-  private readonly maxParts: number;
-  private partsLeft: number;
+  private readonly meter: SchemaPartsMeter;
   /** By the text of the schema, for each way to read it. */
   private readonly known = new Map<PartReading['change'], Record<'whole' | 'part', Map<string, SchemaPart>>>();
   /** The texts of the schemas that count to the limit: each once, also where it is read in two ways. */
   private readonly counted = new Set<string>();
   /** The parts that were read since the last ones were compiled. */
   private toCompile: SchemaPart[] = [];
+  /** How many parts were given such names. */
+  private named = 0;
 
-  /** @param maxParts - A higher limit than {@link MAX_SCHEMA_PARTS}, where the host set one */
-  constructor(maxParts?: number) {
-    this.maxParts = Math.max(MAX_SCHEMA_PARTS, maxParts ?? 0);
-    this.partsLeft = this.maxParts;
+  /**
+   * @param maxParts - The limit that the host set, lower or higher
+   * @param maxSteps - The limit that the arguments are checked with
+   */
+  constructor(
+    maxParts = MAX_SCHEMA_PARTS,
+    private readonly maxSteps = MAX_CHECK_STEPS,
+  ) {
+    this.meter = new SchemaPartsMeter(maxParts, tooManyParts);
   }
 
   /**
@@ -140,44 +165,34 @@ export class InputSchemaChecks {
   }
 
   private readPart(source: unknown, isWhole: boolean, writtenAs: string): SchemaPart {
-    if (!this.counted.has(writtenAs)) this.count(source);
+    if (!this.counted.has(writtenAs)) countWritten(source, this.meter);
     this.counted.add(writtenAs);
-    const { checkable, unchecked } = readJsonSchema(source, { isWhole, count: (parts) => this.take(parts) });
+    const { checkable, ...found } = readJsonSchema(source, {
+      isWhole,
+      meter: this.meter,
+      maxSteps: this.maxSteps,
+    });
     const part: SchemaPart = {
       source,
       checkable,
-      unchecked,
+      ...found,
       isCounted: matchLimitCheck(checkable, 'zod') !== undefined,
     };
     this.toCompile.push(part);
     return part;
   }
 
-  /** Counts a schema before it is read. */
-  private count(schema: unknown): void {
-    const open = [schema];
-    while (open.length > 0) {
-      const next = open.pop();
-      this.take(1);
-      const isList = Array.isArray(next);
-      for (const inner of typeof next === 'object' && next !== null ? Object.values(next) : []) {
-        if (isList || (typeof inner === 'object' && inner !== null)) open.push(inner);
-      }
-    }
-  }
-
-  private take(parts: number): void {
-    this.partsLeft -= parts;
-    if (this.partsLeft < 0) throw tooManyParts(this.maxParts);
-  }
-
   private checkOfPart({ part, path }: PlacedPart): SharedSchemaCheck {
-    const { schema } = this.compiled(part);
+    const { schema, work } = this.compiled(part);
     const findings = findingsIn([{ part, path }]);
-    if (!part.isCounted) return { schema, ...findings };
     // An object of its own, which can refuse more than the one that is shared
     const check = schema.clone();
-    refuseUnmatched(check, limitOf(part.checkable));
+    limitWork(check, work);
+    if (part.isCounted)
+      refuseUnmatched(
+        check,
+        limitOf(() => part.checkable),
+      );
     return { schema: check, ...findings };
   }
 
@@ -197,20 +212,49 @@ export class InputSchemaChecks {
       additional === false ? object.strict() : additional === true ? object.loose() : object.catchall(ofOthers);
 
     const placed = [...properties.values(), ...(typeof additional === 'object' ? [additional] : [])];
-    // The texts of all inputs are counted together, so the check is one of the whole object
-    const counted = {
+    if (placed.some(({ part }) => part.isCounted)) {
+      refuseUnmatched(
+        schema,
+        limitOf(() => this.countedIn({ properties, required, additional })),
+      );
+    }
+    const works = new Map([...properties].map(([name, { part }]) => [name, this.compiled(part).work]));
+    limitWork(
+      schema,
+      CheckWork.ofInputs(
+        works,
+        required,
+        typeof additional === 'object' ? this.compiled(additional.part).work : undefined,
+      ),
+    );
+    const findings = findingsIn(placed);
+    if (isTooWide(Object.keys(shape).length)) findings.tooWideObjects.unshift('/');
+    return { schema, ...findings };
+  }
+
+  /**
+   * The schema of the texts to count: those of all inputs are counted together. The definitions of each input stand beside
+   * those of the others.
+   */
+  private countedIn({ properties, additional }: ObjectParts): Json {
+    const $defs: Json = {};
+    const countedOf = (part: SchemaPart): Json => {
+      if (part.checkable?.['$defs'] === undefined) return part.checkable as Json;
+      part.beside ??= withPrefixedDefinitions(part.checkable, `input${++this.named}-`);
+      const { $defs: own, ...schema } = part.beside;
+      Object.assign($defs, own);
+      return schema;
+    };
+    const counted: Json = {
       type: 'object',
       properties: Object.fromEntries(
-        [...properties].flatMap(([name, { part }]) => (part.isCounted ? [[name, part.checkable]] : [])),
+        [...properties].flatMap(([name, { part }]) => (part.isCounted ? [[name, countedOf(part)]] : [])),
       ),
       ...(typeof additional === 'object' && additional.part.isCounted
-        ? { additionalProperties: additional.part.checkable }
+        ? { additionalProperties: countedOf(additional.part) }
         : {}),
     };
-    if (placed.some(({ part }) => part.isCounted)) {
-      refuseUnmatched(schema, limitOf(withDeclared(counted, [...properties.keys()])));
-    }
-    return { schema, ...findingsIn(placed) };
+    return { ...withDeclared(counted, [...properties.keys()]), $defs };
   }
 
   private schemaIn(part: SchemaPart, isRequired: boolean): z.ZodTypeAny {
@@ -218,7 +262,7 @@ export class InputSchemaChecks {
     return isRequired ? compiled.schema : (compiled.optional ??= compiled.schema.optional());
   }
 
-  private compiled(part: SchemaPart): { schema: z.ZodTypeAny; optional?: z.ZodTypeAny } {
+  private compiled(part: SchemaPart): CompiledPart {
     if (part.compiled === undefined) this.compileAll();
     const { compiled } = part;
     if (compiled === undefined || 'error' in compiled) throw compiled?.error;
@@ -234,22 +278,25 @@ export class InputSchemaChecks {
     const together = parts.filter(({ checkable }) => checkable?.['$defs'] === undefined);
     try {
       const definitions = new Definitions();
-      const properties = Object.fromEntries(
-        together.map(({ checkable }, index) => [`part${index}`, definitions.refTo(checkable as Json)]),
-      );
+      const references = together.map(({ checkable }) => definitions.refTo(checkable as Json));
+      const properties = Object.fromEntries(references.map((reference, index) => [`part${index}`, reference]));
       const all = toZodSchema({
         type: 'object',
         properties,
         required: Object.keys(properties),
         $defs: definitions.schemas,
       }) as z.ZodObject;
-      together.forEach((part, index) => (part.compiled = { schema: all.shape[`part${index}`] as z.ZodTypeAny }));
+      const reader = new WorkReader(definitions.schemas);
+      together.forEach((part, index) => {
+        part.compiled = { schema: all.shape[`part${index}`] as z.ZodTypeAny, work: reader.read(references[index]) };
+      });
     } catch {
-      alone.push(...together);
+      for (const part of together) alone.push(part);
     }
     for (const part of alone) {
       try {
-        part.compiled = { schema: toZodSchema(part.checkable as Json) };
+        const checkable = part.checkable as Json;
+        part.compiled = { schema: toZodSchema(checkable), work: CheckWork.of(checkable) };
       } catch (error) {
         part.compiled = { error };
       }
@@ -258,11 +305,11 @@ export class InputSchemaChecks {
   }
 }
 
-function tooManyParts(maxParts: number): SchemaPartsError {
-  return new SchemaPartsError(
+function tooManyParts(maxParts: number): string {
+  return (
     `The input schemas of the tools have more than ${maxParts} parts, where an input that several tools have counts ` +
-      'once. Leave operations out (generateOptions.includeTags, includePaths or includeOperations), or allow more ' +
-      'with generateOptions.maxTotalSchemaNodes',
+    'once. Leave operations out (generateOptions.includeTags, includePaths or includeOperations), or allow more ' +
+    'with generateOptions.maxTotalSchemaNodes'
   );
 }
 
@@ -285,47 +332,16 @@ const READ_BY_PROPERTY = new Set([
 /** The text of a schema with a keyword that can lead to another place in the document, or that is written like one. */
 const REFERENCE = /"\$(?:ref|dynamicRef|recursiveRef)":/;
 
-const SCHEMA_KEYWORDS = ['items', 'additionalProperties'];
-const SCHEMA_LIST_KEYWORDS = ['allOf', 'anyOf', 'oneOf', 'prefixItems', 'items'];
-const SCHEMA_MAP_KEYWORDS = ['properties', 'patternProperties'];
-
-/** Schemas as definitions that refer to each other, one for all that are the same. */
-class Definitions {
-  readonly schemas: Record<string, Json> = {};
-  private readonly names = new Map<string, string>();
-
-  refTo(schema: Json): Json {
-    const refOf = (inner: unknown): unknown => (isRecord(inner) ? this.refTo(inner) : inner);
-    const own: Json = { ...schema };
-    // Not `not`, `contains` and `propertyNames`, which Zod reads where they stand
-    for (const keyword of SCHEMA_KEYWORDS) if (isRecord(own[keyword])) own[keyword] = refOf(own[keyword]);
-    for (const keyword of SCHEMA_LIST_KEYWORDS) {
-      const list = own[keyword];
-      if (Array.isArray(list)) own[keyword] = list.map(refOf);
-    }
-    for (const keyword of SCHEMA_MAP_KEYWORDS) {
-      const map = own[keyword];
-      if (isRecord(map)) {
-        own[keyword] = Object.fromEntries(Object.entries(map).map(([name, inner]) => [name, refOf(inner)]));
-      }
-    }
-    const text = JSON.stringify(own);
-    let name = this.names.get(text);
-    if (name === undefined) {
-      name = `schema${this.names.size + 1}`;
-      this.names.set(text, name);
-      this.schemas[name] = own;
-    }
-    return { $ref: `#/$defs/${name}` };
-  }
-}
-
-/** What the parts of a schema leave out, and their slow patterns, with their places in the schema. */
+/** What the parts of a schema leave out, their slow patterns, and the unions and objects that are too large, with their places in the schema. */
 function findingsIn(placed: PlacedPart[]): Omit<SharedSchemaCheck, 'schema'> {
+  const placesOf = (kind: 'unchecked' | 'tooLargeUnions' | 'tooWideObjects'): string[] =>
+    placed.flatMap(({ part, path }) =>
+      part[kind].map((pointer) => (path !== '' && pointer === '/' ? path : `${path}${pointer}`)),
+    );
   return {
-    unchecked: placed.flatMap(({ part, path }) =>
-      part.unchecked.map((pointer) => (path !== '' && pointer === '/' ? path : `${path}${pointer}`)),
-    ),
+    unchecked: placesOf('unchecked'),
+    tooLargeUnions: placesOf('tooLargeUnions'),
+    tooWideObjects: placesOf('tooWideObjects'),
     slowPatterns: () =>
       placed.flatMap(({ part, path }) =>
         (part.slowPatterns ??= slowPatternsIn(part.source)).map((found) => ({
@@ -344,10 +360,10 @@ function withDeclared(counted: Json, declared: string[]): Json {
 }
 
 /** `matchLimitCheck` of a schema, made for the first value: many tools of a document are never called. */
-function limitOf(checkable: unknown): MatchLimitCheck {
+function limitOf(checkableOf: () => unknown): MatchLimitCheck {
   let limit: { check: MatchLimitCheck | undefined } | undefined;
   return (value) => {
-    limit ??= { check: matchLimitCheck(checkable, 'zod') };
+    limit ??= { check: matchLimitCheck(checkableOf(), 'zod') };
     return limit.check?.(value);
   };
 }

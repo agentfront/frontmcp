@@ -71,10 +71,36 @@ describe('the loader of OpenAPI documents', () => {
     }
   });
 
-  it('lists the URL of a $ref as messages show it', () => {
-    expect(externalRefs({ $ref: 'https://name:word@schemas.example.com/pet.json#/Pet' })).toEqual([
-      'https://schemas.example.com/pet.json#/Pet',
-    ]);
+  it.each([
+    ['https://name:word@schemas.example.com/pet.json?version=2#/Pet', '...@schemas.example.com/pet.json'],
+    ['//name:word@schemas.example.com/pet.json', '...@schemas.example.com/pet.json'],
+    [' https://name:word@schemas.example.com/pet.json?version=2', '...@schemas.example.com/pet.json'],
+    ['ht\ntps://name:word@schemas.example.com/pet.json', '...@schemas.example.com/pet.json'],
+    ['ftp://name:word@files.example.com/pet.json?version=2', '...@files.example.com/pet.json'],
+    ['see ftp://name:word@files.example.com/pet.json?version=2', '...@files.example.com/pet.json'],
+    ['https://name:wo/rd@schemas.example.com/pet.json', '...@schemas.example.com/pet.json'],
+    ['https://name:12/rd@schemas.example.com/pet.json', '...@schemas.example.com/pet.json'],
+    ['https://name:/rd@schemas.example.com/pet.json', '...@schemas.example.com/pet.json'],
+    ['https://name:12?rd@schemas.example.com/pet.json', '...@'],
+    ['https://name:12#rd@schemas.example.com/pet.json', '...@'],
+    ['//name:12/rd@schemas.example.com/pet.json', '...@schemas.example.com/pet.json'],
+    ['http://localhost:8080/pets@1.2.0/pet.json', '...@1.2.0/pet.json'],
+    ['http://localhost:8080/pet.json?user=me@example.com&version=2', 'http://localhost:8080/pet.json'],
+    ['http://localhost:8080/pet.json#/Pet@2', 'http://localhost:8080/pet.json'],
+    ['http://localhost:8080/pet.json', 'http://localhost:8080/pet.json'],
+    ['https://cdn.example.com/@acme/pets@1.2.0/pet.json', 'https://cdn.example.com/@acme/pets@1.2.0/pet.json'],
+    ['file:///schemas/pets@1.2.0/pet.json#/Pet', 'file:///schemas/pets@1.2.0/pet.json'],
+    ['../pet.json?version=2#/Pet', '../pet.json#/Pet'],
+    ['two\nlines.json', 'two\\nlines.json'],
+    [`${'a'.repeat(600)}.json`, `${'a'.repeat(500)}...`],
+  ])('lists a $ref as messages show it: %j', ($ref, shown) => {
+    expect(externalRefs({ $ref })).toEqual([shown]);
+  });
+
+  it('lists a URL once for all parts of its document', () => {
+    const url = 'https://schemas.example.com/pet.json';
+
+    expect(externalRefs([{ $ref: `${url}#/Pet` }, { $ref: `${url}#/Owner` }])).toEqual([url]);
   });
 
   it('lists each $ref that points outside a document once, and none that points inside', () => {

@@ -9172,11 +9172,11 @@ Unchanged: `GET /sse` without a session id opens a session, `POST /message` take
 
 ## BC2-517: The input schemas of an OpenAPI document have a limit for all tools together
 
-**Package:** `@frontmcp/adapter-openapi` | **Category:** change | **Severity:** low
+**Package:** `@frontmcp/adapter-openapi`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
 
-The OpenAPI adapter makes a check of the arguments for each tool. In 2.0 it compiles an input that several tools have once, and what the inputs have in common once, so a server with many operations starts faster and needs less memory. The inputs of all tools together may have 500,000 parts, where a part is a schema, an object in one, or an item of a list such as `enum`, and an input that several tools have counts once. What is read again counts again: a closed object (`additionalProperties: false`) for each `$ref` to it that has other properties beside it, and each name that such an object takes from the schemas beside it. For a document with more, the start fails with a `SchemaPartsError`. After a poll that finds such a document, the tools stay as they were. A schema of an operation in a skill bundle may repeat 100,000 parts in this way; a call of an operation with more is refused, and the error says why.
+The OpenAPI adapter makes a check of the arguments for each tool. In 2.0 it compiles an input that several tools have once, and what the inputs have in common once, so a server with many operations starts faster and needs less memory. The inputs of all tools together may have 250,000 parts, where a part is a schema, an object in one, or an item of a list such as `enum`, and an input that several tools have counts once. What is read again counts again: a closed object (`additionalProperties: false`) for each `$ref` to it that has other properties beside it, each name that such an object takes from the schemas beside it, and a schema of `additionalProperties` for each name in `required` that `properties` lacks. A name that is matched with `patternProperties` counts for each pattern. The branches of a union that has more than a hundredth of `maxCheckSteps` (8,000 by default), and the schemas that refer to it, count once more, as they are read to find whether it is too large for that limit. For a document with more, the start fails with a `SchemaPartsError` that names `generateOptions.maxTotalSchemaNodes`. After a poll that finds such a document, the tools stay as they were. The schemas of the operations in a skill bundle have a limit of their own, `maxSchemaParts` of the Skilled OpenAPI plugin: 250,000 parts for all operations together. What a schema writes counts before it is read, at least half a part for each schema, object and item of a list, equal to another or not. The checks that are made of it count where they are more, equal ones of one schema once, and so does what it repeats in this way. So schemas that write more than 500,000 parts are refused by default: an input with 6,400 written copies of a component of about 50 parts counts 169,601, and one with 12,800 is refused. The checks of one operation may have 40,000. A bundle with more is not applied, the log says why, and the bundle served stays in place. 200 operations of an ordinary API have 25,000 to 60,000 parts.
 
-To change: nothing, unless the start names the limit. Then leave out the operations the server does not need, with `includeTags`, `includePaths` or `includeOperations` of `generateOptions`, or allow more parts with `generateOptions.maxTotalSchemaNodes`, which is also the limit for the size of all generated tools.
+To change: nothing, unless the start names the limit. Then leave out the operations the server does not need, with `includeTags`, `includePaths` or `includeOperations` of `generateOptions`, or allow more parts with `generateOptions.maxTotalSchemaNodes`. It is also the limit for the size of all generated tools, it lowers both limits as well as it raises them, and it has to be a whole number up to 100,000,000: the adapter refuses any other value, `Infinity` included. A part takes up to 26 microseconds and 2.7 KB at startup. For a bundle, take operations out, or set `maxSchemaParts` of `SkilledOpenApiPlugin.init()` to a number up to 1,000,000.
 
 **Before:**
 
@@ -9203,7 +9203,7 @@ OpenapiAdapter.init({
 
 **Automatic fix:** no
 
-## BC2-518: With an empty baseUrl, an adapter with credentials calls only the origin of its document
+## BC2-518: With an empty baseUrl, an adapter calls only public servers, and with credentials only the origin of its document
 
 **Package:** `@frontmcp/adapter-openapi` | **Category:** change | **Severity:** low
 
@@ -9271,9 +9271,9 @@ OpenapiAdapter.init({
 
 **Package:** `@frontmcp/utils`, `@frontmcp/sdk`, `@frontmcp/skill-bundles`, `@frontmcp/plugin-skilled-openapi`, `frontmcp` | **Category:** change | **Severity:** low
 
-`loadYaml()` and `loadAllYaml()` of `@frontmcp/utils` throw when the parts of a document that YAML aliases (`*name`) repeat come to more than 500,000 values or 50,000,000 characters when each is written out. An object, a list, a text and a name count alike, from the second place they stand in. They read a Skilled OpenAPI bundle, the YAML file of the config plugin, an eval suite and `pnpm-workspace.yaml`. The new option `limitAliases: false` turns this off, for code that counts what it reads itself; it is an option of these two functions only. The front matter of a SKILL.md keeps its own limit of 1,000,000 characters. A Skilled OpenAPI bundle has the same limit in every form, also as an object that uses one part several times or as JSON that writes one text several times, and 50,000 values or 2,000,000 characters for one `inputSchema` or `outputSchema`; a bundle over it is not applied, and no option changes that. What one call of `load_skill` loads has 4,000,000 characters at most, and the call fails with `SKILL_TOO_LARGE` when it would have more. The answer holds it twice, as text and as structured content.
+`loadYaml()` and `loadAllYaml()` of `@frontmcp/utils` throw when the parts of a document that YAML aliases (`*name`) repeat come to more than 500,000 values or 50,000,000 characters when each is written out. An object, a list, a text and a name count alike, from the second place they stand in. They read a Skilled OpenAPI bundle, the YAML file of the config plugin, an eval suite and `pnpm-workspace.yaml`. The new option `limitAliases: false` turns this off, for code that counts what it reads itself; it is an option of these two functions only. The front matter of a SKILL.md keeps its own limit of 1,000,000 characters. A Skilled OpenAPI bundle has the same limit in every form, also as an object that uses one part several times or as JSON that writes one text several times, and 50,000 values or 2,000,000 characters for one `inputSchema` or `outputSchema`; a bundle over it is not applied, and no option changes that. `compileSkilledBundleFromOpenApi()` writes each schema of the OpenAPI document out where it is used, and throws the same error for a bundle that would be over it. What one call of `load_skill` loads has 4,000,000 characters at most, and the call fails with `SKILL_TOO_LARGE` when it would have more. The answer holds it twice, as text and as structured content.
 
-To change: nothing for a document without aliases, or with aliases of the usual size. Otherwise write a schema that repeats one part many times with `$defs` and `$ref`, split the file, or load fewer skills in one `load_skill` call.
+To change: nothing for a document without aliases, or with aliases of the usual size. Otherwise write a schema that repeats one part many times with `$defs` and `$ref`, split the file, or load fewer skills in one `load_skill` call. For a bundle that is compiled from an OpenAPI document, change the document: fewer uses of one component in the answer or the body of the operation that the error names, or shorter descriptions in it, since the compiler writes a `$ref` out.
 
 **Before:**
 
@@ -9688,6 +9688,35 @@ const answer = await hasOwnProperty.check({ key: 'name' });
 
 ```typescript
 const answer = await callTool('hasOwnProperty.check', { key: 'name' });
+```
+
+**Automatic fix:** no
+
+## BC2-535: The check of a call's arguments has a limit of its work
+
+**Package:** `@frontmcp/adapter-openapi, @frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+The OpenAPI adapter checks the arguments of a call against the operation's schema, and the Skilled OpenAPI plugin checks the input of an action and its answer. In 2.0 the work of a check is counted before it runs, in steps of about 0.1 microseconds: each part of a value takes at least one for every schema it is tried with. Above 800,000 steps the call is refused as one with wrong arguments and nothing is sent: `ids: too much work to check: it can take more than 800000 steps, ...`. The error names the argument that takes the most. A union (`anyOf` or `oneOf`) of constants alone is checked like one `enum`, whatever its size, where each is a text, a number, `true`, `false` or `null`. Each branch of another union counts about 41 steps, once for a value, so by default a union of more than about 19,500 branches is too large for any value. A warning at startup names the tool or the operation, the place of the union and `maxCheckSteps`, and the error of a call says that its schema has a union that is too large for the limit. The plugin checks an input again after it fills in defaults that can bring others, and all of these checks together take at most four times `maxCheckSteps`. The limit is the same for a value with many levels, which has a limit of its own: 500 levels, where each 25 properties that the schema of an object declares, after the first five, count as one level more, and so do each 4 unions in each other, 7 schemas of an `allOf` and 7 patterns of `patternProperties`. So objects of 30 properties can be in each other 250 times, of 55 properties 166 times and of 300 properties 39 times. A value above it is refused with `the value has too many levels`, whatever it has in it. An object whose schema declares more than 12,480 properties takes no value: put some of them into objects of their own, or describe equal ones with `additionalProperties` or `patternProperties`. A warning at startup names the tool or the operation and the place, and the error of a call says how many properties the schema declares. An answer above the limit fails the action after its request was made, and is left out. The error begins with `the request was sent, and the API answered it, but the answer was not checked`, so a client knows not to repeat an action that changes something.
+
+Unchanged: 5,000 items against an `enum` or an `anyOf` of 50 constants, 5,000 rows of 10 fields, an object of 2,000 properties and a text of a megabyte are checked as before. To change: send fewer items at once, or raise the limit with `maxCheckSteps`, an option of the adapter and of the plugin, up to 10,000,000 (a check of about a second, in which nothing else of the process runs).
+
+**Before:**
+
+```typescript
+OpenapiAdapter.init({
+  name: 'desk',
+  url: 'https://api.example.com/openapi.json',
+});
+```
+
+**After:**
+
+```typescript
+OpenapiAdapter.init({
+  name: 'desk',
+  url: 'https://api.example.com/openapi.json',
+  maxCheckSteps: 3_000_000, // for calls with very long lists
+});
 ```
 
 **Automatic fix:** no

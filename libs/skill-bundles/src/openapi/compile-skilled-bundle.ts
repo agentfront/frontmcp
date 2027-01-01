@@ -20,6 +20,7 @@ import type { McpOpenAPITool } from 'mcp-from-openapi';
 import { loadDocument, type LoadOptions } from '@frontmcp/adapter-openapi/document-loader';
 import { outputSchemaOf, withoutReservedInputs } from '@frontmcp/adapter-openapi/output-schema';
 
+import { assertFewRepeats } from '../bundle/overlay-parser';
 import { assertNoExternalRefs } from './external-refs';
 
 /** A hand-authored skill that declares which OpenAPI operations it serves. */
@@ -107,7 +108,9 @@ export interface CompiledSkilledBundle {
 /**
  * Compile `(openapi, skills)` → a skilled-OpenAPI bundle. Throws if a skill
  * references an `operationId` the OpenAPI doesn't define (fail-fast on drift), one that several operations have, or an
- * operation with a `$ref` to another document that `options.refResolution` does not let it read.
+ * operation with a `$ref` to another document that `options.refResolution` does not let it read. Each schema that an
+ * operation refers to is written out where it is used: a bundle that repeats more than `parseOverlay` reads throws as it
+ * does there.
  */
 export async function compileSkilledBundleFromOpenApi(
   openapi: object,
@@ -180,7 +183,7 @@ export async function compileSkilledBundleFromOpenApi(
     };
   }
 
-  return {
+  const bundle: CompiledSkilledBundle = {
     schemaVersion: 1,
     bundleId: options.bundleId,
     version: options.version,
@@ -198,6 +201,8 @@ export async function compileSkilledBundleFromOpenApi(
     })),
     operations,
   };
+  assertFewRepeats(bundle);
+  return bundle;
 }
 
 /** The URL of the document's first server, which the path of each operation is added to. */

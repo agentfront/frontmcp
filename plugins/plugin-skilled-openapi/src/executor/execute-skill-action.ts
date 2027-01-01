@@ -9,7 +9,14 @@
 // returned as `{ ok:false, error }` envelopes, except a caller credential that
 // isn't connected, which throws `ToolCredentialsRequiredError`.
 
-import { checkValue, withRequiredDefaults, type McpOpenAPITool, type SchemaProblem } from '@frontmcp/adapter-openapi';
+import {
+  checkValue,
+  MAX_CHECK_STEPS,
+  textOfProblems,
+  withRequiredDefaults,
+  type McpOpenAPITool,
+  type SchemaProblem,
+} from '@frontmcp/adapter-openapi';
 import { redactCredentialText, type AuthoritiesResult } from '@frontmcp/auth';
 import { InternalMcpError, type FrontMcpLogger } from '@frontmcp/sdk';
 import { type SkillAuditWriteContext, type SkillAuditWriter } from '@frontmcp/skill-bundles';
@@ -46,6 +53,8 @@ export interface SkillActionDeps {
     unprotectedOps: UnprotectedOpsPolicy;
     /** The actions that ask the user before their request. */
     confirm?: ConfirmOptions;
+    /** The most work that the check of an input takes, and that of an answer. */
+    maxCheckSteps?: number;
   };
   /** Decides, for an action `confirm` names, whether its request may be sent: the calling tool asks the user. */
   confirmAction: ConfirmAction;
@@ -58,13 +67,15 @@ export interface SkillActionDeps {
   audit?: { writer: SkillAuditWriter; subject: string };
 }
 
+/** The most problems the `error` of an action names. */
+const MAX_PROBLEMS_SHOWN = 3;
+/** The most characters of why a schema can't be read. */
+const MAX_REASON_LENGTH = 500;
+
 /** Compact one-line render of a schema's problems with a value for the envelope's `error` string. */
-function formatProblems(problems: readonly SchemaProblem[]): string {
+function formatProblems(problems: readonly SchemaProblem[], change?: (text: string) => string): string {
   if (!problems.length) return 'unspecified validation error';
-  return problems
-    .slice(0, 3)
-    .map(({ path, message }) => `${path.join('.') || '<root>'}: ${message}`)
-    .join('; ');
+  return textOfProblems(problems.slice(0, MAX_PROBLEMS_SHOWN), { root: '<root>', change });
 }
 
 /** The input of one call: its rule judges it, the user confirms it, the audit records it and the request is built from it. */
@@ -76,27 +87,46 @@ interface CallInput {
 
 /** The most rounds of filling in defaults, each of which can bring an object with defaults of its own. */
 const MAX_DEFAULT_ROUNDS = 32;
+/** All rounds together take at most as much work as so many checks at the limit. */
+const MAX_ROUNDS_OF_WORK = 4;
 
 /**
  * The input with its schema's defaults filled in, and a required parameter it leaves out given its spec default, as
  * `buildRequest` sends it. A default is filled in and checked as a value of the caller is, so the values
  * hold every default of the request. An input the schema refuses is returned as given.
  */
-function callInputOf(entry: HiddenOpEntry, input: Record<string, unknown>): CallInput {
+function callInputOf(entry: HiddenOpEntry, input: Record<string, unknown>, maxCheckSteps = MAX_CHECK_STEPS): CallInput {
   const schemas = getCompiledOpSchemas(entry.op);
   if (schemas.unreadable !== undefined) {
-    return { values: input, problem: `a schema of the operation can't be read: ${schemas.unreadable}` };
+    const problem = `a schema of the operation can't be read: ${schemas.unreadable.slice(0, MAX_REASON_LENGTH)}`;
+    return { values: input, problem };
   }
   let values = input;
+  const count = { steps: 0 };
   for (let round = 0; round < MAX_DEFAULT_ROUNDS; round++) {
-    const checked = checkValue(schemas.input, values);
-    if (!checked.ok) return { values: input, problem: formatProblems(checked.problems) };
+    const left = MAX_ROUNDS_OF_WORK * maxCheckSteps - count.steps;
+    const maxSteps = Math.min(maxCheckSteps, left);
+    const checked = checkValue(schemas.input, values, { maxProblems: MAX_PROBLEMS_SHOWN, maxSteps, count });
+    if (!checked.ok) {
+      const isOfAllRounds = checked.isTooMuch && left < maxCheckSteps;
+      const problem = isOfAllRounds ? tooManyRounds(maxCheckSteps) : formatProblems(checked.problems);
+      return { values: input, problem };
+    }
     const operation = entry.op as unknown as Pick<McpOpenAPITool, 'mapper' | 'inputSchema'>;
     const filled = withRequiredDefaults(operation, checked.value as Record<string, unknown>);
     if (isSameJson(filled, values)) return { values: filled };
     values = filled;
   }
   return { values: input, problem: 'the defaults of its schema bring further defaults without end' };
+}
+
+/** What an input is refused for that is below the limit by itself, and not with the checks for its defaults. */
+function tooManyRounds(maxCheckSteps: number): string {
+  return (
+    'too much work to check: its schema has defaults that bring others, and the input is checked again for each of them, ' +
+    `which together can take more than ${MAX_ROUNDS_OF_WORK * maxCheckSteps} steps. A smaller input can be checked, or ` +
+    'one that gives the values itself'
+  );
 }
 
 /** Whether two inputs are the same JSON. One that isn't JSON, as the server's own code can pass, counts as settled. */
@@ -138,12 +168,14 @@ export async function authorizeAction(args: {
   visibleListings: VisibleListings;
   guard: AuthorityGuard;
   unprotectedOps: UnprotectedOpsPolicy;
+  /** The most work that the check of the input takes. */
+  maxCheckSteps?: number;
   authInfo: unknown;
   input: Record<string, unknown>;
 }): Promise<ActionAuthorization> {
-  const { listings, visibleListings, guard, unprotectedOps, authInfo, input } = args;
+  const { listings, visibleListings, guard, unprotectedOps, maxCheckSteps, authInfo, input } = args;
   const checkListing = async (entry: HiddenOpEntry): Promise<ActionAuthorization> => {
-    const callInput = callInputOf(entry, input);
+    const callInput = callInputOf(entry, input, maxCheckSteps);
     const result = await guard.check({
       policy: entry.op.requiredAuthorities,
       skillPolicy: entry.skillRequiredAuthorities,
@@ -159,7 +191,7 @@ export async function authorizeAction(args: {
   if (!firstListing) {
     return {
       entry: listings[0],
-      input: callInputOf(listings[0], input),
+      input: callInputOf(listings[0], input, maxCheckSteps),
       result: { granted: false, deniedBy: HIDDEN_SKILLS_REASON, evaluatedPolicies: [] },
       hidden: true,
     };
@@ -179,15 +211,21 @@ function failed(error: string): SkillActionResult {
 }
 
 /**
- * What an operation answered as the result of its action: JSON that breaks the operation's output schema is a failure. A
+ * What an operation answered as the result of its action: JSON that breaks the operation's output schema is a failure, and
+ * so is JSON that is too much work to check, whose error says that the request was made. A
  * text that is only too long to match with a pattern is none, as the request has been made.
  */
-function actionResultOf(entry: HiddenOpEntry, answer: ExecutionResult, logger: FrontMcpLogger): ActionEnd {
+function actionResultOf(
+  entry: HiddenOpEntry,
+  answer: ExecutionResult,
+  logger: FrontMcpLogger,
+  { maxSteps, credentials }: { maxSteps?: number; credentials: string[] },
+): ActionEnd {
   const { ok, status, data, contentType, error, publicError } = answer;
   const hasData = data !== undefined && data !== null;
   const described = contentType ? { contentType } : {};
   if (ok && hasData && (contentType ?? '').toLowerCase().includes('application/json')) {
-    const checked = getCompiledOpSchemas(entry.op).checkAnswer(data);
+    const checked = getCompiledOpSchemas(entry.op).checkAnswer(data, { maxProblems: MAX_PROBLEMS_SHOWN, maxSteps });
     if (checked.unmatched) {
       const { pattern, path = '' } = checked.unmatched.pattern ?? {};
       const place = pattern === undefined ? '' : `, such as the pattern ${pattern} at ${path || '/'}`;
@@ -195,7 +233,12 @@ function actionResultOf(entry: HiddenOpEntry, answer: ExecutionResult, logger: F
       logger.debug(`[skilled-openapi] ${escapeControlCharacters(line)}`);
     }
     if (!checked.ok) {
-      const problem = `upstream response failed output schema: ${formatProblems(checked.problems)}`;
+      // Before a text is cut: a part of a credential would no longer be recognised
+      const redacted = (text: string): string => redactSecrets(text, credentials) as string;
+      const problems = formatProblems(checked.problems, redacted);
+      const problem = checked.isTooMuch
+        ? `the request was sent, and the API answered it, but the answer was not checked and is left out: ${problems}`
+        : `upstream response failed output schema: ${problems}`;
       return { ok: false, status, ...described, error: problem };
     }
   }
@@ -257,6 +300,7 @@ export async function executeSkillAction(args: {
     visibleListings,
     guard,
     unprotectedOps: config.unprotectedOps,
+    maxCheckSteps: config.maxCheckSteps,
     authInfo,
     input: input ?? {},
   });
@@ -359,5 +403,5 @@ export async function executeSkillAction(args: {
   }
 
   // 6) Validate a JSON answer against the op's output schema.
-  return end(actionResultOf(entry, answer, logger));
+  return end(actionResultOf(entry, answer, logger, { maxSteps: config.maxCheckSteps, credentials }));
 }

@@ -4,6 +4,7 @@ import { z, type JSONSchema } from '@frontmcp/lazy-zod';
 import { answerDataOf, InvalidInputError, tool, type FrontMcpLogger } from '@frontmcp/sdk';
 import { escapeControlCharacters, isRedirectResponse } from '@frontmcp/utils';
 
+import { MAX_CHECK_STEPS, MOST_PROPERTIES } from './openapi.check-work';
 import { fetchOfServer } from './openapi.document-servers';
 import { OpenApiRedirectNotFollowedError, OpenApiUpstreamError } from './openapi.errors';
 import { validateFrontMcpExtension, type ValidatedFrontMcpExtension } from './openapi.frontmcp-schema';
@@ -18,10 +19,11 @@ import {
   type TakenNames,
 } from './openapi.injected-inputs';
 import { placesOfTransform } from './openapi.injected-places';
+import { textOfProblems } from './openapi.problem-text';
 import { buildRequestHead } from './openapi.request';
 import { encodeBody, withBody } from './openapi.request-body';
 import { requestErrorOf, urlForLogs } from './openapi.request-url';
-import { checkValue, type SchemaProblem } from './openapi.schema-check';
+import { checkValue } from './openapi.schema-check';
 import { InputSchemaChecks, type SharedSchemaCheck } from './openapi.schema-parts';
 import { firstCompleteRequest, placeCredentials } from './openapi.security';
 import type {
@@ -79,7 +81,11 @@ export function createOpenApiTool(
   options: OpenApiAdapterOptions,
   logger: FrontMcpLogger,
   documentCookies?: ReadonlySet<string>,
-  inputChecks: ToolInputChecks = readInputChecks(openapiTool, options, new InputSchemaChecks()),
+  inputChecks: ToolInputChecks = readInputChecks(
+    openapiTool,
+    options,
+    new InputSchemaChecks(undefined, options.maxCheckSteps),
+  ),
 ) {
   // Cast metadata to extended type (includes adapter-added fields)
   const metadata = openapiTool.metadata as ExtendedToolMetadata;
@@ -96,7 +102,9 @@ export function createOpenApiTool(
 
   // Convert JSON Schema to Zod schema for input validation
   const schemaResult = getZodSchemaFromJsonSchema(openapiTool, inputChecks, logger);
-  const argumentCheck = schemaResult.conversionFailed ? undefined : getArgumentCheck(openapiTool, inputChecks, logger);
+  const argumentCheck = schemaResult.conversionFailed
+    ? undefined
+    : getArgumentCheck(openapiTool, inputChecks, logger, options.maxCheckSteps);
 
   // Build output schema from OpenAPI response definitions
   // mcp-from-openapi generates outputSchema from response definitions
@@ -198,9 +206,13 @@ export function createOpenApiTool(
     if (argumentCheck) {
       // What the server fills is no argument, except where the schema still asks for it
       const hiddenPlaces = injectedPlaces.filter(({ isListed }) => !isListed);
-      const checked = checkValue(argumentCheck, withoutInjected(input, hiddenPlaces, taken));
+      const checked = checkValue(argumentCheck, withoutInjected(input, hiddenPlaces, taken), {
+        maxSteps: options.maxCheckSteps,
+      });
       if (!checked.ok) {
-        throw new InvalidInputError(`Invalid arguments for tool '${openapiTool.name}': ${textOf(checked.problems)}`);
+        throw new InvalidInputError(
+          `Invalid arguments for tool '${openapiTool.name}': ${textOfProblems(checked.problems, { hasMore: checked.hasMore })}`,
+        );
       }
     }
 
@@ -396,21 +408,6 @@ export function createOpenApiTool(
   });
 }
 
-/** The most problems an error names, and the most characters of the place and of the text of each. */
-const MAX_PROBLEMS_SHOWN = 20;
-const MAX_PROBLEM_LENGTH = 500;
-
-/** What the schema refuses in the arguments: the first problems, each with its place. */
-function textOf(problems: readonly SchemaProblem[]): string {
-  const cut = (text: string): string =>
-    text.length > MAX_PROBLEM_LENGTH ? `${text.slice(0, MAX_PROBLEM_LENGTH)}...` : text;
-  const shown = problems
-    .slice(0, MAX_PROBLEMS_SHOWN)
-    .map(({ path, message }) => `${cut(path.join('.')) || 'input'}: ${cut(message)}`);
-  const more = problems.length - shown.length;
-  return [...shown, ...(more > 0 ? [`and ${more} more`] : [])].join('; ');
-}
-
 /** Default timeout for transform injection: 5 seconds */
 const DEFAULT_TRANSFORM_TIMEOUT_MS = 5000;
 
@@ -572,13 +569,26 @@ function getArgumentCheck(
   openapiTool: McpOpenAPITool,
   { ofArguments }: ToolInputChecks,
   logger: FrontMcpLogger,
+  maxCheckSteps = MAX_CHECK_STEPS,
 ): z.ZodTypeAny {
-  const { schema, unchecked, slowPatterns } = ofArguments();
+  const { schema, unchecked, tooLargeUnions, tooWideObjects, slowPatterns } = ofArguments();
   if (unchecked.length > 0) {
-    const more = unchecked.length > 10 ? `, and ${unchecked.length - 10} more` : '';
-    const names = escapeControlCharacters(unchecked.slice(0, 10).map(shortened).join(', '));
     logger.warn(
-      `[${openapiTool.name}] Arguments are not checked against ${names}${more} of the input schema, only by the API`,
+      `[${openapiTool.name}] Arguments are not checked against ${placesIn(unchecked)} of the input schema, only by the API`,
+    );
+  }
+  if (tooLargeUnions.length > 0) {
+    logger.warn(
+      `[${openapiTool.name}] The union at ${placesIn(tooLargeUnions)} of the input schema is too large: to ` +
+        `check any value of it can take more than ${maxCheckSteps} steps, so a call with one is refused. Raise ` +
+        'maxCheckSteps, or write the constants among its branches as one enum',
+    );
+  }
+  if (tooWideObjects.length > 0) {
+    logger.warn(
+      `[${openapiTool.name}] The object at ${placesIn(tooWideObjects)} of the input schema declares more properties than ` +
+        `a check can read (${MOST_PROPERTIES}), so a call with one is refused. Put some of them into objects of their own, ` +
+        'or describe equal ones with additionalProperties or patternProperties',
     );
   }
   for (const { pattern, path } of slowPatterns()) {
@@ -590,6 +600,12 @@ function getArgumentCheck(
     );
   }
   return schema;
+}
+
+/** The first ten places of a schema, as a warning names them. */
+function placesIn(places: string[]): string {
+  const more = places.length > 10 ? `, and ${places.length - 10} more` : '';
+  return escapeControlCharacters(places.slice(0, 10).map(shortened).join(', ')) + more;
 }
 
 /**
