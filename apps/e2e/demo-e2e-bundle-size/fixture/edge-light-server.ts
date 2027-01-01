@@ -1,6 +1,6 @@
 import { CodeCallPlugin } from '@frontmcp/plugin-codecall';
 import { RememberPlugin } from '@frontmcp/plugin-remember';
-import { app, FrontMcpInstance, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '@frontmcp/sdk';
+import { app, FrontMcp, FrontMcpInstance, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '@frontmcp/sdk';
 
 class RememberColourTool extends ToolContext {
   async execute() {
@@ -24,4 +24,15 @@ export function serve(mode: keyof typeof auth, plugin: keyof typeof plugins) {
     auth: auth[mode],
     logging: { level: LogLevel.Warn },
   } as FrontMcpConfigInput);
+}
+
+/** The same route with a decorated class, which names no log level. */
+export function serveClass() {
+  class DeskServer {}
+  FrontMcp({
+    info: { name: 'edge-light', version: '1.0.0' },
+    apps: [app({ id: 'desk', name: 'Desk', tools: [RememberColourTool], plugins: plugins.remember })],
+    auth: auth.public,
+  })(DeskServer);
+  return FrontMcpInstance.createFetchHandler(DeskServer);
 }

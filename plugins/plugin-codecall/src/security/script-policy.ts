@@ -97,6 +97,9 @@ class DisallowedGlobalsRule implements ValidationRule {
   }
 }
 
+/** What a script uses instead of a regular expression, a literal or a `RegExp`. */
+export const REGEX_ALTERNATIVE = 'use string methods such as includes, startsWith, split and replaceAll';
+
 /**
  * Globals of JavaScript that models reach for, and what a script uses instead where AgentScript has none. Since
  * Enclave 2.21 AgentScript has `Set`, `Map`, `Error`, `TypeError` and `RangeError`.
@@ -105,7 +108,7 @@ const ALTERNATIVES_TO_GLOBALS: ReadonlyArray<{ name: string; alternative: string
   { name: 'WeakMap', alternative: 'use a Map' },
   { name: 'WeakSet', alternative: 'use a Set' },
   { name: 'Symbol', alternative: 'use a string' },
-  { name: 'RegExp', alternative: 'use string methods such as includes, startsWith, split and replaceAll' },
+  { name: 'RegExp', alternative: REGEX_ALTERNATIVE },
   { name: 'Promise', alternative: 'use parallel(items, (item) => callTool(name, args)) to run calls at once' },
   { name: 'structuredClone', alternative: 'use JSON.parse(JSON.stringify(value))' },
 ];
@@ -147,6 +150,33 @@ class UnavailableGlobalsRule implements ValidationRule {
   }
 }
 
+const NO_TIMERS = 'a script has no timers, so await its calls';
+const TOOLS_REACH_OUT = 'a script reaches what is outside it with callTool(name, args)';
+const ARROW_FUNCTION = 'write the code in the script, with arrow functions';
+const NO_GLOBAL_OBJECT = 'use names declared with const or let';
+
+/** What a script uses instead of a global a list turns off; a name without an entry has nothing in its place. */
+const ALTERNATIVES_TO_DISABLED: ReadonlyMap<string, string> = new Map([
+  ['eval', ARROW_FUNCTION],
+  ['Function', ARROW_FUNCTION],
+  ['AsyncFunction', ARROW_FUNCTION],
+  ['require', TOOLS_REACH_OUT],
+  ['process', TOOLS_REACH_OUT],
+  ['fetch', TOOLS_REACH_OUT],
+  ['setTimeout', NO_TIMERS],
+  ['setInterval', NO_TIMERS],
+  ['setImmediate', NO_TIMERS],
+  ['global', NO_GLOBAL_OBJECT],
+  ['globalThis', NO_GLOBAL_OBJECT],
+  ['Reflect', 'use Object.keys(value) and value[key]'],
+  ['Proxy', 'use a plain object'],
+]);
+
+function withAlternative(name: string, refusal: string): string {
+  const alternative = ALTERNATIVES_TO_DISABLED.get(name);
+  return alternative === undefined ? refusal : `${refusal}; ${alternative}`;
+}
+
 /** Globals CodeCall scripts never get, whatever `vm.disabledBuiltins` and `vm.disabledGlobals` list. */
 const ALWAYS_REFUSED_GLOBALS = ['Reflect', 'Proxy', 'globalThis'];
 
@@ -156,11 +186,12 @@ function disallowedGlobalMessages({
   disabledGlobals,
   allowConsole,
 }: ScriptPolicyOptions): Map<string, string> {
-  const messages = new Map([
+  const refusals: Array<[string, string]> = [
     ...ALWAYS_REFUSED_GLOBALS.map((name): [string, string] => [name, `${name} is not available in CodeCall scripts`]),
     ...disabledBuiltins.map((name): [string, string] => [name, `${name} is disabled by vm.disabledBuiltins`]),
     ...disabledGlobals.map((name): [string, string] => [name, `${name} is disabled by vm.disabledGlobals`]),
-  ]);
+  ];
+  const messages = new Map(refusals.map(([name, refusal]) => [name, withAlternative(name, refusal)]));
   if (!allowConsole) {
     messages.set(
       'console',
@@ -172,23 +203,20 @@ function disallowedGlobalMessages({
 
 function scriptPolicyRules(options: ScriptPolicyOptions): ValidationRule[] {
   const alternatives = new Map(unavailableGlobals().map(({ name, alternative }) => [name, alternative]));
-  const rules: ValidationRule[] = [
+  return [
     new DisallowedGlobalsRule(disallowedGlobalMessages(options)),
     new UnavailableGlobalsRule(alternatives),
+    new ForbiddenLoopRule({
+      allowFor: options.allowLoops,
+      allowForOf: true,
+      allowWhile: false,
+      allowDoWhile: false,
+      allowForIn: false,
+      message: options.allowLoops
+        ? 'Only for and for-of loops are allowed'
+        : 'Only for-of loops are allowed (vm.allowLoops is false)',
+    }),
   ];
-  if (!options.allowLoops) {
-    rules.push(
-      new ForbiddenLoopRule({
-        allowFor: false,
-        allowForOf: true,
-        allowWhile: false,
-        allowDoWhile: false,
-        allowForIn: false,
-        message: 'Only for-of loops are allowed (vm.allowLoops is false)',
-      }),
-    );
-  }
-  return rules;
 }
 
 /** Parses with the sandbox's own parser, which the plugin's `acorn` may differ from, and checks the rules given. */

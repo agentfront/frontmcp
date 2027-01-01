@@ -929,11 +929,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // the branches below rather than silently becoming the signing key. The key
     // itself is the RAW value — trimming it would change the key material and
     // invalidate every outstanding token for anyone whose secret has padding.
-    // Only a mode that mints tokens reads it on an edge runtime too: any other one would now refuse a short secret there.
-    const jwtSecret = isOrchestratedMode(options) ? secretFromEnv('JWT_SECRET') : getEnv('JWT_SECRET');
-    const hasJwtSecret = !!jwtSecret?.trim();
-    this.secretConfigured = hasJwtSecret;
-    if (hasJwtSecret && jwtSecret) {
+    const jwtSecret = secretFromEnv('JWT_SECRET');
+    this.secretConfigured = jwtSecret !== undefined;
+    if (jwtSecret) {
       const encoded = new TextEncoder().encode(jwtSecret);
       // RFC 7518 §3.2: HS256 MUST use a key at least as long as the hash output.
       // A shorter one is guessable, and a guessed signing key means forged tokens.
@@ -2045,7 +2043,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     let providerTokensId: string | undefined;
     if (codeRecord.existingAuthorizationId) {
       const sourceId = codeRecord.existingAuthorizationId;
-      // Without a copy the grant names the source, so that its next refresh copies them
+      // Without a copy the grant names the source: its next refresh copies them, or moves them if the store cannot copy
       providerTokensId = (await this.copyProviderTokens(sourceId, accessToken)) ?? sourceId;
     }
     // Migrate tokens from pending to real authorization ID (for federated auth)
@@ -2085,6 +2083,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       selectedProviderIds: codeRecord.selectedProviderIds,
       skippedProviderIds: codeRecord.skippedProviderIds,
       providerTokensId,
+      providerTokensOfAnotherGrant: !!providerTokensId && providerTokensId === codeRecord.existingAuthorizationId,
       clientAuthMethod: clientAuthMethodToRecord(codeRecord.clientAuthMethod, declared.authMethod),
       familyId: refreshTokenFamilyOfCode(code),
       grantTimes: grantTimesOf(codeRecord),
@@ -2167,12 +2166,6 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return { grantTypes, authMethod };
   }
 
-  /**
-   * Move the upstream provider tokens stored under `fromAuthorizationId` to the authorization id of
-   * `accessToken`, where `this.orchestration` looks for them. Returns where they are now: that id, or
-   * `fromAuthorizationId` when the move failed, so the next refresh tries again (the token is still
-   * issued; its tools find no provider token until then).
-   */
   /** Delete the upstream provider tokens a federated sign-in stored before it ended; a failure is logged. */
   async discardPendingProviderTokens(pendingAuthId: string): Promise<void> {
     const authorizationId = `pending:${pendingAuthId}`;
@@ -2186,6 +2179,12 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     }
   }
 
+  /**
+   * Move the upstream provider tokens stored under `fromAuthorizationId` to the authorization id of
+   * `accessToken`, where `this.orchestration` looks for them. Returns where they are now: that id, or
+   * `fromAuthorizationId` when the move failed, so the next refresh tries again (the token is still
+   * issued; its tools find no provider token until then).
+   */
   private async moveProviderTokens(fromAuthorizationId: string, accessToken: string): Promise<string> {
     const toAuthorizationId = deriveAuthorizationId(accessToken);
     try {
@@ -2202,8 +2201,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
   /**
    * Copy the upstream provider tokens stored under `fromAuthorizationId` to the authorization id of
-   * `accessToken`. Returns that id, or undefined when the store cannot copy (a refresh then moves them)
-   * or the copy failed (the token is issued without them, and the next refresh copies them again).
+   * `accessToken`. Returns that id, or undefined when the store cannot copy (a refresh then moves them, even
+   * from the grant this one expands, or this one would never get them) or the copy failed (the token is
+   * issued without them, and the next refresh copies them again).
    */
   private async copyProviderTokens(fromAuthorizationId: string, accessToken: string): Promise<string | undefined> {
     const store = this.orchestratedTokenStore;
@@ -2230,8 +2230,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /**
    * Remove the provider tokens a refresh copied from `sourceId` to `copyId`. They are copied once more, for a store
    * without locks: a renewal may have replaced the first copy's refresh token. A sign-in that ended meanwhile ends.
+   * With `keepsSource` they stay there too, for the grant they are of.
    */
-  private async replaceProviderTokens(sourceId: string, copyId: string): Promise<void> {
+  private async replaceProviderTokens(sourceId: string, copyId: string, keepsSource = false): Promise<void> {
     const store = this.orchestratedTokenStore;
     try {
       const copied = await store.getProviderIds(copyId);
@@ -2243,7 +2244,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     } catch (err) {
       this.logger.warn(`Failed to copy renewed provider tokens: ${err}`);
     }
-    await this.discardProviderTokens(sourceId);
+    if (!keepsSource) await this.discardProviderTokens(sourceId);
   }
 
   /** Remove the upstream provider tokens stored under `authorizationId`; a failure leaves them to expire. */
@@ -2373,7 +2374,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       tokenRecord.clientId,
       grantTimesOf(tokenRecord),
     );
-    // Provider tokens are copied to the new access token, and leave the old one only once the rotation succeeded.
+    // Provider tokens are copied to the new access token. Those of this grant leave the old one after the rotation.
     const sourceId = tokenRecord.providerTokensId;
     // Waits for a renewal before the rotation: a client that asks again meanwhile still holds a live refresh token
     const rotated = await this.whileNobodyRenews(sourceId, async () => {
@@ -2403,6 +2404,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         selectedProviderIds: tokenRecord.selectedProviderIds,
         skippedProviderIds: tokenRecord.skippedProviderIds,
         providerTokensId: copiedTo ?? sourceId,
+        providerTokensOfAnotherGrant: !copiedTo && tokenRecord.providerTokensOfAnotherGrant,
         clientAuthMethod: clientAuthMethodToRecord(tokenRecord.clientAuthMethod, declared.authMethod),
         dpopJkt: tokenRecord.dpopJkt,
         grantTimes: grantTimesOf(tokenRecord),
@@ -2415,12 +2417,18 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         this.logger.warn('Refresh token was redeemed by a concurrent request');
         return { error: 'invalid_grant', error_description: 'Refresh token is invalid or expired' };
       }
-      if (sourceId && copiedTo) await this.replaceProviderTokens(sourceId, copiedTo);
+      if (sourceId && copiedTo) {
+        await this.replaceProviderTokens(sourceId, copiedTo, tokenRecord.providerTokensOfAnotherGrant);
+      }
       // A store that cannot copy moves them now; the rotated record names their new place once the move succeeded.
       if (sourceId && !this.orchestratedTokenStore.copyTokens) {
         const movedTo = await this.moveProviderTokens(sourceId, accessToken);
         if (movedTo !== sourceId) {
-          await this.authorizationStore.storeRefreshToken({ ...newRefreshRecord, providerTokensId: movedTo });
+          await this.authorizationStore.storeRefreshToken({
+            ...newRefreshRecord,
+            providerTokensId: movedTo,
+            providerTokensOfAnotherGrant: undefined,
+          });
         }
       }
       return newRefreshRecord;

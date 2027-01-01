@@ -303,8 +303,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +661 and +661: secrets on edge runtimes, and the length of the key for requestState, with 512 bytes to spare
   // Then +903 and +905: headers compared for a tool that only its call finds, and tokens for remote apps that end with
   // the client session, with 512 bytes to spare
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_656_742 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_664_625 },
+  // Then +726 and +727: the environment variables of Vercel's edge runtime (#2433), with 512 bytes to spare
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_657_468 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_665_352 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

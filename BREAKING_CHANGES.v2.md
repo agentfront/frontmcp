@@ -5398,7 +5398,7 @@ In 1.x the client span of a `this.fetch()` holds the URL of the request as it wa
 
 **Package:** `@frontmcp/observability` | **Category:** change | **Severity:** low
 
-In 1.x the `otlp` log sink follows a redirect of the collector's endpoint. In 2.0 it sends its headers and log lines to the configured `endpoint` alone: a 3xx answer is a failed export, reported on the console with the endpoint to change, and the sink keeps the lines for its next export, up to `maxQueueSize`. Unchanged: every other answer, and the export of traces. To change: set `endpoint` (or `OTEL_EXPORTER_OTLP_ENDPOINT`) to the final URL of the collector, such as the `https://` one.
+In 1.x the `otlp` log sink follows a redirect of the collector's endpoint. In 2.0 it sends its headers and log lines to the configured `endpoint` alone: a 3xx answer is a failed export, reported on the console with the endpoint to change, and the sink keeps the lines for its next export, up to `maxQueueSize` entries and 8 million characters. Unchanged: every other answer, and the export of traces. To change: set `endpoint` (or `OTEL_EXPORTER_OTLP_ENDPOINT`) to the final URL of the collector, such as the `https://` one.
 
 **Before:**
 
@@ -8513,7 +8513,7 @@ A production server lists at startup what it keeps in memory. The list now has t
 
 The server signs the `requestState` of MCP 2026-07-28 (`elicit()`, `sample()`) and the connect links of `authProvidersVault` with `VAULT_SECRET`, else with `JWT_SECRET`. A `JWT_SECRET` under 32 bytes is not used as a key for them any more, as it is not for tokens in production: without a `VAULT_SECRET`, each process then signs with a random key of its own, and one warning at startup names the variable.
 
-This changes something for a `transparent` server that runs on several instances, or that restarts often, with a `JWT_SECRET` that short. A question answered on another instance is asked again, and a connect link opens only on the instance that made it. In production, the other modes on Node already refuse to start with such a `JWT_SECRET`.
+This changes something for a `transparent` server that runs on several instances, or that restarts often, with a `JWT_SECRET` that short. A question answered on another instance is asked again, and a connect link opens only on the instance that made it. In production, the other modes already refuse to start with such a `JWT_SECRET`.
 
 Set `VAULT_SECRET`, or a `JWT_SECRET` of 32 bytes or more, to the same value on every instance.
 
@@ -8529,6 +8529,41 @@ JWT_SECRET=a-short-one
 ```bash
 # the same value on every instance, 32 bytes or more: openssl rand -hex 32
 VAULT_SECRET=<value>
+```
+
+**Automatic fix:** no
+
+## BC2-487: A server on Vercel's edge runtime reads its environment variables
+
+**Package:** `@frontmcp/utils` | **Category:** change | **Severity:** medium
+
+A server on Vercel's edge runtime reads the variables of the project, as one on Node does. In 1.x it ignored without a word what FrontMCP reads itself, such as `FRONTMCP_LOG_LEVEL`, `FRONTMCP_PUBLIC_HOST`, `UPSTASH_REDIS_REST_URL` and its secrets. In your own code, `getEnv()`, `getEnvFlag()` and `isDebug()` of `@frontmcp/utils` read `process.env` there too. In a page they find nothing, as before. Cloudflare Workers always read their variables.
+
+Vercel gives the same variables to every function of a project, so one set for the Node functions counts now:
+
+- **`UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`:** a store of `type: 'auto'` (approvals, CodeCall runs, result handles) is in Upstash, and no longer in the memory of each instance. In production the server does not start without the package `@upstash/redis`.
+- **`KV_REST_API_URL` and `KV_REST_API_TOKEN` without the two above:** a production server with such a store does not start (BC2-052), also when `REDIS_URL` is set.
+- **`REDIS_URL` and `REDIS_HOST`:** a store of `type: 'auto'` passes over them, as the runtime cannot open the TCP connection Redis needs. It stays in memory, and one warning names the variable.
+- **`JWT_SECRET` under 32 bytes:** no production server starts with it, except in `transparent` mode. In development, `VAULT_SECRET_PREVIOUS` needs a `VAULT_SECRET` when `authProvidersVault` has a shared store.
+- **`FRONTMCP_HTTP_ENTRY_PATH`:** the server answers at this path and no longer at the root, unless `http.entryPath` is set.
+- **`FRONTMCP_PUBLIC_HOST`, `FRONTMCP_LOG_LEVEL`, `FRONTMCP_CORS_*`, `FRONTMCP_CSP_*`, `DEBUG` and `FRONTMCP_PERF`** do what they do on Node. `FRONTMCP_SERVERLESS` and `FRONTMCP_STDIO` start nothing there: `createFetchHandler()` serves the server.
+
+To change: compare the variables of the project with this list. Install `@upstash/redis` and set its two variables to keep state for all instances, or set `type: 'memory'` on a store that may stay in each instance.
+
+**Before:**
+
+```bash
+# Vercel project, server on the edge runtime: both were ignored, and approvals were in the memory of each instance
+KV_REST_API_URL=https://my-store.upstash.io
+KV_REST_API_TOKEN=<token>
+```
+
+**After:**
+
+```bash
+# the same store, over HTTP (npm i @upstash/redis): every instance finds the approvals
+UPSTASH_REDIS_REST_URL=https://my-store.upstash.io
+UPSTASH_REDIS_REST_TOKEN=<token>
 ```
 
 **Automatic fix:** no

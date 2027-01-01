@@ -612,6 +612,16 @@ describe('InMemoryAuthorizationStore', () => {
       const record = makeRefreshTokenRecord(store, { clientAuthMethod: 'client_secret_basic' });
       expect(record.clientAuthMethod).toBe('client_secret_basic');
     });
+
+    it('should name provider tokens of another grant only when they are', () => {
+      const providerTokensId = 'authorization-1';
+      const borrowing = makeRefreshTokenRecord(store, { providerTokensId, providerTokensOfAnotherGrant: true });
+      const owning = makeRefreshTokenRecord(store, { providerTokensId, providerTokensOfAnotherGrant: false });
+
+      expect(borrowing).toMatchObject({ providerTokensId, providerTokensOfAnotherGrant: true });
+      expect(owning.providerTokensId).toBe(providerTokensId);
+      expect(owning).not.toHaveProperty('providerTokensOfAnotherGrant');
+    });
   });
 });
 

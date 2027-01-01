@@ -62,6 +62,21 @@ function credentialsOf(headers: Record<string, string>): string[] {
     .flatMap(([, value]) => [value, value.slice(value.indexOf(' ') + 1)]);
 }
 
+/** The credentials in pieces of letters and digits, which look the same in every encoding of a text. */
+function piecesOf(credentials: readonly string[]): string[] {
+  return credentials
+    .flatMap((value) => [value, decodedText(value)])
+    .flatMap((value) => value.match(/[a-z0-9]{8}/gi) ?? []);
+}
+
+function decodedText(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
 /** Whether what is sent to `address` crosses a network unencrypted. */
 function isSentInTheClear(address: string): boolean {
   if (!URL.canParse(address)) return false;
@@ -93,11 +108,14 @@ export function exportAddress(endpoint: string, path: string): string {
 export class OtlpCollector {
   private readonly url: string;
   private readonly credentials: string[];
+  private readonly credentialPieces: string[];
 
   constructor(private readonly options: OtlpCollectorOptions) {
     const { endpoint, path, headers } = options;
     this.url = exportAddress(endpoint, path);
-    this.credentials = [this.url, ...credentialsIn(endpoint), ...credentialsOf(headers)];
+    const credentials = [...credentialsIn(endpoint), ...credentialsOf(headers)];
+    this.credentials = [this.url, ...credentials];
+    this.credentialPieces = piecesOf(credentials);
     if (credentialsOf(headers).length > 0 && isSentInTheClear(this.url)) {
       console.warn(
         `[${options.name}] The headers go unencrypted to ${new URL(this.url).origin}: set ${options.setting} to an https:// address.`,
@@ -183,7 +201,9 @@ export class OtlpCollector {
   }
 
   private withoutCredentials(text: string): string {
-    return redactSecrets(text, this.credentials) as string;
+    const shown = redactSecrets(text, this.credentials) as string;
+    const repeatsPart = this.credentialPieces.some((piece) => shown.includes(piece));
+    return repeatsPart ? '(not shown: it repeats a part of a configured header or the address)' : shown;
   }
 }
 

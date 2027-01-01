@@ -34,7 +34,8 @@ for (const [setup, server, globalThisMessage] of SERVERS) {
       const execResult = result.json<ExecuteResult>();
       expect(execResult.status).toBe('illegal_access');
       expect(execResult.error?.message).toBe(
-        'AgentScript validation failed:\nDISALLOWED_IDENTIFIER (line 2): Reflect is not available in CodeCall scripts',
+        'AgentScript validation failed:\nDISALLOWED_IDENTIFIER (line 2): Reflect is not available in CodeCall scripts; ' +
+          'use Object.keys(value) and value[key]',
       );
     });
 

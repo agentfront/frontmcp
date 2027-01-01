@@ -600,7 +600,7 @@ describe('CodeCall budgets', () => {
     expect(executed).toEqual(['tickets.get:1', 'tickets.get:2', 'tickets.archive:1']);
   });
 
-  it('records the decision of a budget with review off, and says in the description what a budget stop means', async () => {
+  it('records the decision of a budget with review off, and leaves what a budget stop means to its result', async () => {
     const ada = await open(serverConfig({ budgets: threeCallsPerHour() }), 'ada');
 
     const ran = await execute(ada, THREE_GETS);
@@ -608,15 +608,9 @@ describe('CodeCall budgets', () => {
 
     expect((await readRun(ada, ran.runId as string))?.reviewDecision).toBe('allow');
     expect((await readRun(ada, stopped.runId as string))?.reviewDecision).toBe('needs_approval');
-    const description = await executeDescriptionOf(ada);
-    expect(description).toContain('| timeout | needs_changes | needs_approval | denied\n');
-    expect(description).toContain('approval-after-effects (needs_changes)');
-    expect(description).toContain('send the stopped call and the others that did not run in a new script');
-    expect(description).toContain('BUDGETS: ');
-    expect(description).toContain('the calls before a stopped one already ran');
-    expect(description).toContain('budget-unavailable: the budget store failed; once it answers');
-    expect(description).toContain('send only the calls that did not run, in a new script');
-    expect(description).toContain('With "paused", codecall.resume the run instead');
+    expect(await executeDescriptionOf(ada)).not.toMatch(/budget|needs_approval|denied/i);
+    expect(stopped.reason).toContain('so the call to tickets.get did not run. The run is paused before call 1');
+    expect(stopped.reason).toContain(`After the approval, call codecall.resume with "runId": "${stopped.runId}"`);
   });
 });
 

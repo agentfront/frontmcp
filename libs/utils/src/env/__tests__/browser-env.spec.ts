@@ -12,6 +12,50 @@ import {
   supportsAnsi,
 } from '../browser-env';
 
+const NAME = 'FRONTMCP_BROWSER_ENV_SPEC';
+
+/** Reads with `process` replaced by a page's shim, or by the one of a runtime that defines `EdgeRuntime`. */
+function withProcess<T>(shim: unknown, read: () => T, { edgeRuntime }: { edgeRuntime: boolean }): T {
+  const realProcess = globalThis.process;
+  const scope = globalThis as { EdgeRuntime?: string };
+  globalThis.process = shim as NodeJS.Process;
+  if (edgeRuntime) scope.EdgeRuntime = 'edge-runtime';
+  try {
+    return read();
+  } finally {
+    globalThis.process = realProcess;
+    delete scope.EdgeRuntime;
+  }
+}
+
+describe('the variables of a runtime that defines EdgeRuntime', () => {
+  const onEdge = <T>(env: Record<string, string>, read: () => T) => withProcess({ env }, read, { edgeRuntime: true });
+  const inPage = <T>(env: Record<string, string>, read: () => T) => withProcess({ env }, read, { edgeRuntime: false });
+
+  it('are read, and those of a page with a process of its own are not', () => {
+    const env = { [NAME]: 'a-value' };
+
+    expect(onEdge(env, () => getEnv(NAME))).toBe('a-value');
+    expect(onEdge(env, () => getEnv(NAME, 'fallback'))).toBe('a-value');
+    expect(inPage(env, () => getEnv(NAME))).toBeUndefined();
+  });
+
+  it('leave the default to one that is unset, and to a process without env', () => {
+    const readBoth = () => [getEnv(NAME, 'fallback'), getEnv('ANOTHER', 'fallback')];
+
+    expect(onEdge({ ANOTHER: 'a-value' }, readBoth)).toEqual(['fallback', 'a-value']);
+    expect(withProcess({}, readBoth, { edgeRuntime: true })).toEqual(['fallback', 'fallback']);
+    expect(withProcess(undefined, readBoth, { edgeRuntime: true })).toEqual(['fallback', 'fallback']);
+  });
+
+  it('turn a flag on with 1 or true, as on Node', () => {
+    const flags = ['1', 'true', '0', 'yes'].map((value) => onEdge({ [NAME]: value }, () => getEnvFlag(NAME)));
+
+    expect(flags).toEqual([true, true, false, false]);
+    expect([onEdge({ DEBUG: '1' }, isDebug), inPage({ DEBUG: '1' }, isDebug)]).toEqual([true, false]);
+  });
+});
+
 describe('Browser env polyfill', () => {
   describe('getEnv', () => {
     it('should return undefined for any key', () => {

@@ -1,5 +1,6 @@
 import type { ReviewFinding } from '@enclave-vm/core/worker';
 
+import type { CodeCallPausedAnswer } from '../runs/run-pause';
 import type {
   CodeCallDeniedResult,
   CodeCallExecuteResult,
@@ -176,6 +177,63 @@ export function withNote(result: CodeCallExecuteResult, note: string | undefined
       return { ...result, error: { message: noted(result.error.message.replace(CALLS_STILL_RUNNING, '')) } };
     default:
       return { ...result, error: { ...result.error, message: noted(result.error.message) } } as typeof result;
+  }
+}
+
+/** How the agent goes on with a run paused before `call`, which its result says where it says why the run stopped. */
+function resumeStepOf(
+  status: CodeCallExecuteResult['status'],
+  runId: string,
+  call: CodeCallPausedAnswer['call'],
+): string {
+  const { position, tool } = call;
+  const resume = `codecall.resume with "runId": "${runId}"`;
+  const how =
+    status === 'needs_approval'
+      ? `After the approval, call ${resume}`
+      : `To make it with other arguments, call ${resume}, "position": ${position} and "arguments"; to make it as it was, once what stopped it is fixed, send the "runId" alone`;
+  return (
+    `The run is paused before call ${position}, "${shownNameOf(tool)}", which did not run. ${how}. ` +
+    'Do not send the script again: that would repeat the calls that ran'
+  );
+}
+
+/** The step after a run that stopped: resumes it when it is paused, or sends its script again when that repeats no effect. */
+function nextStepOf(
+  status: CodeCallExecuteResult['status'],
+  { runId, paused, madeNoCall }: StoppedRun,
+): string | undefined {
+  if (runId !== undefined && paused) return resumeStepOf(status, runId, paused.call);
+  if (status === 'needs_approval') return 'After the approval, send the same script again';
+  if (status === 'needs_changes' && madeNoCall) return 'Nothing ran: fix each finding and send the whole script again';
+  return undefined;
+}
+
+/** What {@link withNextStep} reads of a run: its id, its pause, and whether it made no call. */
+interface StoppedRun {
+  runId?: string;
+  paused?: CodeCallPausedAnswer;
+  madeNoCall?: boolean;
+}
+
+/** `result` with what the agent does next, where it reads why the run stopped. A `review_failed` already says so. */
+export function withNextStep(result: CodeCallExecuteResult, run: StoppedRun): CodeCallExecuteResult {
+  const step = nextStepOf(result.status, run);
+  if (step === undefined) return result;
+  const told = (why: string) => `${why.replace(/\.$/, '')}. ${step}`;
+  switch (result.status) {
+    case 'ok':
+    case 'review_failed':
+      return result;
+    case 'needs_approval':
+    case 'denied':
+      return { ...result, reason: told(result.reason) };
+    case 'needs_changes': {
+      const [first, ...others] = result.findings;
+      return first ? { ...result, findings: [{ ...first, message: told(first.message) }, ...others] } : result;
+    }
+    default:
+      return { ...result, error: { ...result.error, message: told(result.error.message) } } as typeof result;
   }
 }
 

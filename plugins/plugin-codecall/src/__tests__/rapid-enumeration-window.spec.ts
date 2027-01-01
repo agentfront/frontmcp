@@ -36,6 +36,19 @@ describe('calls to one tool in a short time', () => {
     expect(result.error?.message).toMatch(/\[RAPID_ENUMERATION\]/);
   });
 
+  it('names the tool, the limit and its value in the error, the override of the tool when it has one', async () => {
+    const byDefault = await runWith({ preset: 'secure' });
+    const overridden = await runWith({ preset: 'secure', rapidEnumerationOverrides: { 'users:get': 5 } });
+
+    expect(byDefault.error?.message).toContain(
+      'more than 30 calls to "users:get" within a few seconds (vm.rapidEnumerationThreshold). ' +
+        'Call it less often, or make the rest of the calls in a later script',
+    );
+    expect(overridden.error?.message).toContain(
+      'more than 5 calls to "users:get" within a few seconds (vm.rapidEnumerationOverrides)',
+    );
+  });
+
   it('runs it with vm.rapidEnumerationThreshold above 32', async () => {
     const result = await runWith({ preset: 'secure', rapidEnumerationThreshold: 40 });
 

@@ -4,7 +4,11 @@
 import { DEFAULT_MAX_RESPONSE_BYTES, McpStatelessClient, McpStatelessError } from '../client/mcp-stateless.client';
 
 /** A fetch that answers with `chunks` as a body of `contentType`, and records whether the body was cancelled. */
-function streamingFetch(contentType: string, chunks: string[]): { fetchImpl: typeof fetch; cancelled: () => boolean } {
+function streamingFetch(
+  contentType: string,
+  chunks: string[],
+  status = 200,
+): { fetchImpl: typeof fetch; cancelled: () => boolean } {
   let cancelled = false;
   const fetchImpl = (async () => {
     const encoder = new TextEncoder();
@@ -18,7 +22,7 @@ function streamingFetch(contentType: string, chunks: string[]): { fetchImpl: typ
         cancelled = true;
       },
     });
-    return new Response(body, { status: 200, headers: { 'content-type': contentType } });
+    return new Response(body, { status, headers: { 'content-type': contentType } });
   }) as typeof fetch;
   return { fetchImpl, cancelled: () => cancelled };
 }
@@ -47,6 +51,25 @@ describe('McpStatelessClient — maxResponseBytes', () => {
 
     await expect(client.request('tools/list')).rejects.toBeInstanceOf(McpStatelessError);
     expect(cancelled()).toBe(true);
+  });
+
+  it('stops reading an error past the limit of its call and still names the HTTP status', async () => {
+    const { fetchImpl, cancelled } = streamingFetch('text/plain', Array(10).fill('a'.repeat(512)), 503);
+    const client = new McpStatelessClient({ url: 'http://remote.test/', fetchImpl });
+
+    await expect(client.request('tools/list', {}, { maxResponseBytes: 1024 })).rejects.toMatchObject({
+      name: 'McpStatelessError',
+      message: 'HTTP 503',
+      http: { status: 503 },
+    });
+    expect(cancelled()).toBe(true);
+  });
+
+  it('reads an error within the limit of its call', async () => {
+    const { fetchImpl } = streamingFetch('text/plain', ['starting'], 503);
+    const client = new McpStatelessClient({ url: 'http://remote.test/', fetchImpl });
+
+    await expect(client.request('tools/list', {}, { maxResponseBytes: 1024 })).rejects.toThrow('HTTP 503: starting');
   });
 
   it('reads an event stream whose events each fit, however long the stream', async () => {

@@ -81,19 +81,23 @@ const externalNodeBuiltins: Plugin = {
   },
 };
 
-const stubOptionalPeers: Plugin = {
-  name: 'stub-optional-peers',
-  setup(pluginBuild) {
-    pluginBuild.onResolve({ filter: /.*/ }, (args) =>
-      OPTIONAL_PEERS.some((peer) => args.path === peer || args.path.startsWith(`${peer}/`))
-        ? { path: args.path, namespace: 'missing-peer' }
-        : undefined,
-    );
-    pluginBuild.onLoad({ filter: /.*/, namespace: 'missing-peer' }, (args) => ({
-      contents: `throw new Error(${JSON.stringify(`${args.path} is not installed`)});`,
-    }));
-  },
-};
+function stubPeers(peers: readonly string[]): Plugin {
+  return {
+    name: 'stub-optional-peers',
+    setup(pluginBuild) {
+      pluginBuild.onResolve({ filter: /.*/ }, (args) =>
+        peers.some((peer) => args.path === peer || args.path.startsWith(`${peer}/`))
+          ? { path: args.path, namespace: 'missing-peer' }
+          : undefined,
+      );
+      pluginBuild.onLoad({ filter: /.*/, namespace: 'missing-peer' }, (args) => ({
+        contents: `throw new Error(${JSON.stringify(`${args.path} is not installed`)});`,
+      }));
+    },
+  };
+}
+
+const stubOptionalPeers = stubPeers(OPTIONAL_PEERS);
 
 /** An app's browser bundle of the entry from the built packages, without optional peers or on-demand modules but these SDK ones. */
 export async function bundleForBrowser(entryFile: string, loadedModules: readonly string[]): Promise<BrowserBundle> {
@@ -156,12 +160,13 @@ export async function bundleWithVite(entryFile: string): Promise<ViteBuild> {
 /**
  * A page's browser bundle of several entries that share chunks, from the built packages, written as ES modules Node can
  * run; `nodeRequire` gives each chunk the require() a CommonJS dependency (ioredis) loads Node's built-ins with, and
- * `conditions` are those of the packages' exports, for a runtime that names more than `browser`.
+ * `conditions` are those of the packages' exports, for a runtime that names more than `browser`. The optional peers in
+ * `installedPeers` are bundled, the others are missing.
  */
 export async function bundleEntriesWithSharedChunks(
   entries: Record<string, string>,
   outdir: string,
-  { nodeRequire = false, conditions = ['browser'] } = {},
+  { nodeRequire = false, conditions = ['browser'], installedPeers = [] as string[] } = {},
 ): Promise<void> {
   await build({
     entryPoints: entries,
@@ -180,7 +185,7 @@ export async function bundleEntriesWithSharedChunks(
       ? { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" }
       : undefined,
     logLevel: 'silent',
-    plugins: [externalNodeBuiltins, stubOptionalPeers],
+    plugins: [externalNodeBuiltins, stubPeers(OPTIONAL_PEERS.filter((peer) => !installedPeers.includes(peer)))],
   });
 }
 

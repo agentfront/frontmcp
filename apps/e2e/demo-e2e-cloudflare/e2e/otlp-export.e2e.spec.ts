@@ -78,6 +78,14 @@ describe('OTLP export of a Worker (workerd)', () => {
       shop: { bindings, durableObjects },
       failing: { bindings, durableObjects },
       hanging: { bindings, durableObjects },
+      respelled: {
+        bindings: {
+          ...bindings,
+          OTEL_EXPORTER_OTLP_HEADERS: 'X-Collector-Key=general-key,content-type=text/plain',
+          OTEL_EXPORTER_OTLP_TRACES_HEADERS: 'x-collector-key=traces-key',
+        },
+        durableObjects,
+      },
     });
   });
 
@@ -112,6 +120,15 @@ describe('OTLP export of a Worker (workerd)', () => {
     expect(logs.body).toContain(span.traceId);
     const startedAt = Number(BigInt(span.startTimeUnixNano) / 1_000_000n);
     expect(Math.abs(Date.now() - startedAt)).toBeLessThan(60_000);
+  });
+
+  it('sends one value for each header that is configured in two spellings', async () => {
+    const from = collector.received.length;
+
+    await order('respelled', 'respelled-desk');
+
+    const { headers } = await collector.waitFor('/v1/traces', 'tool order', from);
+    expect(headers).toMatchObject({ 'x-collector-key': 'traces-key', 'content-type': 'application/json' });
   });
 
   it('sends the records of a call that a session answers in its Durable Object', async () => {

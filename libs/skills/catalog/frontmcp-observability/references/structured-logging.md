@@ -96,11 +96,13 @@ observability: {
 
 The `otlp` sink posts to `<endpoint>/v1/logs` and does not follow a redirect: set `endpoint` to the collector's final URL (`https://` where it redirects from `http://`). An export that the collector does not take is reported on the console, with the scheme and host of `endpoint` alone and without the sink's `headers`. Its entries go again with a later export when the collector was not reached, redirects, or answers `408`, `429`, `502`, `503` or `504`: after 5 seconds, or after the wait its `Retry-After` names, a minute at most. After any other refusal they are dropped.
 
-One export holds one entry, or several of up to a million characters together. A text in it (a message, a stack, an attribute) has up to 32,768 characters; the rest of a longer one is cut off. After a `413` the entries go in smaller exports, so that only an entry that is too large by itself is dropped.
+One export holds one entry, or several of up to a million characters together. A text in it (a message, a stack, an attribute) has up to 32,768 characters; the rest of a longer one is cut off. An entry has up to 128 attributes of its own, and `droppedAttributesCount` is the number of the others. After a `413` the entries go in smaller exports, so that only an entry that is too large by itself is dropped.
+
+While the collector is slow or away, up to 5,000 entries wait in the sink. It keeps at most 8 million characters, those being sent included. It drops the oldest beyond that, and the console names how many.
 
 Give a sink with `headers` an `https://` endpoint. With `http://` to another machine the sink still sends, for a collector in the same private network, and warns at startup that the headers go unencrypted.
 
-On a Cloudflare Worker, which has no timer that outlives a request, each request sends its own entries 0.1 to 0.2 seconds after its last one, through the platform's `waitUntil`: the client does not wait. `batchSize` and `flushIntervalMs` are the number of entries and the time after which a request that is still logging sends what it has. Entries to be sent again, and those logged outside a request, go with a later request. An isolate keeps up to 5,000 entries and 8 million characters, and drops the oldest beyond that. Set the key as a secret (`npx wrangler secret put`), and hand `@frontmcp/observability` over in an entry of your own (see `tracing-setup`).
+On a Cloudflare Worker, which has no timer that outlives a request, each request sends its own entries 0.1 to 0.2 seconds after its last one, through the platform's `waitUntil`: the client does not wait. `batchSize` and `flushIntervalMs` are the number of entries and the time after which a request that is still logging sends what it has. Entries to be sent again, and those logged outside a request, go with a later request. An isolate keeps up to 5,000 entries and 8 million characters, drops the oldest beyond that, and names how many. Set the key as a secret (`npx wrangler secret put`), and hand `@frontmcp/observability` over in an entry of your own (see `tracing-setup`).
 
 ## Field Redaction
 

@@ -91,6 +91,20 @@ function warnVercelKvVariablesIgnored(): void {
   );
 }
 
+/** Whether this process already said that auto-detection passed over Redis. */
+let redisPassedOverWarned = false;
+
+/** Warn once that auto-detection passes over Redis in the browser build, which Vercel's edge runtime gets too. */
+function warnRedisPassedOver(variable: string): void {
+  if (redisPassedOverWarned) return;
+  redisPassedOverWarned = true;
+  console.warn(
+    `[storage] Warning: ${variable} is not used, as this runtime cannot open the TCP connection Redis needs: ` +
+      'stores are in the memory of each instance. For Upstash over HTTP, set UPSTASH_REDIS_REST_URL and ' +
+      'UPSTASH_REDIS_REST_TOKEN and install @upstash/redis.',
+  );
+}
+
 /** A config that still names Vercel KV fails, whatever its fallback (BC2-052). */
 function refuseVercelKv(config: StorageConfig): void {
   const legacy = config as { type?: unknown; vercelKv?: unknown };
@@ -103,7 +117,7 @@ function refuseVercelKv(config: StorageConfig): void {
  *
  * Detection order:
  * 1. Upstash (UPSTASH_REDIS_REST_URL)
- * 2. Redis (REDIS_URL or REDIS_HOST)
+ * 2. Redis (REDIS_URL or REDIS_HOST), except in the browser build
  * 3. Memory (fallback)
  */
 function detectStorageType(): StorageType {
@@ -114,8 +128,10 @@ function detectStorageType(): StorageType {
   warnVercelKvVariablesIgnored();
 
   // Check for Redis
-  if (getEnv('REDIS_URL') || getEnv('REDIS_HOST')) {
-    return 'redis';
+  const redisVariable = ['REDIS_URL', 'REDIS_HOST'].find((name) => getEnv(name));
+  if (redisVariable) {
+    if (getRuntimeContext().runtime !== 'browser') return 'redis';
+    warnRedisPassedOver(redisVariable);
   }
 
   // Default to memory

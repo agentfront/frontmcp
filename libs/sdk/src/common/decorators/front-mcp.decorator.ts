@@ -157,6 +157,9 @@ export function FrontMcp(providedMetadata: FrontMcpMetadataInput): ClassDecorato
 
     if (isSchemaExtract || isOffloadWorker()) {
       // Schema extraction mode, or a worker importing this module for offloaded work: metadata only, no bootstrap
+    } else if (getRuntimeContext().runtime === 'browser') {
+      // A page, web worker or Vercel's edge runtime can't listen, whatever the flags below say: create(), connect() or
+      // createFetchHandler() serve the server there
     } else if (isStdio) {
       // Stdio mode (FRONTMCP_STDIO=1): serve over stdin/stdout instead of HTTP.
       // The `--stdio` runner (`node dist/main.js --stdio`) — or the user, before
@@ -189,8 +192,6 @@ export function FrontMcp(providedMetadata: FrontMcpMetadataInput): ClassDecorato
         setServerlessHandlerError(e);
         console.error('[FrontMCP] Serverless initialization failed:', e);
       });
-    } else if (metadata.serve && getRuntimeContext().runtime === 'browser') {
-      // A page or web worker can't listen: create(), connect() or createFetchHandler() serve the server there
     } else if (metadata.serve) {
       // Normal mode: bootstrap and start server
       loadFrontMcpInstance()

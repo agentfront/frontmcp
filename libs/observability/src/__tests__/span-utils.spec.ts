@@ -53,6 +53,28 @@ describe('Span Utilities', () => {
       expect(spans[0].events).toHaveLength(1); // recordException
     });
 
+    it('shows the start of a long text, and its length', () => {
+      const long = 'x'.repeat(40_000);
+      const { span } = startSpan(tracer, { name: long, attributes: { 'app.note': long } });
+      endSpanError(span, new Error(long));
+      endSpanOk(startResourceSpan(tracer, { uri: long }).span);
+
+      const startOf = (length: number) => `${'x'.repeat(length)}... (40000 characters)`;
+      const [failed, resource] = exporter.getFinishedSpans();
+      expect(failed.name).toBe(startOf(200));
+      expect(failed.attributes).toEqual({ 'app.note': startOf(32_768) });
+      expect(failed.status.message).toBe(startOf(4_000));
+      expect(failed.events[0].attributes?.['exception.message']).toBe(startOf(4_000));
+      expect(String(failed.events[0].attributes?.['exception.stacktrace']).length).toBeLessThan(4_100);
+      expect(resource.attributes['mcp.resource.uri']).toBe(startOf(4_000));
+    });
+
+    it('takes an error whose stack is no text', () => {
+      endSpanError(startSpan(tracer, { name: 'fail-op' }).span, Object.assign(new Error('no'), { stack: 7 }));
+
+      expect(exporter.getFinishedSpans()[0].events[0].attributes?.['exception.stacktrace']).toBe('7');
+    });
+
     it('should handle string error messages', () => {
       const { span } = startSpan(tracer, { name: 'fail-op' });
       endSpanError(span, 'string error');

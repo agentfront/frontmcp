@@ -11,12 +11,16 @@ import type { CodeCallSidecarOptions } from '../codecall.types';
 import { createPublicToolCallError, TOOL_CALL_ERROR_CODES } from '../errors';
 import { isKeptValueCall } from '../kept-values/kept-value-script';
 import type CodeCallConfig from '../providers/code-call.config';
-import { extractionThresholdOf, MAX_ITERATIONS_PER_LOOP } from '../providers/code-call.config';
+import {
+  extractionThresholdOf,
+  MAX_ITERATIONS_PER_LOOP,
+  rapidEnumerationThresholdOf,
+} from '../providers/code-call.config';
 import { refusalsEndedWith } from '../review/run-review';
 import { isClientStop, isRefusedBeforeTool } from '../runs/call-stage';
 import { RunJournal } from '../runs/run-journal';
 import { callOrReplay, journaledReviewHooks, replayedEnvironment, type RunReplay } from '../runs/run-replay';
-import { findScriptPolicyIssues } from '../security/script-policy';
+import { findScriptPolicyIssues, REGEX_ALTERNATIVE } from '../security/script-policy';
 import { toSandboxToolNamespaces } from '../utils/build-tool-namespaces';
 import { parallelFailuresOf } from '../utils/parallel-failure';
 import { withScriptLines } from '../utils/script-lines';
@@ -137,6 +141,9 @@ function toolFailureName(error: unknown): string {
 /** What the sandbox says of a script it stopped as it made a call; a disposed one says why after it. */
 const STOPPED_SCRIPT_MESSAGES: ReadonlySet<string | undefined> = new Set(['Execution aborted', 'Execution ended']);
 
+/** How the sandbox marks its refusal of one call too many to one tool in a short time, which names no count. */
+const RAPID_ENUMERATION_MARK = '[RAPID_ENUMERATION]';
+
 /** How the sandbox's messages for a loop that ran too often start; a `for` loop's names no count. */
 const ITERATION_LIMIT_PREFIX = 'Maximum iteration limit exceeded';
 
@@ -220,6 +227,7 @@ function scriptGlobalsOf(allowedGlobals: unknown): string[] {
  * it, with the globals a script can use in full instead of the sandbox's cut list of its internal ones.
  */
 function issueMessageOf(issue: ValidationIssueSummary): string | undefined {
+  if (issue.code === 'PRESCANNER_REGEX_BLOCKED' && issue.message) return `${issue.message}; ${REGEX_ALTERNATIVE}`;
   const identifier = issue.data?.identifier;
   if (issue.code !== 'UNKNOWN_GLOBAL' || typeof identifier !== 'string') return issue.message;
   const scriptName = identifier.startsWith(SANDBOX_NAME_PREFIX)
@@ -596,6 +604,20 @@ export default class EnclaveService {
     return functions;
   }
 
+  /** What the error of a run that ended with too many calls to one tool adds: the limit, by its option, and its value. */
+  private callsToOneToolLimitOf({ error, refusedCall }: CodeCallRunResult): string {
+    if (!error?.message.includes(RAPID_ENUMERATION_MARK) || refusedCall?.pattern !== 'RAPID_ENUMERATION') return '';
+    const { toolName = '' } = refusedCall;
+    const overrides = this.vmOptions.rapidEnumerationOverrides ?? {};
+    const isOverridden = Object.hasOwn(overrides, toolName);
+    const limit = isOverridden ? overrides[toolName] : rapidEnumerationThresholdOf(this.vmOptions);
+    const option = isOverridden ? 'vm.rapidEnumerationOverrides' : 'vm.rapidEnumerationThreshold';
+    return (
+      `: more than ${limit} calls to "${toolName}" within a few seconds (${option}). ` +
+      'Call it less often, or make the rest of the calls in a later script'
+    );
+  }
+
   /**
    * Map Enclave ExecutionResult to EnclaveExecutionResult
    */
@@ -703,10 +725,11 @@ export default class EnclaveService {
 
     // Generic error
     const overMemoryLimit = error.code !== undefined && MEMORY_LIMIT_CODES.has(error.code);
+    const message = `${error.message}${this.callsToOneToolLimitOf(result)}`;
     return {
       success: false,
       error: {
-        message: overMemoryLimit ? `${error.message} (set by vm.memoryLimitBytes)` : error.message,
+        message: overMemoryLimit ? `${message} (set by vm.memoryLimitBytes)` : message,
         name: error.name,
         stack: error.stack,
         code: error.code,

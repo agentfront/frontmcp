@@ -51,8 +51,8 @@ describe('OtlpSink', () => {
 
     sink.write(
       makeEntry({
-        trace_id: 'abc123',
-        span_id: 'def456',
+        trace_id: 'a'.repeat(32),
+        span_id: 'b'.repeat(16),
         trace_flags: 1,
       }),
     );
@@ -61,8 +61,8 @@ describe('OtlpSink', () => {
 
     const body = JSON.parse(fetchSpy.mock.calls[0][1].body);
     const record = body.resourceLogs[0].scopeLogs[0].logRecords[0];
-    expect(record.traceId).toBe('abc123');
-    expect(record.spanId).toBe('def456');
+    expect(record.traceId).toBe('a'.repeat(32));
+    expect(record.spanId).toBe('b'.repeat(16));
     expect(record.flags).toBe(1);
   });
 

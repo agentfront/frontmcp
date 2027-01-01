@@ -155,12 +155,14 @@ of that second's are dropped, with one warning). Without it, a script that refer
 before it runs (a field named `console` is fine): log with `mcpLog(level, message)`, at most 1 MB
 a run with `mcpNotify` (the rest is dropped, with one warning). Up to 1.11.2 `vm.allowConsole` had
 no effect. The `codecall.execute` description is written from the effective
-`vm` options (loops, `disabledBuiltins`/`disabledGlobals`, `timeoutMs`, the `maxToolCalls` tool-call cap), and
+`vm` options (loops, `disabledBuiltins`/`disabledGlobals`, `timeoutMs`, the `rapidEnumerationThreshold` for calls to one
+tool). It holds what a model needs for its first script; the result of a script names any other limit it reached, a
+refused construct with what to use instead, and how to resume a paused run. The options also write
 `codecall.search`'s from `topK` and the `minRelevanceScore` default, `0.1` (up to 1.9.2 both named fixed values).
 `vm.disabledBuiltins` and `vm.disabledGlobals` refuse a script that refers to a listed global (`illegal_access`,
 `JSON is disabled by vm.disabledGlobals`); they add to what the sandbox already refuses (up to 1.9.2 they were
 ignored). A script that names `Reflect`, `Proxy` or `globalThis` is refused in every configuration, whatever these
-lists hold (`Reflect is not available in CodeCall scripts`). So is one where `<!--` is a comment or an operator depending
+lists hold (`Reflect is not available in CodeCall scripts; use Object.keys(value) and value[key]`). So is one where `<!--` is a comment or an operator depending
 on the rest of the script (`AMBIGUOUS_SYNTAX`): comments start with `//`; `<!--` in a string is fine. Every loop that runs more than 10,000 times ends with
 `Maximum iteration limit exceeded (10000). This limit prevents infinite loops.`
 
@@ -289,7 +291,8 @@ Redis or SQLite is refused at startup.
 With `runs.resume` (on by default), a run that stops **before** a call ran is kept `paused` instead of failing: a
 call-phase decision refused it (review's or a budget's `needs_approval`, or an uncaught `needs_changes` or `denied`),
 or the call flow refused it, uncaught, before its tool ran (its input, or a budget as the tool started). The result
-keeps its status and adds `paused: { call: { position, tool }, expiresAt }`. Fix the cause (a person approves, or send
+keeps its status, says which call did not run and how to resume the run (in `reason`, `error.message` or the first
+finding), and adds `paused: { call: { position, tool }, expiresAt }`. Fix the cause (a person approves, or send
 corrected arguments), then call `codecall.resume { runId, arguments?, position? }` instead of sending the script again: it runs the
 same script, answers each call that ran from the record (matched by position, tool and arguments), replays the
 script's `Date` and `Math.random()` values, and runs the paused call live, with `arguments` replacing that call's
@@ -413,7 +416,7 @@ The tools of a remote app (`App.remote()`) have the annotations that the remote 
 do not rely on a remote for that, leave its tools out with `includeTools` (`tool.annotations?.['frontmcp:remote']` is
 `true` for them), or decide in `reviewer`.
 
-`codecall.execute` then has four more statuses, listed in its description: `needs_changes` (`findings`),
+`codecall.execute` then has four more statuses, and each result says what to do next: `needs_changes` (`findings`),
 `needs_approval` (`reason`, `approval`), `denied` (`reason`) and `review_failed` (`error.message`). A review that fails
 before the script runs leaves nothing run, and the same script can be sent again; one that fails at a call stops the run
 after the calls before it, whose effects are not rolled back, and the message names the call's tool. With `paused`,
@@ -503,11 +506,11 @@ CodeCallPlugin.init({
 - `includeTools` and `directCalls.filter` receive the same object, with the tool's `annotations` and declared `metadata` (`tool.metadata?.annotations` is the same object as `tool.annotations`). It is a deep read-only copy, so a filter cannot change what the next decision reads.
 - A lazy app's tools (`apps: [{ name, lazy }]`) are judged by what `frontmcp.manifest.json` records until the app's first call imports it, so they cannot declare `codecall` (`LazyAppConfigurationError: ... cannot be lazy`), and a filter should read their name, `appId`, tags or annotations rather than other metadata.
 - Namespace bindings (`mail.send({...})` for a tool named `mail.send`) are AgentScript wrappers over `callTool()` inside the sandbox: they count toward `vm.maxToolCalls` and pass the rate limit and suspicious-sequence checks exactly like `callTool('mail.send', {...})`. A binding with no argument sends `{}`.
-- The sandbox's rate checks: more than `vm.rapidEnumerationThreshold` calls (default 30; per tool with `vm.rapidEnumerationOverrides`) to one tool within about 2 seconds stop the script with `Suspicious pattern detected: … [RAPID_ENUMERATION]`, and all tool calls together are capped at 100 per second. Calls made through `parallel()` count, so a `parallel()` of 31 calls to one tool is stopped by default; batch it, or raise the threshold. The sandbox's message says "in 5s", but it keeps only the last 2 seconds of calls. The `codecall.execute` description names the effective limit.
+- The sandbox's rate checks: more than `vm.rapidEnumerationThreshold` calls (default 30; per tool with `vm.rapidEnumerationOverrides`) to one tool within about 2 seconds stop the script with `Suspicious pattern detected: … [RAPID_ENUMERATION]`, and all tool calls together are capped at 100 per second. Calls made through `parallel()` count, so a `parallel()` of 31 calls to one tool is stopped by default; batch it, or raise the threshold. The sandbox's message says "in 5s", but it keeps only the last 2 seconds of calls; CodeCall adds the tool, the limit and the option that sets it. The `codecall.execute` description names the effective threshold too.
 - A failed `callTool()` carries one of these codes (`error.code` with `{ throwOnError: false }`, the thrown error's `code`, and `tool_error.code` when the script doesn't catch it): `NOT_FOUND`, `VALIDATION` (the input fails the tool's schema), `EXECUTION`, `TIMEOUT` (the tool ran past its `timeout.executeMs`), `ACCESS_DENIED`, `RATE_LIMITED` (a rate limit, quota or concurrency limit refused the call), `RESULT_TOO_LARGE` (the result holds more values than `vm.maxSanitizeProperties`). Up to 1.9.4 schema and rate-limit refusals came back as `EXECUTION`.
 - CodeCall's exported error classes are FrontMCP errors: `SelfReferenceError` (`SELF_REFERENCE`, 403), `ToolAccessDeniedError` (`ACCESS_DENIED`, 403; the client reads `Access denied for tool "<name>"`, the reason stays in the server's log) and `ToolNotFoundError` (the SDK's `ToolNotFoundError`, `TOOL_NOT_FOUND`, the answer an unknown tool gets). Thrown from a hook or tool of your own, each answers with its code and message; in 1.x they were plain errors, masked as `TOOL_EXECUTION_ERROR` in production (#1704).
 - `vm.maxSanitizeProperties` (`secure`: 2,000) counts every array item and object key of a value, at every depth, and applies to each tool result and to the script's return value. A tool result over it fails that call with `RESULT_TOO_LARGE`, and the message names the tool and the count (`The result of "list_items" holds 5,549 values ...`); a return value over it is a `runtime_error` that says so. A page of about 400 rows of four fields reaches 2,000. Up to 1.12.2 both ended the script with `Tool handler return value exceeds maximum properties (2000).`, naming neither.
-- AgentScript has `Set`, `Map`, `Error`, `TypeError` and `RangeError` (Enclave 2.21). A script that returns a `Set` gives its values as an array, a `Map` its `[key, value]` pairs, and an `Error` `{ name, message }`; their entries count toward `vm.maxSanitizeProperties`. It has no `WeakMap`, `WeakSet`, `Symbol`, `RegExp` (or regex literals), `Promise` or `structuredClone`. The `codecall.execute` description lists those with what to use instead (`Map`, `Set`, plain objects and arrays, `parallel(items, fn)`), and a script that uses one is refused before it runs with the name it wrote and its line (`DISALLOWED_IDENTIFIER (line 2): WeakSet is not available in AgentScript; use a Set`). An undeclared name is refused as written, with the globals a script can use. Up to 1.12.2 the refusal named `__safe_Set`, and with `vm.runtime: 'interpreter'` it named no issue at all.
+- AgentScript has `Set`, `Map`, `Error`, `TypeError` and `RangeError` (Enclave 2.21). A script that returns a `Set` gives its values as an array, a `Map` its `[key, value]` pairs, and an `Error` `{ name, message }`; their entries count toward `vm.maxSanitizeProperties`. It has no `WeakMap`, `WeakSet`, `Symbol`, `RegExp` (or regex literals), `Promise` or `structuredClone`. The `codecall.execute` description names the two a first script reaches for (a regex, `Promise`) with what to use instead, and a script that uses any of them, or a regex literal, is refused before it runs with the name it wrote and its line (`DISALLOWED_IDENTIFIER (line 2): WeakSet is not available in AgentScript; use a Set`). An undeclared name is refused as written, with the globals a script can use. Up to 1.12.2 the refusal named `__safe_Set`, and with `vm.runtime: 'interpreter'` it named no issue at all.
 - The code comes from the error's type, never from the words of its message, and the message is what an MCP client calling the tool would be told, without stack frames or server paths: a tool's `PublicMcpError` or `this.fail(...)` message reaches the script as written, and an internal error (a plain `Error`) reads `Tool "<name>" execution failed`. Up to 1.11.2 the code was guessed from the message's words, so `User u9 not found` became `NOT_FOUND` with `Tool "<name>" was not found`, and only `VALIDATION` kept the tool's message.
 - `codecall.execute` results never include a `stack`, in any environment. In `runtime_error`, `syntax_error` and `tool_error` messages, stack frames are dropped and absolute paths (POSIX, Windows, UNC, `file:` URLs, quoted paths) become `[path]`; other URLs are kept.
 - `illegal_access` messages name the script's own lines (`FORBIDDEN_LOOP (line 3): …`), whatever the enclave's transform printed; a line that is none of the script's is left out. `tool_error` results carry no `toolInput` (deprecated in the schema, never set).
@@ -904,8 +907,10 @@ tools marked `approval` ran unapproved.
 
 In a browser build, `storage: { type: 'redis' }` or `{ type: 'sqlite' }` fails startup with
 `BrowserStoreUnavailableError`, in the one error that names the server's own stores too, naming
-`storage: { type: 'memory' }` (a `storageInstance` wins over `storage`). `{ type: 'auto' }` picks memory in a page. Up
-to 1.10 it threw from `init()`.
+`storage: { type: 'memory' }` (a `storageInstance` wins over `storage`). `{ type: 'auto' }` picks memory in a page. On
+Vercel's edge runtime, which gets the browser build, it picks Upstash when `UPSTASH_REDIS_REST_URL` and
+`UPSTASH_REDIS_REST_TOKEN` are set, else memory: it passes over `REDIS_URL` with a warning. Up to 1.10 a refused type
+threw from `init()`.
 
 A build (`frontmcp build`) reads the server without opening the approval store or the webhook challenge store: a
 `storage` on Redis connects to nothing and one on SQLite writes no file until the server starts. Up to 1.10 the build

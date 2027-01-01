@@ -240,23 +240,20 @@ describe('CodeCall tool descriptions follow the effective config', () => {
       expect(description).toContain('- minRelevanceScore?: number (default 0.1)');
     });
 
-    it('gives codecall.execute the limits of the secure preset', async () => {
+    it('gives codecall.execute the limits a first script can reach, and leaves the others to the errors', async () => {
       const description = await listedDescription(server(), 'codecall.execute');
 
-      expect(lineStartingWith(description, 'LIMITS:')).toBe(
-        'LIMITS: 10000 iterations per loop, 3.5s timeout, 5000 tool calls, 30 calls to one tool per 2s (parallel() included), 2000 values (array items and object keys, at every depth) in each tool result and in the return value',
-      );
+      expect(lineStartingWith(description, 'LIMITS:')).toBe('LIMITS: 3.5s, 30 calls to one tool per 2s');
+      expect(description).not.toMatch(/ERRORS:|STATUS:|PAUSED:|codecall\.resume/);
     });
 
-    it('tells codecall.execute which globals scripts lack, and what to use instead', async () => {
+    it('tells codecall.execute what a script may not use, with what to use instead', async () => {
       const description = await listedDescription(server(), 'codecall.execute');
 
-      expect(lineStartingWith(description, 'NOT AVAILABLE:')).toBe(
-        'NOT AVAILABLE: WeakMap, WeakSet, Symbol, RegExp, Promise, structuredClone, regex literals. ' +
-          'Use Map, Set, plain objects and arrays, parallel(items, fn) for Promise.all.',
+      expect(lineStartingWith(description, 'BLOCKED:')).toBe(
+        'BLOCKED: for (;;), while, function (use arrow functions), regex (use string methods), ' +
+          'Promise (use parallel(items, fn)), console (use mcpLog(level, message)), require, fetch, setTimeout',
       );
-      expect(lineStartingWith(description, 'ERRORS:')).toContain('RESULT_TOO_LARGE');
-      expect(description).not.toMatch(/throw a string|instead of (Map|Set)|Set, Map,/);
     });
   });
 
@@ -280,12 +277,10 @@ describe('CodeCall tool descriptions follow the effective config', () => {
     it('gives codecall.execute the configured limits, loops and disabled globals', async () => {
       const description = await listedDescription(server(), 'codecall.execute');
 
-      expect(lineStartingWith(description, 'LIMITS:')).toBe(
-        'LIMITS: 10000 iterations per loop, 1.2s timeout, 40 tool calls, 20 calls to one tool per 2s (parallel() included), 2000 values (array items and object keys, at every depth) in each tool result and in the return value',
-      );
+      expect(lineStartingWith(description, 'LIMITS:')).toBe('LIMITS: 1.2s, 20 calls to one tool per 2s');
       expect(lineStartingWith(description, 'ALLOWED:')).toMatch(/^ALLOWED: for, for-of,/);
-      expect(lineStartingWith(description, 'ALLOWED:')).not.toContain('JSON.*');
-      expect(lineStartingWith(description, 'BLOCKED:')).toContain('JSON');
+      expect(lineStartingWith(description, 'ALLOWED:')).not.toContain('JSON');
+      expect(lineStartingWith(description, 'BLOCKED:')).toMatch(/^BLOCKED: while, .*, JSON$/);
     });
   });
 });
@@ -326,21 +321,22 @@ describe('CodeCall vm.disabledGlobals and vm.disabledBuiltins', () => {
     expect(JSON.stringify(outcome.error)).toContain('parseInt is disabled by vm.disabledBuiltins');
   });
 
-  it.each(['Reflect', 'Proxy', 'globalThis'])(
-    'refuses a script that names %s, which neither list holds',
-    async (name) => {
-      const outcome = await runScript(server(), `const kind = typeof ${name};\nreturn kind;`);
+  it.each([
+    ['Reflect', 'use Object.keys(value) and value[key]'],
+    ['Proxy', 'use a plain object'],
+    ['globalThis', 'use names declared with const or let'],
+  ])('refuses a script that names %s, which neither list holds', async (name, instead) => {
+    const outcome = await runScript(server(), `const kind = typeof ${name};\nreturn kind;`);
 
-      expect(outcome).toEqual({
-        status: 'illegal_access',
-        runId: expect.any(String),
-        error: {
-          message: `AgentScript validation failed:\nDISALLOWED_IDENTIFIER (line 1): ${name} is not available in CodeCall scripts`,
-          kind: 'IllegalBuiltinAccess',
-        },
-      });
-    },
-  );
+    expect(outcome).toEqual({
+      status: 'illegal_access',
+      runId: expect.any(String),
+      error: {
+        message: `AgentScript validation failed:\nDISALLOWED_IDENTIFIER (line 1): ${name} is not available in CodeCall scripts; ${instead}`,
+        kind: 'IllegalBuiltinAccess',
+      },
+    });
+  });
 
   it('still reads a field with a disabled name', async () => {
     const outcome = await runScript(server(), 'const formats = { JSON: "json" };\nreturn formats.JSON;');
