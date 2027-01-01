@@ -9,6 +9,8 @@ export interface RequestLifetime {
 }
 
 export interface RequestExportQueueOptions {
+  /** Names the export in what is printed. */
+  name: string;
   request: RequestLifetime;
   /** Sends records, each written out as JSON. */
   send(records: string[]): Promise<SendResult>;
@@ -42,7 +44,13 @@ interface ExportAttempt {
 
 const QUIET_MS = 100;
 const RETRY_PAUSE_MS = 5_000;
-const MAX_CHARACTERS = 8_000_000;
+/** The most characters kept for a collector, those being sent included. */
+export const MAX_KEPT_CHARACTERS = 8_000_000;
+
+export function reportDropped(name: string, maxRecords: number, dropped: number): void {
+  const limits = `${maxRecords} entries or ${MAX_KEPT_CHARACTERS} characters`;
+  console.error(`[${name}] More than ${limits} waited for the collector: ${dropped} entries dropped`);
+}
 
 /**
  * Records that each request of a Worker sends itself: once it recorded nothing more for a moment, which is after its
@@ -55,10 +63,15 @@ export class RequestExportQueue {
   private readonly openBatches = new WeakMap<object, RequestBatch>();
   private readonly attempts = new Set<ExportAttempt>();
   private retryAt = 0;
+  private dropped = 0;
 
   constructor(private readonly options: RequestExportQueueOptions) {}
 
   add(json: string): void {
+    if (json.length > MAX_KEPT_CHARACTERS - this.underWay().characters) {
+      this.dropped++;
+      return;
+    }
     const request = this.options.request.current();
     const open = request && this.openBatches.get(request);
     const batch = open ?? (request && { records: 0, startedAt: Date.now(), isOpen: true });
@@ -80,7 +93,7 @@ export class RequestExportQueue {
 
   private async send(records: QueuedRecord[]): Promise<void> {
     this.characters = charactersOf(this.queued);
-    if (records.length === 0) return;
+    if (records.length === 0) return this.reportDropped();
 
     const characters = charactersOf(records);
     const attempt = { records: records.length, characters, until: Date.now() + SEND_LIMIT_MS };
@@ -95,6 +108,13 @@ export class RequestExportQueue {
     this.queued = [...kept, ...this.queued];
     this.characters += charactersOf(kept);
     this.dropOldest();
+    this.reportDropped();
+  }
+
+  private reportDropped(): void {
+    if (this.dropped === 0) return;
+    reportDropped(this.options.name, this.options.maxRecords, this.dropped);
+    this.dropped = 0;
   }
 
   /** Whether a running request sends the record itself. One that was cut off never closes its batch. */
@@ -102,24 +122,31 @@ export class RequestExportQueue {
     return batch !== undefined && batch.isOpen && Date.now() - batch.startedAt <= this.options.maxWaitMs + QUIET_MS;
   }
 
-  private dropOldest(): void {
-    let records = this.queued.length;
-    let characters = this.characters;
+  private underWay(): { records: number; characters: number } {
+    const total = { records: 0, characters: 0 };
     for (const attempt of this.attempts) {
       if (attempt.until < Date.now()) this.attempts.delete(attempt);
       else {
-        records += attempt.records;
-        characters += attempt.characters;
+        total.records += attempt.records;
+        total.characters += attempt.characters;
       }
     }
+    return total;
+  }
+
+  private dropOldest(): void {
+    const underWay = this.underWay();
+    let records = this.queued.length + underWay.records;
+    let characters = this.characters + underWay.characters;
     let dropped = 0;
-    while (dropped < this.queued.length && (records > this.options.maxRecords || characters > MAX_CHARACTERS)) {
+    while (dropped < this.queued.length && (records > this.options.maxRecords || characters > MAX_KEPT_CHARACTERS)) {
       const { length } = this.queued[dropped++].json;
       records--;
       characters -= length;
       this.characters -= length;
     }
     if (dropped > 0) this.queued.splice(0, dropped);
+    this.dropped += dropped;
   }
 
   private async sendWhenQuiet(request: object, batch: RequestBatch): Promise<void> {

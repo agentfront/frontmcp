@@ -14,6 +14,38 @@ import {
 
 import { redactSecrets } from '@frontmcp/utils';
 
+import { FrontMcpAttributes, McpAttributes } from '../otel.types';
+
+export const MAX_NAME_CHARACTERS = 200;
+const MAX_CALLER_TEXT_CHARACTERS = 4_000;
+const MAX_TEXT_CHARACTERS = 32_768;
+
+/** The attributes with a name or URI that a caller sent. */
+const CALLER_TEXT_ATTRIBUTES = new Set<string>([
+  FrontMcpAttributes.TOOL_NAME,
+  FrontMcpAttributes.PROMPT_NAME,
+  FrontMcpAttributes.RESOURCE_NAME,
+  FrontMcpAttributes.RESOURCE_URI,
+  McpAttributes.RESOURCE_URI,
+  McpAttributes.COMPONENT_KEY,
+]);
+
+/** The start of a text, and its length where that is not all: a copy, so that nothing keeps the whole text. */
+export function startOf(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  const copy = new TextDecoder().decode(new TextEncoder().encode(text.slice(0, limit)));
+  return `${copy}... (${text.length} characters)`;
+}
+
+function limitedAttributes(attributes: StartSpanOptions['attributes'] = {}): StartSpanOptions['attributes'] {
+  return Object.fromEntries(
+    Object.entries(attributes).map(([key, value]) => {
+      const limit = CALLER_TEXT_ATTRIBUTES.has(key) ? MAX_CALLER_TEXT_CHARACTERS : MAX_TEXT_CHARACTERS;
+      return [key, typeof value === 'string' ? startOf(value, limit) : value];
+    }),
+  );
+}
+
 /**
  * Options for starting a span.
  */
@@ -40,10 +72,10 @@ export function startSpan(tracer: Tracer, options: StartSpanOptions): { span: Sp
   const parentCtx = options.parentContext ?? otelContext.active();
 
   const span = tracer.startSpan(
-    options.name,
+    startOf(options.name, MAX_NAME_CHARACTERS),
     {
       kind: options.kind ?? SpanKind.INTERNAL,
-      attributes: options.attributes,
+      attributes: limitedAttributes(options.attributes),
     },
     parentCtx,
   );
@@ -61,20 +93,32 @@ export function endSpanOk(span: Span): void {
   span.end();
 }
 
+/** What a span records of an error. */
+export interface SpanFailure {
+  name?: string;
+  message: string;
+  code?: string | number;
+  stack?: string;
+}
+
+/**
+ * Gives a span the status of an error, and an `exception` event unless the error is a text. Texts listed in `redacted`
+ * are left out of the message and the stack.
+ */
+export function failSpan(span: Span, error: SpanFailure | string, redacted: readonly string[] = []): void {
+  const shown = (text: unknown) => startOf(redactSecrets(String(text), redacted) as string, MAX_CALLER_TEXT_CHARACTERS);
+  const isText = typeof error === 'string';
+  const message = shown(isText ? error : (error.message ?? ''));
+  span.setStatus({ code: SpanStatusCode.ERROR, message });
+  if (isText) return;
+  span.recordException({ name: error.name, code: error.code, message, stack: error.stack && shown(error.stack) });
+}
+
 /**
  * End a span with error status. Texts listed in `redacted` are left out of the message and the stack.
  */
 export function endSpanError(span: Span, error: Error | string, redacted: readonly string[] = []): void {
-  const message = redactSecrets(typeof error === 'string' ? error : error.message, redacted) as string;
-
-  span.setStatus({ code: SpanStatusCode.ERROR, message });
-
-  if (error instanceof Error) {
-    const { name, code } = error as NodeJS.ErrnoException;
-    const stack = redactSecrets(error.stack, redacted) as string | undefined;
-    span.recordException({ name, code, message, stack });
-  }
-
+  failSpan(span, error, redacted);
   span.end();
 }
 

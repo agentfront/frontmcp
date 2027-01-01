@@ -260,6 +260,21 @@ describe('TelemetrySpan', () => {
     expect(exported.events.length).toBeGreaterThanOrEqual(1);
   });
 
+  it('records the start of a long error, and keeps what the tool sets as it is', () => {
+    const long = 'x'.repeat(40_000);
+    const accessor = new TelemetryAccessor(makeCtx());
+    accessor.startSpan('one', { note: long }).recordError(new Error(long)).end();
+    accessor.startSpan('two').endWithError(new Error(long));
+
+    const shown = `${'x'.repeat(4_000)}... (40000 characters)`;
+    const spans = exporter.getFinishedSpans();
+    expect(spans[0].attributes['note']).toBe(long);
+    for (const { status, events } of spans) {
+      expect(status).toEqual({ code: SpanStatusCode.ERROR, message: shown });
+      expect(events[0].attributes?.['exception.message']).toBe(shown);
+    }
+  });
+
   it('should support endWithError with string', () => {
     const accessor = new TelemetryAccessor(makeCtx());
     const span = accessor.startSpan('err');

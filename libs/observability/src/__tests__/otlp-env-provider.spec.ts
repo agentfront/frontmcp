@@ -5,15 +5,19 @@
  */
 import { trace } from '@opentelemetry/api';
 
+import { createRequestStore } from '@frontmcp/utils';
+
 import { registerOtlpTracerProviderFromEnv } from '../otel';
 
 const exported: string[] = [];
+let onExport: () => void = () => undefined;
 
 jest.mock(
   '@opentelemetry/exporter-trace-otlp-http',
   () => ({
     OTLPTraceExporter: class {
       export(spans: Array<{ name: string }>, done: (result: { code: number }) => void) {
+        onExport();
         exported.push(...spans.map((span) => span.name));
         done({ code: 0 });
       }
@@ -29,6 +33,7 @@ describe('registerOtlpTracerProviderFromEnv', () => {
   afterEach(() => {
     trace.disable();
     exported.length = 0;
+    onExport = () => undefined;
     delete process.env['OTEL_TRACES_SAMPLER'];
     delete process.env['OTEL_TRACES_SAMPLER_ARG'];
   });
@@ -39,6 +44,17 @@ describe('registerOtlpTracerProviderFromEnv', () => {
     trace.getTracer('frontmcp').startSpan('tool get_weather').end();
 
     expect(exported).toEqual(['tool get_weather']);
+  });
+
+  it('exports outside the request that ended the span, and does not hold on to it', () => {
+    const store = createRequestStore<object>();
+    onExport = () => seen.push(store.getStore());
+    const seen: unknown[] = [];
+    registerOtlpTracerProviderFromEnv();
+
+    store.run({ body: 'large' }, () => trace.getTracer('frontmcp').startSpan('tool get_weather').end());
+
+    expect(seen).toEqual([undefined]);
   });
 
   it.each([

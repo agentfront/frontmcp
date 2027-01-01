@@ -11,7 +11,7 @@
 import * as otelApi from '@opentelemetry/api';
 import type { SpanProcessor } from '@opentelemetry/sdk-trace';
 
-import { isEdgeRuntime, registerOptionalModule, requireOptionalModule } from '@frontmcp/utils';
+import { isEdgeRuntime, registerOptionalModule, requireOptionalModule, runOutsideRequest } from '@frontmcp/utils';
 
 import { exportAddress, type RequestLifetime } from '../otlp';
 import type { OTelSetupOptions } from './otel.types';
@@ -186,5 +186,9 @@ function eachSpanProcessor(sdkTrace: typeof import('@opentelemetry/sdk-trace')):
   const { OTLPTraceExporter } = require(OTLP_TRACE_EXPORTER_PACKAGE) as {
     OTLPTraceExporter: new () => unknown;
   };
-  return new sdkTrace.SimpleSpanProcessor({ exporter: new OTLPTraceExporter() as never });
+  const processor = new sdkTrace.SimpleSpanProcessor({ exporter: new OTLPTraceExporter() as never });
+  const exportSpan = processor.onEnd.bind(processor);
+  // Exports run outside the request of the span
+  processor.onEnd = (span) => runOutsideRequest(() => exportSpan(span));
+  return processor;
 }

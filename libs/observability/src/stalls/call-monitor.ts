@@ -1,6 +1,7 @@
 import { FlowHooksOf, registerWorkTracker, ResourceHook, ToolHook } from '@frontmcp/sdk';
 
 import { DevEventStream, IpcDevEventSink, JsonlFileSink, type DevEventSink } from '../dev-events/dev-event-stream';
+import { MAX_NAME_CHARACTERS, startOf } from '../otel/spans/span.utils';
 import { flowFailureOf, sessionTracingId } from '../plugin/observability.hooks';
 import type { ResolvedDevEventsOptions, ResolvedStallOptions } from '../plugin/observability.options';
 import { createCounter, type TelemetryCounter } from '../telemetry/telemetry.counters';
@@ -41,10 +42,10 @@ function resolvedEntryOf(flow: CallFlowContext, method: CallMethod): string | un
   return flow.state?.prompt?.fullName;
 }
 
-/** The entry's full name, else the name a tool call or prompt get asked for; a URI asked for is input, so never it. */
+/** The entry's full name, else the start of the name a tool call or prompt get asked for; a URI asked for is input, so never it. */
 function reportedEntryOf(flow: CallFlowContext, method: CallMethod): string {
   const requested = method === 'tools/call' ? flow.toolName : method === 'prompts/get' ? flow.promptName : undefined;
-  return resolvedEntryOf(flow, method) ?? requested ?? '';
+  return resolvedEntryOf(flow, method) ?? startOf(requested ?? '', MAX_NAME_CHARACTERS);
 }
 
 function sessionOf(flow: CallFlowContext): { session?: string } {

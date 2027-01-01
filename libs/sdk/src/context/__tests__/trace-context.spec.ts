@@ -85,6 +85,15 @@ describe('parseTraceContext', () => {
       expect(ctx.parentId).toHaveLength(16);
     });
 
+    it('should generate new context for flags that are not two hex digits', () => {
+      for (const flags of ['1', '001', '0g', '']) {
+        const ctx = parseTraceContext({ traceparent: `00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-${flags}` });
+
+        expect(ctx.traceId).not.toBe('0af7651916cd43dd8448eb211c80319c');
+        expect(ctx.traceFlags).toBe(1);
+      }
+    });
+
     it('should generate new context for invalid trace ID (wrong length)', () => {
       const headers = {
         traceparent: '00-0af765-b7ad6b7169203331-01', // trace ID too short

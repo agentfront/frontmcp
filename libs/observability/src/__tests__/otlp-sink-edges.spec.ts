@@ -1,3 +1,5 @@
+import { createRequestStore } from '@frontmcp/utils';
+
 import { OtlpSink } from '../logging/sinks/otlp.sink';
 import type { StructuredLogEntry } from '../logging/structured-log.types';
 
@@ -9,6 +11,37 @@ function makeEntry(overrides?: Partial<StructuredLogEntry>): StructuredLogEntry 
     message: 'test message',
     ...overrides,
   };
+}
+
+interface ExportedRecord {
+  body: { stringValue: string };
+  attributes: Array<{ key: string; value: { stringValue?: string } }>;
+  droppedAttributesCount?: number;
+}
+
+/** An entry of a million characters. */
+const largeEntry = (message: string) =>
+  makeEntry({
+    message,
+    attributes: Object.fromEntries(Array.from({ length: 30 }, (_, index) => [`a${index}`, 'x'.repeat(33_000)])),
+  });
+
+const recordsIn = (body: string): ExportedRecord[] => JSON.parse(body).resourceLogs[0].scopeLogs[0].logRecords;
+
+/** The messages of each export. */
+const messagesOf = (fetchSpy: jest.SpyInstance): string[][] =>
+  fetchSpy.mock.calls.map(([, { body }]) => recordsIn(body).map((record) => record.body.stringValue));
+
+const droppedCountIn = (consoleErrSpy: jest.SpyInstance): number =>
+  consoleErrSpy.mock.calls
+    .map(([line]) => Number(/waited for the collector: (\d+) entries dropped$/.exec(line)?.[1] ?? 0))
+    .reduce((total, count) => total + count, 0);
+
+async function recordsOf(fetchSpy: jest.SpyInstance, entry: StructuredLogEntry): Promise<ExportedRecord[]> {
+  const sink = new OtlpSink({ endpoint: 'http://localhost:4318', flushIntervalMs: 0 });
+  sink.write(entry);
+  await sink.close();
+  return recordsIn(fetchSpy.mock.calls[0][1].body);
 }
 
 describe('OtlpSink (edges)', () => {
@@ -225,9 +258,159 @@ describe('OtlpSink (edges)', () => {
     for (let i = 0; i < 5; i++) {
       sink.write(makeEntry({ message: `m${i}` }));
     }
-    const batch = (sink as unknown as { batch: Array<{ body: { stringValue: string } }> }).batch;
-    expect(batch).toHaveLength(3);
-    expect(batch.map(({ body }) => body.stringValue)).toEqual(['m2', 'm3', 'm4']);
+    await sink.flush();
+    expect(messagesOf(fetchSpy)).toEqual([['m2', 'm3', 'm4']]);
+    expect(consoleErrSpy.mock.calls).toEqual([
+      ['[OtlpSink] More than 3 entries or 8000000 characters waited for the collector: 2 entries dropped'],
+    ]);
+  });
+
+  it('keeps 8 million characters while the collector does not answer, those under way included', async () => {
+    const answers: Array<() => void> = [];
+    fetchSpy.mockImplementation(() => new Promise((resolve) => answers.push(() => resolve(new Response('{}')))));
+    const sink = new OtlpSink({ endpoint: 'http://localhost:4318', flushIntervalMs: 0, batchSize: 2 });
+    for (let index = 0; index < 100; index++) sink.write(largeEntry(`m${index}`));
+    expect(answers.length).toBeGreaterThan(1);
+
+    fetchSpy.mockImplementation(async () => new Response('{}'));
+    const waiting = sink.flush();
+    answers.forEach((answer) => answer());
+    await waiting;
+    await sink.close();
+
+    const sent = messagesOf(fetchSpy).flat();
+    const characters = fetchSpy.mock.calls.reduce((total, [, { body }]) => total + body.length, 0);
+    expect(characters).toBeGreaterThan(6_000_000);
+    expect(characters).toBeLessThan(8_100_000);
+    expect(droppedCountIn(consoleErrSpy)).toBe(100 - sent.length);
+  });
+
+  it('has room again for what the collector took, or refused for good', async () => {
+    const sink = new OtlpSink({ endpoint: 'http://localhost:4318', flushIntervalMs: 0 });
+    for (let round = 0; round < 6; round++) {
+      fetchSpy.mockImplementation(async () => new Response('', { status: round % 2 ? 200 : 400 }));
+      for (let index = 0; index < 4; index++) sink.write(largeEntry(`${round}-${index}`));
+      await sink.flush();
+    }
+    expect(messagesOf(fetchSpy).flat()).toHaveLength(24);
+    expect(droppedCountIn(consoleErrSpy)).toBe(0);
+  });
+
+  it('counts an entry once, however often the collector is not reached', async () => {
+    fetchSpy.mockRejectedValue(new Error('connection refused'));
+    const sink = new OtlpSink({ endpoint: 'http://localhost:4318', flushIntervalMs: 0 });
+    for (let index = 0; index < 4; index++) sink.write(largeEntry(`m${index}`));
+    for (let round = 0; round < 10; round++) await sink.flush();
+
+    fetchSpy.mockClear();
+    fetchSpy.mockImplementation(async () => new Response('{}'));
+    await sink.close();
+    expect(messagesOf(fetchSpy).flat()).toEqual(['m0', 'm1', 'm2', 'm3']);
+    expect(droppedCountIn(consoleErrSpy)).toBe(0);
+  });
+
+  it('leaves out only the entry that is larger than all it keeps', async () => {
+    const attributes = Object.fromEntries(
+      Array.from({ length: 128 }, (_, index) => [`a${index}`, '\u0001'.repeat(32_768)]),
+    );
+    const sink = new OtlpSink({ endpoint: 'http://localhost:4318', flushIntervalMs: 0 });
+    sink.write(makeEntry({ message: 'before' }));
+    sink.write(makeEntry({ message: 'too large', attributes }));
+    await sink.close();
+    expect(messagesOf(fetchSpy)).toEqual([['before']]);
+    expect(droppedCountIn(consoleErrSpy)).toBe(1);
+  });
+
+  it('leaves out only the entry that has no room beside those under way', async () => {
+    let answer: () => void = () => undefined;
+    fetchSpy.mockImplementationOnce(() => new Promise((resolve) => (answer = () => resolve(new Response('{}')))));
+    const sink = new OtlpSink({ endpoint: 'http://localhost:4318', flushIntervalMs: 0, batchSize: 8 });
+    for (let index = 0; index < 8; index++) sink.write(largeEntry(`m${index}`));
+    ['a', 'b', 'c'].forEach((message) => sink.write(makeEntry({ message })));
+    sink.write(largeEntry('no room'));
+
+    answer();
+    await sink.close();
+    expect(messagesOf(fetchSpy).flat().sort()).toEqual(['a', 'b', 'c', 'm0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7']);
+    expect(droppedCountIn(consoleErrSpy)).toBe(1);
+  });
+
+  it('reports a dropped entry with the next export, also when nothing waits', async () => {
+    const attributes = Object.fromEntries(
+      Array.from({ length: 128 }, (_, index) => [`a${index}`, '\u0001'.repeat(32_768)]),
+    );
+    const sink = new OtlpSink({ endpoint: 'http://localhost:4318', flushIntervalMs: 0 });
+    sink.write(makeEntry({ message: 'too large', attributes }));
+    await sink.flush();
+    expect(droppedCountIn(consoleErrSpy)).toBe(1);
+  });
+
+  it('exports up to 128 attributes of an entry, and the number of the others', async () => {
+    const attributes = Object.fromEntries(Array.from({ length: 130 }, (_, index) => [`a${index}`, index]));
+    const [record] = await recordsOf(fetchSpy, makeEntry({ attributes }));
+    expect(record.attributes.map(({ key }) => key)).toEqual(Object.keys(attributes).slice(0, 128));
+    expect(record.droppedAttributesCount).toBe(2);
+  });
+
+  it('exports at most 32,768 characters of each text', async () => {
+    const long = 'x'.repeat(40_000);
+    const [record] = await recordsOf(
+      fetchSpy,
+      makeEntry({
+        message: long,
+        prefix: long,
+        flow_name: long,
+        error: { type: long, message: long, stack: long, code: long, error_id: long },
+        attributes: { [long]: long, list: [long] },
+      }),
+    );
+    const texts = [record.body, ...record.attributes.map(({ value }) => value)].map(({ stringValue }) => stringValue);
+    expect(texts).toHaveLength(10);
+    expect(texts.map((text) => text?.length)).toEqual(texts.map(() => 32_768));
+    expect(Math.max(...record.attributes.map(({ key }) => key.length))).toBe(32_768);
+  });
+
+  it('leaves a field out that OTLP has no form for, and exports the entry', async () => {
+    const looped: Record<string, unknown> = {};
+    looped['self'] = looped;
+    const [record] = await recordsOf(
+      fetchSpy,
+      makeEntry({
+        timestamp: 'yesterday',
+        severity_number: 99,
+        trace_id: 'abc',
+        span_id: 'def',
+        trace_flags: 256,
+        elapsed_ms: 'soon' as never,
+        attributes: { looped, count: 10n },
+      }),
+    );
+    expect(record).toEqual({
+      severityText: 'INFO',
+      body: { stringValue: 'test message' },
+      attributes: [
+        { key: 'looped', value: { stringValue: '[not JSON]' } },
+        { key: 'count', value: { stringValue: '10' } },
+      ],
+    });
+  });
+
+  it('exports outside the request that wrote the last entry, and does not hold on to it', async () => {
+    const store = createRequestStore<object>();
+    const seen: unknown[] = [];
+    fetchSpy.mockImplementation(async () => {
+      await Promise.resolve();
+      seen.push(store.getStore());
+      return new Response('{}');
+    });
+    const sink = new OtlpSink({ endpoint: 'http://localhost:4318', flushIntervalMs: 0, batchSize: 1 });
+    await store.run({ body: 'large' }, async () => {
+      sink.write(makeEntry());
+      await sink.flush();
+      expect(store.getStore()).toBeDefined();
+    });
+    await sink.close();
+    expect(seen).toEqual([undefined]);
   });
 
   it('encodes elapsed_ms as a double when not an integer', async () => {
