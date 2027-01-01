@@ -26,7 +26,7 @@ export function otlpText(text: string): string {
 
 /** Any other value as JSON. */
 export function otlpJson(value: unknown): string {
-  if (typeof value === 'bigint') return String(value);
+  if (typeof value === 'bigint') return otlpText(String(value));
   try {
     return otlpText(JSON.stringify(value) ?? '');
   } catch {
