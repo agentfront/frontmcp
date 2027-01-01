@@ -34,8 +34,13 @@ class CiReportResultsReporter {
     const project = process.env.NX_TASK_TARGET_PROJECT ?? path.basename(rootDir);
     const file = path.join(dir, `${project}${shard ? `-shard-${shard.shardIndex}` : ''}.json`);
     const summary = summarizeRun(results, process.env.GITHUB_WORKSPACE ?? process.cwd());
+    const write = (succeeded) => fs.writeFileSync(file, JSON.stringify({ project, succeeded, ...summary }));
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ project, ...summary }));
+    write(false);
+    // Jest sets the success after its reporters ran: missing coverage and a teardown that throws count too
+    process.once('exit', (code) => {
+      if (code === 0 && results.success) write(true);
+    });
   }
 }
 
