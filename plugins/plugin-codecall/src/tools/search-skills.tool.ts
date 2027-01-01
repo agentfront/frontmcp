@@ -1,9 +1,8 @@
 // file: libs/plugins/src/codecall/tools/search-skills.tool.ts
 
-import { filterServableSkills, isAppOnlyTool, Tool, ToolContext, type ToolEntry } from '@frontmcp/sdk';
+import { filterServableSkills, isAppOnlyTool, skillsServedTo, Tool, ToolContext, type ToolEntry } from '@frontmcp/sdk';
 
 import { resolveCodeCallTool } from '../security';
-import { skillsDiscoverableByAuthorities } from '../security/codecall-discovery-authorities';
 import {
   searchSkillsToolDescription,
   searchSkillsToolInputSchema,
@@ -59,13 +58,15 @@ export default class SearchSkillsTool extends ToolContext {
     // checks against `executableSet`, which also drops hidden-executable
     // skills that the underlying `registry.search()` might still surface.
     // To search hidden skills, callers should use the SDK directly.
-    // The skills' authorities and the `skills:filter` flow (feature flags, for one) drop what the caller may not see,
-    // like every skill surface.
+    // The apps the caller's token was granted, the skills' authorities and the `skills:filter` flow (feature flags, for
+    // one) drop what the caller may not see, like every skill surface. MCP does not serve a skill for HTTP only.
     const executableSkills = await filterServableSkills(
       this.scope,
-      await skillsDiscoverableByAuthorities(this.scope, skillRegistry.getExecutableSkills(), this.authInfo),
+      await skillsServedTo(this.scope, skillRegistry.getExecutableSkills({ visibility: 'mcp' }), this.authInfo, 'list'),
     );
+    // The `name` of an entry is the skill's id, where it has one of its own
     const executableSet = new Set(executableSkills.map((s) => s.name));
+    const knownNames = new Set(executableSkills.flatMap((s) => [s.name, s.metadata.name]));
     const totalExecutableSkills = executableSkills.length;
 
     const warnings: SearchSkillsToolOutput['warnings'] = [];
@@ -73,7 +74,7 @@ export default class SearchSkillsTool extends ToolContext {
     // Validate the excludeSkillNames input — if a caller excludes a skill
     // that doesn't exist, surface it as a warning rather than silently
     // ignoring (parity with the existing search.tool.ts behaviour).
-    const nonExistentExcluded = excludeSkillNames.filter((n) => !executableSet.has(n));
+    const nonExistentExcluded = excludeSkillNames.filter((n) => !knownNames.has(n));
     if (nonExistentExcluded.length > 0) {
       warnings.push({
         type: 'excluded_skill_not_found',
@@ -104,10 +105,11 @@ export default class SearchSkillsTool extends ToolContext {
 
         // Restrict to executable skills (the registry's search returns ALL
         // skills regardless of executable/knowledge-only kind).
-        if (!executableSet.has(name)) continue;
+        const id = result.metadata.id ?? name;
+        if (!executableSet.has(id)) continue;
 
         // Honour caller exclusions.
-        if (excludedSet.has(name)) continue;
+        if (excludedSet.has(name) || excludedSet.has(id)) continue;
 
         // Filter by minRelevanceScore — the registry storage providers
         // honour `minScore` but some implementations may return tied-score

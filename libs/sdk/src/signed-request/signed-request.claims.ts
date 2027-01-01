@@ -2,8 +2,12 @@ import { sha256Hex, StorageNotSupportedError } from '@frontmcp/utils';
 
 import { type FrontMcpLogger, type ScopeEntry } from '../common';
 import { describeThrown } from '../duty/describe-thrown';
-import { isLongLivedProcess } from '../duty/lease-store';
-import { claimsNotShared, claimStorageOf } from '../storage/server-claim-storage';
+import {
+  claimStorageOf,
+  isOneOfSeveralInstances,
+  NO_SHARED_STORE,
+  rememberPerInstance,
+} from '../storage/server-claim-storage';
 import { CLAIM_CLOCK_SKEW_SECONDS, SharedClaims, type OpenClaimStorage } from '../storage/shared-claims';
 import {
   checkWorkflowWebhookSignature,
@@ -38,6 +42,16 @@ export interface SignedRequestEndpoint {
   name: string;
 }
 
+/** The store every instance of the server claims in. */
+export interface SignedRequestClaimStore {
+  open: OpenClaimStorage;
+  /**
+   * Told why the store can't claim, before this process's memory takes its place. Where that is not accepted it throws,
+   * and the requests are refused.
+   */
+  settle: (reason: string) => void;
+}
+
 /**
  * The signed requests a scope's endpoints took, so each one has its effect (a run, a channel message, a published
  * event) at most once: across every instance that shares the store, else within this process. A request is claimed
@@ -48,13 +62,13 @@ export class SignedRequestClaims {
   private readonly inProcess = new Map<string, WorkflowWebhookReplayGuard>();
   private shared?: SharedClaims;
 
-  /** Without `openStore`, claims are kept in this process's memory. */
+  /** Without `store`, claims are kept in this process's memory. */
   constructor(
     private readonly owner: SignedRequestClaimOwner,
-    private readonly logger: Pick<FrontMcpLogger, 'warn' | 'error'>,
-    openStore?: OpenClaimStorage,
+    private readonly logger: Pick<FrontMcpLogger, 'error'>,
+    private readonly store?: SignedRequestClaimStore,
   ) {
-    this.shared = openStore && new SharedClaims(openStore);
+    this.shared = store && new SharedClaims(store.open);
   }
 
   /** Check a request's signature, then claim it; answers why it may have no effect, if so. */
@@ -79,21 +93,27 @@ export class SignedRequestClaims {
       try {
         return (await this.claimInStore(shared, endpoint, signed, nowSeconds)) ? undefined : 'replayed';
       } catch (error) {
-        if (!(error instanceof StorageNotSupportedError)) {
-          this.logger.error(`The store did not claim a signed request: ${describeThrown(error)}`);
+        try {
+          this.claimInProcess(error);
+        } catch (refusal) {
+          this.logger.error(`The store did not claim a signed request: ${describeThrown(refusal)}`);
           return 'unavailable';
         }
-        this.claimInProcess(error);
       }
     }
     return this.guardOf(endpoint).claim(signed.signature, signed.timestamp, nowSeconds);
   }
 
-  /** Claim in memory from now on, since the store has no write that succeeds for one caller only. */
-  private claimInProcess(error: StorageNotSupportedError): void {
+  /**
+   * Claim in memory from now on, where the store has no write for one caller only.
+   *
+   * @throws whatever else the store failed with, and what `settle` refuses it with
+   */
+  private claimInProcess(error: unknown): void {
+    if (!(error instanceof StorageNotSupportedError)) throw error;
     if (!this.shared) return;
+    this.store?.settle(`the store can't claim a request (${error.message})`);
     this.shared = undefined;
-    this.logger.warn(notShared(`the store can't claim a request (${error.message})`));
   }
 
   private claimInStore(
@@ -120,6 +140,8 @@ export class SignedRequestClaims {
   }
 }
 
+const SIGNED_REQUESTS = 'Signed requests to webhook workflows, webhook channels and the events publish endpoint';
+
 const claimsByScope = new WeakMap<ScopeEntry, SignedRequestClaims>();
 
 /** The claims in the server's own store, which every endpoint of the scope shares; made on first use. */
@@ -132,17 +154,11 @@ export function signedRequestClaimsOf(scope: ScopeEntry): SignedRequestClaims {
   return claims;
 }
 
-/** The claims in the server's own store ({@link claimStorageOf}); in memory without one, as the log then says. */
+/** The claims in the server's own store ({@link claimStorageOf}); in memory where {@link rememberPerInstance} allows it. */
 function claimsInServerStore(scope: ScopeEntry): SignedRequestClaims {
-  const { logger } = scope;
   const openStore = claimStorageOf(scope, 'webhook');
-  if (!openStore && !isLongLivedProcess()) logger.warn(notShared('the server has no store its instances share'));
-  return new SignedRequestClaims({ serverName: scope.metadata.info.name, scopeId: scope.id }, logger, openStore);
-}
-
-function notShared(reason: string): string {
-  return claimsNotShared(
-    'Signed requests to webhook workflows, webhook channels and the events publish endpoint',
-    reason,
-  );
+  const settle = (reason: string) => rememberPerInstance(scope, SIGNED_REQUESTS, reason);
+  if (!openStore && isOneOfSeveralInstances()) settle(NO_SHARED_STORE);
+  const owner = { serverName: scope.metadata.info.name, scopeId: scope.id };
+  return new SignedRequestClaims(owner, scope.logger, openStore && { open: openStore, settle });
 }

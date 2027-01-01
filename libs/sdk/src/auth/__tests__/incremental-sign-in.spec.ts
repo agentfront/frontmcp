@@ -34,6 +34,7 @@ import {
 } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { type Scope } from '../../scope/scope.instance';
+import { incrementalTicketAudience } from '../authorized-apps.utils';
 import { INCREMENTAL_OTHER_USER } from '../flows/signin-binding.utils';
 import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 
@@ -137,6 +138,7 @@ function ticketFor(scope: Scope, sub: string, clientId?: string, grantTimes?: Gr
       appId: 'tasks',
       priorAppIds: ['notes'],
       subjectOrigin: 'server',
+      audience: incrementalTicketAudience(scope),
       ...(clientId && { clientId }),
       ...(grantTimes && { grantTimes }),
     },
@@ -293,7 +295,12 @@ describe('incrementalAuth.requireSignIn in local mode', () => {
   it('refuses a ticket for a user a provider named, which the sign-in page cannot sign in', async () => {
     const { server, scope } = await localServer(true);
     const ticket = signIncrementalAuthTicket(
-      { sub: 'user-ada', subjectIssuer: 'https://github.example.com', appId: 'tasks' },
+      {
+        sub: 'user-ada',
+        subjectIssuer: 'https://github.example.com',
+        appId: 'tasks',
+        audience: incrementalTicketAudience(scope),
+      },
       localAuthOf(scope).signingSecret ?? '',
     );
 

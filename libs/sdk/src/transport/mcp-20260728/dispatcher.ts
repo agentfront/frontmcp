@@ -29,6 +29,7 @@ import {
   MRTR_CAPABLE_METHODS,
   resultTextOf,
 } from '../../errors/mcp-answer';
+import { requestTextForLog } from '../../logger/request-text';
 import { type Scope } from '../../scope';
 import { type TaskRecord } from '../../task/task.types';
 import { isToolHiddenFrom } from '../../tool/tool-call-gate';
@@ -432,7 +433,11 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
         ? 'requestState is signed with a per-process key; set VAULT_SECRET (or a JWT_SECRET of 32 bytes) to the ' +
           'same value on every instance so a round can land on any of them'
         : undefined;
-    scope.logger.warn('mcp-20260728: rejected requestState', { method, reason: carried.reason, ...(hint && { hint }) });
+    scope.logger.warn('mcp-20260728: rejected requestState', {
+      method: requestTextForLog(method),
+      reason: carried.reason,
+      ...(hint && { hint }),
+    });
   }
 
   const exchange = new MrtrExchange({

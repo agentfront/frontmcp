@@ -41,6 +41,7 @@ import {
   type ExtAppsJsonRpcRequest,
 } from '../../ext-apps';
 import { applyMachineIdHeader, applyNodeAffinity } from '../../ha/ha-headers';
+import { errorMessageForLog, errorStackForLog, requestTextForLog } from '../../logger/request-text';
 import { type Scope } from '../../scope';
 import { detectSkillsOnlyMode } from '../../skill/skill-mode.utils';
 import { toolCallRefusal } from '../../tool/tool-call-gate';
@@ -321,9 +322,9 @@ function sessionIdForLog(sessionId: unknown): string | undefined {
 }
 
 /** An error's message for the log, with the session id in it cut to {@link sessionIdForLog}. */
-function errorMessageForLog(error: unknown, sessionId: string | undefined): string {
+function sessionErrorForLog(error: unknown, sessionId: string | undefined): string {
   const message = error instanceof Error ? error.message : String(error);
-  return sessionId ? message.replaceAll(sessionId, `${sessionIdForLog(sessionId)}...`) : message;
+  return errorMessageForLog(sessionId ? message.replaceAll(sessionId, `${sessionIdForLog(sessionId)}...`) : message);
 }
 
 const name = 'handle:streamable-http' as const;
@@ -454,12 +455,12 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
       logger.verbose('router: requestType=initialize, method=POST');
     } else if (classification.requestType === 'extApps') {
       const method = (request.body as { method?: string } | undefined)?.method;
-      logger.verbose(`router: requestType=extApps, method=${method}`);
+      logger.verbose(`router: requestType=extApps, method=${requestTextForLog(method)}`);
     } else if (classification.requestType === 'elicitResult') {
       logger.verbose('router: requestType=elicitResult, method=POST');
     } else {
       const method = (request.body as { method?: string } | undefined)?.method;
-      logger.verbose(`router: requestType=message, method=${method}`);
+      logger.verbose(`router: requestType=message, method=${requestTextForLog(method)}`);
     }
   }
 
@@ -554,8 +555,8 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
         throw error;
       }
       logger.error('onInitialize: failed', {
-        error: error instanceof Error ? error.message : String(error),
-        stack: error instanceof Error ? error.stack : undefined,
+        error: errorMessageForLog(error),
+        stack: errorStackForLog(error),
       });
       throw error;
     }
@@ -609,7 +610,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
       } catch (error) {
         logger.warn('onElicitResult: failed to recreate transport from stored session', {
           sessionId: session.id?.slice(0, 20),
-          error: errorMessageForLog(error, session.id),
+          error: sessionErrorForLog(error, session.id),
         });
       }
     }
@@ -666,7 +667,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
       if (transportLookup.recreationError) {
         logger.warn('Failed to recreate transport from stored session', {
           sessionId: session.id?.slice(0, 20),
-          error: errorMessageForLog(transportLookup.recreationError, session.id),
+          error: sessionErrorForLog(transportLookup.recreationError, session.id),
         });
       }
 
@@ -675,8 +676,8 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
         logger.info('Session expired - client should re-initialize', {
           sessionId: session.id?.slice(0, 20),
           tokenHash: sha256Hex(token).slice(0, 12),
-          method: body?.['method'],
-          requestId: body?.['id'],
+          method: requestTextForLog(body?.['method']),
+          requestId: requestTextForLog(body?.['id']),
           mcpSessionId: sessionIdForLog(request.headers?.['mcp-session-id']),
         });
         this.respond(mcpRefusal(new SessionNotFoundError(), { id: requestIdOf(this.rawInput.request.body) }));
@@ -685,8 +686,8 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
         logger.warn('Session not initialized - client attempted request without initializing', {
           sessionId: session.id?.slice(0, 20),
           tokenHash: sha256Hex(token).slice(0, 12),
-          method: body?.['method'],
-          requestId: body?.['id'],
+          method: requestTextForLog(body?.['method']),
+          requestId: requestTextForLog(body?.['id']),
           mcpSessionId: sessionIdForLog(request.headers?.['mcp-session-id']),
           userAgent: (request.headers?.['user-agent'] as string | undefined)?.slice(0, 50),
         });
@@ -706,9 +707,12 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
       if (!(error instanceof FlowControl)) {
         const body = request.body as Record<string, unknown> | undefined;
         logger.error('handleRequest failed', {
-          error: error instanceof Error ? { name: error.name, message: error.message, stack: error.stack } : error,
-          method: body?.['method'],
-          id: body?.['id'],
+          error:
+            error instanceof Error
+              ? { name: error.name, message: errorMessageForLog(error), stack: errorStackForLog(error) }
+              : errorMessageForLog(error),
+          method: requestTextForLog(body?.['method']),
+          id: requestTextForLog(body?.['id']),
           sessionId: session.id?.slice(0, 20),
         });
       }
@@ -754,7 +758,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
         // Log and fall through to 404 logic - transport remains undefined
         logger.warn('Failed to recreate transport from stored session for SSE listener', {
           sessionId: session.id?.slice(0, 20),
-          error: errorMessageForLog(error, session.id),
+          error: sessionErrorForLog(error, session.id),
         });
       }
     }
@@ -788,7 +792,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
 
     if (this.scope.metadata.extApps?.enabled === false) {
       const rpc = request.body as ExtAppsJsonRpcRequest;
-      logger.verbose('onExtApps: ext-apps disabled by config', { method: rpc?.method });
+      logger.verbose('onExtApps: ext-apps disabled by config', { method: requestTextForLog(rpc?.method) });
       if (isNotification) {
         response.status(202).end();
         this.handled();
@@ -805,7 +809,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
 
     logger.verbose('onExtApps: starting', {
       sessionId: session.id?.slice(0, 20),
-      method: (request.body as { method?: string })?.method,
+      method: requestTextForLog((request.body as { method?: string })?.method),
     });
 
     // 1. Try to get existing transport from memory
@@ -836,7 +840,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
       } catch (error) {
         logger.warn('onExtApps: failed to recreate transport from stored session', {
           sessionId: session.id?.slice(0, 20),
-          error: errorMessageForLog(error, session.id),
+          error: sessionErrorForLog(error, session.id),
         });
       }
     }

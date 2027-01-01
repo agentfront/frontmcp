@@ -75,8 +75,9 @@ export function tokenBindingRefusal(
     url: () => dpopRequestUrl(request),
     claimOnce: async (key, ttlMs) => {
       const usedProofs = await claimsOf(scope);
-      const isNew = await usedProofs.take({ key, ttlMs, issuer: claims?.['iss'] });
-      return isNew || request[ServerRequestTokens.admitted] === true;
+      // The host that admitted the request and handed it on claimed the proof, in this store when they share one
+      const claimed = request[ServerRequestTokens.admitted] === true ? `${key} in the session` : key;
+      return usedProofs.take({ key: claimed, ttlMs, issuer: claims?.['iss'] });
     },
   });
 }

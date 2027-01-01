@@ -176,12 +176,10 @@ export abstract class AuthorizationBase implements Authorization {
    * Build URL for progressive/incremental authorization.
    * Used when a tool requires authorization for an app that was skipped during initial auth.
    *
-   * The URL only SKIPS the login step when it carries a valid incremental
-   * ticket (GHSA-2c4g-9c8x-6m8g) — mint one with
-   * {@link signIncrementalAuthTicket} using the server signing secret and pass
-   * it here. Without a ticket the link still works, but the user completes an
-   * ordinary login; `mode=incremental` alone is no longer an authorization
-   * signal and is not emitted.
+   * With a ticket the link adds the app to the user's grant (`incrementalAuth.requireSignIn` says when that needs a
+   * sign-in). Make one with `signIncrementalAuthTicket()`, the server's signing secret and
+   * `audience: incrementalTicketAudience(scope)` of `@frontmcp/sdk`: the server takes a ticket only when it names this
+   * server and endpoint. Without such a ticket the user completes an ordinary sign-in.
    *
    * @param appId - App ID that requires authorization
    * @param baseUrl - Base URL of the server

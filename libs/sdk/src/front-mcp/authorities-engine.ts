@@ -72,6 +72,7 @@ export function authoritiesFromConfig(
       claimsResolver: config['claimsResolver'] as ContextBuilderOptions['claimsResolver'],
       relationshipResolver: config['relationshipResolver'] as ContextBuilderOptions['relationshipResolver'],
       mayIssuerNameTenant: issuerTenantCheck(authOptions, logger),
+      logger,
     }),
     scopeMapping: config['scopeMapping'] as AuthoritiesScopeMapping | undefined,
   };

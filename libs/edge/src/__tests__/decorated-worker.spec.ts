@@ -17,6 +17,8 @@ jest.mock('@frontmcp/sdk', () => {
   return {
     applyProductionThrottle,
     isHostedSessionId: (id: string) => id === 'session-1',
+    // The real one hands the request on from the flow of the Worker, which this spec has not
+    forwardToHostedSession: (forward: unknown) => ({ forward }),
     FrontMcpInstance: {
       createFetchHandler: (...args: unknown[]) => createFetchHandler(...args),
       createForGraph: (...args: unknown[]) => createForGraph(...args),
@@ -149,7 +151,8 @@ describe('createDecoratedWorker', () => {
 
   it('routes requests to the sessions Durable Object binding when sessions are on', async () => {
     createFetchHandler.mockImplementation(async (_config, { sessionRouter }) => {
-      return (request: Request, _ctx: unknown, env: unknown) => sessionRouter(request, env);
+      return async (request: Request, _ctx: unknown, env: unknown) =>
+        (await sessionRouter(request, env)).forward(request);
     });
     const stub = { fetch: jest.fn(async () => new Response('from the session')) };
     const namespace = { idFromName: jest.fn((name: string) => name), get: jest.fn(() => stub) };
@@ -167,7 +170,7 @@ describe('createDecoratedWorker', () => {
   it('keeps no sessions without its binding, which one warning names, until it has it', async () => {
     createFetchHandler.mockImplementation(async (_config, { sessionRouter }) => {
       return async (request: Request, _ctx: unknown, env: unknown) =>
-        (await sessionRouter(request, env)) ?? new Response('served');
+        (await sessionRouter(request, env))?.forward(request) ?? new Response('served');
     });
     const stub = { fetch: jest.fn(async () => new Response('from the session')) };
     const FRONTMCP_SESSIONS = { idFromName: jest.fn((name: string) => name), get: jest.fn(() => stub) };

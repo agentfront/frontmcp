@@ -35,6 +35,7 @@ import {
   writeFile,
   writeFileAtomic,
   writeJSON,
+  type TrustedOwnersSync,
 } from './fs';
 
 describe('FS Utils', () => {
@@ -304,6 +305,29 @@ describe('FS Utils', () => {
       fs.chmodSync(shared, 0o1777);
 
       expect(findReplaceableDirectorySync(path.join(shared, 'app'))?.directory).not.toBe(shared);
+    });
+
+    onPosix('accepts the write access of a trusted group, and a trusted user, but not the access of others', () => {
+      const shared = path.join(tempDir, 'shared');
+      fs.mkdirSync(shared);
+      fs.chmodSync(shared, 0o775);
+      const { uid, gid } = fs.statSync(shared);
+      const found = (trusted: TrustedOwnersSync) => findReplaceableDirectorySync(shared, trusted)?.directory;
+
+      expect(found({})).toBe(shared);
+      expect(found({ isTrustedGroup: (other) => other === gid })).not.toBe(shared);
+      expect(found({ isTrustedGroup: (_gid, directory) => directory !== shared })).toBe(shared);
+      fs.chmodSync(shared, 0o777);
+      expect(found({ isTrustedGroup: () => true })).toBe(shared);
+
+      fs.chmodSync(shared, 0o755);
+      const getuid = jest.spyOn(process, 'getuid').mockReturnValue(uid + 1);
+      try {
+        expect(findReplaceableDirectorySync(shared)).toMatchObject({ directory: shared, ownerUid: uid });
+        expect(found({ isTrustedUser: (other) => other === uid })).not.toBe(shared);
+      } finally {
+        getuid.mockRestore();
+      }
     });
   });
 

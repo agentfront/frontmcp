@@ -4,7 +4,7 @@ export { fetchWithoutRedirect, isRedirectResponse } from './redirect';
 export type { RedirectCandidate } from './redirect';
 export { pinnedFetch } from './pinned-fetch';
 export type { PinnedFetch, PinnedRequestInit } from './pinned-fetch';
-export { validateOutboundUrl } from './outbound-url';
+export { comparableHostname, validateOutboundUrl } from './outbound-url';
 export type { OutboundTargetOptions, OutboundUrlCheck, OutboundUrlProblem } from './outbound-url';
 export {
   OUTBOUND_MAX_REQUEST_BYTES,

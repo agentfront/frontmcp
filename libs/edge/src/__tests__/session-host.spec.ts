@@ -7,8 +7,8 @@ import { createEdgeSessionDurableObject, createEdgeSessionRouter } from '../sess
  * SDK's own suites; here we mock the SDK seams (`buildPersistentWebStandardMcp`,
  * `runHttpRequestFlowWeb`) and `randomUUID` so we can verify the edge-specific
  * WIRING in isolation, without spinning up a server:
- *   - the router forwards to the per-session DO addressed by an `Mcp-Session-Id` it
- *     issued, leaves every other request to the Worker's flow with a transport that
+ *   - the router offers the Worker's flow a transport that forwards to the per-session DO
+ *     addressed by an `Mcp-Session-Id` it issued, leaves every other request to the Worker's flow with a transport that
  *     opens a session, stamps the bridge header, and falls back to stateless
  *     (undefined) when the binding is absent or for CORS preflight;
  *   - the DO bridges `env`, builds its scope + persistent pair once (memoized),
@@ -38,6 +38,10 @@ jest.mock('@frontmcp/sdk', () => {
     describeConfigIssues,
     startupFailureResponse,
     isHostedSessionId: (id: string) => isIssued(id),
+    forwardToHostedSession: (forward: (request: Request) => Promise<Response>) => ({
+      transport: { handleRequest: forward },
+      forward,
+    }),
     openHostedSession: (open: (request: Request, sessionId: string) => Promise<Response>) => ({
       transport: { handleRequest: (request: Request) => open(request, 'issued-1') },
     }),
@@ -105,18 +109,26 @@ describe('createEdgeSessionRouter', () => {
     expect(ns.lastRequest?.headers.get(SESSION_ID_HEADER)).toBe('issued-1');
   });
 
-  it('reuses an existing Mcp-Session-Id to address the same DO', async () => {
+  it('addresses the DO of an existing Mcp-Session-Id once the flow of the Worker forwards the request', async () => {
     const router = createEdgeSessionRouter('FRONTMCP_SESSIONS');
     const ns = fakeNamespace();
     const request = new Request('https://w.example.com/mcp', {
       method: 'POST',
-      headers: { 'mcp-session-id': 'issued-7' },
+      headers: { 'mcp-session-id': 'issued-7', 'x-frontmcp-session-opened': 'true' },
     });
 
-    await router(request, { FRONTMCP_SESSIONS: ns.binding });
+    const pair = (await router(request, { FRONTMCP_SESSIONS: ns.binding })) as {
+      forward(request: Request): Promise<Response>;
+    };
+    expect(ns.binding.get).not.toHaveBeenCalled();
 
+    expect((await pair.forward(request)).status).toBe(200);
     expect(ns.idFromNameCalls).toEqual(['issued-7']);
-    expect(ns.lastRequest?.headers.get(SESSION_ID_HEADER)).toBe('issued-7');
+    expect(Object.fromEntries(ns.lastRequest?.headers ?? [])).toMatchObject({
+      [SESSION_ID_HEADER]: 'issued-7',
+      'x-frontmcp-session-opened': 'false',
+      'x-frontmcp-session-admitted': 'true',
+    });
   });
 
   it('falls back to stateless (undefined) when the binding is absent', async () => {
@@ -200,6 +212,7 @@ describe('createEdgeSessionDurableObject', () => {
       env,
       persistent: { __pair: true },
       isAdmitted: false,
+      isCounted: false,
     });
 
     // Second request reuses the memoized scope + pair (built once).

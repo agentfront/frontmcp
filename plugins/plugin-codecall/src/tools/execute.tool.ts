@@ -1316,6 +1316,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
         const hasEffects = !isReadOnly(decision.entry);
         let failedInputValidation = (): boolean => false;
         let enteredTool = false;
+        // Set once the call has a result: what it says is the tool's answer, an error result and its code included
+        let hasAnswered = false;
 
         try {
           // Build MCP-compatible CallToolRequest, naming the entry the policy judged, not the script's spelling of it
@@ -1402,6 +1404,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
           }
 
           // Extract the actual result from MCP CallToolResult format
+          hasAnswered = true;
           const result = extractResultFromCallToolResult(mcpResult);
 
           audit?.logToolCallSuccess(executionId, name, callDepth, Date.now() - toolCallStartedAt);
@@ -1419,7 +1422,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
 
           const failure = failureOf(error);
           const sanitizedError = toolCallErrorOf(failure, name);
-          if (passesThroughCallTool(failure) && failure !== stopSoFar()?.signal) {
+          // Only an error the flow failed with is a signal
+          if (!hasAnswered && passesThroughCallTool(failure) && failure !== stopSoFar()?.signal) {
             const position = call && call.callIndex + 1;
             const stop = stopSoFar() ?? {
               signal: failure,

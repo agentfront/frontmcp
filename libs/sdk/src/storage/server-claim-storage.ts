@@ -1,10 +1,17 @@
 import { isOrchestratedMode, isRedisTokenStorage } from '@frontmcp/auth';
-import { createNamespacedStorage, createStorage, MemoryStorageAdapter, type StorageConfig } from '@frontmcp/utils';
+import {
+  createNamespacedStorage,
+  createStorage,
+  getRuntimeContext,
+  MemoryStorageAdapter,
+  type StorageConfig,
+} from '@frontmcp/utils';
 
 import { type ScopeEntry } from '../common';
 import { sharedStorageOf } from '../common/metadata/shared-store.metadata';
 import { isLongLivedProcess } from '../duty/lease-store';
 import { ScopeConfigurationError } from '../errors';
+import { isManifestMode } from '../front-mcp/manifest-mode.flag';
 import type { Scope } from '../scope/scope.instance';
 import { idempotencyStorageConfig } from '../tool/idempotency/idempotency-store';
 import { isCloudflareStorage } from './cloudflare-storage';
@@ -103,6 +110,9 @@ export function claimStorageOf(scope: ScopeEntry, purpose: ClaimPurpose): OpenCl
   return results.type === 'memory' ? undefined : openWith(scope, results, `${results.prefix}${purpose}:`);
 }
 
+/** Why a server without any of the stores of {@link claimStorageOf} shares no claims. */
+export const NO_SHARED_STORE = 'the server has no store its instances share';
+
 /** What a server says when its instances remember on their own `what` takes effect once, and the way out. */
 export function claimsNotShared(what: string, reason: string): string {
   return (
@@ -113,9 +123,31 @@ export function claimsNotShared(what: string, reason: string): string {
   );
 }
 
+/** Whether the deployment runs more than this process: a `distributed` one, or one whose instances come and go. */
+export function isOneOfSeveralInstances(): boolean {
+  return getRuntimeContext().deployment === 'distributed' || !isLongLivedProcess();
+}
+
+/**
+ * Settles for `what` being remembered by each instance on its own, for `reason`: the log says so. A `distributed`
+ * server is told that it runs as several instances, so it has to accept that with `idempotency.allowPerInstanceReplay`.
+ * @throws ScopeConfigurationError in a `distributed` deployment without the option, unless a build only reads the server
+ */
+export function rememberPerInstance(scope: ScopeEntry, what: string, reason: string): void {
+  const message = claimsNotShared(what, reason);
+  const isAccepted = scope.metadata.idempotency?.allowPerInstanceReplay === true || isManifestMode(scope.metadata);
+  if (getRuntimeContext().deployment === 'distributed' && !isAccepted) {
+    throw new ScopeConfigurationError(
+      `${message} To accept one use per instance, set idempotency: { allowPerInstanceReplay: true }.`,
+    );
+  }
+  scope.logger.warn(message);
+}
+
 /**
  * The claims of a scope in `firstStore`, else in the server's own store, and in this process's memory when neither can
- * claim. The log then says so, and at the start of a server without a store whose instances come and go.
+ * claim, where {@link rememberPerInstance} allows it. A server of several instances without a store hears it at its
+ * start.
  */
 export function serverClaimsOf(
   scope: ScopeEntry,
@@ -125,14 +157,12 @@ export function serverClaimsOf(
 ): SharedClaims {
   const inMemory = memoryClaimStorageOf(scope, purpose);
   const store = firstStore ?? claimStorageOf(scope, purpose);
-  if (!store && !isLongLivedProcess()) {
-    scope.logger.warn(claimsNotShared(what, 'the server has no store its instances share'));
-  }
+  if (!store && isOneOfSeveralInstances()) rememberPerInstance(scope, what, NO_SHARED_STORE);
   let isFirstStore = firstStore !== undefined;
   return new SharedClaims(store ?? inMemory, (error) => {
     const serverStore = isFirstStore ? claimStorageOf(scope, purpose) : undefined;
     isFirstStore = false;
-    if (!serverStore) scope.logger.warn(claimsNotShared(what, `the store can't claim one (${error.message})`));
+    if (!serverStore) rememberPerInstance(scope, what, `the store can't claim one (${error.message})`);
     return serverStore ?? inMemory;
   });
 }

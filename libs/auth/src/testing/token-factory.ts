@@ -5,6 +5,8 @@
 
 import { exportJWK, generateKeyPair, SignJWT, type JWK, type JWTPayload } from 'jose';
 
+import { issuingServerClaim } from '../utils/issuing-server.utils';
+
 // ═══════════════════════════════════════════════════════════════════
 // TYPES
 // ═══════════════════════════════════════════════════════════════════
@@ -40,6 +42,11 @@ export interface TokenFactoryOptions {
    * provider's published JWKS (RS256).
    */
   hmacSecret?: string;
+  /**
+   * The `info.name` of the gateway-mode server under test. Its tokens name it (`frontmcp_server`), and it accepts only
+   * tokens that do, unless it sets `local.issuer` (`issuer` in public mode).
+   */
+  serverName?: string;
 }
 
 // Type for crypto key
@@ -70,6 +77,8 @@ type CryptoKeyLike = CryptoKey | Uint8Array;
 export class TestTokenFactory {
   private readonly issuer: string;
   private readonly audience: string;
+  /** The claim naming the server the tokens are for: none without `serverName`. */
+  private readonly serverClaim: Record<string, string>;
   private privateKey: CryptoKeyLike | null = null;
   private publicKey: CryptoKeyLike | null = null;
   private jwk: JWK | null = null;
@@ -81,6 +90,7 @@ export class TestTokenFactory {
   constructor(options: TokenFactoryOptions = {}) {
     this.issuer = options.issuer ?? 'https://test.frontmcp.local';
     this.audience = options.audience ?? 'frontmcp-test';
+    this.serverClaim = issuingServerClaim(options.serverName);
     this.keyId = `test-key-${Date.now()}`;
     this.hmacSecret = options.hmacSecret ? new TextEncoder().encode(options.hmacSecret) : null;
   }
@@ -157,6 +167,7 @@ export class TestTokenFactory {
       iat,
       exp: Math.ceil(nowMs / 1000) + exp,
       scope: options.scopes?.join(' '),
+      ...this.serverClaim,
       ...options.claims,
     };
 
@@ -227,6 +238,7 @@ export class TestTokenFactory {
       aud: this.audience,
       iat: now - 7200, // 2 hours ago
       exp: now - 3600, // Expired 1 hour ago
+      ...this.serverClaim,
     };
 
     const header = this.isHmac ? { alg: this.alg, typ: 'JWT' } : { alg: this.alg, kid: this.keyId };
@@ -252,6 +264,7 @@ export class TestTokenFactory {
         aud: this.audience,
         iat: now,
         exp: now + 3600,
+        ...this.serverClaim,
       }),
     ).toString('base64url');
 

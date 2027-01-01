@@ -674,6 +674,9 @@ interface BaseOptions {
    * the baseUrl should be set to https://api.example.com/v1.
    * An http(s) URL with a host and without a fragment, or the adapter throws. A query stays before the path, for a
    * proxy: https://proxy.example.com/?url=https://api.example.com/v1.
+   * An empty text leaves the requests to the `servers` of the document, which have to be at public addresses: an API
+   * inside the network is named here. An adapter with a credential, a header or another value for its requests then sends them only to the origin
+   * of the document's `url`, and throws for another server.
    * This overrides the baseUrl in LoadOptions.
    */
   baseUrl: string;
@@ -813,8 +816,9 @@ interface BaseOptions {
    * re-validates redirect hops; `allowedHosts` / `blockedHosts` /
    * `allowInternalIPs` apply to both the spec URL and `$ref`s.
    *
-   * External `$ref`s (to another document or file) are left unresolved unless
-   * `loadOptions.refResolution` is set; the adapter then warns once, naming them.
+   * External `$ref`s (to another document or file) are left unresolved, with one warning that names them, unless
+   * `loadOptions.refResolution.allowedProtocols` lists a protocol to read them with. The other options allow none.
+   * None of them is about the servers that the tools call: see `baseUrl`.
    *
    * @see LoadOptions from mcp-from-openapi
    */

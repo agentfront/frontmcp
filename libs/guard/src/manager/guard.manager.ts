@@ -11,7 +11,7 @@ import { DistributedSemaphore } from '../concurrency/semaphore';
 import type { ConcurrencyConfig, SemaphoreTicket } from '../concurrency/types';
 import { GuardError, GuardStorageUnavailableError } from '../errors';
 import { IpFilter } from '../ip-filter/ip-filter';
-import type { IpFilterResult } from '../ip-filter/types';
+import type { IpFilterPeer, IpFilterResult } from '../ip-filter/types';
 import { buildStorageKey, resolvePartitionKey } from '../partition-key/partition-key.resolver';
 import type { PartitionKeyContext } from '../partition-key/types';
 import { SlidingWindowRateLimiter } from '../rate-limit/rate-limiter';
@@ -25,6 +25,19 @@ const MEMORY_NAMESPACE = 'mcp:guard';
 interface LimitBackend {
   rateLimiter: SlidingWindowRateLimiter;
   semaphore: DistributedSemaphore;
+}
+
+/** How a request is counted against the global rate limit. */
+export interface GlobalRateLimitOptions {
+  /**
+   * The counter it is counted in, beside the default one. A request that a server in front counted already is counted
+   * in one of its own, so that no request counts twice where both keep their counters in one store.
+   */
+  counter?: string;
+}
+
+function globalCounterOf({ counter }: GlobalRateLimitOptions): string {
+  return counter === undefined ? 'rl' : `rl-${counter}`;
 }
 
 export class GuardManager {
@@ -62,11 +75,11 @@ export class GuardManager {
 
   /**
    * Check if a client IP is allowed by the IP filter.
-   * Returns undefined only if no IP filter is configured; a missing IP gets `defaultAction` (GHSA-hwfp-xv2f-fr8g).
+   * Returns undefined only if no IP filter is configured; see {@link IpFilter.check} for a missing IP.
    */
-  checkIpFilter(clientIp: string | undefined): IpFilterResult | undefined {
+  checkIpFilter(clientIp: string | undefined, peer?: IpFilterPeer): IpFilterResult | undefined {
     if (!this.ipFilter) return undefined;
-    return this.ipFilter.check(clientIp);
+    return this.ipFilter.check(clientIp, peer);
   }
 
   /**
@@ -105,28 +118,34 @@ export class GuardManager {
   /**
    * Check global rate limit.
    */
-  async checkGlobalRateLimit(context: PartitionKeyContext | undefined): Promise<RateLimitResult> {
+  async checkGlobalRateLimit(
+    context: PartitionKeyContext | undefined,
+    options: GlobalRateLimitOptions = {},
+  ): Promise<RateLimitResult> {
     const config = this.config.global;
     if (!config) {
       return { allowed: true, remaining: Infinity, resetMs: 0 };
     }
 
     const partitionKey = resolvePartitionKey(config.partitionBy, context);
-    const storageKey = buildStorageKey('__global__', partitionKey, 'rl');
+    const storageKey = buildStorageKey('__global__', partitionKey, globalCounterOf(options));
     const windowMs = config.windowMs ?? DEFAULT_WINDOW_MS;
 
     return this.withBackend((b) => b.rateLimiter.check(storageKey, config.maxRequests, windowMs));
   }
 
   /** The global rate limit for a request without a verified caller, counted under its client IP. */
-  async checkUnauthenticatedRateLimit(clientIp: string | undefined): Promise<RateLimitResult> {
+  async checkUnauthenticatedRateLimit(
+    clientIp: string | undefined,
+    options: GlobalRateLimitOptions = {},
+  ): Promise<RateLimitResult> {
     const config = this.config.global;
     if (!config) {
       return { allowed: true, remaining: Infinity, resetMs: 0 };
     }
 
     const partitionKey = `unauthenticated:${resolvePartitionKey('ip', { sessionId: 'anonymous', clientIp })}`;
-    const storageKey = buildStorageKey('__global__', partitionKey, 'rl');
+    const storageKey = buildStorageKey('__global__', partitionKey, globalCounterOf(options));
     const windowMs = config.windowMs ?? DEFAULT_WINDOW_MS;
 
     return this.withBackend((b) => b.rateLimiter.check(storageKey, config.maxRequests, windowMs));

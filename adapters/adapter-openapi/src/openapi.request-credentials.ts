@@ -7,6 +7,9 @@ const PLACE_NAMES = { path: 'Path parameter', query: 'Query parameter', header: 
 
 /** The credentials of a request, and the names they are sent under, which no parameter of the input may have. */
 export class RequestCredentials {
+  /** The names by place, which each parameter of the request is compared with. */
+  private readonly sent = new Map<keyof typeof PLACE_NAMES, ReadonlySet<string>>();
+
   constructor(
     private readonly tool: McpOpenAPITool,
     private readonly security: ResolvedSecurity,
@@ -23,9 +26,8 @@ export class RequestCredentials {
     if (type === 'body') return;
     // HTTP reads the name of a header in any case, and the cookies are one header
     const name = type === 'header' ? key.toLowerCase() : key;
-    const names = this.sentIn(type).map((other) => (type === 'header' ? other.toLowerCase() : other));
-    const isCookies = type === 'header' && name === 'cookie' && this.sentIn('cookie').length > 0;
-    if (!names.includes(name) && !isCookies) return;
+    const isCookies = type === 'header' && name === 'cookie' && this.sentNamesIn('cookie').size > 0;
+    if (!this.sentNamesIn(type).has(name) && !isCookies) return;
     throw new Error(
       `${PLACE_NAMES[type]} collision: '${key}' is provided both as user input and security parameter. ` +
         `This could indicate a security misconfiguration in operation '${this.tool.name}'.`,
@@ -47,6 +49,15 @@ export class RequestCredentials {
   headers(): [name: string, value: string][] {
     const { headers } = this.security;
     return this.sentIn('header').map((name) => [name, this.textOf('header', name, headers[name])]);
+  }
+
+  /** The same names to compare others with: those of headers in lower case. */
+  private sentNamesIn(place: keyof typeof PLACE_NAMES): ReadonlySet<string> {
+    const known = this.sent.get(place);
+    if (known) return known;
+    const names = new Set(this.sentIn(place).map((name) => (place === 'header' ? name.toLowerCase() : name)));
+    this.sent.set(place, names);
+    return names;
   }
 
   /** The names of the credentials the request has in a place. */

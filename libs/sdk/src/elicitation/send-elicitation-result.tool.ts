@@ -19,6 +19,7 @@ import { Tool, ToolContext } from '../common';
 import { getCallSurface } from '../context/call-surface';
 import { ElicitationNotOwnedError } from '../errors';
 import { resultTextOf } from '../errors/mcp-answer';
+import { requestTextForLog } from '../logger/request-text';
 import { respondedResultOf, toolCallAnswer } from '../transport/mcp-handlers/call-tool-error.utils';
 import type { ElicitResult, ElicitStatus } from './elicitation.types';
 import { resolveElicitationOwner } from './helpers/fallback.helper';
@@ -58,7 +59,7 @@ export class SendElicitationResultTool extends ToolContext {
   async execute(input: SendElicitationResultInput): Promise<CallToolResult> {
     const { elicitId, action, content } = input;
 
-    this.logger.info('sendElicitationResult: processing', { elicitId, action });
+    this.logger.info('sendElicitationResult: processing', { elicitId: requestTextForLog(elicitId), action });
 
     const store = this.scope.elicitationStore;
 
@@ -85,7 +86,7 @@ export class SendElicitationResultTool extends ToolContext {
     const caller = resolveElicitationOwner(this.tryGetContext());
     if (!pending.owner || pending.owner !== caller) {
       this.logger.warn('sendElicitationResult: refused a result from a caller the elicitation was not asked of', {
-        elicitId,
+        elicitId: requestTextForLog(elicitId),
       });
       throw new ElicitationNotOwnedError(elicitId);
     }
@@ -93,7 +94,7 @@ export class SendElicitationResultTool extends ToolContext {
     // Check expiration
     if (Date.now() > pending.expiresAt) {
       await store.deletePendingFallback(elicitId);
-      this.logger.warn('sendElicitationResult: elicitation expired', { elicitId });
+      this.logger.warn('sendElicitationResult: elicitation expired', { elicitId: requestTextForLog(elicitId) });
       return {
         content: [
           {
@@ -120,13 +121,16 @@ export class SendElicitationResultTool extends ToolContext {
     } catch (error) {
       // The tool did not run, so the question stays open for another try
       await store.setPendingFallback(pending).catch((restoreError) => {
-        this.logger.warn('sendElicitationResult: the question could not be kept open', { elicitId, restoreError });
+        this.logger.warn('sendElicitationResult: the question could not be kept open', {
+          elicitId: requestTextForLog(elicitId),
+          restoreError,
+        });
       });
       throw error;
     }
 
     this.logger.info('sendElicitationResult: re-invoking original tool', {
-      elicitId,
+      elicitId: requestTextForLog(elicitId),
       toolName: pending.toolName,
     });
 
@@ -163,7 +167,7 @@ export class SendElicitationResultTool extends ToolContext {
       });
 
       this.logger.info('sendElicitationResult: original tool completed', {
-        elicitId,
+        elicitId: requestTextForLog(elicitId),
         toolName: pending.toolName,
       });
 
@@ -185,13 +189,19 @@ export class SendElicitationResultTool extends ToolContext {
         error: resultTextOf(result),
       });
 
-      this.logger.error('sendElicitationResult: original tool failed', { elicitId, toolName: pending.toolName });
+      this.logger.error('sendElicitationResult: original tool failed', {
+        elicitId: requestTextForLog(elicitId),
+        toolName: pending.toolName,
+      });
 
       return result;
     } finally {
       // Also when the result could not be published. An answer that is not deleted now expires
       await dropAnswer().catch((error: unknown) => {
-        this.logger.warn('sendElicitationResult: the answer could not be deleted', { elicitId, error });
+        this.logger.warn('sendElicitationResult: the answer could not be deleted', {
+          elicitId: requestTextForLog(elicitId),
+          error,
+        });
       });
     }
   }
@@ -210,7 +220,7 @@ export class SendElicitationResultTool extends ToolContext {
   }
 
   private nothingPending(elicitId: string): CallToolResult {
-    this.logger.warn('sendElicitationResult: no pending elicitation found', { elicitId });
+    this.logger.warn('sendElicitationResult: no pending elicitation found', { elicitId: requestTextForLog(elicitId) });
     return {
       content: [
         {

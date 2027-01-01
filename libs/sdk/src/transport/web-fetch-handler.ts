@@ -47,6 +47,7 @@ import {
   type CompiledHostValidation,
 } from '../server/security/host-validation';
 import {
+  allowedHostsFromEnv,
   corsAllowedOrigins,
   deriveAllowedHosts,
   deriveAllowedOrigins,
@@ -286,21 +287,22 @@ function buildWebFetchHandler(
   // Host / Origin validation (GHSA-mc9g-v2cp-vfff) — the same rules the Express
   // host applies, from the same module, so the two adapters cannot diverge.
   //
-  // A worker is reached under hostnames this process cannot enumerate, so a
-  // configured `allowedHosts` / `allowedOrigins` is what applies there. A request
+  // A worker is reached under hostnames this process cannot enumerate, so the
+  // hosts an operator names, in `allowedHosts` or `FRONTMCP_ALLOWED_HOSTS`, and a
+  // configured `allowedOrigins` are what applies there. A request
   // whose peer the platform reports as loopback (Deno, Bun), and any request into
   // a Worker that `wrangler dev` runs, is a local server's, which answers its
   // loopback names only, as the Express host does for a loopback bind.
   const rebinding = httpConfig?.security?.dnsRebindingProtection;
   const rebindingOff = rebinding?.enabled === false;
+  const hostList = rebinding?.allowedHosts ?? allowedHostsFromEnv();
+  // The URL of a request spells an IP address in its shortest form, and its `Host` header as the client wrote it
+  const namedHosts = hostList?.length ? hostList.flatMap((host) => [host, urlOfHost(host)?.host ?? host]) : undefined;
   const configuredHostValidation =
-    rebindingOff || (!rebinding?.allowedHosts?.length && rebinding?.allowedOrigins === undefined)
+    rebindingOff || (!namedHosts && rebinding?.allowedOrigins === undefined)
       ? undefined
-      : compileHostValidation({
-          allowedHosts: rebinding.allowedHosts,
-          allowedOrigins: rebinding.allowedOrigins,
-        });
-  const loopbackDefaultApplies = !rebindingOff && !rebinding?.allowedHosts?.length;
+      : compileHostValidation({ allowedHosts: namedHosts, allowedOrigins: rebinding?.allowedOrigins });
+  const loopbackDefaultApplies = !rebindingOff && !namedHosts;
   const corsOriginsForLoopback = corsAllowedOrigins(cors && { origin: cors.origin });
   const loopbackValidationByPort = new Map<string, CompiledHostValidation>();
   /** The loopback allow-list for the port a request was served on. */
@@ -662,16 +664,24 @@ async function enforceBodyLimit(
  * so the GET notification stream + server push work). Returns `undefined` when
  * the flow produced no response (`next`/`handled`) — the caller decides the
  * fallback (typically 404). `isAdmitted` says that the host which handed the
- * request on ran this flow for it: it is counted, and its DPoP proof claimed.
+ * request on ran this flow for it, and so verified its caller; `isCounted`, that
+ * `throttle.global` does not count it here again (the request that opens a session).
  */
 export async function runHttpRequestFlowWeb(
   scope: Scope,
   request: Request,
-  opts: { ctx?: FetchHandlerCtx; env?: unknown; persistent?: WebStandardMcpPair; isAdmitted?: boolean } = {},
+  opts: {
+    ctx?: FetchHandlerCtx;
+    env?: unknown;
+    persistent?: WebStandardMcpPair;
+    isAdmitted?: boolean;
+    isCounted?: boolean;
+  } = {},
 ): Promise<Response | undefined> {
   const url = new URL(request.url);
   const serverRequest = await toServerRequest(request, url, opts.ctx, opts.persistent, opts.env);
   if (opts.isAdmitted) serverRequest[ServerRequestTokens.admitted] = true;
+  if (opts.isCounted) serverRequest[ServerRequestTokens.counted] = true;
   let output: HttpOutput | undefined;
   try {
     // A request of its own, also when a tool or another request sends it; one at a time in a browser build without

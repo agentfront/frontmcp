@@ -235,8 +235,8 @@ is part of the key too, so the same subject in two tenants gets two entries. Eve
 `info.name`, so servers that share a store share no entry.
 
 The default key, `partition: 'grants'` (2.0, #1644), also holds a hash of the caller's granted scopes, roles and
-permissions, so a result computed under broader access is not served under narrower access; 1.x entries are missed
-once after the upgrade. `partition: 'caller'` names the caller alone, as in 1.x. The account a tool reaches through
+permissions, and of the apps their token names with `auth.incrementalAuth`, so a result computed under broader access is
+not served under narrower access; 1.x entries are missed once after the upgrade. `partition: 'caller'` names the caller alone, as in 1.x. The account a tool reaches through
 `authProviders` is not in the key: add it with `keyBy: keyByCredential('github')`.
 
 - **A caller with no identity skips the cache.** A caller without a token subject, a client id or a session the server

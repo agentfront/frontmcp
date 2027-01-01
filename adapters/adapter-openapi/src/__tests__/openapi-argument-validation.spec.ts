@@ -43,6 +43,20 @@ const spec: OAS30.OpenAPIObject = {
         responses: { '200': { description: 'ok' } },
       },
     },
+    '/tickets/search': {
+      get: {
+        operationId: 'searchTickets',
+        parameters: [
+          {
+            name: 'filter',
+            in: 'query',
+            style: 'deepObject',
+            schema: { type: 'object', additionalProperties: { type: 'number' } },
+          },
+        ],
+        responses: { '200': { description: 'ok' } },
+      },
+    },
     '/tickets/export': {
       get: {
         operationId: 'exportTickets',
@@ -163,6 +177,20 @@ describe('OpenAPI tool arguments', () => {
       /Invalid arguments for tool 'listTickets': status:/,
     );
     expect(requestedUrls).toEqual([]);
+  });
+
+  it('names the first 20 problems of the arguments, and how many more there are', async () => {
+    const filter = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`size${i}`, 'large']));
+    const text = await refusalTextOf(server.callTool('searchTickets', { filter }));
+
+    expect(text.match(/filter\.size\d+: /g)).toHaveLength(20);
+    expect(text).toContain('; and 5 more');
+  });
+
+  it('shortens the name of a property that a problem is about', async () => {
+    const text = await refusalTextOf(server.callTool('searchTickets', { filter: { ['s'.repeat(2_000)]: 'large' } }));
+
+    expect(text).toMatch(/filter\.s{493}\.\.\.: /);
   });
 
   it('sends a request for arguments the spec allows', async () => {

@@ -1,14 +1,9 @@
 import type * as EnclaveAst from '@enclave-vm/ast';
-import type { BrowserEnclave } from '@enclave-vm/browser';
+import type { BrowserEnclave, BrowserEnclaveOptions } from '@enclave-vm/browser';
 import type { InterpreterAdapter } from '@enclave-vm/core/worker';
 
+import { SANDBOX_DEFAULTS } from '../sandbox-defaults';
 import { isBrowserPage } from './browser-runtime';
-
-const MAX_STEPS = 2_000_000;
-const MAX_TOOL_CALLS = 25;
-const TIMEOUT_MS = 8_000;
-/** The most characters of JSON a script can return: room for what its 25 calls answer with the default response limit. */
-const MAX_RESULT_LENGTH = 8 * 1024 * 1024;
 
 /** The input key the options of a script's `callTool` travel under: each sandbox passes its tool handler two arguments. */
 const CALL_OPTIONS_KEY = '__callToolOptions';
@@ -83,6 +78,60 @@ function unavailableSandbox(sandboxPackage: string): { unavailable: string } {
   };
 }
 
+/** The configuration of a run that the interpreter reads. `maxAllocationBytes` bounds its memory. */
+function interpreterConfig() {
+  const defaults = SANDBOX_DEFAULTS;
+  return {
+    timeout: defaults.timeoutMs,
+    maxToolCalls: defaults.maxToolCalls,
+    maxSanitizeDepth: defaults.maxResultDepth,
+    maxSanitizeProperties: defaults.maxResultValues.interpreter,
+    sanitizeStackTraces: true,
+    toolBridge: { mode: 'string' as const, maxPayloadBytes: defaults.maxToolPayloadBytes },
+    maxConsoleCalls: defaults.maxConsoleCalls,
+    maxConsoleOutputBytes: defaults.maxConsoleOutputBytes,
+  };
+}
+
+/** Every option of the page's sandbox. Its tool handler comes with the run. */
+function pageOptions(): BrowserEnclaveOptions {
+  const defaults = SANDBOX_DEFAULTS;
+  return {
+    securityLevel: defaults.securityLevel,
+    preset: defaults.language,
+    preScan: { preset: defaults.language },
+    validate: true,
+    transform: true,
+    timeout: defaults.timeoutMs,
+    toolCallGraceMs: defaults.toolCallGraceMs,
+    maxToolCalls: defaults.maxToolCalls,
+    maxIterations: defaults.maxIterationsPerLoop,
+    memoryLimit: defaults.memoryLimitBytes,
+    maxSanitizeDepth: defaults.maxResultDepth,
+    maxSanitizeProperties: defaults.maxResultValues.page,
+    sanitizeStackTraces: true,
+    maxConsoleCalls: defaults.maxConsoleCalls,
+    maxConsoleOutputBytes: defaults.maxConsoleOutputBytes,
+    globals: {},
+    toolNamespaces: {},
+    allowFunctionsInGlobals: false,
+    secureProxyConfig: { ...defaults.secureProxy },
+    customSerializablePatterns: [],
+    doubleIframe: {
+      enabled: true,
+      parentTimeoutBuffer: defaults.parentTimeoutBufferMs,
+      parentValidation: {
+        validateOperationNames: true,
+        maxOperationsPerSecond: defaults.maxOperationsPerSecond,
+        blockSuspiciousSequences: true,
+        rapidEnumerationThreshold: defaults.rapidEnumerationThreshold,
+        rapidEnumerationOverrides: {},
+        suspiciousPatterns: [],
+      },
+    },
+  };
+}
+
 function interpreterSandbox(ast: typeof EnclaveAst, Interpreter: typeof InterpreterAdapter): WorkflowSandbox {
   return {
     compile: async (script) => {
@@ -92,15 +141,15 @@ function interpreterSandbox(ast: typeof EnclaveAst, Interpreter: typeof Interpre
       return `${CALL_TOOL_PRELUDE}\n${program}`;
     },
     run: async (program, toolHandler) => {
-      const adapter = new Interpreter({ maxSteps: MAX_STEPS });
+      const adapter = new Interpreter({ ...SANDBOX_DEFAULTS.interpreter });
       const context = {
-        config: { maxToolCalls: MAX_TOOL_CALLS, timeout: TIMEOUT_MS },
+        config: interpreterConfig(),
         stats: { duration: 0, toolCallCount: 0, iterationCount: 0, startTime: 0 },
         abortController: new AbortController(),
         aborted: false,
         toolHandler,
       };
-      // enclave >= 2.14 types the context's config as its full config, of which the interpreter reads these two fields.
+      // The context's config is typed as Enclave's full config, of which the interpreter reads these fields.
       return withinResultLimit(await adapter.execute(program, context as Parameters<typeof adapter.execute>[1]));
     },
   };
@@ -110,10 +159,27 @@ function browserSandbox(ast: typeof EnclaveAst, Enclave: typeof BrowserEnclave):
   return {
     compile: (script) => foldCallToolOptions(ast, script),
     run: async (program, toolHandler) => {
-      const enclave = new Enclave({ timeout: TIMEOUT_MS, maxToolCalls: MAX_TOOL_CALLS });
+      const enclave = new Enclave(pageOptions());
+      let toolCallCount = 0;
+      const countedHandler: WorkflowToolHandler = (actionId, scriptInput) => {
+        toolCallCount += 1;
+        return toolHandler(actionId, scriptInput);
+      };
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      // The page's sandbox leaves the time its calls take out of its own timeout
+      const timedOut = new Promise<WorkflowRunResult>((resolve) => {
+        const { timeoutMs } = SANDBOX_DEFAULTS;
+        const result = () => ({
+          success: false,
+          error: { message: `Script execution timed out after ${timeoutMs}ms` },
+          stats: { duration: timeoutMs, toolCallCount, iterationCount: 0 },
+        });
+        timer = setTimeout(() => resolve(result()), timeoutMs);
+      });
       try {
-        return withinResultLimit(await enclave.run(program, toolHandler));
+        return withinResultLimit(await Promise.race([enclave.run(program, countedHandler), timedOut]));
       } finally {
+        clearTimeout(timer);
         enclave.dispose();
       }
     },
@@ -122,8 +188,9 @@ function browserSandbox(ast: typeof EnclaveAst, Enclave: typeof BrowserEnclave):
 
 /** The run's result, or a failed one when its value is longer than an answer may be. */
 function withinResultLimit(result: WorkflowRunResult): WorkflowRunResult {
-  if (!result.success || jsonLengthLeft(result.value, MAX_RESULT_LENGTH) >= 0) return result;
-  const message = `the script returned more than ${MAX_RESULT_LENGTH} characters of JSON; return only what is needed`;
+  const { maxResultLength } = SANDBOX_DEFAULTS;
+  if (!result.success || jsonLengthLeft(result.value, maxResultLength) >= 0) return result;
+  const message = `the script returned more than ${maxResultLength} characters of JSON; return only what is needed`;
   return { success: false, error: { message }, stats: result.stats };
 }
 
@@ -161,7 +228,9 @@ async function checkedProgram(
   const wrapped = ast.transformAgentScript(script, { transformCallTool: false, transformLoops: false });
   const unknownGlobalRule = new ast.UnknownGlobalRule({ allowedGlobals: SCRIPT_GLOBALS, allowStandardGlobals: false });
   const validator = new ast.JSAstValidator([unknownGlobalRule]);
-  const { ast: program, parseError, preScanError, issues } = await validator.validate(wrapped);
+  const { preScan, maxIssues } = SANDBOX_DEFAULTS.globalsCheck;
+  const checks = { preScan: { preset: preScan }, maxIssues };
+  const { ast: program, parseError, preScanError, issues } = await validator.validate(wrapped, checks);
   if (!program) throw parseError ?? preScanError ?? new Error('the script could not be parsed');
   const unknownGlobalIssues = issues.filter((issue) => issue.code === 'UNKNOWN_GLOBAL');
   const unknownGlobals = new Set(unknownGlobalIssues.map((issue) => issue.data?.['identifier']).filter(isString));

@@ -185,8 +185,8 @@ describe('refusalsEndedWith', () => {
 });
 
 describe('RunReview', () => {
-  it("passes Enclave its pre hook, and the server's timeout when set", () => {
-    expect(reviewWith({}).hooks).toEqual({ pre: expect.any(Function) });
+  it("passes Enclave its pre hook, and the server's timeout, 30 seconds when unset", () => {
+    expect(reviewWith({}).hooks).toEqual({ pre: expect.any(Function), timeoutMs: 30_000 });
     expect(reviewWith({ timeoutMs: 500 }).hooks).toEqual({ pre: expect.any(Function), timeoutMs: 500 });
   });
 

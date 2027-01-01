@@ -10,6 +10,7 @@ import { HttpHostFeatureError } from '../../errors/transport.errors';
 import { applyMachineIdHeader } from '../../ha/ha-headers';
 import { resolveSecurityHeaders } from '../middleware/csp.middleware';
 import { HostServerAdapter } from './base.host.adapter';
+import { keepPeerAddress } from './connection-peers';
 import {
   answerRequestError,
   DEFAULT_EXPRESS_BODY_LIMIT,
@@ -416,6 +417,7 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
   }
 
   private readonly handleRequest = (req: http.IncomingMessage, res: http.ServerResponse): void => {
+    keepPeerAddress(req);
     // A request from another server (`getRequestListener()`) gets this host's request and response members
     if (!(req instanceof this.requestClass)) Object.setPrototypeOf(req, this.requestClass.prototype);
     if (!(res instanceof this.responseClass)) Object.setPrototypeOf(res, this.responseClass.prototype);

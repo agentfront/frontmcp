@@ -17,7 +17,7 @@ The FrontMCP authorities system supports three authorization models that can be 
 
 ## RBAC -- Role-Based Access Control
 
-RBAC checks whether the user has specific roles or permissions. Roles and permissions are extracted from JWT claims via `claimsMapping`.
+RBAC checks whether the user has specific roles or permissions. Roles and permissions are extracted from JWT claims via `claimsMapping`. A caller without the claim has none, which `not: { roles: { any: [...] } }` admits; a claim that is neither a list of strings nor a string denies every rule on it, under `not` too (see [Claims Mapping](./claims-mapping.md#how-claims-mapping-works)).
 
 ### Roles Policy
 
@@ -133,7 +133,7 @@ authorities: {
 }
 ```
 
-A rule that leaves a user out (`neq`, `notIn`, `not`) leaves out only the user it names. Name that user of every issuer the server accepts, or compare `user.subject` to leave the subject out whoever named it:
+A rule that leaves a user out (`neq`, `notIn`, `not`) leaves out the user it names, and a caller without a `user.sub` (see Missing values). Name that user of every issuer the server accepts, or compare `user.subject` to leave the subject out whoever named it:
 
 ```typescript
 { path: 'user.sub', op: 'notIn', value: ['1042', partnerUser] }
@@ -144,10 +144,10 @@ A rule that leaves a user out (`neq`, `notIn`, `not`) leaves out only the user i
 
 A subject does not say its tenant either. An identity provider with several tenants may give one subject to a person in each, and `user.sub` and `user.subject` are then the same for both: name `user.tenantId` in the rule, the relationship or `audience.tenantId` of an event beside it.
 
-The tenant works the same way: `user.tenantId` is a tenant another issuer named only when `auth.issuerTenants` lists it for that issuer (BC2-241; the server log names one that is not listed), while a claim such as `claims.org_id` is what the token says, whoever issued it. A rule that leaves a tenant out (`neq`, `notIn`, `not`), or asks for none (`exists: false`), admits a caller whose tenant is not listed, as it admits one whose token names no tenant. Put a condition beside it that asks for a tenant, or for the server's own users:
+The tenant works the same way: `user.tenantId` is a tenant another issuer named only when `auth.issuerTenants` lists it for that issuer (BC2-241; the server log names one that is not listed), while a claim such as `claims.org_id` is what the token says, whoever issued it. A rule that leaves a tenant out (`neq`, `notIn`, `not`) refuses a caller whose tenant is not listed, as it refuses one whose token names no tenant. A rule that asks for none (`exists: false`) admits both: put a condition beside it that asks for the server's own users:
 
 ```typescript
-{ path: 'user.tenantId', op: 'exists', value: true }
+{ path: 'user.tenantId', op: 'exists', value: false }
 { path: 'user.principalIssuer', op: 'exists', value: false }
 ```
 
@@ -202,14 +202,71 @@ interface AbacCondition {
 | `contains`   | String contains or array includes | `{ path: 'claims.email', op: 'contains', value: '@corp.com' }`              |
 | `startsWith` | String starts with                | `{ path: 'user.sub', op: 'startsWith', value: 'service-' }`                 |
 | `endsWith`   | String ends with                  | `{ path: 'claims.email', op: 'endsWith', value: '@acme.com' }`              |
-| `exists`     | Value exists (not null/undefined) | `{ path: 'user.sub', op: 'exists', value: true }`                           |
+| `exists`     | Has a value, or (`false`) none    | `{ path: 'user.sub', op: 'exists', value: true }`                           |
+| `empty`      | No value, or (`false`) one        | `{ path: 'claims.status', op: 'empty', value: true }`                       |
 | `matches`    | Regex match                       | `{ path: 'claims.email', op: 'matches', value: '^.*@(acme\|corp)\\.com$' }` |
 
-An anonymous caller (public mode, `allowAnonymous`, or an `anon:` session) has no `user.sub`, even when `claimsMapping.userId` points at another claim, and a subject that is not a string counts as anonymous too, so `{ path: 'user.sub', op: 'exists', value: true }` admits signed-in callers only. A caller whose identity carries no `sub` at all gets the string `claimsMapping.userId` resolves to as its `user.sub`, when there is one, and so passes `exists`. When `claimsMapping.userId` resolves to something other than a string, a signed-in caller keeps its own `sub`. An expected value that resolves to nothing (for example a missing or `null` `fromInput` field or `fromClaims` claim) never satisfies `match` or any operator, `neq` and `notIn` included, even when the actual value is missing too, and it doesn't grant under `not` either: `not` around such a check denies, and an `allOf`/`anyOf` that depends on it denies. A denied `tools/call` returns an error result with `_meta.code: 'AUTHORITY_DENIED'`. On a production server (`NODE_ENV=production`) the refusal names the entry only (`Access denied to Tool "<name>"`) and carries no policy, expected or actual values: `_meta` / `data` hold the code and, when `scopeMapping` names scopes that grant the entry, `requiredScopes`. Outside production it carries the whole denial (`deniedBy`, `denial`); the server log always says why.
+An anonymous caller (public mode, `allowAnonymous`, or an `anon:` session) has no `user.sub`, even when `claimsMapping.userId` points at another claim, and a subject that is not a string counts as anonymous too, so `{ path: 'user.sub', op: 'exists', value: true }` admits signed-in callers only. A caller whose identity carries no `sub` at all gets the string `claimsMapping.userId` resolves to as its `user.sub`, when there is one, and so passes `exists`. When `claimsMapping.userId` resolves to something other than a string, a signed-in caller keeps its own `sub`. A denied `tools/call` returns an error result with `_meta.code: 'AUTHORITY_DENIED'`. On a production server (`NODE_ENV=production`) the refusal names the entry only (`Access denied to Tool "<name>"`) and carries no policy, expected or actual values: `_meta` / `data` hold the code and, when `scopeMapping` names scopes that grant the entry, `requiredScopes`. Outside production it carries the whole denial (`deniedBy`, `denial`); the server log always says why.
 
-Every condition needs a `value` the operator can use: `exists` takes `true` or `false`, `in`/`notIn` a non-empty list, `gt`/`gte`/`lt`/`lte` a number, and `startsWith`/`endsWith`/`matches` a string; a `{ fromInput }` / `{ fromClaims }` reference works for all but `exists`, and `matches` takes `{ fromClaims }` only: its pattern never comes from the caller's arguments, and a rule that reads it from there fails startup. A condition without one (for example `{ path: 'user.sub', op: 'exists' }`, which would admit every caller without a `sub`) fails startup with `Invalid authorities rule`, and the engine denies it.
+Every condition needs a `value` the operator can use: `exists` and `empty` take `true` or `false`, `in`/`notIn` a non-empty list, `gt`/`gte`/`lt`/`lte` a number, and `startsWith`/`endsWith`/`matches` a string; a `{ fromInput }` / `{ fromClaims }` reference works for all but `exists` and `empty`, and `matches` takes `{ fromClaims }` only: its pattern never comes from the caller's arguments, and a rule that reads it from there fails startup. A condition without one (for example `{ path: 'user.sub', op: 'exists' }`, which would admit every caller without a `sub`) fails startup with `Invalid authorities rule`, and the engine denies it.
 
 A `matches` pattern runs only when it is at most 256 characters, a valid regular expression, and free of nested or overlapping repetition (such as `(a+)+`). A literal pattern that breaks one of these rules fails startup with `Invalid authorities rule`; one taken from `fromClaims` makes the check deny as unresolved, under `not` too. A value longer than 10,000 characters, or one the pattern can take too long to match, is not matched either: that check also denies as unresolved.
+
+### Types an operator compares
+
+A comparison never converts a value: a numeric text is a text, so `gt` doesn't compare `'5'` with `3`. Where the token or the arguments give a number as text, let the entry's `inputSchema` or the identity provider make it a number, or compare it as text (`value: '5'`). An environment variable (`env.*`) is always a text.
+
+| Operator                 | The value of `path`                  | The `value` of the condition                           |
+| ------------------------ | ------------------------------------ | ------------------------------------------------------ |
+| `eq`, `neq`, `match`     | a string, a finite number, a boolean | one of the same type, or `null` (no value equals it)   |
+| `in`, `notIn`            | a string, a finite number, a boolean | a list of these with an item of the same type          |
+| `gt`, `gte`, `lt`, `lte` | a finite number                      | a finite number                                        |
+| `contains`               | a string, or a list                  | a string; for a list, a value of the type of its items |
+| `startsWith`, `endsWith` | a string                             | a string                                               |
+| `matches`                | a string                             | a string that is a usable pattern                      |
+| `exists`, `empty`        | any                                  | `true` or `false`                                      |
+
+A pair of other types can't be checked, and the condition denies as one with a missing value does, under `not` too: `claims.level neq 5` refuses a token with `level: '5'`, and `claims.role notIn ['blocked']` one whose `role` is a list (write `not` around `contains` for a list). A list with items of several types is compared with the items of the value's type; it doesn't decide on a value it holds in another type (`'1'` for `[1, 'admin']`), nor say that a value is not in it when it holds an object or a list.
+
+A guard, a custom evaluator and a relationship resolver decide with `true` and `false` (a guard also with a message). `undefined` or `null` is no answer, and denies under `not` too. None of the three is called for a caller whose roles or permissions can't be read as a list of names (`ctx.user.unreadable` names the list, see [claims-mapping](claims-mapping.md)): a rule that needs one is undecided then and denies, under `not` too, as a rule on `roles` or `permissions` does.
+
+### Missing values
+
+A condition compares two values: the one `path` reads (`input.*`, `claims.*`, `user.*`, `env.*`) and `value`, or what a `{ fromInput }` / `{ fromClaims }` reference in it resolves to. A value that is absent, `null`, an empty string or an empty list is missing, on either side. A condition with a missing value can't be checked, so it never satisfies `match` or any operator, `neq` and `notIn` included, and doesn't grant under `not` either: `not` around it denies, and an `allOf`/`anyOf` that depends on it denies. A ReBAC check denies the same way for a `resourceId` reference without a value and for a caller without a `user.sub`. A `null` or an empty string written in the rule itself is a value: `{ path: 'claims.org', op: 'neq', value: '' }` admits every caller with an `org`.
+
+Two operators ask about that. `empty: true` (since 2.0) holds for every way a value is missing, absent, `null`, an empty string and an empty list, and `empty: false` for a value that is there. `exists: true` holds for a value that is there, `exists: false` for one that is absent or `null`; an empty string or list is neither, so `exists` denies on it with both. Neither decides on a claim whose path goes through a value that is no object: with `org: 'acme'` in the token, `claims.org.status` is not missing but unreadable, and every condition on it denies, under `not` too. An argument has the shapes its schema allows, so there both decide: with `filter: 'sales'`, `input.filter.team` is missing. A rule that is to admit a caller or a call without the value says so. The three most common ones:
+
+```typescript
+// Everyone but suspended accounts, and also a token that has no `status`
+authorities: {
+  anyOf: [
+    { attributes: { conditions: [{ path: 'claims.status', op: 'empty', value: true }] } },
+    { attributes: { conditions: [{ path: 'claims.status', op: 'neq', value: 'suspended' }] } },
+  ],
+}
+
+// Only a token whose claim has no value, instead of `match: { 'claims.deleted_at': null }` or `eq` with `''`, which
+// have nothing to compare and deny everyone. It holds for a token without the claim too, as every way of having none does
+authorities: { attributes: { conditions: [{ path: 'claims.deleted_at', op: 'empty', value: true }] } }
+
+// Everything but one group, and also a caller in no group (`groups: []`) or without the claim
+authorities: {
+  anyOf: [
+    { attributes: { conditions: [{ path: 'claims.groups', op: 'empty', value: true }] } },
+    { not: { attributes: { conditions: [{ path: 'claims.groups', op: 'contains', value: 'suspended' }] } } },
+  ],
+}
+```
+
+A rule on `roles` or `permissions` needs none of this: they are lists a caller may have none of (`not: { roles: { any: ['suspended'] } }`, with `claimsMapping.roles` naming the claim).
+
+A rule with `exists: true` denies on a claim that is there and empty. The server names such a rule only when it also looks into the list with `contains`, so read the others by hand: where the claim can be an empty text or list, say what that gets with `empty`.
+
+The server logs one warning at startup for each rule that denies where a value is missing and doesn't say so, `The authorities of Tool "close_case" deny where a value is missing: attributes.conditions[0] ('claims.status' neq) ... (BC2-510)`: a rule with `neq`, `notIn` or `not`, or one that compares with `null` or `''`, on a claim, a variable that is not set, or an argument a call can leave out (one with a default of `''` or `[]` too). Where a caller without the claim is to be refused, put `{ path, op: 'empty', value: false }` beside the condition: the rule then says it, and the warning ends.
+
+For an argument, make it required instead (in the `inputSchema`, with a prompt's `required`, or as a path parameter; with `.min(1)` where it can be empty): a call without it is refused, the entry stays listed, and the warning ends. A list has no arguments, so a condition that asks for one to be there (`empty: false` or `exists: true` on `input.*`, as `eq` does) leaves the entry out of `tools/list` and of CodeCall's lists, though a call with the argument still runs.
+
+A call that leaves a required argument out is refused by a rule that compares it, with `AUTHORITY_DENIED`, before its input validation.
 
 ### Dynamic Value References
 
@@ -223,7 +280,7 @@ Instead of hardcoding values, reference runtime data from tool input or JWT clai
 { path: 'claims.department', op: 'eq', value: { fromClaims: 'manager.department' } }
 ```
 
-`input.*` paths and `{ fromInput }` values read the arguments as the entry's input schema parses them, with its defaults, coercions and transforms applied (since 1.14; before, the arguments as sent): a rule `input.tier neq 'restricted'` refuses a call that leaves `tier` out when the schema defaults it to `'restricted'`, and `input.project notIn ['payroll']` refuses `' Payroll '` when the schema trims and lowercases it. Arguments the schema refuses are checked as sent, and the call then fails its input validation. A `null` taken from the input or the claims counts as missing, as an absent value does, and so does an empty string for `startsWith`, `endsWith`, `contains` and `matches`, which every string would pass.
+`input.*` paths and `{ fromInput }` values read the arguments as the entry's input schema parses them, with its defaults, coercions and transforms applied (since 1.14; before, the arguments as sent): a rule `input.tier neq 'restricted'` refuses a call that leaves `tier` out when the schema defaults it to `'restricted'`, and `input.project notIn ['payroll']` refuses `' Payroll '` when the schema trims and lowercases it. Arguments the schema refuses are checked as sent, and the call then fails its input validation. A field left out, `null`, an empty string and an empty list count as missing (see Missing values).
 
 > **`fromInput` is for tools, agents, prompts, events and resource templates.** **Tools**,
 > **agents**, **prompts** (the arguments of `prompts/get`) and **events** (the
@@ -238,7 +295,9 @@ Instead of hardcoding values, reference runtime data from tool input or JWT clai
 > policies instead. (Separately, list-time discovery filtering, `tools/list`,
 > `prompts/list` and `events/list` alike, runs without any input at all, so
 > entries with `fromInput` policies are also left out of list results for
-> everyone — reserve them for call-time and subscribe-time enforcement.)
+> everyone — reserve them for call-time and subscribe-time enforcement. A
+> condition whose `path` reads `input.*` is compared without a value there:
+> `neq` keeps the entry in the list, `eq` leaves it out.)
 
 ### ABAC Examples
 

@@ -10,6 +10,8 @@ import { McpTestClient, TestServer } from '@frontmcp/testing';
 export const SERVER = 'npx tsx apps/e2e/demo-e2e-redis/src/main.wag-registry.ts';
 export const PUBLIC_URL = 'https://mcp.wag-registry.example.test';
 export const WIP = 'https://wip.wag-registry.example.test';
+/** The server's `info.name`, which the tokens it issues carry. */
+const SERVER_NAME = 'Demo E2E WAG Registry';
 export const JWT_SECRET = 'wag-registry-e2e-secret-of-at-least-32-bytes';
 
 export interface PlatformKey {
@@ -33,7 +35,7 @@ export function startServer(env: Record<string, string>): Promise<TestServer> {
 
 /** A token this server issued to a person who signed in, with roles and a tenant (`org`), signed with `secret`. */
 export function personToken(sub: string, claims: Record<string, unknown> = {}, secret = JWT_SECRET): Promise<string> {
-  return new SignJWT({ sub, email: `${sub}@example.test`, ...claims })
+  return new SignJWT({ sub, email: `${sub}@example.test`, frontmcp_server: SERVER_NAME, ...claims })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuer(PUBLIC_URL)
     .setAudience(PUBLIC_URL)

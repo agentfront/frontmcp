@@ -31,6 +31,7 @@ export interface LoadedEntries {
 const ENTRY_CALL_FLOWS: ReadonlySet<string> = new Set([
   'tools:call-tool',
   'resources:read-resource',
+  'resources:subscribe',
   'prompts:get-prompt',
   'completion:complete',
 ]);

@@ -13,12 +13,16 @@ import { expect, MockOAuthServer, TestServer, TestTokenFactory } from '@frontmcp
 import { generateCodeVerifier, sha256Base64url } from '@frontmcp/utils';
 
 import { browserFetch } from './browser-fetch';
+import { ticketAudienceOf } from './ticket-audience';
 
 const JWT_SECRET = 'orchestrated-before-upgrade-e2e-secret-0123456789';
 
 /** The pending authorization an incremental authorize for the GitHub app keeps for `user-1`. */
 async function incrementalPendingAuthId(baseUrl: string): Promise<string> {
-  const ticket = signIncrementalAuthTicket({ sub: 'user-1', appId: 'github', subjectOrigin: 'server' }, JWT_SECRET);
+  const ticket = signIncrementalAuthTicket(
+    { sub: 'user-1', appId: 'github', subjectOrigin: 'server', audience: ticketAudienceOf(baseUrl) },
+    JWT_SECRET,
+  );
   const authorize = new URL(`${baseUrl}/oauth/authorize`);
   authorize.search = new URLSearchParams({
     response_type: 'code',

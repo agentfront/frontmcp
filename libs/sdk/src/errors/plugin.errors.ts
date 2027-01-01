@@ -6,7 +6,10 @@ import { PublicMcpError } from './mcp.error';
  * nothing.
  */
 export class UnenforcedMetadataError extends PublicMcpError {
-  /** One line per entry and field, e.g. `Tool "wipe_disk" declares 'approval' (enforced by …)`. */
+  /**
+   * One line per entry and field, e.g. `Tool "wipe_disk" declares 'approval' (enforced by …)`; it names the flows a
+   * plugin leaves out when its hooks cover only some of those that serve the entry.
+   */
   readonly errors: string[];
   readonly suggestion: string;
 
@@ -15,7 +18,7 @@ export class UnenforcedMetadataError extends PublicMcpError {
     const suffix = problems.length > 5 ? `; and ${problems.length - 5} more` : '';
     super(
       `Unenforced metadata: ${shown}${suffix}. No installed plugin that enforces these fields covers ` +
-        `the entries, so the fields would do nothing.`,
+        `the entries on every flow that serves them, so the fields would not protect them.`,
       'UNENFORCED_METADATA',
       500,
     );
@@ -23,7 +26,8 @@ export class UnenforcedMetadataError extends PublicMcpError {
     this.suggestion =
       'Install the plugin that enforces each field, on the server (@FrontMcp({ plugins })) or on an app of the ' +
       'same server, or remove the field from the entry. Tools declared inside an @Agent are enforced only by ' +
-      'plugins installed on that agent.';
+      'plugins installed on that agent. A plugin of your own needs a hook on each flow the entry is served by. The ' +
+      'approval and feature flag plugins gate no job and no workflow: give those `permissions`.';
   }
 
   override getPublicMessage(): string {

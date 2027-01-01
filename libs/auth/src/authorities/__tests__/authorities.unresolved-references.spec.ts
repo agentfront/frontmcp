@@ -164,38 +164,36 @@ describe('a condition whose referenced value is missing', () => {
     expect(result.deniedBy).toBe(`attributes.conditions: 'claims.org' could not be checked: ${reason}`);
   });
 
-  describe.each<[string, AuthoritiesEvaluationContext, DynamicValueRef, string]>([
-    ['the input', { ...caller, input: { org: '' } }, missingInput, "input 'org' is missing"],
-    [
-      'a claim',
-      { ...caller, user: { ...caller.user, claims: { ...caller.user.claims, blocked_org: '' } } },
-      missingClaim,
-      "claim 'blocked_org' is missing",
-    ],
-  ])('an empty text from %s', (_label, ctx, reference, reason) => {
-    it.each<AbacOperator>(['startsWith', 'endsWith', 'contains'])('counts as missing for %s', async (op) => {
-      const result = await evaluate({ not: condition('claims.org', op, reference) }, ctx);
+  describe.each<[string, unknown]>([
+    ['an empty text', ''],
+    ['an empty list', []],
+  ])('%s from a reference', (_label, empty) => {
+    const user = { ...caller.user, claims: { ...caller.user.claims, regions: [''], blocked_org: empty } };
+    const ctx: AuthoritiesEvaluationContext = { ...caller, user, input: { org: empty } };
 
-      expect(result.granted).toBe(false);
-      expect(result.unresolved).toBe(true);
-      expect(result.deniedBy).toBe(`attributes.conditions: 'claims.org' could not be checked: ${reason}`);
+    it.each(everyOperatorWithMissingReference)('counts as missing for %s with %s', async (op, _, path, reference) => {
+      for (const rule of [condition(path, op, reference), { not: condition(path, op, reference) }]) {
+        const result = await evaluate(rule, ctx);
+
+        expect(result.granted).toBe(false);
+        expect(result.unresolved).toBe(true);
+      }
     });
 
-    it('is a value like any other as an item of a list', async () => {
-      const inList = condition('claims.regions', 'contains', reference);
-      const listing = (regions: string[]) => ({
-        ...ctx,
-        user: { ...ctx.user, claims: { ...ctx.user.claims, regions } },
-      });
-
-      expect((await evaluate(inList, listing(['']))).granted).toBe(true);
-      expect((await evaluate({ not: inList }, listing(['eu']))).granted).toBe(true);
-    });
-
-    it('is a value for eq and neq', async () => {
-      expect((await evaluate(condition('claims.org', 'neq', reference), ctx)).granted).toBe(true);
-      expect((await evaluate({ not: condition('claims.org', 'eq', reference) }, ctx)).granted).toBe(true);
-    });
+    it.each(missingReferences)(
+      'counts as missing for match, a list and a resource id, with %s',
+      async (_, reference) => {
+        const rules: AuthoritiesPolicyMetadata[] = [
+          { attributes: { match: { 'claims.org': reference } } },
+          condition('claims.regions', 'contains', reference),
+          { relationships: { type: 'blocked', resource: 'org', resourceId: reference } },
+        ];
+        for (const rule of rules) {
+          expect(await evaluate(rule, ctx)).toMatchObject({ granted: false, unresolved: true });
+          expect(await evaluate({ not: rule }, ctx)).toMatchObject({ granted: false, unresolved: true });
+        }
+      },
+    );
   });
 
   it('compares a null the rule itself names as a value', () => {
@@ -346,7 +344,6 @@ describe('conditions without references, or whose references resolve', () => {
 
   it.each<[string, AuthoritiesPolicyMetadata]>([
     ["neq the caller's own org", condition('claims.org', 'neq', 'org-1')],
-    ['eq on a claim the caller lacks', condition('claims.missing', 'eq', 'x')],
     ['in a list without the claim', condition('claims.org', 'in', ['org-2'])],
     ['eq a resolved reference that differs', condition('claims.org', 'eq', { fromInput: 'org' })],
     ['match on a literal that differs', { attributes: { match: { 'claims.org': 'org-2' } } }],

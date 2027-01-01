@@ -10,6 +10,7 @@ export type {
 } from './openapi.utils';
 export { buildRequest, parseResponse, applyAdditionalHeaders } from './openapi.utils';
 export { encodeBody } from './openapi.request-body';
+export { isReservedHeader } from './openapi.header-names';
 export { withRequiredDefaults } from './openapi.request-input';
 export {
   createSecurityContextFromAuth,

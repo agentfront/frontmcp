@@ -130,13 +130,21 @@ export default [
     },
   },
   {
-    files: ['libs/**/*.ts', 'plugins/**/*.ts', 'adapters/**/*.ts'],
+    // No folder before `**`: a project with its own config file matches these against its own folder
+    files: ['**/*.ts', '**/*.tsx'],
+    ignores: ['apps/**', 'scripts/**', '**/e2e/**', '**/__tests__/**', '**/__test-utils__/**', '**/*.spec.ts'],
     rules: {
       'no-restricted-syntax': [
         'error',
         {
           selector: "Property[key.name='redirect'] > Literal[value='error']",
           message: 'Use fetchWithoutRedirect() from @frontmcp/utils for a request that must not be redirected.',
+        },
+        {
+          selector:
+            ":matches(NewExpression[callee.name='OpenAPIToolGenerator'], CallExpression[callee.object.name='OpenAPIToolGenerator'])",
+          message:
+            'Load an OpenAPI document with @frontmcp/adapter-openapi/document-loader, which has the defaults of every load.',
         },
       ],
     },

@@ -197,6 +197,13 @@ found; the audit log records it as a failed authority check. A workflow asks the
 bundle it runs on. Up to 1.11.0 such an action still ran when named, and one whose skill's rule refused the caller
 answered `authority denied`.
 
+`search_skill` and the skill catalog in its description list the skills that `skills/list` shows the caller. A list has
+no arguments, so a skill whose `@Skill({ authorities })` rule leaves out a value of them (`input.env` with `neq`,
+`notIn` or `not`) is listed. `load_skill` has no value for it either, so it answers such a skill as not found: write the
+rule of a skill on the caller, not on `input.*`. With `auth.incrementalAuth`, a skill of an app the caller's token does not
+name is in neither, and `load_skill` answers it as not found. The skills of the bundle belong to the app the plugin is
+installed on; installed on the server, they need no grant.
+
 ### One action with `execute_action`
 
 `execute_action` takes the `actionId` of an action `load_skill` listed and its `input`, and runs it without a script,
@@ -683,7 +690,10 @@ read answers `503 temporarily_unavailable`, as a server-side problem the SaaS sh
 A bundle is a JSON or YAML object with `schemaVersion`, `bundleId`, `version`, `services`, `authBindings`, `skills`,
 `operations` and, when signed, `integrity`. YAML is read with the YAML 1.2 core schema, so it means what the same JSON
 would: an unquoted timestamp such as `generatedAt: 2026-05-04T12:00:00.000Z`, as `yaml.stringify` writes it, stays
-the string that was signed, and merge keys (`<<`) and tags such as `!!binary` aren't supported. A bundle can also be
+the string that was signed, and merge keys (`<<`) and tags such as `!!binary` aren't supported. Aliases (`*name`) are:
+what they repeat may come to 50,000 values or 2,000,000 characters in one schema of an operation when it is written out,
+and to 500,000 values or 50,000,000 characters in the bundle, where a text or a name counts from the second place it
+stands in, in JSON too. A bundle can also be
 wrapped in an OpenAPI Overlay document, under `info["x-frontmcp-bundle"]`, so it can live next to the spec it
 describes. `compileSkilledBundleFromOpenApi()` from
 `@frontmcp/skill-bundles` builds the services and operations from an OpenAPI spec, and the same entry point exports
@@ -698,9 +708,10 @@ An operation it compiles checks a JSON answer against the schema of the operatio
 `2XX` range) the spec documents with a description only, or with a media type that names no schema, accepts any answer;
 a 204, a 205 and a `HEAD` operation stay bodyless. Several status codes give an `anyOf`, so an answer that fits more
 than one passes. Its inputs leave out `readOnly` properties and the headers the HTTP client, a credential or a proxy
-sets (`Accept`, `Authorization`, ...), and a body that takes properties it doesn't name (`additionalProperties` other
-than `false`), or whose media type names no schema, is one `body` input, sent as the request body. Up to 1.12.2 those properties and headers were inputs,
-and such a body was split into the properties it names. Each parameter's `style`, `explode` and media type are kept in
+sets (`Accept`, `Authorization`, `X-Forwarded-*`, `X-Real-IP`, `X-HTTP-Method-Override`, ...; `isReservedHeader()` of
+`@frontmcp/adapter-openapi` knows them all). A bundle whose `mapper` has an entry for such a header is not applied. A body
+that takes properties it doesn't name (`additionalProperties` other than `false`), or whose media type names no schema,
+is one `body` input, sent as the request body. Up to 1.12.2 those properties and headers were inputs, and such a body was split into the properties it names. Each parameter's `style`, `explode` and media type are kept in
 the operation's `mapper`, and its requests follow them: by default an array in a query repeats its key (`ids=1&ids=2`),
 and `explode: false` joins it with commas. A body is sent in the media type its operation declares: JSON,
 `application/x-www-form-urlencoded`, `multipart/form-data` or a text, through `outbound.egressProxy` too. Up to 1.15
@@ -750,7 +761,8 @@ npm install @frontmcp/plugin-skilled-openapi @enclave-vm/browser @enclave-vm/ast
   in `@enclave-vm/browser`'s sandbox: two nested sandboxed iframes whose content security policy blocks `eval`, the
   `Function` constructor and network access. In a browser Web Worker, which has no DOM for the iframes, it uses
   `@enclave-vm/core`'s interpreter, as on Node.js.
-- **The same workflows.** The limits (25 calls, 8 seconds, 8 MiB returned), `callTool` and its `{ throwOnError: false }`
+- **The same workflows.** The limits (25 calls, 8 seconds with its calls, 8 MiB returned; [the others](#limits) differ),
+  `callTool` and its `{ throwOnError: false }`
   result, the error texts, `isError`, the question `confirm` asks before the script starts, and the refusal of a script that uses
   a global other than `callTool`, `Math` and `JSON` are the same as on Node.js. The browser sandbox also checks the
   script against AgentScript's rules before it runs, so `callTool`'s action id must be a string literal
@@ -822,23 +834,32 @@ for the full model.
 
 ## Limits
 
-| Limit                                          | Default                      | Option                                                                 |
-| ---------------------------------------------- | ---------------------------- | ---------------------------------------------------------------------- |
-| Calls of one script                            | 25                           | None                                                                   |
-| Time of one script                             | 8 seconds                    | None                                                                   |
-| Steps of one script, outside a page            | 2,000,000                    | None                                                                   |
-| What a script returns                          | 8,388,608 characters of JSON | None                                                                   |
-| Time of one request to the API                 | 30 seconds                   | `outbound.defaultTimeoutMs`, `timeoutMs` of an operation               |
-| Size of one answer of the API                  | 256 KB                       | `outbound.defaultMaxResponseBytes`, `maxResponseBytes` of an operation |
-| Requests in flight to one host, in one process | 10                           | `outbound.maxConcurrencyPerHost`                                       |
-| The API's error body in an error               | 2 KB, the rest is cut        | `outbound.errorBodies` leaves it out                                   |
-| Skills `search_skill` returns                  | 20                           | Its `limit`, at most 50                                                |
-| Skills one `load_skill` call loads             | 10                           | None                                                                   |
-| The question `confirm` asks                    | 8,192 characters             | None                                                                   |
+| Limit                                          | Default                           | Option                                                                 |
+| ---------------------------------------------- | --------------------------------- | ---------------------------------------------------------------------- |
+| Calls of one script                            | 25                                | None                                                                   |
+| Time of one script                             | 8 seconds                         | None                                                                   |
+| Steps of one script, outside a page            | 2,000,000                         | None                                                                   |
+| Iterations of one loop, in a page              | 10,000                            | None                                                                   |
+| Calls inside each other, outside a page        | 256, 4,096 unfinished ones in all | None                                                                   |
+| Memory of one script, outside a page           | 64 MiB, as estimated              | None                                                                   |
+| Memory of the text and list methods, in a page | 1 MiB                             | None                                                                   |
+| Input or answer of one call, outside a page    | 5 MiB of JSON                     | None                                                                   |
+| What a script returns                          | 8,388,608 characters of JSON      | None                                                                   |
+| Values in what a script returns                | 10,000, in a page 500             | None                                                                   |
+| Levels in what a script returns                | 20                                | None                                                                   |
+| Time of one request to the API                 | 30 seconds                        | `outbound.defaultTimeoutMs`, `timeoutMs` of an operation               |
+| Size of one answer of the API                  | 256 KB                            | `outbound.defaultMaxResponseBytes`, `maxResponseBytes` of an operation |
+| Requests in flight to one host, in one process | 10                                | `outbound.maxConcurrencyPerHost`                                       |
+| The API's error body in an error               | 2 KB, the rest is cut             | `outbound.errorBodies` leaves it out                                   |
+| Skills `search_skill` returns                  | 20                                | Its `limit`, at most 50                                                |
+| Skills one `load_skill` call loads             | 10                                | None                                                                   |
+| The question `confirm` asks                    | 8,192 characters                  | None                                                                   |
 
 - A request over `maxConcurrencyPerHost` waits for a free place. In a script, that time counts against its 8 seconds. The
   wait has no limit of its own, since `timeoutMs` starts once the request has its place: `throttle.defaultTimeout` of the
   server ends a call that waits longer. On Cloudflare Workers, waiting requests are served in no fixed order.
+- The plugin passes each limit of a script to `@enclave-vm` itself, so another version of it changes none of them. In a
+  page, a script that never waits holds the page's thread, and most browsers end it only when it waits or is done.
 - An answer that is too large fails the call. Redirects aren't followed.
 - A server runs one Skilled OpenAPI plugin, and a bundle comes from one source.
 - `verifyProvenance` of the `npm` source isn't available yet, and `sourceConflictPolicy` has no effect.

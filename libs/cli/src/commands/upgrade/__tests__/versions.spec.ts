@@ -70,6 +70,17 @@ describe('resolveTargetVersion', () => {
     ]);
   });
 
+  it('takes a version, a range or a dist-tag, and asks the registry for nothing else', async () => {
+    const lookup = jest.fn(async () => '1.16.0');
+    await expect(resolveTargetVersion(' ^1.15.0 ', lookup)).resolves.toBe('1.16.0');
+    for (const requested of ['file:../frontmcp', 'acme/frontmcp', 'npm:other', './frontmcp', 'next.tar.gz', '1.x.5']) {
+      await expect(resolveTargetVersion(requested, lookup)).rejects.toThrow(
+        `"${requested}" is not a version, a version range or a dist-tag of frontmcp.`,
+      );
+    }
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
   it('fails when the registry knows no such version', async () => {
     await expect(resolveTargetVersion('nope', async () => '')).rejects.toThrow('no version of frontmcp for "nope"');
   });

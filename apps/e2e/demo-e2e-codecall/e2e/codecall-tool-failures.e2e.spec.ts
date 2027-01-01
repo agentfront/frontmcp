@@ -1,8 +1,8 @@
 /**
  * E2E: a script reads the message of a public error a tool passes to `this.fail()`, as an MCP client
  * calling the tool reads it, whether it catches the failure or asks for it with `throwOnError: false`. A signal the
- * user must handle (credentials required) is not a failure the script sees: it stops the run and reaches the client
- * unwrapped, as it passes through `this.callTool()` (#1704).
+ * user must handle (credentials required), raised as an error, is not a failure the script sees: it stops the run and
+ * reaches the client unwrapped, as it passes through `this.callTool()` (#1704).
  */
 import { expect, test } from '@frontmcp/testing';
 
@@ -48,6 +48,26 @@ test.describe('CodeCall tool failures E2E', () => {
     const run = result.json<CodeCallExecuteResult<unknown>>();
     expect(run.status).toBe('tool_error');
     expect(run.error).toMatchObject({ toolName: 'tickets-get', message: "There's no ticket T-9." });
+  });
+
+  test('gives a script an error result the tool answers with, and goes on once it is caught', async ({ mcp }) => {
+    const result = await mcp.tools.call('codecall.execute', {
+      script: `
+        const answers = [];
+        for (const id of ['P-1', 'P-2']) {
+          const { success, error } = await callTool('tickets-get', { id }, { throwOnError: false });
+          answers.push(success ? 'found' : error.message);
+        }
+        return answers;
+      `,
+    });
+
+    expect(result).toBeSuccessful();
+    const run = result.json<CodeCallExecuteResult<string[]>>();
+    expect(run).toMatchObject({
+      status: 'ok',
+      result: ['The tracker is for partners.', 'The tracker is for partners.'],
+    });
   });
 
   test('answers the credentials signal of a called tool to the client, though the script catches it', async ({

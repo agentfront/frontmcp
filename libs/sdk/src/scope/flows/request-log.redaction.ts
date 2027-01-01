@@ -6,6 +6,7 @@
  * and a `Referer` loses its query (the dashboard page is opened as `/dashboard?token=…`, and the
  * page's own requests carry that URL as their `Referer`).
  */
+import { cutForLog, MAX_LOGGED_FIELD } from '../../logger/request-text';
 
 const REDACTED = '[REDACTED]';
 
@@ -76,7 +77,29 @@ export function headerValueForLog(name: string, value: unknown): unknown {
   return value;
 }
 
-/** Request headers as the debug log may show them. */
-export function headersForLog(headers: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(headers).map(([key, value]) => [key, headerValueForLog(key, value)]));
+/** The most headers the debug log shows of one request, and the most characters it shows of them all. */
+const MAX_LOGGED_HEADERS = 100;
+const MAX_LOGGED_HEADER_TEXT = 4_000;
+
+/**
+ * Request headers as the debug log may show them: the start of a long name or value, and `...` with how many headers
+ * are left out when there are more than one line holds.
+ *
+ * @param credentialHeader - The header the server takes its callers' credential from, whatever its name says
+ */
+export function headersForLog(headers: Record<string, unknown>, credentialHeader?: string): Record<string, unknown> {
+  const credentialKey = credentialHeader?.toLowerCase();
+  const entries = Object.entries(headers);
+  const shown: Array<[string, unknown]> = [];
+  let length = 0;
+  for (const [key, value] of entries.slice(0, MAX_LOGGED_HEADERS)) {
+    const loggable = key.toLowerCase() === credentialKey ? REDACTED : headerValueForLog(key, value);
+    const name = cutForLog(key, MAX_LOGGED_FIELD);
+    const text = loggable === undefined ? undefined : cutForLog([loggable].flat().join(', '), MAX_LOGGED_FIELD);
+    length += name.length + (text?.length ?? 0);
+    if (length > MAX_LOGGED_HEADER_TEXT) break;
+    shown.push([name, Array.isArray(loggable) && loggable.join(', ') === text ? loggable : text]);
+  }
+  if (shown.length < entries.length) shown.push(['...', `${entries.length - shown.length} more headers`]);
+  return Object.fromEntries(shown);
 }

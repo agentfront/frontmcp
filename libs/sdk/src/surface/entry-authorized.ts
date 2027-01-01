@@ -2,7 +2,13 @@ import type { AuthoritiesContextBuilder, AuthoritiesEngine, AuthoritiesMetadata 
 
 import type { FrontMcpLogger } from '../common/interfaces/logger.interface';
 
-/** Whether a listing shows an entry its `authorities` protect. A policy that throws leaves out only that entry. */
+/**
+ * Whether a listing shows an entry its `authorities` protect. A policy that throws leaves out only that entry. Without
+ * `input` the rule is asked for a list, which has no arguments (`argumentsPending`). Every list of entries, a plugin's
+ * too, asks here, so all of them show a caller the same entries.
+ *
+ * Exported for FrontMCP's own plugins: its signature can change in a minor release.
+ */
 export async function isListedByAuthorities(
   engine: AuthoritiesEngine,
   contextBuilder: AuthoritiesContextBuilder,
@@ -10,10 +16,11 @@ export async function isListedByAuthorities(
   authInfo: Record<string, unknown>,
   entryName: string,
   logger?: Pick<FrontMcpLogger, 'warn'>,
-  input: Record<string, unknown> = {},
+  input?: Record<string, unknown>,
 ): Promise<boolean> {
   try {
-    const result = await engine.evaluate(authorities, contextBuilder.build(authInfo, input));
+    const context = contextBuilder.build(authInfo, input);
+    const result = await engine.evaluate(authorities, input ? context : { ...context, argumentsPending: true });
     return result.granted;
   } catch (error) {
     logger?.warn(

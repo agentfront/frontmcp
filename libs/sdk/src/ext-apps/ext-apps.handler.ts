@@ -12,6 +12,7 @@ import { escapeControlCharacters, isDevelopment } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../common';
 import { toMcpError } from '../errors';
+import { dataForLog, errorMessageForLog, requestTextForLog } from '../logger/request-text';
 import { sessionIdHash } from '../logger/session-id-hash';
 import {
   EXT_APPS_ERROR_CODES,
@@ -34,6 +35,12 @@ import {
   type ExtAppsUnregisterToolParams,
   type ExtAppsUpdateModelContextParams,
 } from './ext-apps.types';
+
+/** A field of a widget's message on one line of the log. */
+const logged = (field: unknown): string => escapeControlCharacters(requestTextForLog(field));
+
+/** An error's message, or what a widget logs, on one line of the log. */
+const loggedError = (message: string): string => escapeControlCharacters(errorMessageForLog(message));
 
 /** The server log level each MCP logging level of `notifications/message` is written at. */
 const MCP_LOG_LEVELS: Record<ExtAppsMcpLogLevel, ExtAppsLogLevel> = {
@@ -147,7 +154,7 @@ export class ExtAppsMessageHandler {
   async handleRequest(request: ExtAppsJsonRpcRequest): Promise<ExtAppsJsonRpcResponse> {
     const { id, method, params } = request;
 
-    this.logger.verbose(`handleRequest: method=${escapeControlCharacters(method)}, id=${escapeControlCharacters(id)}`);
+    this.logger.verbose(`handleRequest: method=${logged(method)}, id=${logged(id)}`);
 
     try {
       const result = await this.routeMethod(method, params);
@@ -163,9 +170,7 @@ export class ExtAppsMessageHandler {
       const errorMessage = error instanceof Error ? error.message : String(error);
       const errorCode = this.getErrorCode(error);
 
-      this.logger.warn(
-        `handleRequest: method=${escapeControlCharacters(method)} failed: ${escapeControlCharacters(errorMessage)}`,
-      );
+      this.logger.warn(`handleRequest: method=${logged(method)} failed: ${loggedError(errorMessage)}`);
 
       return {
         jsonrpc: '2.0',
@@ -192,7 +197,7 @@ export class ExtAppsMessageHandler {
     const { method, params } = notification;
 
     if (method !== 'notifications/message' && method !== 'ui/notifications/request-teardown') {
-      this.logger.verbose(`handleNotification: ignoring method=${escapeControlCharacters(method)}`);
+      this.logger.verbose(`handleNotification: ignoring method=${logged(method)}`);
       return;
     }
 
@@ -206,9 +211,7 @@ export class ExtAppsMessageHandler {
       await this.routeMethod(method, params);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      this.logger.warn(
-        `handleNotification: method=${escapeControlCharacters(method)} failed: ${escapeControlCharacters(errorMessage)}`,
-      );
+      this.logger.warn(`handleNotification: method=${logged(method)} failed: ${loggedError(errorMessage)}`);
     }
   }
 
@@ -279,7 +282,7 @@ export class ExtAppsMessageHandler {
     const { appInfo, protocolVersion } = params;
 
     this.logger.verbose(
-      `handleInitialize: app=${escapeControlCharacters(appInfo?.name || 'unknown')} v${escapeControlCharacters(appInfo?.version || 'unknown')}, protocol=${escapeControlCharacters(protocolVersion)}`,
+      `handleInitialize: app=${logged(appInfo?.name || 'unknown')} v${logged(appInfo?.version || 'unknown')}, protocol=${logged(protocolVersion)}`,
     );
 
     // Return host capabilities and protocol acknowledgment
@@ -303,7 +306,7 @@ export class ExtAppsMessageHandler {
       throw new ExtAppsInvalidParamsError('Tool name is required');
     }
 
-    this.logger.verbose(`handleCallServerTool: tool=${escapeControlCharacters(name)}`);
+    this.logger.verbose(`handleCallServerTool: tool=${logged(name)}`);
 
     return this.context.callTool(name, args);
   }
@@ -383,7 +386,7 @@ export class ExtAppsMessageHandler {
       );
     }
 
-    this.logger.verbose(`handleOpenLink: url=${escapeControlCharacters(url)}`);
+    this.logger.verbose(`handleOpenLink: url=${logged(url)}`);
 
     await this.context.openLink(url);
   }
@@ -408,7 +411,7 @@ export class ExtAppsMessageHandler {
       throw new ExtAppsNotSupportedError('Display mode change not supported by host');
     }
 
-    this.logger.verbose(`handleSetDisplayMode: mode=${escapeControlCharacters(mode)}`);
+    this.logger.verbose(`handleSetDisplayMode: mode=${logged(mode)}`);
 
     await this.context.setDisplayMode(mode);
     return { mode };
@@ -425,7 +428,7 @@ export class ExtAppsMessageHandler {
 
     const { reason } = params;
 
-    this.logger.verbose(`handleClose: reason=${escapeControlCharacters(reason || 'none')}`);
+    this.logger.verbose(`handleClose: reason=${logged(reason || 'none')}`);
 
     await this.context.close(reason);
   }
@@ -479,9 +482,10 @@ export class ExtAppsMessageHandler {
   }
 
   /** Write a widget's log message to the server log, on one line whatever it holds. */
-  private writeWidgetLog(level: ExtAppsLogLevel, text: string, data: unknown): void {
+  private writeWidgetLog(level: ExtAppsLogLevel, text: string, loggedData: unknown): void {
     const widgetLogger = this.logger.child(`Widget:${sessionIdHash(this.context.sessionId)}`);
-    const message = escapeControlCharacters(text);
+    const message = loggedError(text);
+    const data = dataForLog(loggedData);
 
     switch (level) {
       case 'debug':
@@ -526,7 +530,7 @@ export class ExtAppsMessageHandler {
       throw new ExtAppsInvalidParamsError('Tool input schema must be a non-null object');
     }
 
-    this.logger.verbose(`handleRegisterTool: name=${escapeControlCharacters(name)}`);
+    this.logger.verbose(`handleRegisterTool: name=${logged(name)}`);
 
     await this.context.registerTool(name, description, inputSchema);
   }
@@ -548,7 +552,7 @@ export class ExtAppsMessageHandler {
       throw new ExtAppsInvalidParamsError('Tool name is required');
     }
 
-    this.logger.verbose(`handleUnregisterTool: name=${escapeControlCharacters(name)}`);
+    this.logger.verbose(`handleUnregisterTool: name=${logged(name)}`);
 
     await this.context.unregisterTool(name);
   }

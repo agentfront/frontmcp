@@ -76,6 +76,7 @@ import type EventRegistry from '../event/event.registry';
 import { normalizeEvent } from '../event/event.utils';
 import type { FileTransfers } from '../files/file-transfers';
 import FlowRegistry from '../flows/flow.registry';
+import { mayOmitArgument } from '../front-mcp/authorities-missing-values.check';
 import { assertEntryAuthorities, type EntryAuthorities } from '../front-mcp/authorities-rules.check';
 import { backgroundRunHostOf } from '../front-mcp/background-run-host.flag';
 import { isEntryServer, isJobWorker } from '../front-mcp/detached-job.flag';
@@ -96,7 +97,11 @@ import SetLevelFlow from '../logging/flows/set-level.flow';
 import { describeBudgetOverruns } from '../manifest/instructions-budget.check';
 import { NotificationService } from '../notification';
 import { OffloadService } from '../offload/offload.service';
-import { agentToolMetadata, findUnenforcedMetadata } from '../plugin/enforced-metadata.check';
+import {
+  agentToolMetadata,
+  findUnenforcedJobMetadata,
+  findUnenforcedMetadata,
+} from '../plugin/enforced-metadata.check';
 import PluginRegistry, { type PluginScopeInfo } from '../plugin/plugin.registry';
 import PromptRegistry from '../prompt/prompt.registry';
 import { serverProvidersOn } from '../provider/borrow-providers';
@@ -116,7 +121,6 @@ import {
 } from '../skill/skill-scope.helper';
 import SkillRegistry from '../skill/skill.registry';
 import { isCloudflareStorage } from '../storage/cloudflare-storage';
-import { isEntryEnabled, switchesOf } from '../surface/entry-enabled';
 import { LiveSurface } from '../surface/live-surface';
 import type { InProcessTaskRunner, TaskRegistry, TaskStore, TaskStoreResult } from '../task';
 import type { HandedOverTasks } from '../task/helpers/handed-over-tasks';
@@ -129,7 +133,7 @@ import ToolRegistry from '../tool/tool.registry';
 import { normalizeTool } from '../tool/tool.utils';
 import { toolServingMode } from '../tool/ui/serving-mode-default';
 import { hasUIConfig, ToolUIRegistry, widgetToolOf } from '../tool/ui/ui-shared';
-import { toolOfWidget } from '../tool/ui/widget-access';
+import { toolSwitchForRoutes } from '../tool/ui/widget-access';
 import type { RedisTransportBus } from '../transport/bus';
 import { warnIfRequestStateKeyNotShared } from '../transport/mcp-20260728/request-state';
 import type { SessionRelayHandle } from '../transport/relay/relay-scope.helper';
@@ -182,7 +186,11 @@ function entriesWithAuthorities(registries: AuthoritiesRegistries, agentPath = '
   const add = (kind: string, name: string, metadata: unknown) => {
     const authorities = (metadata as Record<string, unknown> | undefined)?.['authorities'];
     if (authorities !== undefined && authorities !== null && authorities !== false) {
-      entries.push({ label: `${kind} "${agentPath}${name}"`, authorities });
+      entries.push({
+        label: `${kind} "${agentPath}${name}"`,
+        authorities,
+        mayOmit: (argument) => mayOmitArgument(metadata, argument),
+      });
     }
   };
 
@@ -1124,6 +1132,7 @@ export class Scope extends ScopeEntry {
       this.topLevelSqliteUsed ||= jobsUseTopLevelSqlite;
       const jobRegistry = this._scopeJobs;
       const workflowRegistry = this._scopeWorkflows;
+      this.validateEnforcedJobMetadata();
       if (jobRegistry && workflowRegistry && this.pendingAppJobs.length > 0) {
         const { unregistersAppJobEntries } = await import('../job/job-scope.helper.js');
         for (const served of this.pendingAppJobs) {
@@ -1561,10 +1570,7 @@ export class Scope extends ScopeEntry {
     await registerWidgetRoutes({
       widgets,
       registry: this.toolUIRegistry,
-      isToolOn: async (toolName) => {
-        const tool = toolOfWidget(this, this.toolUIRegistry, toolName);
-        return !!tool && isEntryEnabled(switchesOf(this, 'tools', tool), undefined, this.logger);
-      },
+      isToolOn: toolSwitchForRoutes(this, this.toolUIRegistry),
       server: this.httpRouteRegistrar,
       checkClientIp: (request, response) =>
         this.runFlow('http:ip-filter', {
@@ -1942,6 +1948,12 @@ export class Scope extends ScopeEntry {
       providers: entries.providers as ProviderRegistry,
       runner: this.metadata.jobs?.runner,
     });
+    try {
+      this.validateEnforcedJobMetadata();
+    } catch (error) {
+      withdraw();
+      throw error;
+    }
     return withdraw;
   }
 
@@ -2443,12 +2455,18 @@ export class Scope extends ScopeEntry {
       this._authoritiesEngine,
       this._authoritiesContextBuilder,
       this.collectEntriesWithAuthorities(),
+      this.logger,
     );
   }
 
   async checkLateApp(app: LateAppRegistries): Promise<void> {
     const { tools, resources, prompts, agents, skills } = app;
-    assertEntryAuthorities(this._authoritiesEngine, this._authoritiesContextBuilder, entriesWithAuthorities(app));
+    assertEntryAuthorities(
+      this._authoritiesEngine,
+      this._authoritiesContextBuilder,
+      entriesWithAuthorities(app),
+      this.logger,
+    );
     // An app that is loading beside this one may still be refused: its hooks enforce nothing here yet
     const hooks = this.scopeHooks.withHeldHooks(app.id);
     const problems = findUnenforcedMetadata({ hooks, tools, resources, prompts, agents, skills });
@@ -2477,6 +2495,13 @@ export class Scope extends ScopeEntry {
       agents: this.scopeAgents,
       skills: this.scopeSkills,
     });
+    if (problems.length > 0) throw new UnenforcedMetadataError(problems);
+  }
+
+  /** {@link validateEnforcedMetadata} for the jobs and workflows, once they are registered. */
+  private validateEnforcedJobMetadata(): void {
+    if (!this._scopeJobs || !this._scopeWorkflows) return;
+    const problems = findUnenforcedJobMetadata(this, this._scopeJobs, this._scopeWorkflows);
     if (problems.length > 0) throw new UnenforcedMetadataError(problems);
   }
 

@@ -211,7 +211,7 @@ describe.each(RUNTIMES)('keep and recall on the %s runtime', (runtime) => {
         timeoutMs: 20000,
         ...(runtime === 'interpreter' && { memoryLimitBytes: 1024 * 1024 }),
       },
-      sidecar: { enabled: true, extractionThreshold: 64 * 1024 },
+      sidecar: { enabled: true, maxReferenceSize: 8 * 1024 * 1024 },
       keep: { storage: { type: 'memory' }, maxBytes: 8 * 1024 * 1024 },
       runs: { resume: true },
     });

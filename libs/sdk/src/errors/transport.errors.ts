@@ -156,8 +156,8 @@ export class IpRejectedError extends PublicMcpError {
 }
 
 /**
- * Thrown when an `initialize` would open a session past `transport.sessions.maxSessions` and no session can end for it:
- * those of its caller, and of every caller who holds more, have a request or stream open.
+ * Thrown when an `initialize` or a legacy SSE stream would open a session past `transport.sessions.maxSessions` and no
+ * session can end for it: those of its caller, and of every caller who holds more, have a request or stream open.
  */
 export class SessionLimitReachedError extends PublicMcpError {
   readonly maxSessions: number;

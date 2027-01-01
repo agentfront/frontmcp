@@ -339,7 +339,7 @@ startup. ...` once; production does not start: `App "billing" is lazy, and no fr
   metadata (the feature-flag and CodeCall plugins read them from the lists and CodeCall's policy, where a placeholder
   carries only the manifest's fields). Nor hooks that run for more than its own calls: a plugin with
   `scope: 'server'`, a hook with `appliesTo: 'all-apps'`, or a hook on any flow but `tools:call-tool`,
-  `resources:read-resource`, `prompts:get-prompt` and `completion:complete` (a list hook, say), since until the app is
+  `resources:read-resource`, `resources:subscribe`, `prompts:get-prompt` and `completion:complete` (a list hook, say), since until the app is
   imported they would guard and shape nothing. A hook with `appliesTo: 'uncovered-apps'` whose plugin declares no
   `enforcesMetadata` has the same gap: the app still loads, with a warning when it does
   (`App "billing": the hook <plugin>.<method> applies to apps without its plugin, ... FrontMCP 1.13 refuses it`), and

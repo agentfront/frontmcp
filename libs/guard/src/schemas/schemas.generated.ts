@@ -87,7 +87,7 @@ export interface IpFilterConfigInput {
   /** IP addresses or CIDR ranges to always block. */
   denyList?: Array<string>;
   /**
-   * Default action when IP matches neither list, or no client IP could be established.
+   * Default action when IP matches neither list, or no client IP is known and there is no deny list.
    * @default "allow"
    */
   defaultAction?: 'allow' | 'deny';

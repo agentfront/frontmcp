@@ -35,6 +35,8 @@ What each mapped field becomes in the evaluation context:
 | `userId`      | `user.sub`, `user.subject` | the `sub` claim                                    |
 | `tenantId`    | `user.tenantId`            | `undefined`; the claim is still under `claims.*`   |
 
+A claim that gives roles or permissions is a list of strings, or one string with spaces between the names (`scope`, `scp`). A token without the claim, or with `null` or an empty one, is a caller who has none: `roles: { any: [...] }` refuses it, and `not: { roles: { any: ['suspended'] } }`, the way to write everyone without a role, admits it. A claim that is there in another shape (an object, a number, a list with anything but strings in it) can't be read, and neither can a mapped path that stops at a string, a number or a list. Every rule on that list then denies, `not` around it and conditions on `user.roles` / `user.permissions` included. So does every rule that needs a guard, a custom evaluator or a relationship, whichever list its code reads: none of them is called while `ctx.user.unreadable` names a list. The same goes for the `roles` and `permissions` a `claimsResolver` returns, where `undefined` or `null` is no answer: return `[]` for a caller who has none. A text a `claimsResolver` returns is no list either (see [Custom IdP / claimsResolver](#custom-idp--claimsresolver)).
+
 `user.sub` has the issuer in it for a user another issuer than the server's own named, whichever claim `userId` maps (see [Users of Another Issuer](./rbac-abac-rebac.md#users-of-another-issuer)).
 
 `user.tenantId` is the mapped claim when it is a non-empty string, or a number, as text (`7` is `'7'`), and `undefined` otherwise. A tenant another issuer names counts only when `auth.issuerTenants` lists it for that issuer (BC2-241). Rules read it as `user.tenantId` (`match: { 'user.tenantId': 'acme' }`, or `{ path: 'user.tenantId', op: 'eq', value: { fromInput: 'tenantId' } }`), and guards and custom evaluators as `ctx.user.tenantId`. Up to 1.11.2 the `tenantId` mapping was accepted and not read. With a `claimsResolver`, `claimsMapping` isn't read, `tenantId` included. `this.auth` has no tenant field: add one with a pipe (`authorities.pipes`).
@@ -187,7 +189,7 @@ authorities: {
 
 **Notes:**
 
-- `scope` in Cognito is a space-separated string, not an array. The authorities engine handles this automatically via `toStringArray()`, which splits space-separated strings.
+- `scope` in Cognito is a space-separated string, not an array. The authorities engine splits it at its spaces.
 - `cognito:groups` contains dots in the key name. `resolveDotPath` handles this via direct key lookup.
 - Custom attributes require the `custom:` prefix in both the claim path and the User Pool schema.
 
@@ -240,10 +242,9 @@ authorities: {
     const user = authInfo?.user ?? {};
 
     // Custom extraction logic
-    const roles = (claims['x-custom-roles'] as string || '').split(',').filter(Boolean);
-    const permissions = Array.isArray(claims['x-permissions'])
-      ? claims['x-permissions']
-      : [];
+    const roles = (claims['x-custom-roles'] as string || '').split(',').map((role) => role.trim()).filter(Boolean);
+    // No claim: no permissions. A claim of another shape is passed on, and the rules on permissions then deny
+    const permissions = (claims['x-permissions'] ?? []) as string[];
 
     return {
       roles,
@@ -260,6 +261,8 @@ authorities: {
   },
 }
 ```
+
+**What `roles` and `permissions` are:** a list of names, `[]` for a caller who has none. Rules compare each name whole: `not: { roles: { any: ['suspended'] } }` admits a caller with the role `suspended-user`. Any other value is no answer: a text (`'active,suspended'`, and `'staff'` too), `undefined` and `null` included. Every rule on that list then denies, and so does every rule that needs a guard, a custom evaluator or a relationship, whose code is not called; `not` around either denies too. The server logs once that the resolver gave a text. Split a text into its names in the resolver, as the example does. (A claim read through `claimsMapping`, or without either, can be a text of names with spaces between them.)
 
 **When to use `claimsResolver`:**
 

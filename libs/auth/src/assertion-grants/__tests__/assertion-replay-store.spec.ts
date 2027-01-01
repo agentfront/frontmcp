@@ -1,7 +1,11 @@
 import { MemoryStorageAdapter, StorageNotSupportedError, type StorageAdapter } from '@frontmcp/utils';
 
 import type { AuthLogger } from '../../common/auth-logger.interface';
-import { AssertionGrantStartupError, prepareAssertionReplayStore } from '../assertion-replay-store';
+import {
+  AssertionGrantStartupError,
+  prepareAssertionReplayStore,
+  prepareSingleUseStore,
+} from '../assertion-replay-store';
 
 function capturingLogger(): AuthLogger & { lines: Array<{ level: string; args: unknown[] }> } {
   const lines: Array<{ level: string; args: unknown[] }> = [];
@@ -18,14 +22,15 @@ async function memory(): Promise<MemoryStorageAdapter> {
   return store;
 }
 
-describe('prepareAssertionReplayStore', () => {
-  const kvAdapter = async (): Promise<StorageAdapter> => {
-    const kv = await memory();
-    jest.spyOn(kv, 'setIfAbsent').mockRejectedValue(new StorageNotSupportedError('setIfAbsent', 'kv'));
-    jest.spyOn(kv, 'set').mockRejectedValue(new StorageNotSupportedError('set ifNotExists', 'kv'));
-    return kv;
-  };
+/** A storage without a conditional write, as Cloudflare KV. */
+async function kvAdapter(): Promise<StorageAdapter> {
+  const kv = await memory();
+  jest.spyOn(kv, 'setIfAbsent').mockRejectedValue(new StorageNotSupportedError('setIfAbsent', 'kv'));
+  jest.spyOn(kv, 'set').mockRejectedValue(new StorageNotSupportedError('set ifNotExists', 'kv'));
+  return kv;
+}
 
+describe('prepareAssertionReplayStore', () => {
   it('refuses a store without a conditional write unless allowPerInstanceReplay is set', async () => {
     const logger = capturingLogger();
     await expect(
@@ -98,5 +103,53 @@ describe('prepareAssertionReplayStore', () => {
     });
     expect(store).toBe(shared);
     expect(logger.lines).toEqual([]);
+  });
+});
+
+describe('prepareSingleUseStore', () => {
+  const OPTION = 'auth.clientAssertions.allowPerInstanceReplay';
+
+  it('is the token storage when it has a conditional write', async () => {
+    const logger = capturingLogger();
+    const persistent = await memory();
+    const setup = { persistent, allowPerInstanceReplay: false, logger, createMemory: memory };
+
+    expect(await prepareSingleUseStore(setup)).toBe(persistent);
+    expect(logger.lines).toEqual([]);
+  });
+
+  it('refuses a storage without one, and names what it records and the option', async () => {
+    const setup = { persistent: await kvAdapter(), logger: capturingLogger(), createMemory: memory };
+    const refused = prepareSingleUseStore({ ...setup, allowPerInstanceReplay: false });
+
+    await expect(refused).rejects.toBeInstanceOf(AssertionGrantStartupError);
+    await expect(refused).rejects.toThrow(/no conditional write, so used connect links/);
+    await expect(refused).rejects.toThrow(`${OPTION}: true`);
+  });
+
+  it('is a memory of this instance with the option, with one warning', async () => {
+    const logger = capturingLogger();
+    const persistent = await kvAdapter();
+    const store = await prepareSingleUseStore({
+      persistent,
+      allowPerInstanceReplay: true,
+      logger,
+      createMemory: memory,
+    });
+
+    expect(store).toBeInstanceOf(MemoryStorageAdapter);
+    expect(store).not.toBe(persistent);
+    expect(logger.lines).toHaveLength(1);
+    expect(logger.lines[0]).toMatchObject({ level: 'warn', args: [expect.stringContaining(OPTION)] });
+  });
+
+  it("fails with the storage's own error when it does not answer, so it can be asked again", async () => {
+    const persistent = await memory();
+    const away = new Error('the storage is away');
+    jest.spyOn(persistent, 'set').mockRejectedValue(away);
+    jest.spyOn(persistent, 'setIfAbsent').mockRejectedValue(away);
+    const setup = { persistent, allowPerInstanceReplay: false, logger: capturingLogger(), createMemory: memory };
+
+    await expect(prepareSingleUseStore(setup)).rejects.toBe(away);
   });
 });

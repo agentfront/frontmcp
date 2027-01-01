@@ -1,6 +1,6 @@
 // file: plugins/plugin-skilled-openapi/src/bundle/overlay-parser.ts
 
-import { loadYaml } from '@frontmcp/utils';
+import { loadYaml, repeatProblem, YAML_REPEAT_LIMITS, type RepeatLimits } from '@frontmcp/utils';
 
 import { crossValidate, resolvedBundleSchema, type ParsedBundle } from './bundle.schema';
 import type { ResolvedBundle } from './bundle.types';
@@ -39,12 +39,27 @@ export class OverlayParseError extends Error {
   }
 }
 
+/** What the parts that stand twice in one schema of an operation may come to: each reader of it writes them out. */
+const SCHEMA_REPEAT_LIMITS: RepeatLimits = { maxValues: 50_000, maxText: 2_000_000 };
+
+/** Where the bundle repeats parts, by YAML aliases or as shared objects, that are too large when they are written out. */
+function repeatErrors(bundle: ParsedBundle): string[] {
+  const ofBundle = repeatProblem(bundle, YAML_REPEAT_LIMITS);
+  if (ofBundle !== undefined) return [`<root>: ${ofBundle}`];
+  return Object.entries(bundle.operations).flatMap(([id, operation]) =>
+    (['inputSchema', 'outputSchema'] as const).flatMap((name) => {
+      const problem = repeatProblem(operation[name], SCHEMA_REPEAT_LIMITS);
+      return problem === undefined ? [] : [`operations.${id}.${name}: ${problem}`];
+    }),
+  );
+}
+
 function parseRaw(input: OverlayInput): unknown {
   switch (input.kind) {
     case 'yaml':
       try {
         // The YAML 1.2 core schema keeps a timestamp the string that was signed, rather than a Date.
-        return loadYaml(input.content, { core: true });
+        return loadYaml(input.content, { core: true, limitAliases: true });
       } catch (e) {
         throw new OverlayParseError(`Overlay YAML parse failed: ${(e as Error).message}`);
       }
@@ -95,6 +110,11 @@ export function parseOverlay(input: OverlayInput): ResolvedBundle {
   if (!result.success) {
     const errors = result.error.issues.map((i) => `${i.path.join('.') || '<root>'}: ${i.message}`);
     throw new OverlayParseError(`Bundle schema validation failed (${errors.length} issue(s))`, errors);
+  }
+
+  const repeats = repeatErrors(result.data);
+  if (repeats.length > 0) {
+    throw new OverlayParseError(`Bundle repeats too much (${repeats.length} issue(s)): ${repeats[0]}`, repeats);
   }
 
   const cross = crossValidate(result.data);

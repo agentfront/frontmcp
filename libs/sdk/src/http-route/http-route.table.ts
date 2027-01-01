@@ -336,9 +336,14 @@ function checkBearerRoute(
   allowAnonymous: boolean,
 ): void {
   if (authorities !== undefined) {
-    assertEntryAuthorities(scope.authoritiesEngine, scope.authoritiesContextBuilder, [
-      { label: `HTTP route "${route}"`, authorities },
-    ]);
+    // The path's own parameters are always there; the route says nothing about the fields of a body
+    const mayOmit = (argument: string) => !route.split('/').includes(`:${argument}`);
+    assertEntryAuthorities(
+      scope.authoritiesEngine,
+      scope.authoritiesContextBuilder,
+      [{ label: `HTTP route "${route}"`, authorities, mayOmit }],
+      scope.logger,
+    );
   }
   const authOptions = scope.auth?.options;
   const publicMode = !authOptions || isPublicMode(authOptions);

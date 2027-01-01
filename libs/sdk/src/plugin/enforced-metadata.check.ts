@@ -2,6 +2,7 @@ import { getMetadata } from '@frontmcp/di';
 
 import type AgentRegistry from '../agent/agent.registry';
 import type { AgentScope } from '../agent/agent.scope';
+import { appIdOfEntry } from '../auth/app-grant';
 import {
   FrontMcpPluginTokens,
   type AgentEntry,
@@ -9,6 +10,8 @@ import {
   type HookEntry,
   type PluginType,
   type ResourceEntry,
+  type ScopeEntry,
+  type SkillEntry,
   type ToolEntry,
 } from '../common';
 import {
@@ -18,12 +21,14 @@ import {
 } from '../common/utils/enforced-metadata.utils';
 import type HookRegistry from '../hooks/hook.registry';
 import { hookClassOf } from '../hooks/hook.registry';
+import type { JobRegistryInterface } from '../job/job.registry';
 import type PromptRegistry from '../prompt/prompt.registry';
 import type ResourceRegistry from '../resource/resource.registry';
 import type SkillRegistry from '../skill/skill.registry';
 import type ToolRegistry from '../tool/tool.registry';
 import { normalizeTool } from '../tool/tool.utils';
 import { appOwnerIdOf, hookOwnerIdOf } from '../utils/lineage.utils';
+import type { WorkflowRegistryInterface } from '../workflow/workflow.registry';
 import { normalizePlugin } from './plugin.utils';
 
 /** The registries of one scope whose entries the check covers. */
@@ -33,7 +38,7 @@ export interface EnforcedMetadataScope {
   resources: Pick<ResourceRegistry, 'getResources' | 'getResourceTemplates' | 'lineageOf'>;
   prompts: Pick<PromptRegistry, 'getPrompts' | 'lineageOf'>;
   agents: Pick<AgentRegistry, 'getAgents'>;
-  skills: Pick<SkillRegistry, 'getSkills'>;
+  skills: Pick<SkillRegistry, 'getSkills'> & Partial<Pick<SkillRegistry, 'lineageOf'>>;
 }
 
 /** Metadata keys a hook's plugin class declares with `@Plugin({ enforcesMetadata })`. */
@@ -64,15 +69,31 @@ export function agentToolMetadata(agent: AgentEntry): ToolEntry['metadata'][] {
   return (agent.metadata.tools ?? []).map((toolType) => normalizeTool(toolType).metadata);
 }
 
-/** An entry's requested keys, with who enforces each, as startup-error lines. */
-function problemsOf(label: string, metadata: unknown, isEnforced: (key: string) => boolean): string[] {
+/** The flows that serve an entry by name or URI: a plugin that gates it needs a hook on each. */
+type ServingFlows = readonly [FlowName, ...FlowName[]];
+
+const TOOL_FLOWS: ServingFlows = ['tools:call-tool'];
+const RESOURCE_FLOWS: ServingFlows = ['resources:read-resource', 'resources:subscribe', 'completion:complete'];
+const PROMPT_FLOWS: ServingFlows = ['prompts:get-prompt', 'completion:complete'];
+/** An agent's model only reads the resources and gets the prompts of its private scope. */
+const AGENT_RESOURCE_FLOWS: ServingFlows = ['resources:read-resource'];
+const AGENT_PROMPT_FLOWS: ServingFlows = ['prompts:get-prompt'];
+
+/** Whether the hooks of one flow enforce a key. */
+type EnforcedIn = (flow: FlowName, key: string) => boolean;
+
+/** An entry's requested keys that are not enforced in each of `flows`, with who enforces each, as startup-error lines. */
+function problemsOf(label: string, metadata: unknown, flows: ServingFlows, isEnforcedIn: EnforcedIn): string[] {
   const fields = (metadata ?? {}) as Record<string, unknown>;
-  return getEnforcedMetadataKeys()
-    .filter((key) => isEnforcementRequested(fields[key]) && !isEnforced(key))
-    .map((key) => {
-      const enforcer = describeMetadataEnforcer(key);
-      return `${label} declares '${key}'${enforcer ? ` (enforced by ${enforcer})` : ''}`;
-    });
+  return getEnforcedMetadataKeys().flatMap((key) => {
+    if (!isEnforcementRequested(fields[key])) return [];
+    const open = flows.filter((flow) => !isEnforcedIn(flow, key));
+    if (open.length === 0) return [];
+    const enforcer = describeMetadataEnforcer(key);
+    // A plugin that covers the entry on some of its flows is installed: name the flows its hooks leave out
+    const partly = open.length < flows.length ? `, with no hook on ${open.join(' and ')}` : '';
+    return [`${label} declares '${key}'${enforcer ? ` (enforced by ${enforcer})` : ''}${partly}`];
+  });
 }
 
 /**
@@ -80,9 +101,10 @@ function problemsOf(label: string, metadata: unknown, isEnforced: (key: string) 
  * of a plugin that enforces it reaches them, as one line per entry and key.
  *
  * Coverage is read from the scope's hook registry the way the flows read it at request time: for
- * each entry, the hooks of the flow that gates it (`tools/call` for tools and agents,
- * `resources/read` for resources and templates, `prompts/get` for prompts, `skills:filter` for
- * skills), for the entry's hook owner. So a server-level plugin covers every entry, an app's plugin
+ * each entry, the hooks of every flow that serves it (`tools/call` for tools and agents;
+ * `resources/read`, `resources/subscribe`, whose checks each update repeats, and completion for
+ * resources and templates; `prompts/get` and completion for prompts; `skills:filter` for skills),
+ * for the entry's hook owner. So a server-level plugin covers every entry, an app's plugin
  * covers its app, with `appliesTo: 'uncovered-apps'` the apps that have no instance of it, and with
  * `appliesTo: 'all-apps'` every app.
  * An agent's private scope is checked the same way against the hooks that scope's flows run: its own
@@ -101,10 +123,7 @@ const NO_SKILLS: EnforcedMetadataScope['skills'] = { getSkills: () => [] };
  * (`agentPath`); `toolsUseFlow` is false for the own tools of an agent that runs them directly.
  */
 function findUnenforcedInScope(scope: EnforcedMetadataScope, agentPath: string, toolsUseFlow: boolean): string[] {
-  const coveredBy = (flow: FlowName, ownerId: string | undefined) => {
-    const hooks = scope.hooks.getFlowHooksForOwner(flow, ownerId);
-    return (key: string) => hooks.some((hook) => keysEnforcedBy(hook).includes(key));
-  };
+  const coveredBy = (ownerId: string | undefined) => coverageOf(scope.hooks, ownerId);
   const toolOwnerId = (tool: ToolEntry) => hookOwnerIdOf(scope.tools.lineageOf(tool) ?? [], tool.owner);
 
   const problems: string[] = [];
@@ -116,7 +135,7 @@ function findUnenforcedInScope(scope: EnforcedMetadataScope, agentPath: string, 
     if (tool) agentTools.add(tool);
     const ownerId = tool ? toolOwnerId(tool) : hookOwnerIdOf([], agent.owner);
     const agentLabel = `${agentPath}${agent.name}`;
-    problems.push(...problemsOf(`Agent "${agentLabel}"`, agent.metadata, coveredBy('tools:call-tool', ownerId)));
+    problems.push(...problemsOf(`Agent "${agentLabel}"`, agent.metadata, TOOL_FLOWS, coveredBy(ownerId)));
 
     const usesToolFlow = agent.metadata.execution?.useToolFlow !== false;
     const agentScope = (agent as { getAgentScope?: () => AgentScope | null }).getAgentScope?.();
@@ -130,14 +149,15 @@ function findUnenforcedInScope(scope: EnforcedMetadataScope, agentPath: string, 
     // Not initialized yet: the tools it declares, against the plugins it declares, and with
     // `execution.inheritPlugins` the hooks the server runs for the agent's owner.
     const agentPlugins = keysEnforcedByPlugins(agent.metadata.plugins);
-    const inheritedPlugins =
-      agent.metadata.execution?.inheritPlugins === true ? coveredBy('tools:call-tool', agent.owner.id) : () => false;
+    const inheritedPlugins: EnforcedIn =
+      agent.metadata.execution?.inheritPlugins === true ? coveredBy(agent.owner.id) : () => false;
     for (const metadata of agentToolMetadata(agent)) {
       problems.push(
         ...problemsOf(
           `Tool "${agentLabel}.${metadata.name}"`,
           metadata,
-          (key) => usesToolFlow && (agentPlugins.has(key) || inheritedPlugins(key)),
+          TOOL_FLOWS,
+          (flow, key) => usesToolFlow && (agentPlugins.has(key) || inheritedPlugins(flow, key)),
         ),
       );
     }
@@ -145,27 +165,65 @@ function findUnenforcedInScope(scope: EnforcedMetadataScope, agentPath: string, 
 
   for (const tool of scope.tools.getTools(true)) {
     if (agentTools.has(tool)) continue;
-    const covered = toolsUseFlow ? coveredBy('tools:call-tool', toolOwnerId(tool)) : () => false;
-    problems.push(...problemsOf(`Tool "${agentPath}${tool.name}"`, tool.metadata, covered));
+    const covered = toolsUseFlow ? coveredBy(toolOwnerId(tool)) : () => false;
+    problems.push(...problemsOf(`Tool "${agentPath}${tool.name}"`, tool.metadata, TOOL_FLOWS, covered));
   }
-  const readResource = (resource: ResourceEntry) =>
-    coveredBy('resources:read-resource', appOwnerIdOf(scope.resources.lineageOf(resource) ?? [], resource.owner));
+  const isAgentScope = agentPath !== '';
+  const resourceProblems = (kind: string, resource: ResourceEntry) =>
+    problemsOf(
+      `${kind} "${agentPath}${resource.name}"`,
+      resource.metadata,
+      isAgentScope ? AGENT_RESOURCE_FLOWS : RESOURCE_FLOWS,
+      coveredBy(appOwnerIdOf(scope.resources.lineageOf(resource) ?? [], resource.owner)),
+    );
   for (const resource of scope.resources.getResources(true)) {
-    problems.push(...problemsOf(`Resource "${agentPath}${resource.name}"`, resource.metadata, readResource(resource)));
+    problems.push(...resourceProblems('Resource', resource));
   }
   for (const template of scope.resources.getResourceTemplates()) {
-    problems.push(
-      ...problemsOf(`Resource template "${agentPath}${template.name}"`, template.metadata, readResource(template)),
-    );
+    problems.push(...resourceProblems('Resource template', template));
   }
   for (const prompt of scope.prompts.getPrompts(true)) {
     const ownerId = appOwnerIdOf(scope.prompts.lineageOf(prompt) ?? [], prompt.owner);
-    problems.push(
-      ...problemsOf(`Prompt "${agentPath}${prompt.name}"`, prompt.metadata, coveredBy('prompts:get-prompt', ownerId)),
-    );
+    const flows = isAgentScope ? AGENT_PROMPT_FLOWS : PROMPT_FLOWS;
+    problems.push(...problemsOf(`Prompt "${agentPath}${prompt.name}"`, prompt.metadata, flows, coveredBy(ownerId)));
   }
   for (const skill of scope.skills.getSkills(true)) {
-    problems.push(...problemsOf(`Skill "${skill.name}"`, skill.metadata, coveredBy('skills:filter', undefined)));
+    problems.push(...unenforcedInSkill(scope, skill));
   }
   return problems;
+}
+
+/**
+ * {@link findUnenforcedMetadata} for one skill. Every flow that serves a skill asks `skills:filter`, which gives an app's
+ * hooks the skills they run for. The flow leaves out a skill with problems: one that an external provider serves, or
+ * that was registered at run time, came after the check at startup.
+ */
+export function unenforcedInSkill(scope: Pick<EnforcedMetadataScope, 'hooks' | 'skills'>, skill: SkillEntry): string[] {
+  const ownerId = appOwnerIdOf(scope.skills.lineageOf?.(skill) ?? [], skill.owner);
+  return problemsOf(`Skill "${skill.name}"`, skill.metadata, ['skills:filter'], coverageOf(scope.hooks, ownerId));
+}
+
+/** Whether the hooks each flow runs for the entries of `ownerId` enforce a key. */
+function coverageOf(hooks: EnforcedMetadataScope['hooks'], ownerId: string | undefined): EnforcedIn {
+  return (flow, key) => hooks.getFlowHooksForOwner(flow, ownerId).some((hook) => keysEnforcedBy(hook).includes(key));
+}
+
+/**
+ * {@link findUnenforcedMetadata} for jobs and workflows, which are registered after the other entries. A job is served by
+ * `jobs:execute-job`, each attempt and workflow step; no flow serves a workflow by name, so no plugin gates one.
+ */
+export function findUnenforcedJobMetadata(
+  scope: Pick<ScopeEntry, 'apps' | 'providers'> & Pick<EnforcedMetadataScope, 'hooks'>,
+  jobs: Pick<JobRegistryInterface, 'getJobs'>,
+  workflows: Pick<WorkflowRegistryInterface, 'getWorkflows'>,
+): string[] {
+  return [
+    ...jobs.getJobs(true).flatMap((job) => {
+      const covered = coverageOf(scope.hooks, appIdOfEntry(scope, job));
+      return problemsOf(`Job "${job.name}"`, job.metadata, ['jobs:execute-job'], covered);
+    }),
+    ...workflows
+      .getWorkflows(true)
+      .flatMap(({ name, metadata }) => problemsOf(`Workflow "${name}"`, metadata, ['jobs:execute-job'], () => false)),
+  ];
 }

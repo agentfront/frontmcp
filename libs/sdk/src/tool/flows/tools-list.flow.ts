@@ -32,6 +32,7 @@ import { encodeOffsetCursor, parseOffsetCursor } from '../../common/utils/offset
 import { lookupTool } from '../../common/utils/tool-lookup.utils';
 import { InternalMcpError, InvalidInputError, InvalidMethodError } from '../../errors';
 import { listHookSlicesOf } from '../../hooks/own-app-slices';
+import { requestTextForLog } from '../../logger/request-text';
 import { type Scope } from '../../scope/scope.instance';
 import { isSkillsOnlyRequest } from '../../skill/skill-mode.utils';
 import { enabledItems, SURFACE_META_KEY, surfaceHash, switchesOf } from '../../surface';
@@ -231,7 +232,7 @@ export default class ToolsListFlow extends FlowBase<typeof name> {
     this.logger.verbose(`parseInput: detected platform=${platformType}`);
 
     const cursor = params?.cursor;
-    if (cursor) this.logger.verbose(`parseInput: cursor=${cursor}`);
+    if (cursor) this.logger.verbose(`parseInput: cursor=${requestTextForLog(cursor)}`);
     this.state.set({ cursor, authInfo, platformType });
     this.logger.verbose('parseInput:done');
   }

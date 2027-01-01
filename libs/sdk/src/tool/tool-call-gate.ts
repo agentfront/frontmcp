@@ -27,6 +27,7 @@ import { type FrontMcpContext } from '../context';
 import { FrontMcpContextStorage } from '../context/frontmcp-context-storage';
 import { startsOwnRequest } from '../context/metadata.utils';
 import { ToolNotFoundError } from '../errors';
+import { requestTextForLog } from '../logger/request-text';
 import { type Scope } from '../scope';
 import { isSkillsOnlyRequest } from '../skill/skill-mode.utils';
 import { SURFACE_META_KEY } from '../surface';
@@ -221,6 +222,6 @@ export async function toolCallRefusal(scope: Scope, input: ToolCallGateInput): P
   // known here: the flow decides
   if (listedHere === true || listedInNamedList === true) return undefined;
   if (listedHere === undefined && listedSurface !== undefined) return undefined;
-  if (!tool) scope.logger.warn(`findTool: tool "${escapeControlCharacters(input.name)}" not found`);
+  if (!tool) scope.logger.warn(`findTool: tool "${escapeControlCharacters(requestTextForLog(input.name))}" not found`);
   return new ToolNotFoundError(input.name, tool ? reason : availabilityHiding(scope, input.name));
 }

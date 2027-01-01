@@ -1,8 +1,8 @@
 /**
- * The tokens a server issues name it (`frontmcp_server`, its `info.name`). While nothing configures the server's
- * address, it serves only tokens that name it or name no server. So does a server with a configured address
- * (FRONTMCP_PUBLIC_URL, `expectedAudience`, allowed hosts): a sibling with the same key whose address follows the Host
- * issues tokens for that address when asked under it. Only `local.issuer` says servers share an issuer on purpose.
+ * The tokens a server issues name it (`frontmcp_server`, its `info.name`), and it serves only tokens that name it, with
+ * and without a configured address (FRONTMCP_PUBLIC_URL, `expectedAudience`, allowed hosts). Only `local.issuer`
+ * (`issuer` in public mode) says servers share an issuer on purpose: such a server serves the tokens of that issuer
+ * whichever server they name, or none.
  */
 import 'reflect-metadata';
 
@@ -267,12 +267,38 @@ describe('a server with no configured address', () => {
     expect(call.result?.['sub']).toBeDefined();
   });
 
-  it('serves a token that names no issuing server, as tokens signed elsewhere with JWT_SECRET do', async () => {
-    const token = await tokenFor(desk, DESK);
+  it('serves a token signed elsewhere with JWT_SECRET when it carries the name of this server', async () => {
+    const named = await tokenFor(desk, DESK, 'desk');
+    const unnamed = await tokenFor(desk, DESK);
 
-    expect((await callToolWithToken(desk.handler, 'whoami', token, DESK)).status).toBe(200);
-    expect(await bearerStatus(desk, '/oauth/userinfo', token, DESK)).toBe(200);
-    expect(await bearerStatus(desk, '/api/me', token, DESK)).toBe(200);
+    for (const [token, status] of [
+      [named, 200],
+      [unnamed, 401],
+    ] as const) {
+      expect((await callToolWithToken(desk.handler, 'whoami', token, DESK)).status).toBe(status);
+      expect(await bearerStatus(desk, '/oauth/userinfo', token, DESK)).toBe(status);
+      expect(await bearerStatus(desk, '/api/me', token, DESK)).toBe(status);
+    }
+  });
+
+  it('says in the challenge that a token does not name its server', async () => {
+    const call = await callToolWithToken(desk.handler, 'whoami', await tokenFor(desk, DESK), DESK);
+
+    expect(call.wwwAuthenticate).toContain('error="invalid_token"');
+    expect(call.wwwAuthenticate).toContain('Token does not name the server that issued it');
+  });
+
+  it('gives a client whose access token names no server one that does, for its refresh token', async () => {
+    const { refresh } = await signIn(desk, DESK);
+    expect((await callToolWithToken(desk.handler, 'whoami', await tokenFor(desk, DESK), DESK)).status).toBe(401);
+
+    const renewed = await grant(desk, DESK, {
+      grant_type: 'refresh_token',
+      refresh_token: refresh,
+      client_id: CLIENT_ID,
+    });
+
+    expect((await callToolWithToken(desk.handler, 'whoami', renewed, DESK)).status).toBe(200);
   });
 
   it('serves a token that names it, and refuses one with the same issuer and audience that names another', async () => {
@@ -317,20 +343,26 @@ describe('a configured address', () => {
       },
     ],
   ])(
-    'with %s, a token whose issuer and audience match is refused when it names another server',
+    'with %s, a token whose issuer and audience match is served only when it names this server',
     async (_label, start) => {
       const server = await start();
+      const name = server.instance.getScopes()[0].metadata.info.name;
 
       expect(localAuthOf(server).addressFollowsRequest()).toBe(false);
       expect(
         (await callToolWithToken(server.handler, 'whoami', await tokenFor(server, DESK, 'billing'), DESK)).status,
       ).toBe(401);
-      expect((await callToolWithToken(server.handler, 'whoami', await tokenFor(server, DESK), DESK)).status).toBe(200);
+      expect((await callToolWithToken(server.handler, 'whoami', await tokenFor(server, DESK), DESK)).status).toBe(401);
+      expect((await callToolWithToken(server.handler, 'whoami', await tokenFor(server, DESK, name), DESK)).status).toBe(
+        200,
+      );
     },
   );
 
-  it('with local.issuer, a token whose issuer and audience match is served whichever server it names', async () => {
+  it('with local.issuer, a token whose issuer and audience match is served whichever server it names, or none', async () => {
     const server = await serverNamed('desk-issuer', localAuth({ local: { issuer: `http://${DESK}` } }));
+
+    expect((await callToolWithToken(server.handler, 'whoami', await tokenFor(server, DESK), DESK)).status).toBe(200);
 
     expect(
       (await callToolWithToken(server.handler, 'whoami', await tokenFor(server, DESK, 'billing'), DESK)).status,

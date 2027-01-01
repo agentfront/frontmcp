@@ -104,6 +104,7 @@ import {
   type ServerRequest,
 } from '../../common';
 import { oauthBasePath } from '../../flows/flow.http-path';
+import { errorMessageForLog } from '../../logger/request-text';
 import { appsForScopes } from '../app-grant';
 import { dpopRequestUrl } from '../dpop-binding';
 import type { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
@@ -362,7 +363,7 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     const refusal = 'error' in client ? client : authorizationDetailsRefusal(rawBody['authorization_details']);
     if (refusal || 'error' in client) {
       const { error, error_description: errorDescription, reason = errorDescription } = refusal ?? {};
-      this.logger.warn(`Token request refused: ${reason}`);
+      this.logger.warn(`Token request refused: ${errorMessageForLog(reason)}`);
       this.state.set({ isDefaultAuthProvider, isOrchestrated, error, errorDescription });
       return;
     }
@@ -396,7 +397,7 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
       // message contain no secrets (grant_type, client_id, redirect_uri, …).
       const issue = parsed.error.issues[0];
       const detail = issue ? `${issue.path.join('.') || '(body)'}: ${issue.message}` : 'could not parse request body';
-      this.logger.warn(`Invalid token request body — ${detail}`);
+      this.logger.warn(`Invalid token request body — ${errorMessageForLog(detail)}`);
       this.state.set({
         isDefaultAuthProvider,
         isOrchestrated,
@@ -486,7 +487,7 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     );
 
     if ('error' in result) {
-      this.logger.warn(`Code exchange failed: ${result.error}`);
+      this.logger.warn(`Code exchange failed: ${errorMessageForLog(result.error)}`);
       this.respond(
         httpRespond.json(
           {
@@ -559,7 +560,7 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     );
 
     if ('error' in result) {
-      this.logger.warn(`Refresh token failed: ${result.error}`);
+      this.logger.warn(`Refresh token failed: ${errorMessageForLog(result.error)}`);
       this.respond(
         httpRespond.json(
           {

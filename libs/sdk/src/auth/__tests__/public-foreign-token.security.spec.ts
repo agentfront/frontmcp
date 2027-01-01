@@ -164,7 +164,7 @@ describe('a public server and a JWT of its own that fails a check', () => {
   ): Promise<string> {
     const auth = server.instance.getScopes()[0].auth as unknown as LocalPrimaryAuth;
     const issuer = auth.issuerFor({ headers: { host: 'desk.example.com' }, protocol: 'https' } as never);
-    const jwt = new SignJWT({ sub: 'user-1', scope: 'openid' })
+    const jwt = new SignJWT({ sub: 'user-1', scope: 'openid', frontmcp_server: 'desk' })
       .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
       .setIssuer(issuer)
       .setIssuedAt()

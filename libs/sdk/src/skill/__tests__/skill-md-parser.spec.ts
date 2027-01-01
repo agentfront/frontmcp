@@ -665,6 +665,12 @@ describe('skillMdFrontmatterToMetadata with YAML aliases', () => {
     expect(() => skillMdFrontmatterToMetadata(frontmatter, body)).toThrow(InvalidSkillError);
   });
 
+  it('names the skill whose frontmatter is past the limit', () => {
+    const { frontmatter, body } = parseSkillMdFrontmatter(aliasedFrontmatter('metadata', 9));
+    expect(body).toBe('Body');
+    expect(() => skillMdFrontmatterToMetadata(frontmatter, body)).toThrow(/aliased/);
+  });
+
   it('refuses an unknown field that aliases repeat past the limit', () => {
     const { frontmatter, body } = parseSkillMdFrontmatter(aliasedFrontmatter('custom-field', 6));
     expect(() => skillMdFrontmatterToMetadata(frontmatter, body)).toThrow(/custom-field/);

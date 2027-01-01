@@ -274,9 +274,9 @@ describe('a host that stops', () => {
       expect(await listener.listen(0, '127.0.0.1', () => undefined)).toBe(true);
       await listener.close(DRAIN_MS);
       expect(closed).toBe(times);
-      // Nothing of a stop stays on it, and a start adds its listener once
+      // Nothing of a stop stays on it, and a start adds its three listeners once: one for the open connections, two for their peers
       expect(Object.hasOwn(server, 'closeIdleConnections')).toBe(false);
-      expect(server.listenerCount('connection')).toBe(listeners + 1);
+      expect(server.listenerCount('connection')).toBe(listeners + 3);
     }
     await later(0);
     expect(closed).toBe(2);

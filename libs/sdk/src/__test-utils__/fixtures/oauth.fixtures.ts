@@ -8,6 +8,8 @@
 
 import { generatePkceChallenge, signIncrementalAuthTicket, type PkceChallenge } from '@frontmcp/auth';
 
+import { incrementalTicketAudience } from '../../auth/authorized-apps.utils';
+import { type ScopeEntry } from '../../common';
 import { createMockHttpRequest, MOCK_SIGNING_SECRET } from './flow.fixtures';
 
 // ============================================
@@ -157,12 +159,14 @@ export function createAnonymousOAuthRequest(overrides: Partial<OAuthAuthorizePar
 /**
  * Creates OAuth request parameters for incremental authorization
  *
+ * @param scope - Scope whose authorize endpoint gets the request
  * @param appId - Target app to authorize
  * @param toolId - Optional specific tool
  * @param sessionId - Existing session ID
  * @param overrides - Additional parameters
  */
 export function createIncrementalAuthRequest(
+  scope: ScopeEntry,
   appId: string,
   toolId?: string,
   sessionId?: string,
@@ -179,7 +183,10 @@ export function createIncrementalAuthRequest(
     app: appId,
     tool: toolId,
     session_id: sessionId,
-    ticket: signIncrementalAuthTicket({ sub: 'user-1', appId, toolId }, MOCK_SIGNING_SECRET),
+    ticket: signIncrementalAuthTicket(
+      { sub: 'user-1', appId, toolId, audience: incrementalTicketAudience(scope) },
+      MOCK_SIGNING_SECRET,
+    ),
   };
 }
 

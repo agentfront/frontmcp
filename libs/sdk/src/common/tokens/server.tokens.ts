@@ -54,14 +54,17 @@ interface ServerRequestTokenValue {
     | {
         mcpServer: unknown;
         transport: { handleRequest(request: Request, options?: { authInfo?: unknown }): Promise<Response> };
+        forward?(request: Request): Promise<Response>;
       }
     | undefined;
   /**
-   * Set on a request that the host it arrived at admitted and handed on, as a Worker does to the Durable Object of the
-   * session it opens. `throttle.global` counted it there, and its DPoP proof is claimed there, so the claim made here
-   * records the proof and refuses nothing.
+   * Set on a request that the host it arrived at admitted and handed on, as a Worker does to the Durable Object of a
+   * session. That host claimed its DPoP proof and counted it in `throttle.global`, so the proof is claimed and the
+   * request counted here apart from there: both may keep these in one store.
    */
   admitted: boolean | undefined;
+  /** Set on an admitted request that `throttle.global` does not count here again: the one that opens a session. */
+  counted: boolean | undefined;
   /**
    * Machine ID of the instance that relayed this request to the instance owning its MCP
    * session (distributed deployments). Set only on a relayed request; such a request is
@@ -91,6 +94,7 @@ export const ServerRequestTokens = {
   webEnv: tokenFactory.meta('webEnv'),
   webTransport: tokenFactory.meta('webTransport'),
   admitted: tokenFactory.meta('admitted'),
+  counted: tokenFactory.meta('counted'),
   relayedFrom: tokenFactory.meta('relayedFrom'),
   stdio: tokenFactory.meta('stdio'),
   requestMode: tokenFactory.meta('requestMode'),

@@ -122,6 +122,10 @@ stays and names the tool. A tool whose rule reads its arguments is called by its
 `callTool('reports.publish', { id })`. With [`review`](#review) on, the `availability` rule denies it, since it judges a tool
 without the arguments of a call; the other rules judge a call with its arguments.
 
+A tool whose name has no form `namespace.method` that a script can write is called with `callTool()` only: one with
+another character than letters, digits, `_` and `$` in either part, a reserved word or a global (`Math.pow`), or a name
+that JavaScript gives a meaning of its own (`toString.run`, `mail.then`). The other tools keep their namespaces.
+
 A tool name reaches the tool `tools/call` reaches by it: the tool with that exact name first, then one whose name
 differs only in `-` and `_`. Where tools of two apps share a name, that name reaches one of them, and search, `getTool`
 and describe name the other by its full name, `<app>.<tool>`, which is also how a script calls it.
@@ -151,7 +155,7 @@ The plugin adds a `codecall` field to `@Tool`:
 | `directCalls`    | unset                  | `{ enabled, allowedTools?, filter? }`, limits what `codecall.invoke` may call.                                                                                  |
 | `vm`             | `{ preset: 'secure' }` | The sandbox's limits: `preset` (`'locked_down'`, `'secure'`, `'balanced'`, `'experimental'`), `runtime`, `timeoutMs`, `maxToolCalls`, `allowLoops`, and others. |
 | `embedding`      | TF-IDF                 | How `codecall.search` ranks tools: `strategy` (`'tfidf'` or `'ml'`), `modelName`, `cacheDir`, `useHNSW`, `synonymExpansion`.                                    |
-| `sidecar`        | `{ enabled: false }`   | Allows scripts longer than 64 KB.                                                                                                                               |
+| `sidecar`        | `{ enabled: false }`   | Keeps large strings outside the sandbox, and allows scripts longer than 64 KB. See [Sidecar](#sidecar).                                                         |
 | `topK`           | `8`                    | Results per query when a `codecall.search` call doesn't give its own `topK`.                                                                                    |
 | `maxDefinitions` | `8`                    | Most tools one `codecall.describe` call may name.                                                                                                               |
 | `runs`           | `{ enabled: true }`    | A record of each `codecall.execute` run, with a journal of its tool calls. See [Run records](#run-records).                                                     |
@@ -495,6 +499,10 @@ again.
 
 ### A request to the client
 
+Only an error that a tool or the server raises is a request to the client. An error result that a tool answers with
+(`isError`), such as one of a remote server, is the tool's answer, whatever its `_meta.code`: the script can catch it,
+and uncaught it ends the run as `tool_error`.
+
 A tool a script calls can stop the run with a request to the client: input (`this.elicit()` on protocol 2026-07-28,
 where the client answers by retrying the request), a credential or an authorization the user must give, or a client
 capability. With `runs.resume`, and a caller who owns runs (a session, or a signed-in caller), the run is kept `paused`
@@ -588,7 +596,7 @@ return overdue.filter((invoice) => invoice.amount > 1000);
   can count too much until the window passes. Two keeps of the same new name at the same time both count, for
   example, so a later `keep` can be refused early; counting too much heals within twice `keep.ttlSeconds`. One owner's
   keeps never count against another's.
-- **Large strings.** With the [sidecar](#options) on, a string of at least `sidecar.extractionThreshold` bytes is kept
+- **Large strings.** With the [sidecar](#sidecar) on, a string of at least `sidecar.extractionThreshold` bytes is kept
   as a sidecar reference. A later script that recalls it by a literal name (`recall('doc')`) starts with that
   reference, and `recall` returns its token: the script can pass it to a tool, which receives the whole string, but the
   string never enters the sandbox and never counts against its memory limit. Recalled under a name that isn't a
@@ -704,7 +712,7 @@ the review's.
 | `review.reviewer`              |                        | `({ code, analysis, policy, tools }) => ReviewDecision`, your own reviewer.                                                      |
 | `review.policy`                |                        | Your rules for scripts, as text, for `provider` and `reviewer`.                                                                  |
 | `review.policyVersion`         |                        | Change it to ask again for every approval, for example when `reviewer` changes.                                                  |
-| `review.timeoutMs`             | `30000`                | How long one review may take; a review that takes longer fails.                                                                  |
+| `review.timeoutMs`             | `30000`                | How long one review may take; a review that takes longer fails. `provider` and `reviewer` have 20 seconds of it.                 |
 | `review.approvalMaxAgeSeconds` | `3600`                 | How long an approval counts after it was granted.                                                                                |
 | `review.storage`               | `{ type: 'auto' }`     | Where the calls each grant let through, and each answer used, are counted, through `createStorage()`. Share it across instances. |
 | `review.namespace`             | `'codecall-approvals'` | The key prefix of those counts in the storage.                                                                                   |
@@ -975,8 +983,11 @@ Three settings are easy to confuse, and they are separate:
     plugin depends on; if an older Enclave is what resolves, execution fails closed instead of running the script.
 
   Neither runtime is a process boundary. Both run scripts inside the server's own process. Do not start that process
-  with Node's `--unhandled-rejections=strict`: a script that does not await a failing call would end the server. Node's
-  default is safe.
+  with Node's `--unhandled-rejections=strict`: a script that does not await a failing call would end the server. With
+  `'node-vm'` the plugin refuses to start when the flag is on the command line, in `NODE_OPTIONS` or in the Node
+  configuration file the process was started with (`--experimental-config-file`), with
+  `CODECALL_VM_RUNTIME_UNAVAILABLE`. Node's other modes, its default among them, are safe, and `'interpreter'` works in
+  every mode.
 
 - **The deployment boundary** is the process or container that runs the server. On Node, running CodeCall in a
   dedicated, constrained child process or container is what contains native stderr output and a process-wide memory
@@ -1023,6 +1034,54 @@ Time, steps, tool calls, memory and, on Cloudflare, the platform's own CPU and m
 They're part of how CodeCall runs scripts safely. A sandbox can't be promised unbreakable, and none of these limits
 can be removed.
 
+### Sidecar
+
+With `sidecar: { enabled: true }`, a large string stays on the server, outside the sandbox: a string in the script's
+source, and a tool result that is one string (not a string inside an object or a list). The script holds a short
+reference in its place. It can pass the reference to a tool, which receives the whole string, and it can't read the
+string itself: `doc.length` and `doc.includes('error')` answer for the short text of the reference. Keep
+`extractionThreshold` above the longest text your scripts read. A shorter text is in the sandbox, and counts towards
+`vm.memoryLimitBytes`.
+
+| Option                                | Default | What it does                                                                                                                           |
+| ------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `sidecar.enabled`                     | `false` | Turns the sidecar on.                                                                                                                  |
+| `sidecar.extractionThreshold`         | 1 MiB   | The size from which a string stays outside. At most `maxReferenceSize`.                                                                |
+| `sidecar.maxReferenceSize`            | 4 MiB   | The most one string outside may take; a tool result over it fails its call (`TOOL_RESULT_NOT_STORED`). At most `maxTotalSize`.         |
+| `sidecar.maxTotalSize`                | 16 MiB  | The most all of a script's strings outside may take. What its tool calls receive for references is limited to twice that in total.     |
+| `sidecar.maxResolvedSize`             | 8 MiB   | The most one tool call may receive for the references in its arguments.                                                                |
+| `sidecar.allowComposites`             | `false` | Lets a script join a reference to another string (`doc + footer`); the tool receives the joined string. Without it, joining one fails. |
+| `sidecar.maxScriptLengthWhenDisabled` | `65536` | The longest script, in characters, while the sidecar is off; `null` for no limit of CodeCall's own.                                    |
+
+Where only an upper limit is set, the defaults below it follow: with `maxTotalSize: 1048576`, one string may take 1 MiB.
+A `maxReferenceSize` above `maxTotalSize`, or an `extractionThreshold` above `maxReferenceSize`, is refused when the
+plugin starts, so raise them together:
+
+```ts
+CodeCallPlugin.init({
+  sidecar: {
+    enabled: true,
+    maxReferenceSize: 32 * 1024 * 1024,
+    maxTotalSize: 64 * 1024 * 1024,
+    maxResolvedSize: 32 * 1024 * 1024,
+  },
+});
+```
+
+### Fixed limits
+
+CodeCall sets these itself, for every preset, and no option changes them:
+
+| Limit                                                                                    | Value  |
+| ---------------------------------------------------------------------------------------- | ------ |
+| Iterations of one loop                                                                   | 10,000 |
+| Tool and host-function calls in one second (not in a page)                               | 100    |
+| `getTool`, `mcpLog` and `mcpNotify` calls, times `vm.maxToolCalls`                       | 10     |
+| Console calls of a script, with `vm.allowConsole: true`                                  | 1,000  |
+| Console output of a script                                                               | 1 MiB  |
+| Arguments of one tool call, and its result, as JSON, without strings kept in the sidecar | 5 MiB  |
+| Strings in the sidecar at once                                                           | 500    |
+
 ### CodeCall in the browser
 
 A page's `create()` server can use CodeCall with its default runtime, with no option to change:
@@ -1060,7 +1119,7 @@ await server.callTool('codecall.execute', { script: "return await callTool('user
   `node:vm` and doesn't apply in a page. `vm.runtime: 'interpreter'` applies the same sequence checks through
   Enclave's runner.
 - `vm.maxInterpreterSteps`, `vm.maxCallDepth` and `vm.maxPendingCalls` still need `vm.runtime: 'interpreter'`; with
-  `'node-vm'` in a page, the interpreter uses Enclave's own defaults for them. `vm.memoryLimitBytes` applies in a page
+  `'node-vm'` in a page, a script has 5,000,000 steps, and calls 256 deep with 4096 unfinished at once. `vm.memoryLimitBytes` applies in a page
   too, from 1 MiB up, for what the interpreter counts: tool results included.
 - Stores on Redis or SQLite are refused at startup in a page, as for every plugin; keep `runs`, `keep`, `budgets` and
   `review` on memory.

@@ -8,6 +8,9 @@ import { toPlainJson } from './plain-json';
 /**
  * Extract the actual result from a CallToolResult.
  * MCP returns results wrapped in content array format.
+ *
+ * An error result throws its text under its own `_meta.code`. Both are data of the tool that answered, so the error is
+ * for the script, and never a signal to the client (`passesThroughCallTool`), whatever its code is named.
  */
 export function extractResultFromCallToolResult(mcpResult: CallToolResult): unknown {
   // MCP CallToolResult has { content: [...], isError?: boolean }

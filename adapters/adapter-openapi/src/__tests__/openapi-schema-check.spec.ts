@@ -4,6 +4,7 @@ import {
   compileAnswerCheck,
   compileSchemaCheck,
   declaredPropertyNames,
+  SchemaPartsError,
   uncheckedSchemaKeywords,
 } from '../openapi.schema-check';
 
@@ -231,6 +232,89 @@ describe('compileSchemaCheck', () => {
     expect(uncheckedSchemaKeywords(schema)).toEqual(['/allOf/0/additionalProperties']);
     expect(accepts(schema, { id: 1, amount: 2 })).toBe(true);
     expect(accepts(schema, { id: 1, amount: 2, note: 3 })).toBe(false);
+  });
+
+  it.each<[string, Json]>([
+    ['no patterns', {}],
+    ['an empty list of patterns', { patternProperties: {} }],
+    ['a pattern that matches none of its names', { patternProperties: { '^x-': {} } }],
+  ])('takes in a closed object with %s the names that it and the schemas beside it declare', (_what, patterns) => {
+    const closed = { properties: { id: { type: 'string' } }, additionalProperties: false, ...patterns };
+    const schema = { allOf: [closed, { properties: { amount: { type: 'number' } } }] };
+
+    expect(uncheckedSchemaKeywords(schema)).toEqual(['/allOf/0/additionalProperties']);
+    expect(accepts(schema, { id: 'a', amount: 2 })).toBe(true);
+    expect(accepts(schema, { id: 1 })).toBe(false);
+    expect(accepts(schema, { amount: 'x' })).toBe(false);
+    expect(accepts(schema, { note: 3 })).toBe(false);
+    // A name that is required and not declared is refused as any other
+    expect(accepts({ ...closed, required: ['id'] }, { id: 'a' })).toBe(true);
+    expect(accepts({ ...closed, required: ['note'] }, { id: 'a', note: 3 })).toBe(false);
+  });
+
+  it('takes the properties of each schema that refers to one closed schema, and no others', () => {
+    const shared = { type: 'object', properties: { id: { type: 'string' } }, additionalProperties: false };
+    const beside = (name: string) => ({ $ref: '#/$defs/shared', properties: { [name]: { type: 'number' } } });
+    const schema = { properties: { one: beside('a'), other: beside('b'), same: beside('a') }, $defs: { shared } };
+
+    expect(accepts(schema, { one: { id: 'x', a: 1 }, other: { id: 'x', b: 1 }, same: { a: 1 } })).toBe(true);
+    expect(accepts(schema, { one: { b: 1 } })).toBe(false);
+    expect(accepts(schema, { other: { a: 1 } })).toBe(false);
+    expect(accepts(schema, { same: { id: 1 } })).toBe(false);
+    expect(accepts(schema, { one: { a: 'x' } })).toBe(false);
+  });
+
+  it('takes in each closed branch of an allOf what the others declare, also where one declares it twice', () => {
+    const closed = (...names: string[]) => ({
+      properties: Object.fromEntries(names.map((name) => [name, { type: 'string' }])),
+      additionalProperties: false,
+    });
+    const schema = {
+      properties: { d: {} },
+      allOf: [closed('a', 'b'), closed('b', 'c'), { anyOf: [closed('e'), closed('f')] }],
+    };
+
+    expect(accepts(schema, { a: 'x', b: 'x', c: 'x', d: 1, e: 'x' })).toBe(true);
+    expect(accepts(schema, { b: 1 })).toBe(false);
+    expect(accepts(schema, { g: 'x' })).toBe(false);
+    // Neither branch of the anyOf takes what only the other one declares
+    expect(accepts(schema, { e: 'x', f: 'x' })).toBe(false);
+  });
+
+  it('reads one schema once for all references to it, whatever stands beside them', () => {
+    const properties = Object.fromEntries(Array.from({ length: 400 }, (_, index) => [`p${index}`, { type: 'string' }]));
+    const references = Object.fromEntries(
+      Array.from({ length: 400 }, (_, index) => [
+        `r${index}`,
+        { $ref: '#/$defs/shared', properties: { [`own${index}`]: { type: 'number' } } },
+      ]),
+    );
+    const schema = { properties: references, $defs: { shared: { type: 'object', properties } } };
+
+    expect(accepts(schema, { r7: { p1: 'x', own7: 1 } })).toBe(true);
+    expect(accepts(schema, { r7: { p1: 1 } })).toBe(false);
+    expect(accepts(schema, { r7: { own7: 'x' } })).toBe(false);
+
+    const closed = { ...schema, $defs: { shared: { type: 'object', properties, additionalProperties: false } } };
+    expect(() => compileSchemaCheck(closed)).toThrow(SchemaPartsError);
+    expect(() => compileSchemaCheck(closed)).toThrow('The schema repeats more than 100000 parts: a closed object');
+  });
+
+  it.each<[string, Json, unknown, string]>([
+    ['numbers', { enum: [1, 2, 3] }, 4, 'Invalid option: expected one of 1|2|3'],
+    ['numbers of a type', { type: 'integer', enum: [1, 2] }, 'x', 'Invalid option: expected one of 1|2'],
+    ['texts and null', { enum: ['a', null] }, 'b', 'Invalid option: expected one of "a"|null'],
+    ['one text', { const: 'a' }, 'b', 'Invalid input: expected "a"'],
+  ])('names the values of a list of %s in one problem for each item it refuses', (_what, items, refused, message) => {
+    const { schema } = compileSchemaCheck({ type: 'array', items });
+
+    expect(checkValue(schema, [refused, refused])).toEqual({
+      ok: false,
+      problems: [
+        { path: [0], message },
+        { path: [1], message },
+      ],
+    });
   });
 
   it('keeps a branch of a oneOf closed, however long it takes to match the names beside it', () => {

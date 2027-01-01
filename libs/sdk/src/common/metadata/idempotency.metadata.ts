@@ -39,6 +39,13 @@ export interface IdempotencyOptions {
       });
   /** Seconds a result is replayed for a tool that sets no `ttl`. @default 86400 */
   ttl?: number;
+  /**
+   * Accept that each instance of a `distributed` deployment remembers on its own the signed requests, DPoP proofs and
+   * uploads it took, so one sent to two instances can take effect twice. Without this option such a server does not
+   * start when it takes any of them and has no store its instances share.
+   * @default false
+   */
+  allowPerInstanceReplay?: boolean;
 }
 
 const ttlSchema = z.number().int().positive();
@@ -48,6 +55,7 @@ export const toolIdempotencySchema = z.union([z.boolean(), z.object({ ttl: ttlSc
 export const idempotencyOptionsSchema = z.object({
   store: sharedStoreOrMemorySchema('idempotency.store', 'results').optional(),
   ttl: ttlSchema.optional(),
+  allowPerInstanceReplay: z.boolean().optional(),
 });
 
 // The redis option's `client` is typed `RedisClientInput`, and tsc names it in this file's declarations by this

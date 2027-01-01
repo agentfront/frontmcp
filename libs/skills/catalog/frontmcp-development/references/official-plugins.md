@@ -201,7 +201,9 @@ constrained child process or container around the server is what contains native
 memory failure. A Worker can instead run the interpreter in its own isolate. Time, step, call, memory and Cloudflare
 platform limits are finite on purpose; no sandbox is promised
 unbreakable. Do not start the server with Node's `--unhandled-rejections=strict`: a script that does not await a
-failing call would end it.
+failing call would end it. With `'node-vm'` the plugin refuses to start when the flag is on the command line, in
+`NODE_OPTIONS` or in the process's Node configuration file (`CODECALL_VM_RUNTIME_UNAVAILABLE`, an error that names the flag): remove it, or set
+`vm: { runtime: 'interpreter' }`, which works in every mode.
 
 ### Meta-Tools Exposed
 
@@ -231,7 +233,8 @@ call-phase decision of the review or a budget refused before it reached its tool
 `durationMs` and `resultBytes`. A call's result is kept
 only with `runs.resume: true`, and only while the run's results fit in `runs.maxRecordBytes`; with it are kept the
 arguments of a call to a tool with `authorities`, which are asked about that call again before a later round gets its result. A run a call's client
-signal stopped (client input, credentials, a missing capability) is kept `paused` at that call, with the calls that
+signal stopped (client input, credentials, a missing capability; an error raised by the server or a tool, never the
+`_meta.code` of an error result, which the script can catch as any failure) is kept `paused` at that call, with the calls that
 completed before and beside it and their results, when it can pause (`runs.resume`, an owner, every call settled), and
 the signal goes out unchanged. The client's retry continues it: on protocol 2026-07-28 the `input_required` result's
 `requestState` carries the run and its pause, so the retry with the answers continues it; on 2025-11-25 the same
@@ -519,7 +522,7 @@ CodeCallPlugin.init({
 
 - **TF-IDF Search** -- Term frequency-inverse document frequency scoring indexes tool names, descriptions, and tags. No external embedding service required. Words in any script are terms (`vectoriadb` 2.3.4 and later): Hebrew, Arabic and Cyrillic words whole, Chinese as characters and pairs, Japanese kana and Thai as pairs, and accents on Latin and Greek letters folded. Up to 1.11.0 only `[A-Za-z0-9_]` made terms.
 - **Synonym Expansion** -- Automatically expands search queries with synonyms (e.g., "delete" also matches "remove", "erase"). Enable via `embedding.synonymExpansion.enabled`.
-- **Pass-by-Reference via Sidecar** -- Large results are stored in a sidecar map and passed by reference between tool calls in AgentScript, avoiding serialization overhead.
+- **Pass-by-Reference via Sidecar** -- With `sidecar: { enabled: true }` (off by default), a tool result that is one string of `sidecar.extractionThreshold` bytes or more (1 MiB) stays outside the sandbox. The script holds a reference: it can pass it to a tool, which receives the whole string, and can't read it (`doc.length` is the length of the reference), so keep the threshold above the longest text your scripts read. One string may take `sidecar.maxReferenceSize` (4 MiB; a longer result fails its call with `TOOL_RESULT_NOT_STORED`), all of a script's strings `sidecar.maxTotalSize` (16 MiB), and what one tool call receives for its references `sidecar.maxResolvedSize` (8 MiB). A script can join a reference to another string only with `sidecar.allowComposites: true`. Raise the sizes together: a `maxReferenceSize` above `maxTotalSize`, or an `extractionThreshold` above `maxReferenceSize`, is refused when the plugin starts.
 
 ---
 
@@ -661,7 +664,8 @@ an expired key for up to a second.
   with the issuer (`iss`) of its token, since a subject is unique only within its issuer, so the same `sub`
   from two issuers names two users. A `clientId` that a host gives next to a `user` may be its application's: the user counts. Refused for an anonymous caller, whose `anon:<id>` subject names no user.
 - `tool` -- Scoped to a specific tool plus the same identity as `session` (the verified session,
-  else the authenticated principal). Isolated per tool.
+  else the authenticated principal). Isolated per tool. It stays in the store until its TTL after the session
+  ends (`ttl`, `defaultTTL` or `retention.tool`; without one, until it is erased with `eraseOwner({ sessionId })`).
 - `global` -- Shared across all sessions and users. Use carefully.
 
 **`session`, `tool`, and `user` scopes require a per-client identity.** `session` and `tool`
@@ -1217,7 +1221,7 @@ cache: the tool runs, and the plugin neither reads nor stores an entry for it. S
 than the request it runs in, whose caller is the one the tool finds in `this.auth`; `this.callTool()` never makes one.
 With `keyByIdentity: false` (and no `partition: 'token'`) every caller shares the entry, so both kinds of call use it.
 
-The key names the server by its `info.name`, so servers that share a store share no entry. It also holds a hash of the caller's granted scopes, roles and permissions (`partition: 'grants'`, the 2.0
+The key names the server by its `info.name`, so servers that share a store share no entry. It also holds a hash of the caller's granted scopes, roles and permissions, and of the apps their token names with `auth.incrementalAuth` (`partition: 'grants'`, the 2.0
 default, #1644), so one user signed in with narrower and broader access gets an entry for each. `partition: 'caller'`
 names the caller alone, as in 1.x; `partition: 'token'` keys by the bearer token, and a call that names another token
 than the request it runs in is then not cached.
@@ -1423,14 +1427,17 @@ Gate tools, resources, prompts, and skills behind feature flags. Integrates with
 ### A flag withholds the capability, it does not just hide it
 
 A disabled flag filters the entry out of `tools/list`, `resources/list`, `prompts/list` and
-`frontmcp/skills/search`, **and** refuses it on direct access: `tools/call`, `resources/read` and
-`prompts/get` each evaluate the flag before executing.
+`frontmcp/skills/search`, **and** refuses it on direct access: `tools/call`, `resources/read`,
+`resources/subscribe`, `prompts/get` and `completion/complete` each evaluate the flag before executing. The server
+evaluates it again before each `notifications/resources/updated`, so a subscription pauses while the flag is off. The
+page of a tool (`ui://widget/<tool>.html`, or the route of `servingMode: 'direct-url'`) follows the flag of its tool:
+while it is off, the page is answered as that of an unknown tool.
 
 That matters because a listing is not an access control. Clients cache listings and hold
 resource URIs and prompt names from earlier sessions, so anything gated only at list time
 stays reachable by name. The refusal is a public `FeatureFlagDisabledError` (`FEATURE_FLAG_DISABLED`, 403)
 that names the capability and the flag, with a remedy that names the flag to turn on (`data.remedy` on
-`resources/read` and `prompts/get`; a `To fix:` line and `_meta.remedy` on `tools/call`). `FeatureFlagPlugin.init()` with no (or an unknown) `adapter` throws a
+`resources/read`, `resources/subscribe` and `prompts/get`; a `To fix:` line and `_meta.remedy` on `tools/call`). `FeatureFlagPlugin.init()` with no (or an unknown) `adapter` throws a
 `FeatureFlagConfigurationError` at startup, and so does `adapter: 'custom'` without an `adapterInstance` that has
 `isEnabled()`, `getVariant()` and `evaluateFlags()` (it used to start and answer every request with a 500). If the adapter is unavailable, or does not know the flag, the gate uses the ref's
 `defaultValue`, then the plugin's `gateDefaultValue`, then `false`, so a bare string ref fails closed unless you opt in.

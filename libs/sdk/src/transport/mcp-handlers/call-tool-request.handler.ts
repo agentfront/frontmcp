@@ -1,5 +1,6 @@
 import { CallToolRequestSchema, type CallToolRequest, type CallToolResult } from '@frontmcp/protocol';
 
+import { requestTextForLog } from '../../logger/request-text';
 import { toolCallRefusal } from '../../tool/tool-call-gate';
 import { toolCallErrorResult } from './call-tool-error.utils';
 import { answerClientOf } from './mcp-error.utils';
@@ -15,7 +16,7 @@ export default function callToolRequestHandler({
     requestSchema: CallToolRequestSchema,
     handler: async (request: CallToolRequest, ctx) => {
       const toolName = request.params?.name || 'unknown';
-      logger.info(`tools/call: ${toolName}`);
+      logger.info(`tools/call: ${requestTextForLog(toolName)}`);
       const start = Date.now();
 
       try {
@@ -33,7 +34,7 @@ export default function callToolRequestHandler({
         });
         if (refusal) throw refusal;
         const result = await scope.runFlowForOutput('tools:call-tool', { request, ctx: taggedCtx });
-        logger.verbose('tools/call completed', { tool: toolName, durationMs: Date.now() - start });
+        logger.verbose('tools/call completed', { tool: requestTextForLog(toolName), durationMs: Date.now() - start });
         return result;
       } catch (e) {
         const protocolVersion = (ctx as { protocolVersion?: unknown }).protocolVersion;

@@ -232,6 +232,78 @@ describe('Authorities E2E', () => {
   });
 
   // =============================================
+  // Both sides of a condition
+  // =============================================
+
+  describe('ABAC condition on an argument and a claim', () => {
+    async function regionOf(tool: string, args: Record<string, unknown>, claims: Record<string, unknown>) {
+      const client = await connectWithClaims({ sub: 'user-1', ...claims });
+      try {
+        const { raw, isSuccess } = await client.tools.call(tool, args);
+        return isSuccess ? (raw.structuredContent as { region?: string }).region : 'denied';
+      } finally {
+        await client.disconnect();
+      }
+    }
+
+    it('decides when the call names the region and the token does', async () => {
+      expect(await regionOf('other-region-report', { region: 'us' }, { region: 'eu' })).toBe('us');
+      expect(await regionOf('other-region-report', { region: 'eu' }, { region: 'eu' })).toBe('denied');
+    });
+
+    it('needs both of them', async () => {
+      expect(await regionOf('other-region-report', {}, { region: 'eu' })).toBe('denied');
+      expect(await regionOf('other-region-report', { region: '' }, { region: 'eu' })).toBe('denied');
+      expect(await regionOf('other-region-report', { region: 'us' }, {})).toBe('denied');
+    });
+
+    it('compares values of one type', async () => {
+      expect(await regionOf('other-region-report', { region: 'us' }, { region: 7 })).toBe('denied');
+      expect(await regionOf('other-region-report', { region: 'us' }, { region: ['eu'] })).toBe('denied');
+    });
+
+    it('admits a call without the region where the rule says so with exists', async () => {
+      expect(await regionOf('other-regions-summary', {}, { region: 'eu' })).toBe('all others');
+      expect(await regionOf('other-regions-summary', { region: 'us' }, { region: 'eu' })).toBe('us');
+      expect(await regionOf('other-regions-summary', { region: 'eu' }, { region: 'eu' })).toBe('denied');
+    });
+
+    it('lists the tool, whose arguments decide', async () => {
+      const client = await connectWithClaims({ sub: 'user-1', region: 'eu' });
+      expect((await client.tools.list()).map(({ name }) => name)).toContain('other-region-report');
+      await client.disconnect();
+    });
+  });
+
+  // =============================================
+  // Everyone without a role
+  // =============================================
+
+  describe('not around roles', () => {
+    async function reachesAccount(claims: Record<string, unknown>): Promise<boolean> {
+      const client = await connectWithClaims({ sub: 'user-1', ...claims });
+      try {
+        return (await client.tools.call('active-account', {})).isSuccess;
+      } finally {
+        await client.disconnect();
+      }
+    }
+
+    it('admits a caller with other roles or without any, and refuses one with the role', async () => {
+      expect(await reachesAccount({ roles: ['viewer'] })).toBe(true);
+      expect(await reachesAccount({ roles: [] })).toBe(true);
+      expect(await reachesAccount({})).toBe(true);
+      expect(await reachesAccount({ roles: ['viewer', 'suspended'] })).toBe(false);
+    });
+
+    it('needs a roles claim that is a list of texts, or a text, when there is one', async () => {
+      expect(await reachesAccount({ roles: 'viewer editor' })).toBe(true);
+      expect(await reachesAccount({ roles: { viewer: true } })).toBe(false);
+      expect(await reachesAccount({ roles: ['viewer', { name: 'editor' }] })).toBe(false);
+    });
+  });
+
+  // =============================================
   // HTTP routes: bearer auth and the same profile (#1362)
   // =============================================
 

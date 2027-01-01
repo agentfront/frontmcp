@@ -282,6 +282,35 @@ describe('throttle.global', () => {
     expect(statuses).toEqual([200, 200, 429]);
     await limited.shutdown();
   });
+
+  it("counts a caller's requests over all its sessions, each once, and another caller's apart from them", async () => {
+    // The Worker and the objects serve one scope here, so they count in one store, as with a shared throttle.storage
+    const limited = await FrontMcpInstance.createForGraph({
+      info: { name: 'edge-limited-callers', version: '1.0.0' },
+      apps: [DeskApp],
+      logging: { level: LogLevel.Off },
+      auth: { mode: 'transparent', provider: ISSUER, providerConfig: { jwks }, requireAudience: false },
+      throttle: { enabled: true, global: { maxRequests: 8, windowMs: 60_000, partitionBy: 'caller' } },
+    } as never);
+    const env = workerEnv(limited);
+    const [nour, dana] = [await signToken('nour'), await signToken('dana')];
+    // Opening a session takes two requests, `initialize` and `notifications/initialized`
+    const sessions = [await openSession(env, nour), await openSession(env, nour)];
+    const danas = await openSession(env, dana);
+    const list = { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} };
+    const statusOf = async (token: string, sessionId: string) => {
+      const answer = await send(env, token, { method: 'POST', sessionId, body: list });
+      await answer.body?.cancel();
+      return answer.status;
+    };
+
+    const statuses: number[] = [];
+    for (let request = 0; request < 6; request++) statuses.push(await statusOf(nour, sessions[request % 2]));
+
+    expect(statuses).toEqual([200, 200, 200, 200, 429, 429]);
+    expect(await statusOf(dana, danas)).toBe(200);
+    await limited.shutdown();
+  });
 });
 
 describe('Durable Object session ownership', () => {

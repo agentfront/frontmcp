@@ -16,6 +16,8 @@
 import { base64Decode, base64Encode } from '@frontmcp/utils';
 
 import { ServerRequestTokens, type ServerRequest, type ServerResponse } from '../../common';
+import { peerAddressOf } from '../../context/connection-peer';
+import { cameOverUnixSocket } from '../../context/unix-socket-peer';
 import type { RelayedHttpRequest } from '../../ha/relay-messages';
 import { toLocationHeader } from '../../utils/http-location.utils';
 
@@ -109,6 +111,7 @@ export function serializeRelayRequest(request: ServerRequest): RelayedHttpReques
   };
   const url = typeof raw.originalUrl === 'string' && raw.originalUrl ? raw.originalUrl : (raw.url ?? '/');
   const queryIndex = url.indexOf('?');
+  const peerAddress = peerAddressOf(raw);
   const path = typeof raw.path === 'string' && raw.path ? raw.path : queryIndex >= 0 ? url.slice(0, queryIndex) : url;
   return {
     method: (raw.method ?? 'GET').toUpperCase(),
@@ -119,7 +122,8 @@ export function serializeRelayRequest(request: ServerRequest): RelayedHttpReques
     ...(raw.body !== undefined ? { body: raw.body } : {}),
     ...(typeof raw.protocol === 'string' ? { protocol: raw.protocol } : {}),
     ...(raw.socket?.encrypted ? { encrypted: true } : {}),
-    ...(typeof raw.socket?.remoteAddress === 'string' ? { peerAddress: raw.socket.remoteAddress } : {}),
+    ...(typeof peerAddress === 'string' ? { peerAddress } : {}),
+    ...(cameOverUnixSocket(raw) ? { unixSocket: true } : {}),
   };
 }
 
@@ -152,6 +156,8 @@ export function createRelayedServerRequest(relayed: RelayedHttpRequest, sourceNo
   const socket = {
     remoteAddress: relayed.peerAddress,
     encrypted: relayed.encrypted === true,
+    // As the receiving node's own socket tells it (`cameOverUnixSocket`)
+    ...(relayed.unixSocket ? { server: { address: () => 'unix' } } : {}),
     destroyed: false,
     destroy(): void {
       socket.destroyed = true;

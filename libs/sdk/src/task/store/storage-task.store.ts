@@ -208,6 +208,7 @@ export class StorageTaskStore implements TaskStore {
       // Asked for an expiry: the index takes it, never shortening, also when a retry finds the record already saved
       if (patch.expiresAt !== undefined) await (await this.loadSessionIndex()).extend(merged, ttlSeconds);
       if (isTerminal(merged.status)) await this.releaseSlot(merged);
+      else if (patch.expiresAt !== undefined) await this.keepSlot(merged, ttlSeconds);
       return merged;
     }
     throw new Error(`Task ${taskId} kept changing while it was being updated`);
@@ -308,6 +309,12 @@ export class StorageTaskStore implements TaskStore {
       reclaimed = true;
     }
     return reclaimed;
+  }
+
+  /** Keeps the slot of a task that is kept longer, unless another task holds it by now. */
+  private async keepSlot(record: TaskRecord, ttlSeconds: number): Promise<void> {
+    if (record.concurrencySlot === undefined) return;
+    await this.slots.expireIfEquals(slotKey(record.sessionId, record.concurrencySlot), record.taskId, ttlSeconds);
   }
 
   /** Best-effort: a slot left behind is reclaimed the next time its owner reaches the cap. */

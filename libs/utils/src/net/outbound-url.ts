@@ -1,3 +1,4 @@
+import { trimTrailing } from '../regex';
 import { classifyIpAddress, isGloballyRoutableIp, parseIpv4 } from './ip-address';
 
 export interface OutboundTargetOptions {
@@ -18,6 +19,11 @@ const METADATA_HOSTNAMES = new Set([
   'metadata.aws.com',
 ]);
 
+/** A host name to compare with others: in lower case, without the brackets of an IPv6 address and the dots at its end. */
+export function comparableHostname(hostname: string): string {
+  return trimTrailing(hostname.toLowerCase().replace(/^\[(.*)\]$/, '$1'), '.');
+}
+
 /** Whether a request may connect to an IP address: globally routable, or loopback or private with `allowLocal`. */
 export function isAllowedOutboundAddress(address: string, options: OutboundTargetOptions = {}): boolean {
   if (isGloballyRoutableIp(address)) return true;
@@ -34,7 +40,7 @@ export function isIpLiteralHostname(hostname: string): boolean {
 function isAllowedHostname(hostname: string, options: OutboundTargetOptions): boolean {
   if (isIpLiteralHostname(hostname)) return isAllowedOutboundAddress(hostname, options);
 
-  const name = hostname.endsWith('.') ? hostname.slice(0, -1) : hostname;
+  const name = comparableHostname(hostname);
   if (METADATA_HOSTNAMES.has(name)) return false;
   const isLoopbackName = LOOPBACK_HOSTNAMES.has(name) || name.endsWith('.localhost');
   return !isLoopbackName || options.allowLocal === true;

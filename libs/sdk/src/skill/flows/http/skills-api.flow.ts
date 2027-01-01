@@ -337,20 +337,12 @@ export default class SkillsApiFlow extends FlowBase<typeof name> {
     const skillEntry =
       createSkillEntryResolver(skillRegistry)(skillId, skill.id) ??
       (await import('../../skill-external-entry.js')).externalSkillEntry(this.scope, skill);
-    // A skill the `skills:filter` flow drops gets the answer a skill that does not exist gets.
-    if (!(await isSkillServable(this.scope, skillEntry, undefined, SKILLS_HTTP_SURFACE))) {
+    // A skill for MCP only, or one the `skills:filter` flow drops, gets the answer a skill that does not exist gets.
+    if (
+      skillEntry.metadata.visibility === 'mcp' ||
+      !(await isSkillServable(this.scope, skillEntry, undefined, SKILLS_HTTP_SURFACE))
+    ) {
       respondNotFound();
-      return;
-    }
-
-    const visibility = skillEntry.metadata.visibility ?? 'both';
-    if (visibility === 'mcp') {
-      this.respond(
-        httpRespond.json(
-          { error: 'Skill not found', message: `Skill "${skillId}" not available via HTTP` },
-          { status: 404 },
-        ),
-      );
       return;
     }
 

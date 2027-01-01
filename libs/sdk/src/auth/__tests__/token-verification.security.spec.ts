@@ -165,7 +165,11 @@ describe('FrontMCP-issued tokens are bound to the server that issued them (#269)
   });
 
   it('refuses a token that carries no audience', async () => {
-    const token = await new SignJWT({ sub: 'user-1', scope: 'openid' })
+    const token = await new SignJWT({
+      sub: 'user-1',
+      scope: 'openid',
+      frontmcp_server: desk.instance.getScopes()[0].metadata.info.name,
+    })
       .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
       .setIssuer(localAuthOf(desk).issuer)
       .setIssuedAt()
@@ -229,7 +233,11 @@ describe('a token without exp never passes (#272)', () => {
 
   it('a FrontMCP-issued token without exp is refused', async () => {
     const desk = await serverWith('desk-exp', localAuth());
-    const token = await new SignJWT({ sub: 'user-1', scope: 'openid' })
+    const token = await new SignJWT({
+      sub: 'user-1',
+      scope: 'openid',
+      frontmcp_server: desk.instance.getScopes()[0].metadata.info.name,
+    })
       .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
       .setIssuer(localAuthOf(desk).issuer)
       .setAudience(`http://${DESK}`)

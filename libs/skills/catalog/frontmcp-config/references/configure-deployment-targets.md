@@ -275,6 +275,8 @@ Per-invocation precedence (issue #400):
 
 When the upward walk finds the file in a **parent** folder, `frontmcp build` and `frontmcp dev` run from that folder (the project root): `entry`, `deployments[].outDir`, `tsconfig.json`, `package.json` and `.env` resolve there, so building from `src/` writes `dist/` next to the config. Paths passed as flags (`--entry`, `--out-dir`, `--icon`, `--merge-from`, `--log-file`) still resolve from the folder the command ran in. An explicit `--config` / `FRONTMCP_CONFIG` does not change the working folder.
 
+A config in a parent folder is loaded when it is a regular file (not a symbolic link) of the user or root, and nobody else can write to it, its folder or a folder above; otherwise the command ends with an error that names the reason. A group that holds the user alone, as Ubuntu and Fedora make one for each user, is not somebody else, and for root the user who owns the working folder is not either (a container with a project of the host). Name the file with `--config` or `FRONTMCP_CONFIG` otherwise (a Windows drive in WSL, a CI clone with a umask of `0`), or take the access away with `chmod go-w <folder> <config>`. Windows has no such check.
+
 Within a directory:
 
 1. `frontmcp.config.ts`

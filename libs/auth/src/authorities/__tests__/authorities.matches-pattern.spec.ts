@@ -52,6 +52,13 @@ describe('the matches operator', () => {
     );
   });
 
+  it('matches a value of 10000 characters', () => {
+    const policy = { conditions: [{ path: 'claims.name', op: 'matches' as const, value: '^a+$' }] };
+
+    expect(evaluateAbac(policy, callerWith({}, 'a'.repeat(10_000))).granted).toBe(true);
+    expect(evaluateAbac(policy, callerWith({}, `${'a'.repeat(9_999)}b`))).toMatchObject({ granted: false });
+  });
+
   it('still matches a pattern from a claim that runs in bounded time', async () => {
     const result = await evaluate(nameMatchesClaimedPattern, callerWith({ pattern: '^a+b$' }));
 

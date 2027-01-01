@@ -88,7 +88,12 @@ export async function startEvalEnvironment(
   }
 
   const { baseUrl } = server.info;
-  const tokens = new TestTokenFactory({ hmacSecret: production.env['JWT_SECRET'], issuer: baseUrl, audience: baseUrl });
+  const tokens = new TestTokenFactory({
+    hmacSecret: production.env['JWT_SECRET'],
+    issuer: baseUrl,
+    audience: baseUrl,
+    serverName: 'Demo E2E Skilled-OpenAPI',
+  });
   return {
     billingApi: production.billingApi,
     async connect() {

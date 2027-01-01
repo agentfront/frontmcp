@@ -10,15 +10,14 @@ export function issuingServerClaim(serverName: string | undefined): Record<strin
 export interface IssuingServerCheck {
   /** This server's `info.name`. */
   serverName: string | undefined;
-  /** Whether the server a token names is not checked: only servers that share `local.issuer` on purpose. */
+  /** Whether the server a token names is not checked: only servers that share a configured issuer on purpose. */
   addressConfigured: boolean;
 }
 
 /**
  * Whether a server accepts a token by the issuing server it names: always when servers share an issuer on purpose;
- * otherwise when the token names no server or names this one.
+ * otherwise when the token names this server. A server without a name puts no claim on its tokens and expects none.
  */
 export function acceptsIssuingServer(claims: Record<string, unknown>, check: IssuingServerCheck): boolean {
-  const server = claims[ISSUING_SERVER_CLAIM];
-  return check.addressConfigured || server === undefined || server === check.serverName;
+  return check.addressConfigured || claims[ISSUING_SERVER_CLAIM] === (check.serverName || undefined);
 }

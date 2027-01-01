@@ -4,6 +4,7 @@ import { AuthorityDeniedError, resolveRequiredScopes, type AuthoritiesMetadata }
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { EmptyResultSchema, SubscribeRequestSchema, type AuthInfo } from '@frontmcp/protocol';
 
+import { assertAppLoaded, loadAppOfPlaceholder } from '../../app/lazy/lazy-placeholders';
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
 import { appIdOfEntry, assertAppGranted, grantedRegistration } from '../../auth/app-grant';
 import { argumentsOf, settledParse } from '../../builtin/authorities/authorities-input';
@@ -16,17 +17,21 @@ import {
   type FlowPlan,
   type FlowRunOptions,
   type ResourceEntry,
+  type ScopeEntry,
 } from '../../common';
 import { availabilityForCall, callSurfaceOf, entryUnavailableError } from '../../common/availability';
 import { isResourceKeyFamily } from '../../common/metadata/materialized.metadata';
 import { InvalidInputError, InvalidMethodError, ResourceNotFoundError } from '../../errors';
+import { ResolvedEntries } from '../../flows/resolved-entries';
+import { requestTextForLog } from '../../logger/request-text';
 import type { Scope } from '../../scope';
 import { assertEntryEnabled, switchesOf } from '../../surface';
 import { isUIResourceUri } from '../../tool/ui/ui-shared';
 import { isRemotePage, isWidgetServed } from '../../tool/ui/widget-access';
 import { mcpRequestConnection, mcpRequestSessionId } from '../../transport/mcp-handlers/mcp-surface';
+import { appOwnerIdOf } from '../../utils/lineage.utils';
 import { assertResourceKeyParams } from '../materialized/resource-store';
-import { resolveResourceForUri } from '../resource-precedence';
+import { resolveResourceForUri, type ResourceMatch } from '../resource-precedence';
 import { enforceResourcePublicAccess } from '../resource-public-access';
 import { isServedSkillUri, resourceNotFound } from '../served-skill-uri';
 
@@ -53,7 +58,17 @@ const stateSchema = z.object({
 });
 
 const plan = {
-  pre: ['parseInput', 'validateResource', 'checkPublicAccess', 'checkAppGrant', 'checkEntryAuthorities'],
+  pre: [
+    'parseInput',
+    'validateResource',
+    // The run goes on with the hooks of the app whose resource the caller gets
+    'useResourceHooks',
+    'checkAppLoaded',
+    'checkPublicAccess',
+    'checkAppGrant',
+    'checkEntryAuthorities',
+  ],
+  // A plugin that gates the resource refuses it in a `Will` hook on 'subscribe': it runs for each update's check too
   execute: ['subscribe'],
   finalize: ['finalize'],
 } as const satisfies FlowPlan<string>;
@@ -73,6 +88,9 @@ declare global {
 const name = 'resources:subscribe' as const;
 const { Stage } = FlowHooksOf<'resources:subscribe'>(name);
 
+/** What `resolveHookOwnerId` matched for the URI, also none: what the same run's `validateResource` checks. */
+const resolvedResources = new ResolvedEntries<ResourceMatch>();
+
 @Flow({
   name,
   plan,
@@ -81,6 +99,18 @@ const { Stage } = FlowHooksOf<'resources:subscribe'>(name);
   access: 'authorized',
 })
 export default class SubscribeResourceFlow extends FlowBase<typeof name> {
+  /** The app of the resource the URI matches, whose hooks run, as for `resources/read`. */
+  static override async resolveHookOwnerId(rawInput: unknown, scope: ScopeEntry): Promise<string | undefined> {
+    const uri = (rawInput as { request?: { params?: { uri?: unknown } } } | undefined)?.request?.params?.uri;
+    if (typeof uri !== 'string') return undefined;
+    // Remote apps list their resources lazily, as resources/read accounts for
+    let match = await resolveResourceForUri(scope.resources, uri, () => loadRemoteAppCapabilities(scope));
+    if (match && (await loadAppOfPlaceholder(scope, match.instance, 'resources')))
+      match = await resolveResourceForUri(scope.resources, uri);
+    resolvedResources.remember(rawInput, uri, match);
+    return match && appOwnerIdOf(scope.resources.lineageOf(match.instance) ?? [], match.instance.owner);
+  }
+
   logger = this.scopeLogger.child('SubscribeResourceFlow');
 
   @Stage('parseInput')
@@ -130,8 +160,9 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
       throw new ResourceNotFoundError(uri);
     }
 
-    // Remote apps list their resources lazily, as resources/read accounts for
-    const match = await resolveResourceForUri(this.scope.resources, uri, () => loadRemoteAppCapabilities(this.scope));
+    const match = await resolvedResources.find(this.rawInput, uri, () =>
+      resolveResourceForUri(this.scope.resources, uri, () => loadRemoteAppCapabilities(this.scope)),
+    );
     if (!match) throw resourceNotFound(this.scope, uri);
     const { params } = match;
     const resource = grantedRegistration(this.scope, this.scope.resources, match.instance, this.authInfo);
@@ -153,11 +184,27 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
     if (isResourceKeyFamily(from)) assertResourceKeyParams(params);
     if (resource.isTemplate && isServedSkillUri(this.scope, uri)) {
       const { assertTemplateServesSkill } = await import('../../skill/sep-2640/resources/index.js');
-      await assertTemplateServesSkill(this.scope, { instance: resource, params }, uri, this.callerAuthInfo);
+      const caller = { authInfo: this.callerAuthInfo, surface };
+      await assertTemplateServesSkill(this.scope, { instance: resource, params }, uri, caller);
     }
     this.state.set({ resource, params });
 
     this.logger.verbose('validateResource:done');
+  }
+
+  /** The hooks of the resource's app run from here on, in place of the matched one's when the caller gets another app's. */
+  @Stage('useResourceHooks')
+  async useResourceHooks() {
+    const { resource } = this.state;
+    if (!resource) return;
+    await this.useEntryHooks(appOwnerIdOf(this.scope.resources.lineageOf(resource) ?? [], resource.owner), undefined);
+  }
+
+  /** A lazy app's resource that is still a placeholder is answered `LAZY_APP_LOAD_FAILED`, as `resources/read` answers it. */
+  @Stage('checkAppLoaded')
+  async checkAppLoaded() {
+    const { resource } = this.state;
+    if (resource) assertAppLoaded(resource);
   }
 
   /**
@@ -252,9 +299,9 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
     const isNew = this.scope.notifications.subscribeResource(sessionId, uri, platformEnv, connection);
 
     if (isNew) {
-      this.logger.info(`subscribe: session subscribed to resource ${uri}`);
+      this.logger.info(`subscribe: session subscribed to resource ${requestTextForLog(uri)}`);
     } else {
-      this.logger.verbose(`subscribe: session already subscribed to resource ${uri}`);
+      this.logger.verbose(`subscribe: session already subscribed to resource ${requestTextForLog(uri)}`);
     }
 
     this.logger.verbose('subscribe:done');

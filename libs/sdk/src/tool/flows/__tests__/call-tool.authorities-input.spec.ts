@@ -170,7 +170,12 @@ describe('authorities rules on input', () => {
   });
 
   it('answers arguments the schema refuses as invalid input when the rule allows what was sent', async () => {
-    expect(await outcomeOf('close_account', { accountId: 'not-a-number' })).toBe('INVALID_INPUT');
+    expect(await outcomeOf('set_tier', { tier: 'gold' })).toBe('INVALID_INPUT');
+    expect(received).toEqual([]);
+  });
+
+  it('refuses arguments of a type the rule does not compare', async () => {
+    expect(await outcomeOf('close_account', { accountId: 'not-a-number' })).toBe('AUTHORITY_DENIED');
     expect(received).toEqual([]);
   });
 });

@@ -258,6 +258,51 @@ describe('compileSkilledBundleFromOpenApi', () => {
     printed.mockRestore();
   });
 
+  it('makes no input of a header that a proxy sets, so the bundle schema takes the operation', async () => {
+    const parameters = ['X-Real-IP', 'X-Trace'].map((name) => ({
+      name,
+      in: 'header',
+      required: true,
+      schema: { type: 'string' },
+    }));
+    const get = { operationId: 'getCart', parameters, responses: { 200: { description: 'ok' } } };
+    const bundle = await compileSkilledBundleFromOpenApi(
+      { ...billingSpec, paths: { '/cart': { get } } },
+      [skillFor(['getCart'])],
+      { bundleId: 'e2e:billing', version: '1.0.0' },
+    );
+
+    expect(bundle.operations['getCart'].mapper).toEqual([expect.objectContaining({ key: 'X-Trace' })]);
+    expect(bundle.operations['getCart'].inputSchema).toMatchObject({
+      properties: { 'X-Trace': { type: 'string' } },
+      required: ['X-Trace'],
+    });
+    expect(resolvedBundleSchema.safeParse(bundle).success).toBe(true);
+  });
+
+  it('takes no operationId that several operations have, also when one of them makes no tool', async () => {
+    const printed = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const responses = { 200: { description: 'ok' } };
+    const components = { securitySchemes: { key: { type: 'apiKey', in: 'header', name: 'X-Key' } } };
+    const get = { operationId: 'getCart', responses };
+    const compile = (paths: object, operationIds: string[]) =>
+      compileSkilledBundleFromOpenApi({ ...billingSpec, components, paths }, [skillFor(operationIds)], {
+        bundleId: 'e2e:billing',
+        version: '1.0.0',
+      });
+    const problem =
+      'operationId "getCart" is referenced by a skill, and 2 operations of the OpenAPI document have it ' +
+      '(GET /basket, GET /cart). Give each operation an operationId of its own.';
+
+    await expect(compile({ '/basket': { get }, '/cart': { get } }, ['getCart'])).rejects.toThrow(problem);
+    const withoutTool = { ...get, security: [{ missing: [] }] };
+    await expect(compile({ '/basket': { get }, '/cart': { get: withoutTool } }, ['getCart'])).rejects.toThrow(problem);
+    const list = { operationId: 'listCarts', responses };
+    const bundle = await compile({ '/basket': { get }, '/cart': { get }, '/carts': { get: list } }, ['listCarts']);
+    expect(Object.keys(bundle.operations)).toEqual(['listCarts']);
+    printed.mockRestore();
+  });
+
   it('compiles listInvoices and getAccountPlan to the operations the skilled-openapi e2e fixture carries', async () => {
     const operations = await compileOperations(['listInvoices', 'getAccountPlan']);
 
@@ -305,5 +350,79 @@ describe('compileSkilledBundleFromOpenApi', () => {
         authBindingRef: 'default',
       },
     });
+  });
+});
+
+describe('compileSkilledBundleFromOpenApi: a $ref to another document', () => {
+  const PLAN = 'https://schemas.example.com/plan.json';
+  const skillFor = (...operationIds: string[]) => [
+    { id: 'plans', name: 'plans', description: 'Plans', instructions: 'Read the plan.', operationIds },
+  ];
+  const json = (schema: object) => ({ 'application/json': { schema } });
+  const compile = (operation: object, operationId = 'readPlan') =>
+    compileSkilledBundleFromOpenApi(
+      {
+        openapi: '3.0.3',
+        info: { title: 'Plans', version: '1.0.0' },
+        paths: {
+          '/plan': {
+            post: { operationId: 'readPlan', responses: { '200': { description: 'The plan' } }, ...operation },
+          },
+          '/seats': { get: { operationId: 'readSeats', responses: { '200': { description: 'The seats' } } } },
+        },
+      },
+      skillFor(operationId),
+      { bundleId: 'acme:plans', version: '1.0.0', baseUrl: 'https://plans.example.com' },
+    );
+
+  it.each([
+    ['the schema of the answer', { responses: { '200': { description: 'ok', content: json({ $ref: PLAN }) } } }],
+    [
+      'a property of the answer',
+      { responses: { '200': { description: 'ok', content: json({ properties: { plan: { $ref: PLAN } } }) } } },
+    ],
+    ['the answer', { responses: { '200': { $ref: PLAN } } }],
+    ['the schema of the body', { requestBody: { content: json({ $ref: PLAN }) } }],
+  ])(
+    'throws for an operation of a skill where %s is one, naming it and the option that reads it',
+    async (_what, operation) => {
+      await expect(compile(operation)).rejects.toThrow(
+        `operationId "readPlan" needs ${PLAN}, and a $ref to another document is not read by default. Pass options.refResolution`,
+      );
+    },
+  );
+
+  it.each(['example', 'examples', 'default', 'enum', 'const'])(
+    'compiles an operation whose schemas have a $ref as data, under "%s"',
+    async (keyword) => {
+      const data = { $id: '1', child: { $ref: '1' } };
+      const field = { type: 'object', [keyword]: keyword === 'enum' || keyword === 'examples' ? [data] : data };
+      const content = json({ type: 'object', properties: { owner: field } });
+      const bundle = await compile({ requestBody: { content }, responses: { '200': { description: 'ok', content } } });
+
+      expect(Object.keys(bundle.operations)).toEqual(['readPlan']);
+    },
+  );
+
+  it.each(['example', 'default', 'enum', 'const', 'properties'])(
+    'throws where one is the schema of a property with the name "%s"',
+    async (name) => {
+      const content = json({ type: 'object', properties: { [name]: { type: 'array', items: { $ref: PLAN } } } });
+
+      await expect(compile({ requestBody: { content } })).rejects.toThrow(`needs ${PLAN}`);
+      await expect(compile({ responses: { '200': { description: 'ok', content } } })).rejects.toThrow(`needs ${PLAN}`);
+    },
+  );
+
+  it('compiles the other operations of such a document', async () => {
+    const bundle = await compile({ requestBody: { content: json({ $ref: PLAN }) } }, 'readSeats');
+
+    expect(Object.keys(bundle.operations)).toEqual(['readSeats']);
+  });
+
+  it('compiles an operation whose error answer is one', async () => {
+    const bundle = await compile({ responses: { '200': { description: 'ok' }, '404': { $ref: PLAN } } });
+
+    expect(Object.keys(bundle.operations)).toEqual(['readPlan']);
   });
 });

@@ -30,6 +30,7 @@ FrontMCP's HA module lets any pod receive any request of an MCP session, using R
 
 ## Prerequisites
 
+- A store every pod shares when the server takes signed webhooks, DPoP proofs or uploads: the top-level `redis` is one. Without it the server does not start (since 2.0), unless `idempotency: { allowPerInstanceReplay: true }` accepts one use per pod
 - Redis 6+ accessible from all pods: a single node, or a Redis Cluster (AWS ElastiCache with cluster mode on) with `cluster: true` beside `host`/`port` (see `setup-redis`)
 - `@frontmcp/sdk` and `@frontmcp/cli` installed
 - `FRONTMCP_DEPLOYMENT_MODE=distributed` environment variable

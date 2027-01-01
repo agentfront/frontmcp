@@ -201,7 +201,12 @@ describe('tokens issued through the fetch handler are bound to the address they 
     const server = await serverWith({ mode: 'public', foreignTokens: 'reject' });
     const now = Math.floor(Date.now() / 1000);
     // What a fetch-handler deployment sharing JWT_SECRET issued before this fix.
-    const placeholder = await new SignJWT({ sub: 'anon:other', anonymous: true, scope: 'anonymous' })
+    const placeholder = await new SignJWT({
+      sub: 'anon:other',
+      anonymous: true,
+      scope: 'anonymous',
+      frontmcp_server: 'desk',
+    })
       .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
       .setIssuer('http://localhost:3001')
       .setAudience('http://undefined')

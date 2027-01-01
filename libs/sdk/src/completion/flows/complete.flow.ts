@@ -27,6 +27,7 @@ import { runOnSurface } from '../../context/call-surface';
 import { InvalidInputError, InvalidMethodError } from '../../errors';
 import { shortenZodMessage } from '../../errors/validation-issues';
 import { ResolvedEntries } from '../../flows/resolved-entries';
+import { requestTextForLog } from '../../logger/request-text';
 import { grantedPrompt, lookupPrompt } from '../../prompt/prompt-lookup.utils';
 import { enforceResourcePublicAccess } from '../../resource/resource-public-access';
 import { isEntryEnabled, switchesOf } from '../../surface';
@@ -402,7 +403,7 @@ export default class CompleteFlow extends FlowBase<typeof name> {
       const { name: argName, value: argValue } = argument;
 
       this.logger.debug(
-        `complete: prompt completion for "${promptName}" argument "${argName}" with value "${argValue}"`,
+        `complete: prompt completion for "${requestTextForLog(promptName)}" argument "${requestTextForLog(argName)}" with value "${requestTextForLog(argValue)}"`,
       );
 
       if (prompt) {
@@ -419,12 +420,14 @@ export default class CompleteFlow extends FlowBase<typeof name> {
               hasMore = result.hasMore;
             } catch (e) {
               shortenZodMessage(e);
-              this.logger.warn(`complete: completer failed for prompt "${promptName}" argument "${argName}": ${e}`);
+              this.logger.warn(
+                `complete: completer failed for prompt "${requestTextForLog(promptName)}" argument "${requestTextForLog(argName)}": ${e}`,
+              );
             }
           }
         }
       } else {
-        this.logger.debug(`complete: prompt "${promptName}" not found`);
+        this.logger.debug(`complete: prompt "${requestTextForLog(promptName)}" not found`);
       }
     } else if (ref.type === 'ref/resource') {
       // Get completion suggestions for a resource template URI
@@ -432,7 +435,7 @@ export default class CompleteFlow extends FlowBase<typeof name> {
       const { name: argName, value: argValue } = argument;
 
       this.logger.debug(
-        `complete: resource completion for URI "${uri}" argument "${argName}" with value "${argValue}"`,
+        `complete: resource completion for URI "${requestTextForLog(uri)}" argument "${requestTextForLog(argName)}" with value "${requestTextForLog(argValue)}"`,
       );
 
       // ui:// widget URIs complete with the UI tools findWidgetTools kept for this caller
@@ -448,7 +451,9 @@ export default class CompleteFlow extends FlowBase<typeof name> {
         values = toolNames.filter((name) => name.toLowerCase().startsWith(prefix));
         total = values.length;
 
-        this.logger.debug(`complete: found ${values.length} tools with UI config matching "${argValue}"`);
+        this.logger.debug(
+          `complete: found ${values.length} tools with UI config matching "${requestTextForLog(argValue)}"`,
+        );
       } else if (resource) {
         // Check if the resource has a completer for this argument
         // Completion support is optional — resources override getArgumentCompleter to provide suggestions
@@ -461,11 +466,13 @@ export default class CompleteFlow extends FlowBase<typeof name> {
             hasMore = result.hasMore;
           } catch (e) {
             shortenZodMessage(e);
-            this.logger.warn(`complete: completer failed for resource "${uri}" argument "${argName}": ${e}`);
+            this.logger.warn(
+              `complete: completer failed for resource "${requestTextForLog(uri)}" argument "${requestTextForLog(argName)}": ${e}`,
+            );
           }
         }
       } else {
-        this.logger.debug(`complete: resource "${uri}" not found`);
+        this.logger.debug(`complete: resource "${requestTextForLog(uri)}" not found`);
       }
     }
 

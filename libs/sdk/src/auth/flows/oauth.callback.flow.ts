@@ -62,6 +62,7 @@ import {
   type ServerRequest,
 } from '../../common';
 import { oauthBasePath } from '../../flows/flow.http-path';
+import { errorMessageForLog, requestTextForLog } from '../../logger/request-text';
 import { signInIdHash } from '../../logger/session-id-hash';
 import {
   authUiExtraPath,
@@ -385,7 +386,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     const targetAppId = isIncremental ? pendingAuth.targetAppId : undefined;
     this.state.set({ isIncremental, targetAppId });
     if (isIncremental) {
-      this.logger.info(`Incremental auth callback for app: ${targetAppId}`);
+      this.logger.info(`Incremental auth callback for app: ${requestTextForLog(targetAppId)}`);
     }
     // Unless the authorize step found this browser signed in as the ticket's user (or `requireSignIn` is false), the
     // user signs in as on any sign-in, and must be the ticket's user
@@ -680,7 +681,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       // Validate selectedProviders against allowed providerIds
       const invalidProviders = selected.filter((id) => !allProviders.includes(id));
       if (invalidProviders.length > 0) {
-        this.logger.warn(`Invalid provider IDs: ${invalidProviders.join(', ')}`);
+        this.logger.warn(`Invalid provider IDs: ${errorMessageForLog(invalidProviders.join(', '))}`);
         this.respond(this.htmlPage(this.renderErrorPage('invalid_request', 'Invalid provider selection'), 400));
         return;
       }
@@ -821,7 +822,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       // selections — they are always available without being selected).
       const invalidToolIds = submitted.filter((toolId) => !availableToolIds.includes(toolId));
       if (invalidToolIds.length > 0) {
-        this.logger.warn(`Invalid consent tool selection: ${invalidToolIds.join(', ')}`);
+        this.logger.warn(`Invalid consent tool selection: ${errorMessageForLog(invalidToolIds.join(', '))}`);
         this.respond(
           this.htmlPage(
             this.renderErrorPage(
@@ -964,9 +965,11 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       const grant = initialAuthorizedApps(authOptions, apps, [...(priorAuthorizedAppIds ?? []), targetAppId]);
       if (!grant) return;
       if (!grant.includes(targetAppId)) {
-        this.logger.warn(`Incremental auth: target app "${targetAppId}" is not a known app — ignoring expansion`);
+        this.logger.warn(
+          `Incremental auth: target app "${requestTextForLog(targetAppId)}" is not a known app — ignoring expansion`,
+        );
       }
-      this.logger.info(`Incremental auth: granting [${grant.join(', ')}] (target "${targetAppId}")`);
+      this.logger.info(`Incremental auth: granting [${grant.join(', ')}] (target "${requestTextForLog(targetAppId)}")`);
       this.state.set('authorizedAppIds', grant);
       return;
     }
@@ -1024,7 +1027,9 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       return;
     }
     if (unconfigured.length > 0) {
-      this.logger.warn(`Federated auth refused: no upstream sign-in is configured for ${unconfigured.join(', ')}`);
+      this.logger.warn(
+        `Federated auth refused: no upstream sign-in is configured for ${errorMessageForLog(unconfigured.join(', '))}`,
+      );
       this.respond(
         this.htmlPage(
           this.renderErrorPage(
@@ -1368,7 +1373,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
 
     this.logger.info(
       `Redirecting to client: ${url.origin}${url.pathname}${
-        isIncremental ? ` (incremental for app: ${targetAppId})` : ''
+        isIncremental ? ` (incremental for app: ${requestTextForLog(targetAppId)})` : ''
       }`,
     );
     // The sign-in is over: remove its binding cookie, and name its user in the browser's sign-in cookie
@@ -1688,7 +1693,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       },
     );
     if (outcome.kind === 'refuse') {
-      this.logger.warn(`Federated step refused: ${outcome.message}`);
+      this.logger.warn(`Federated step refused: ${errorMessageForLog(outcome.message)}`);
       return refuse(outcome.message);
     }
 

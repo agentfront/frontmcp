@@ -54,9 +54,11 @@ export function formFieldsOf(
       const field = fields.get(name) as StyledValue;
       const encoding = encodingOf(form, name);
       if (encoding && isStyled(encoding) && !isBinary(item) && !holdsFile(item)) {
-        // Its texts come first: they limit how deep the names nest
+        const object = isRecord(item) && sendsPropertiesApart(field) ? item : undefined;
+        // The lengths of its names come first, and then its texts, which limit how deep the names nest
+        if (object) names.assertLengths(field, object);
         const texts = textsOf(tool, field, item);
-        if (isRecord(item) && sendsPropertiesApart(field)) names.assertOwn(field, item);
+        if (object) names.assertOwn(field, object);
         return [name, texts];
       }
       return [name, contentOf(tool, form, field, encoding, item)];

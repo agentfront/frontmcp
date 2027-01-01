@@ -265,6 +265,14 @@ export interface ReplaceableDirectorySync {
   ownerUid?: number;
 }
 
+/** Whom {@link findReplaceableDirectorySync} trusts beside the user of the process and root. */
+export interface TrustedOwnersSync {
+  /** Whether a directory or a link of this user counts as one of the process. */
+  isTrustedUser?(uid: number): boolean;
+  /** Whether nobody else can write to `directory` by its group bits, so that they count as the access of its user. */
+  isTrustedGroup?(gid: number, directory: string): boolean;
+}
+
 /**
  * The first of `start` and the directories above it that another user (not root) owns, or reaches through a link
  * another user owns, or that the group or others can write without the sticky bit (synchronous). POSIX only.
@@ -272,19 +280,24 @@ export interface ReplaceableDirectorySync {
  * **Node.js only** - throws an error if called in browser.
  *
  * @param start - The directory to start from
+ * @param trusted - Users and groups that are no other user; none by default
  * @returns The directory, or undefined when no directory on the way up can be replaced by another user
  */
-export function findReplaceableDirectorySync(start: string): ReplaceableDirectorySync | undefined {
+export function findReplaceableDirectorySync(
+  start: string,
+  { isTrustedUser = () => false, isTrustedGroup = () => false }: TrustedOwnersSync = {},
+): ReplaceableDirectorySync | undefined {
   const fs = getFs();
   const { dirname, resolve } = require('path') as typeof import('path');
-  const isOtherUser = (uid: number): boolean => uid !== 0 && uid !== process.getuid?.();
+  const isOtherUser = (uid: number): boolean => uid !== 0 && uid !== process.getuid?.() && !isTrustedUser(uid);
   // Absolute first: the dirname of a relative path stops at '.', short of the folders above it
   for (let directory = resolve(start); ; directory = dirname(directory)) {
     const link = fs.lstatSync(directory);
     if (link.isSymbolicLink() && isOtherUser(link.uid)) return { directory, mode: link.mode, ownerUid: link.uid };
-    const { mode, uid } = fs.statSync(directory);
+    const { mode, uid, gid } = fs.statSync(directory);
     if (isOtherUser(uid)) return { directory, mode, ownerUid: uid };
-    if (mode & 0o022 && !(mode & 0o1000)) return { directory, mode };
+    const isOpen = (mode & 0o002) !== 0 || ((mode & 0o020) !== 0 && !isTrustedGroup(gid, directory));
+    if (isOpen && !(mode & 0o1000)) return { directory, mode };
     if (dirname(directory) === directory) return undefined;
   }
 }

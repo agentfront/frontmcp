@@ -2,6 +2,7 @@
 
 import { ReadResourceRequestSchema, type ReadResourceRequest, type ReadResourceResult } from '@frontmcp/protocol';
 
+import { requestTextForLog } from '../../logger/request-text';
 import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
@@ -15,14 +16,14 @@ export default function readResourceRequestHandler({
     requestSchema: ReadResourceRequestSchema,
     handler: async (request: ReadResourceRequest, ctx) => {
       const uri = request.params?.uri || 'unknown';
-      logger.info(`resources/read: ${uri}`);
+      logger.info(`resources/read: ${requestTextForLog(uri)}`);
       const start = Date.now();
       try {
         const result = await scope.runFlowForOutput('resources:read-resource', {
           request,
           ctx: withMcpSurface(scope, ctx),
         });
-        logger.verbose('resources/read completed', { uri, durationMs: Date.now() - start });
+        logger.verbose('resources/read completed', { uri: requestTextForLog(uri), durationMs: Date.now() - start });
         return result;
       } catch (e) {
         // A request for client input, thrown or passed to this.fail(), is answered by the 2026-07-28 dispatcher;

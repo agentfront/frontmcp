@@ -12,7 +12,7 @@ import { detectPrincipal, isAuthPrincipal, type PrincipalKind } from '../session
 import { mayIssuerNameTenant, type IssuerTenantOptions } from '../utils/issuer-tenants';
 import { qualifiedSubject } from '../utils/principal-identity';
 import type { AuthoritiesClaimsMapping } from './authorities.profiles';
-import type { AuthoritiesEvaluationContext, RelationshipResolver } from './authorities.types';
+import type { AuthoritiesEvaluationContext, ListField, RelationshipResolver } from './authorities.types';
 
 /**
  * Resolve a dot-path value from a nested object.
@@ -41,18 +41,59 @@ export function resolveDotPath(obj: Record<string, unknown>, path: string): unkn
   return current;
 }
 
+/** The names a claim gives a caller. `isReadable` is false when the claim is there in a shape that gives none. */
+interface NameList {
+  names: string[];
+  isReadable: boolean;
+}
+
 /**
- * Coerce a value into a string array.
- * Handles: string[] (pass-through), string (space-split), other (empty).
+ * A claim as a list of names: a list of texts, or a text of names with spaces between them. An absent or `null` claim is
+ * an empty list. Of any other value only the texts of a list are names, and the list is not readable.
  */
-function toStringArray(value: unknown): string[] {
-  if (Array.isArray(value)) {
-    return value.filter((v): v is string => typeof v === 'string');
+function nameListOf(claim: unknown): NameList {
+  if (claim === undefined || claim === null) return { names: [], isReadable: true };
+  if (typeof claim === 'string') return { names: claim.split(/\s+/).filter(Boolean), isReadable: true };
+  if (!Array.isArray(claim)) return { names: [], isReadable: false };
+  const names = claim.filter((name): name is string => typeof name === 'string');
+  return { names, isReadable: names.length === claim.length };
+}
+
+/** The list a mapped claim gives. A value on the way to it that cannot hold it is not an absent claim. */
+function mappedNameList(claims: Record<string, unknown>, path: string): NameList {
+  const claim = resolveDotPath(claims, path);
+  if (claim !== undefined && claim !== null) return nameListOf(claim);
+  return { names: [], isReadable: !isPathBlocked(claims, path) };
+}
+
+/**
+ * Whether a dot path that {@link resolveDotPath} finds nothing for stops at a value that has no such member whatever it
+ * holds: a text, a number, a list by name. Nobody can say then that what the path names is absent.
+ */
+export function isPathBlocked(obj: Record<string, unknown>, path: string): boolean {
+  if (path in obj) return false;
+  let current: unknown = obj;
+  for (const segment of path.split('.')) {
+    if (current === undefined || current === null) return false;
+    if (typeof current !== 'object' || (Array.isArray(current) && !/^\d+$/.test(segment))) return true;
+    current = (current as Record<string, unknown>)[segment];
   }
-  if (typeof value === 'string') {
-    return value.split(/\s+/).filter(Boolean);
-  }
-  return [];
+  return false;
+}
+
+/** The roles and permissions of an evaluation context, and which of the two no rule can decide on. */
+function listsOf(
+  roles: NameList,
+  permissions: NameList,
+): Pick<AuthoritiesEvaluationContext['user'], ListField | 'unreadable'> {
+  const lists = { roles, permissions };
+  const unreadable = (['roles', 'permissions'] as const).filter((field) => !lists[field].isReadable);
+  return { roles: roles.names, permissions: permissions.names, ...(unreadable.length > 0 && { unreadable }) };
+}
+
+/** The list a `claimsResolver` gives. Without an answer there is none to read, and nobody can say where a text's names end. */
+function resolvedNameList(list: unknown): NameList {
+  return Array.isArray(list) ? nameListOf(list) : { names: [], isReadable: false };
 }
 
 /**
@@ -67,6 +108,10 @@ export const noopRelationshipResolver: RelationshipResolver = {
 
 /**
  * Function signature for custom claims resolution.
+ *
+ * `roles` and `permissions` are lists of names, `[]` for a caller who has none, and rules compare each name whole. Any
+ * other value is no answer, a text (`'staff,editor'`), `undefined` and `null` included, and every rule on that list
+ * denies, under `not` too. Split a text into its names in the resolver.
  */
 export type ClaimsResolverFn = (authInfo: Partial<AuthInfoLike>) => {
   roles: string[];
@@ -245,7 +290,12 @@ export interface AuthoritiesContextBuilderOptions {
    * Without it, the claim `claimsMapping.tenantId` names counts only for the server's own users.
    */
   mayIssuerNameTenant?: (issuer: string, tenant: string, claims: Readonly<Record<string, unknown>>) => boolean;
+  /** Told once when the `claimsResolver` gives a text in place of a list. */
+  logger?: { warn(message: string): void };
 }
+
+/** The resolvers that were said to give a text: rules are evaluated many times in a request. */
+const resolversWithText = new WeakSet<ClaimsResolverFn>();
 
 /**
  * Builds AuthoritiesEvaluationContext from request-time AuthInfo.
@@ -255,12 +305,14 @@ export class AuthoritiesContextBuilder {
   private readonly claimsResolver: ClaimsResolverFn | undefined;
   private readonly relationshipResolver: RelationshipResolver;
   private readonly mayIssuerNameTenant: NonNullable<AuthoritiesContextBuilderOptions['mayIssuerNameTenant']>;
+  private readonly logger: AuthoritiesContextBuilderOptions['logger'];
 
   constructor(options: AuthoritiesContextBuilderOptions = {}) {
     this.claimsMapping = options.claimsMapping;
     this.claimsResolver = options.claimsResolver;
     this.relationshipResolver = options.relationshipResolver ?? noopRelationshipResolver;
     this.mayIssuerNameTenant = options.mayIssuerNameTenant ?? (() => false);
+    this.logger = options.logger;
   }
 
   /** Whether a relationship resolver was configured; without one every relationship check denies as unresolved. */
@@ -281,14 +333,14 @@ export class AuthoritiesContextBuilder {
     // If a custom claimsResolver is provided, use it directly
     if (this.claimsResolver) {
       const resolved = this.claimsResolver(authInfo);
+      this.warnAboutTexts(this.claimsResolver, resolved);
       const user = resolveAuthUser(authInfo);
       const subject = signedInSubject(user.sub);
       const tenantId = tenantOf(authInfo);
       return {
         user: {
           ...evaluatedCaller(subject, principalIssuer),
-          roles: resolved.roles,
-          permissions: resolved.permissions,
+          ...listsOf(resolvedNameList(resolved.roles), resolvedNameList(resolved.permissions)),
           claims: resolved.claims,
           ...(tenantId !== undefined && { tenantId }),
           principal: principalKindOf(authInfo, mergedClaimsOf(authInfo, user), subject),
@@ -305,27 +357,26 @@ export class AuthoritiesContextBuilder {
     const rawClaims = mergedClaimsOf(authInfo, user);
 
     // Resolve roles via claimsMapping or fallback
-    let roles: string[];
+    let roles: NameList;
     if (this.claimsMapping?.roles) {
-      roles = toStringArray(resolveDotPath(rawClaims, this.claimsMapping.roles));
+      roles = mappedNameList(rawClaims, this.claimsMapping.roles);
     } else {
       // Fallback chain: user.roles → authorization.scopes → [].
       // OAuth scopes are used as a roles fallback for OAuth integrations where
       // scopes effectively serve as role assignments (e.g., 'admin', 'read').
       // Configure explicit claimsMapping.roles to avoid this behavior.
-      roles = toStringArray(
+      roles = nameListOf(
         (user as Record<string, unknown>)['roles'] ??
-          (authorization as Record<string, unknown> | undefined)?.['scopes'] ??
-          [],
+          (authorization as Record<string, unknown> | undefined)?.['scopes'],
       );
     }
 
     // Resolve permissions via claimsMapping or fallback
-    let permissions: string[];
+    let permissions: NameList;
     if (this.claimsMapping?.permissions) {
-      permissions = toStringArray(resolveDotPath(rawClaims, this.claimsMapping.permissions));
+      permissions = mappedNameList(rawClaims, this.claimsMapping.permissions);
     } else {
-      permissions = toStringArray((user as Record<string, unknown>)['permissions'] ?? []);
+      permissions = nameListOf((user as Record<string, unknown>)['permissions']);
     }
 
     // Anonymous callers have no sub, so `user.sub exists` excludes them
@@ -334,8 +385,7 @@ export class AuthoritiesContextBuilder {
     return {
       user: {
         ...evaluatedCaller(subject, principalIssuer),
-        roles,
-        permissions,
+        ...listsOf(roles, permissions),
         claims: rawClaims,
         tenantId: this.mappedTenantOf(rawClaims, principalIssuer) ?? tenantOf(authInfo),
         principal: principalKindOf(authInfo, rawClaims, subject),
@@ -344,6 +394,18 @@ export class AuthoritiesContextBuilder {
       env,
       relationships: this.relationshipResolver,
     };
+  }
+
+  /** Say once for a resolver which list it gave as a text, without the text: a name can be a person's. */
+  private warnAboutTexts(resolver: ClaimsResolverFn, resolved: ReturnType<ClaimsResolverFn>): void {
+    const texts = (['roles', 'permissions'] as const).filter((field) => typeof resolved[field] === 'string');
+    if (!this.logger || texts.length === 0 || resolversWithText.has(resolver)) return;
+    resolversWithText.add(resolver);
+    this.logger.warn(
+      `authorities: the claimsResolver gave a text for ${texts.map((field) => `\`${field}\``).join(' and ')}, where a list ` +
+        'of names is expected. Every rule on a list it gives as a text denies, and so does every guard, custom ' +
+        'evaluator and relationship: split the text in the resolver, or return [] for a caller who has none (BC2-510).',
+    );
   }
 
   /**

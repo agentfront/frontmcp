@@ -61,6 +61,7 @@ import {
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { getMachineId, randomUUID, sha256, sha256Hex, timingSafeEqual } from '@frontmcp/utils';
 
+import { errorMessageForLog } from '../../logger/request-text';
 import { detectPlatformFromUserAgent } from '../../notification/notification.service';
 import { detectSkillsOnlyMode } from '../../skill/skill-mode.utils';
 import { transparentPrincipalIssuer } from '../caller-identity';
@@ -262,7 +263,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
    * Create an anonymous session with consistent structure for both public and transparent-anon modes.
    * Encapsulates the shared logic for session creation, payload encryption, and user derivation.
    */
-  private createAnonymousSession(options: AnonymousSessionOptions): void {
+  private async createAnonymousSession(options: AnonymousSessionOptions): Promise<void> {
     const { authMode, subject, sessionIdHeader, sessionTtlSeconds } = options;
     this.logger.verbose('createAnonymousSession', { authMode, hasExistingSession: !!sessionIdHeader });
     const sessionPrincipal = (user: Record<string, unknown>): AuthPrincipal => detectPrincipalForMode(user, authMode);
@@ -318,14 +319,16 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       const decrypted = decryptPublicSession(sessionIdHeader, authSignature);
       const outlived =
         !!decrypted && sessionTtlSeconds !== undefined && decrypted.iat + sessionTtlSeconds <= Date.now() / 1000;
-      // An ended anonymous session is never opened again: an initialize that names its id gets a new one, so
-      // whoever learns an ended id does not get back what the session kept.
-      const ended =
-        isInitialize &&
-        authMode !== 'static' &&
-        this.scope.notifications?.isSessionTerminated(sessionIdHeader) === true;
-      const existingPayload =
-        outlived || ended || (decrypted && isInitialize && decrypted.nodeId !== machineId) ? undefined : decrypted;
+      // An initialize goes on with an anonymous session only while that session is open, here or in the session store.
+      // One that names any other id starts a new session, under a new id and with a new anonymous subject.
+      const isResumable =
+        !!decrypted &&
+        !outlived &&
+        (!isInitialize ||
+          (decrypted.nodeId === machineId &&
+            (authMode === 'static' ||
+              (await this.scope.transportService?.isSessionOpen('', sessionIdHeader)) === true)));
+      const existingPayload = isResumable ? decrypted : undefined;
       // `decryptPublicSession` already rejects any payload not signed with this
       // exact signature, so a session issued for one mode — or, in static mode,
       // for a DIFFERENT token — never reaches here.
@@ -499,7 +502,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
     // matched, so audit logs and per-subject partitions (rate limits, sessions)
     // can tell configured tokens apart without the secret appearing anywhere.
     this.logger.verbose('handleStaticToken: credential accepted');
-    this.createAnonymousSession({
+    await this.createAnonymousSession({
       authMode: 'static',
       issuer: 'static',
       scopes: options.scopes,
@@ -566,12 +569,12 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
     }
 
     this.logger.verbose('handlePublicMode: allowing anonymous access (public mode)');
-    this.servePublicAnonymously(authOptions);
+    await this.servePublicAnonymously(authOptions);
   }
 
   /** Serve the request as public mode's anonymous caller, as a request without a token is served. */
-  private servePublicAnonymously(authOptions: PublicAuthOptions): void {
-    this.createAnonymousSession({
+  private async servePublicAnonymously(authOptions: PublicAuthOptions): Promise<void> {
+    await this.createAnonymousSession({
       authMode: 'public',
       issuer: 'public',
       scopes: authOptions.anonymousScopes ?? ['anonymous'],
@@ -599,7 +602,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
     const scopes = authOptions?.anonymousScopes ?? ['anonymous'];
 
     // Use shared helper for anonymous session creation
-    this.createAnonymousSession({
+    await this.createAnonymousSession({
       authMode: 'transparent-anon',
       issuer: 'transparent-anon',
       scopes,
@@ -809,11 +812,11 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       const foreignTokens = authOptions.foreignTokens ?? 'auto';
       if (foreignTokens === 'anonymous' || (foreignTokens === 'auto' && admitsAnonymousCallers(authOptions))) {
         this.logger.verbose('verifyIfJwt: serving a JWT this server does not verify as an anonymous caller');
-        this.servePublicAnonymously(authOptions);
+        await this.servePublicAnonymously(authOptions);
         return;
       }
     }
-    this.logger.warn('verifyIfJwt: JWT verification failed', { error: result.error });
+    this.logger.warn('verifyIfJwt: JWT verification failed', { error: errorMessageForLog(result.error) });
     this.respond({
       kind: 'unauthorized',
       prmMetadataHeader: buildInvalidTokenHeader(

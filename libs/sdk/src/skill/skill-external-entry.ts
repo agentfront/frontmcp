@@ -16,8 +16,9 @@ const EXTERNAL_SKILLS_OWNER = Symbol('external-skills');
  * or the content it loaded, is the entry's metadata.
  */
 export function externalSkillEntry(scope: Pick<ScopeEntry, 'skills'>, skill: SkillMetadata | SkillContent): SkillEntry {
-  // The entry is only judged, never loaded: it needs the scope, not the providers a skill's own code would use
-  const providers = { getActiveScope: () => scope } as unknown as ProviderRegistry;
+  // The entry is only judged, never loaded: it needs the scope, not the providers a skill's own code would use. They are
+  // below no app's, so it belongs to none.
+  const providers = { getActiveScope: () => scope, subtreeBelow: () => undefined } as unknown as ProviderRegistry;
   return createSkillInstance(
     {
       kind: SkillKind.VALUE,

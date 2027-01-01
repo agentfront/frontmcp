@@ -5,6 +5,7 @@ import { EmptyResultSchema, LoggingLevelSchema, SetLevelRequestSchema } from '@f
 
 import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
 import { InvalidInputError, InvalidMethodError } from '../../errors';
+import { requestTextForLog } from '../../logger/request-text';
 import { mcpRequestConnection, mcpRequestSessionId } from '../../transport/mcp-handlers/mcp-surface';
 
 const inputSchema = z.object({
@@ -93,7 +94,7 @@ export default class SetLevelFlow extends FlowBase<typeof name> {
     // A session the notification service doesn't know is answered like a known one: the level has nothing to apply to
     const connection = mcpRequestConnection(this.input.ctx);
     if (this.scope.notifications.setLogLevel(sessionId, level, connection)) {
-      this.logger.verbose(`setLevel: session log level set to "${level}"`);
+      this.logger.verbose(`setLevel: session log level set to "${requestTextForLog(level)}"`);
     } else {
       this.logger.warn('setLevel: the session is not registered with the notification service');
     }

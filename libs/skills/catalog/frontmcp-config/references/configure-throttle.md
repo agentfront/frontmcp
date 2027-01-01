@@ -38,7 +38,7 @@ A production server (`NODE_ENV=production`) that serves HTTP gets a server-wide 
 | `global`            | `{ maxRequests: 600, windowMs: 60_000, partitionBy: 'caller' }`   |
 | `globalConcurrency` | `{ maxConcurrent: 20, queueTimeoutMs: 0, partitionBy: 'caller' }` |
 
-A `throttle` with `enabled: true` keeps its own limits and gets the default `global` and `globalConcurrency` it leaves out. `throttle: { enabled: false }` turns every limit off. Development, tests, stdio, `createDirect()` and the CLI get no default. Counts live in memory unless `throttle.storage` (or `REDIS_URL`) names a shared store, so each instance counts on its own. Behind a load balancer, set `FRONTMCP_TRUST_PROXY=1`, or every anonymous caller shares the proxy's budget.
+A `throttle` with `enabled: true` keeps its own limits and gets the default `global` and `globalConcurrency` it leaves out. `throttle: { enabled: false }` turns every limit off. Development, tests, stdio, `createDirect()` and the CLI get no default. Counts live in memory unless `throttle.storage` (or `REDIS_URL`) names a shared store, so each instance counts on its own. A Cloudflare Worker with `sessions` counts a caller's requests over all its sessions, in each isolate on its own; tool limits and `globalConcurrency` are counted in the Durable Object of each session, so set `throttle.storage` there for one count (see `frontmcp-deployment`). Behind a load balancer, set `FRONTMCP_TRUST_PROXY=1`, or every anonymous caller shares the proxy's budget.
 
 ## Server-Level Throttle (GuardConfig)
 
@@ -150,8 +150,11 @@ Health and readiness probes (`/healthz`, `/readyz`, `/health`) are exempt. Up to
 and the `http.userContent` listener were exempt too. `IpBlockedError` / `IpNotAllowedError` are
 not thrown by the built-in filter.
 
-A request whose client IP cannot be established matches neither list and gets
-`defaultAction` -- with `'deny'` it is rejected. An IPv4-mapped peer (`::ffff:203.0.113.7`,
+A request whose client IP is not known, or is no IP address, is rejected while there is a
+`denyList`, because its rules cannot be applied (since 2.0). Without one it gets `defaultAction`.
+The log names the reason: `request rejected by ipFilter`, `reason: 'unknown-address'`. A client on
+the Unix socket of a server is a process of the same machine and has no address: no rule names it,
+and `defaultAction` decides. An IPv4-mapped peer (`::ffff:203.0.113.7`,
 how a dual-stack Node socket reports an IPv4 client) matches IPv4 rules.
 
 An `ipFilter` block works on its own -- you do not need to configure a `global` rate limit
@@ -170,7 +173,8 @@ alongside it for the filter to run.
 
 ## `partitionBy: 'ip'` needs a declared trusted proxy
 
-The client IP comes from the socket peer address. `X-Forwarded-For` and `X-Real-IP` are set
+The client IP comes from the socket peer address. On Node.js it is the address the connection had when the server
+accepted it, so a request keeps it, and counts under it, when its client disconnects (since 2.0). `X-Forwarded-For` and `X-Real-IP` are set
 by whoever sent the request, so they are ignored unless you declare a trusted proxy:
 
 ```bash
@@ -238,13 +242,13 @@ is what takes callers out of it.
 
 ### IpFilterConfig
 
-| Field               | Type                | Default   | Description                                                                      |
-| ------------------- | ------------------- | --------- | -------------------------------------------------------------------------------- |
-| `allowList`         | `string[]`          | —         | Allowed IPs or CIDR ranges; startup refuses any other entry                      |
-| `denyList`          | `string[]`          | —         | Blocked IPs or CIDR ranges; startup refuses any other entry                      |
-| `defaultAction`     | `'allow' \| 'deny'` | `'allow'` | Action when IP matches neither list, or no client IP is known                    |
-| `trustProxy`        | `boolean`           | `false`   | `true` reads `X-Forwarded-For` like `FRONTMCP_TRUST_PROXY`; `false` defers to it |
-| `trustedProxyDepth` | `number`            | `1`       | Proxies appending to `X-Forwarded-For`; read with `trustProxy: true`             |
+| Field               | Type                | Default   | Description                                                                              |
+| ------------------- | ------------------- | --------- | ---------------------------------------------------------------------------------------- |
+| `allowList`         | `string[]`          | —         | Allowed IPs or CIDR ranges; startup refuses any other entry                              |
+| `denyList`          | `string[]`          | —         | Blocked IPs or CIDR ranges; startup refuses any other entry                              |
+| `defaultAction`     | `'allow' \| 'deny'` | `'allow'` | Action when IP matches neither list, or no client IP is known and there is no `denyList` |
+| `trustProxy`        | `boolean`           | `false`   | `true` reads `X-Forwarded-For` like `FRONTMCP_TRUST_PROXY`; `false` defers to it         |
+| `trustedProxyDepth` | `number`            | `1`       | Proxies appending to `X-Forwarded-For`; read with `trustProxy: true`                     |
 
 ## Partition Strategies
 
@@ -354,15 +358,15 @@ done
 
 ## Troubleshooting
 
-| Problem                                           | Cause                                                                                                                                                                                     | Solution                                                                                                                                                                   |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rate limits not enforced across instances         | In-memory storage used with multiple server replicas                                                                                                                                      | Configure `storage: { type: 'redis' }` in the throttle block to share counters                                                                                             |
-| Startup fails with `GuardStorageUnavailableError` | The `throttle.storage` backend is unreachable; rate limits fail closed                                                                                                                    | Bring the store up, or set `throttle.storage.fallback: 'memory'` to start with per-instance counters                                                                       |
-| Redis-backed limits still per-instance            | `storage` written in the top-level `redis` shape (`{ provider: 'redis', host }`) with no `type`, so it was auto-detected as memory                                                        | Use `{ type: 'redis', redis: { config: { host, port } } }`                                                                                                                 |
-| All requests rejected with 403                    | `ipFilter.defaultAction` set to `'deny'` without any `allowList` entries, or the runtime reports no client IP (a custom fetch wrapper that drops the second handler argument on Deno/Bun) | Add the allowed IP ranges to `allowList`, pass the platform's second argument through to the handler, or change `defaultAction` to `'allow'`                               |
-| Tools timing out unexpectedly                     | `defaultTimeout.executeMs` too low for the tool's normal execution time                                                                                                                   | Increase the global default or set a per-tool `timeout.executeMs` override                                                                                                 |
-| `X-Forwarded-For` header ignored                  | No trusted proxy declared                                                                                                                                                                 | Set `ipFilter.trustProxy: true` (and `trustedProxyDepth` for more than one hop), or the `FRONTMCP_TRUST_PROXY=true` / `FRONTMCP_TRUSTED_PROXY_DEPTH` environment variables |
-| Rate limit resets not aligned with expectations   | `windowMs` misunderstood as a sliding window when it is a fixed window                                                                                                                    | The window is fixed; all counters reset at the end of each `windowMs` interval                                                                                             |
+| Problem                                           | Cause                                                                                                                                                                                                                                                                       | Solution                                                                                                                                                                   |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rate limits not enforced across instances         | In-memory storage used with multiple server replicas                                                                                                                                                                                                                        | Configure `storage: { type: 'redis' }` in the throttle block to share counters                                                                                             |
+| Startup fails with `GuardStorageUnavailableError` | The `throttle.storage` backend is unreachable; rate limits fail closed                                                                                                                                                                                                      | Bring the store up, or set `throttle.storage.fallback: 'memory'` to start with per-instance counters                                                                       |
+| Redis-backed limits still per-instance            | `storage` written in the top-level `redis` shape (`{ provider: 'redis', host }`) with no `type`, so it was auto-detected as memory                                                                                                                                          | Use `{ type: 'redis', redis: { config: { host, port } } }`                                                                                                                 |
+| All requests rejected with 403                    | `ipFilter.defaultAction` set to `'deny'` without any `allowList` entries; or a `denyList` or `defaultAction: 'deny'` where the runtime reports no client IP (a custom fetch wrapper that drops the second handler argument on Deno/Bun, a route handler of a web framework) | Add the allowed IP ranges to `allowList`, pass the platform's second argument through to the handler, or take `denyList` out and set `defaultAction: 'allow'`              |
+| Tools timing out unexpectedly                     | `defaultTimeout.executeMs` too low for the tool's normal execution time                                                                                                                                                                                                     | Increase the global default or set a per-tool `timeout.executeMs` override                                                                                                 |
+| `X-Forwarded-For` header ignored                  | No trusted proxy declared                                                                                                                                                                                                                                                   | Set `ipFilter.trustProxy: true` (and `trustedProxyDepth` for more than one hop), or the `FRONTMCP_TRUST_PROXY=true` / `FRONTMCP_TRUSTED_PROXY_DEPTH` environment variables |
+| Rate limit resets not aligned with expectations   | `windowMs` misunderstood as a sliding window when it is a fixed window                                                                                                                                                                                                      | The window is fixed; all counters reset at the end of each `windowMs` interval                                                                                             |
 
 ## Examples
 

@@ -184,13 +184,15 @@ describe('frontmcp install: declared runtime package ranges', () => {
   it.each([
     ['a local tarball', 'tarball'],
     ['a file: directory outside the app', 'directory'],
+    ['a version with a part that names an archive file', 'archive-version'],
   ] as const)(
     'installs a runtime package declared as %s with the default range, from a local path',
     async (_label, form) => {
       const root = await mkdtemp(path.join(requireScratch(), `local-${form}-`));
       const scripted = path.join(root, 'elsewhere', 'scripted');
       await writeScriptedRuntimePackage(scripted);
-      const declared = form === 'tarball' ? pack(scripted) : `file:${scripted}`;
+      const declared =
+        form === 'archive-version' ? '1.0.0-a.tar-gz' : form === 'tarball' ? pack(scripted) : `file:${scripted}`;
       const appName = `local-${form}-app`;
       const pkg = path.join(root, 'pkg');
       await writeJson(path.join(pkg, 'stubs/sdk/package.json'), { name: '@frontmcp/sdk', version: '0.0.0' });

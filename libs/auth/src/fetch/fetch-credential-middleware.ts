@@ -46,8 +46,6 @@ export type CredentialSend = (input: RequestInfo | URL, init: RequestInit) => Pr
 export interface CredentialDestinationRules {
   /** Throws when the request must not connect to `addresses`, the DNS answer for `hostname` it would connect to. */
   checkAddresses?(hostname: string, addresses: ReadonlyArray<{ address: string; family: number }>): void;
-  /** Sends a request the fetch pinned to the checked addresses cannot carry (a `Request`, a body other than a string). */
-  fallback?: CredentialSend;
 }
 
 export interface CredentialApplier {
@@ -179,10 +177,7 @@ export function providerHeadersCredentials(
       if (!isFrontMcpCredentials(credentials)) {
         return { init: typeof credentials === 'string' ? (init as RequestInit) : cleanInit };
       }
-      const credentialOrigins = await import('./credential-origins.js');
-      const origins = originsOf(credentials.provider);
-      if (!origins?.length) throw credentialOrigins.providerWithoutOriginsError(credentials.provider, url);
-      const send = await credentialOrigins.checkCredentialDestination(credentials.provider, url, origins, rules);
+      const { send } = await checkDestination(credentials.provider, url, originsOf, rules);
       const headers = new Headers(cleanInit.headers);
       for (const [name, value] of Object.entries(await resolveHeaders(credentials.provider, credentials.connection))) {
         headers.set(name, value);
@@ -193,37 +188,68 @@ export function providerHeadersCredentials(
 }
 
 /**
+ * The check both appliers do before they resolve a credential: `url` must be of an origin the provider lists. Answers
+ * the fetch that connects only to the addresses checked, when there is one.
+ */
+async function checkDestination(
+  provider: string,
+  url: string,
+  originsOf: ((providerName: string) => readonly string[] | undefined) | undefined,
+  rules?: CredentialDestinationRules,
+): Promise<{ send?: CredentialSend }> {
+  const credentialOrigins = await import('./credential-origins.js');
+  const origins = originsOf?.(provider);
+  if (!origins?.length) throw credentialOrigins.providerWithoutOriginsError(provider, url);
+  return { send: await credentialOrigins.checkCredentialDestination(provider, url, origins, rules) };
+}
+
+/**
  * Middleware that resolves upstream provider tokens and delegates to
  * the provider's CredentialApplier to inject them into outgoing requests.
  *
  * By default, uses `bearerApplier` (Authorization: Bearer header).
  * Providers can register custom appliers for API keys, query params, basic auth, etc.
- * It sends a provider's default connection only: a named `connection` is refused (see `providerHeadersCredentials`).
+ * A token goes only to the `origins` its provider lists, as with {@link providerHeadersCredentials}, and nowhere without
+ * them. It sends a provider's default connection only: a named `connection` is refused.
  *
  * @example
  * ```typescript
- * const middleware = new FetchCredentialMiddleware(tokenAccessor, {
- *   github: bearerApplier,
- *   stripe: headerApplier('Authorization', 'Bearer'),
- *   maps: queryApplier('key'),
- * });
+ * const origins: Record<string, string[]> = {
+ *   github: ['https://api.github.com'],
+ *   maps: ['https://maps.example.com'],
+ * };
+ * const middleware = new FetchCredentialMiddleware(
+ *   tokenAccessor,
+ *   { github: bearerApplier, maps: queryApplier('key') },
+ *   (provider) => origins[provider],
+ * );
  * ```
  */
 export class FetchCredentialMiddleware implements FetchCredentialApplier {
   private readonly appliers: Map<string, CredentialApplier>;
 
+  /**
+   * @param tokenAccessor - Resolves a provider's token
+   * @param appliers - How each provider's token is applied; `bearerApplier` for one that is not in it
+   * @param originsOf - The `origins` a provider lists: `https://api.example.com`, or `https://*.example.com`
+   */
   constructor(
     private readonly tokenAccessor: TokenAccessor,
-    appliers?: Record<string, CredentialApplier>,
+    appliers: Record<string, CredentialApplier> | undefined,
+    private readonly originsOf: (providerName: string) => readonly string[] | undefined,
   ) {
     this.appliers = new Map(Object.entries(appliers ?? {}));
   }
 
   /**
    * Inspect the `credentials` field. If it references a named provider,
-   * resolve the token and delegate to the provider's applier.
+   * check that its origins list the URL's, resolve the token and delegate to the provider's applier.
    */
-  async applyCredentials(url: string, init: FrontMcpFetchInit): Promise<CredentialApplyResult> {
+  async applyCredentials(
+    url: string,
+    init: FrontMcpFetchInit,
+    rules?: CredentialDestinationRules,
+  ): Promise<CredentialApplyResult> {
     const creds = init.credentials;
 
     // No credentials or standard string → pass through
@@ -244,6 +270,8 @@ export class FetchCredentialMiddleware implements FetchCredentialApplier {
       );
     }
 
+    let { send } = await checkDestination(creds.provider, url, this.originsOf, rules);
+
     // Resolve token from vault
     const token = await this.tokenAccessor.getToken(creds.provider);
     if (!token) {
@@ -258,6 +286,11 @@ export class FetchCredentialMiddleware implements FetchCredentialApplier {
     const { credentials: _removed, ...cleanInit } = init;
 
     // Let the provider decide how to inject the credential
-    return applier.apply(token, url, cleanInit);
+    const applied = applier.apply(token, url, cleanInit);
+    // An applier that writes a new URL (`queryApplier`) may name another origin, which is checked in its turn
+    if (applied.url !== undefined && new URL(applied.url).origin !== new URL(url).origin) {
+      ({ send } = await checkDestination(creds.provider, applied.url, this.originsOf, rules));
+    }
+    return { ...applied, ...(send && { send }) };
   }
 }

@@ -16,13 +16,13 @@ import { ExecutionEndedError, ExecutionGate } from '../services/runtime/executio
 import {
   AGENT_SCRIPT_RUNNER_EXPORT,
   createInterpreterRuntime,
-  maxHostFunctionCallsOf,
   requiredCapabilities,
   toRunnerOptions,
   type AgentScriptRunnerOptions,
 } from '../services/runtime/interpreter.runtime';
 import { nodeVmEnclave } from '../services/runtime/node-vm-enclave';
 import { createNodeVmRuntime, isCloudflareWorkersRuntime, toEnclaveOptions } from '../services/runtime/node-vm.runtime';
+import { maxHostFunctionCallsOf } from '../services/runtime/runtime.types';
 
 /** Calls a tool handler as the sandbox does: Enclave 2.21 adds the call's position, which 2.20 ignores. */
 function callToolHandler(handler: ToolHandler, toolName: string, args: Record<string, unknown>): Promise<unknown> {
@@ -141,7 +141,7 @@ describe('runtimeSettingsOf', () => {
 });
 
 describe('node-vm runtime', () => {
-  it('maps a run spec to the Enclave options CodeCall has always used, with the security level pinned', () => {
+  it('maps a run spec to the Enclave options, with the security level pinned', () => {
     const toolHandler = jest.fn();
     const getTool = jest.fn();
     const options = toEnclaveOptions(
@@ -171,19 +171,20 @@ describe('node-vm runtime', () => {
       toolNamespaces: { acme: { run: 'acme.run' } },
       doubleVm: { parentValidation: { rapidEnumerationThreshold: 9, rapidEnumerationOverrides: { 'acme.run': 2 } } },
     });
-    expect(options).not.toHaveProperty('memoryLimit');
     expect(options).not.toHaveProperty('maxSteps');
     expect(options).not.toHaveProperty('sandboxAdapter');
-    expect(options).not.toHaveProperty('adapter');
   });
 
-  it("passes the memory limit the server set, and leaves Enclave's own default otherwise", () => {
+  it('passes the memory limit the server set, and 1 MiB otherwise', () => {
     expect(toEnclaveOptions(spec({ memoryLimitBytes: 4 * 1024 * 1024 })).memoryLimit).toBe(4 * 1024 * 1024);
-    expect(toEnclaveOptions(spec())).not.toHaveProperty('memoryLimit');
+    expect(toEnclaveOptions(spec()).memoryLimit).toBe(1024 * 1024);
   });
 
-  it('leaves the rapid-enumeration defaults to the sandbox when none are configured', () => {
-    expect(toEnclaveOptions(spec()).doubleVm).toEqual({ parentValidation: {} });
+  it('allows 30 calls to one tool, with no overrides, when none are configured', () => {
+    expect(toEnclaveOptions(spec()).doubleVm?.parentValidation).toMatchObject({
+      rapidEnumerationThreshold: 30,
+      rapidEnumerationOverrides: {},
+    });
   });
 
   it('refuses in Cloudflare Workers without loading the Node barrel', async () => {
@@ -462,6 +463,13 @@ describe('interpreter runtime', () => {
       ),
     ).toEqual({
       securityLevel: 'STANDARD',
+      preset: 'agentscript',
+      preScan: { preset: 'agentscript' },
+      validate: true,
+      transform: true,
+      toolBridge: { mode: 'string', maxPayloadBytes: 5 * 1024 * 1024 },
+      maxConsoleCalls: 1000,
+      maxConsoleOutputBytes: 1024 * 1024,
       timeout: 1000,
       maxToolCalls: 7,
       maxIterations: 10000,
@@ -478,7 +486,7 @@ describe('interpreter runtime', () => {
       consoleHandler,
       toolNamespaces: undefined,
       sidecar: { enabled: true, maxTotalSize: 10 },
-      rapidEnumeration: { threshold: 4 },
+      rapidEnumeration: { threshold: 4, overrides: {} },
     });
     expect(maxHostFunctionCallsOf(3)).toBe(30);
   });

@@ -76,6 +76,7 @@ import {
 } from '../../common';
 import { InternalMcpError } from '../../errors';
 import { oauthBasePath } from '../../flows/flow.http-path';
+import { errorMessageForLog, requestTextForLog } from '../../logger/request-text';
 import { signInIdHash } from '../../logger/session-id-hash';
 import { initialAuthorizedApps, withoutSkippedApps } from '../authorized-apps.utils';
 import { clientDetailsOf, isListedClient, resolveClientDisplayName } from '../client-display-name';
@@ -296,7 +297,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     });
 
     if (providerId) {
-      this.logger.info(`Provider callback received for: ${providerId}`);
+      this.logger.info(`Provider callback received for: ${requestTextForLog(providerId)}`);
     }
   }
 
@@ -482,7 +483,9 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
 
     // Check for OAuth error from provider
     if (error) {
-      this.logger.warn(`Provider ${providerId} returned error: ${error} - ${errorDescription}`);
+      this.logger.warn(
+        `Provider ${requestTextForLog(providerId)} returned error: ${requestTextForLog(error)} - ${requestTextForLog(errorDescription)}`,
+      );
 
       // A declined sign-in may SKIP an optional provider of a local-mode
       // federated login (the user signed in on the login page). Remote mode's
@@ -491,7 +494,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       const localAuth = this.getLocalAuth();
       const mandatory = localAuth.remoteProviderId !== undefined && localAuth.remoteProviderId === providerId;
       if (error === 'access_denied' && !mandatory) {
-        this.logger.info(`User declined authorization for provider: ${providerId}`);
+        this.logger.info(`User declined authorization for provider: ${requestTextForLog(providerId)}`);
         // Fall through to complete current provider as skipped
       } else {
         await this.abandon(session);
@@ -509,7 +512,9 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
 
     // Verify provider ID matches current provider in session
     if (session.currentProviderId !== providerId) {
-      this.logger.warn(`Provider ID mismatch: expected ${session.currentProviderId}, got ${providerId}`);
+      this.logger.warn(
+        `Provider ID mismatch: expected ${session.currentProviderId}, got ${requestTextForLog(providerId)}`,
+      );
       this.respond(
         this.htmlPage(
           this.renderErrorPage('invalid_request', 'Provider ID mismatch. Please restart authentication.'),
@@ -544,7 +549,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
         providerConfig?.additionalIssuers,
       );
       if (!check.ok) {
-        this.logger.error(`Provider ${providerId} callback rejected: ${check.reason}`);
+        this.logger.error(`Provider ${requestTextForLog(providerId)} callback rejected: ${check.reason}`);
         this.respond(
           this.htmlPage(
             this.renderErrorPage('invalid_request', 'Authorization response came from an unexpected issuer.'),
@@ -567,7 +572,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
 
     // Skip token exchange if user declined (access_denied)
     if (error === 'access_denied') {
-      this.logger.info(`Skipping token exchange for declined provider: ${providerId}`);
+      this.logger.info(`Skipping token exchange for declined provider: ${requestTextForLog(providerId)}`);
       // Mark as completed with no tokens
       this.state.set('providerTokens', null);
       return;
@@ -629,7 +634,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
           this.state.set('providerUserInfo', userInfo);
         } catch (err) {
           const errMsg = err instanceof Error ? err.message : 'Unknown error';
-          this.logger.warn(`Failed to resolve user identity from provider ${providerId}: ${errMsg}`);
+          this.logger.warn(`Failed to resolve user identity from provider ${requestTextForLog(providerId)}: ${errMsg}`);
           this.respond(
             this.htmlPage(
               this.renderErrorPage('access_denied', 'Could not determine your identity from the provider'),
@@ -640,7 +645,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
         }
       }
 
-      this.logger.info(`Successfully exchanged code for tokens with provider: ${providerId}`);
+      this.logger.info(`Successfully exchanged code for tokens with provider: ${requestTextForLog(providerId)}`);
     } catch (err) {
       // A `respond()` inside the try (e.g. the identity-failure error page
       // above) throws FlowControl — that is control flow, not an error, so let
@@ -683,7 +688,9 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
         ...(keepsIdToken && { idToken: tokens.idToken }),
       });
 
-      this.logger.info(`Stored tokens for provider ${providerId} (sign-in ${signInIdHash(session.pendingAuthId)})`);
+      this.logger.info(
+        `Stored tokens for provider ${requestTextForLog(providerId)} (sign-in ${signInIdHash(session.pendingAuthId)})`,
+      );
     }
 
     // Complete the current provider in the session
@@ -1032,7 +1039,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
         const submitted = consent?.selectedTools ?? [];
         const invalid = submitted.filter((id) => !availableToolIds.includes(id));
         if (invalid.length > 0) {
-          this.logger.warn(`Federated consent: invalid tool selection: ${invalid.join(', ')}`);
+          this.logger.warn(`Federated consent: invalid tool selection: ${errorMessageForLog(invalid.join(', '))}`);
           this.respond(
             this.htmlPage(
               this.renderErrorPage(

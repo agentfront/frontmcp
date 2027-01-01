@@ -18,7 +18,7 @@ npm install @frontmcp/skill-bundles @frontmcp/lazy-zod zod
 
 ### Compile a bundle
 
-`compileSkilledBundleFromOpenApi()` takes an OpenAPI document and the skills that refer to its operations by `operationId`. An operation no skill names is left out, and a skill that names an unknown one throws:
+`compileSkilledBundleFromOpenApi()` takes an OpenAPI document and the skills that refer to its operations by `operationId`. An operation no skill names is left out, and a skill that names an unknown one, or an id that several operations have, throws:
 
 ```ts
 import { compileSkilledBundleFromOpenApi } from '@frontmcp/skill-bundles';
@@ -37,6 +37,8 @@ const bundle = await compileSkilledBundleFromOpenApi(
   { bundleId: 'acme:billing', version: '1.0.0', baseUrl: 'https://api.example.com' },
 );
 ```
+
+A `$ref` to another document is not read by default, and an operation that needs one throws. Pass `refResolution: { allowedProtocols: ['https'], allowedHosts: ['schemas.example.com'] }` to read it.
 
 ### Keep an audit log
 

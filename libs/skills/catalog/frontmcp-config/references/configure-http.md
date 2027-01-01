@@ -216,14 +216,15 @@ A request with **no** `Origin` header is allowed through — non-browser clients
 browser sends one on every cross-site `POST`. Rejecting the absent case breaks every CLI client and adds nothing.
 
 **The fetch handler as a local server.** `createFetchHandler()` (Deno, Bun, `wrangler dev`) cannot know the
-names a deployment is reached under, so with no list configured it checks nothing for a request from the
-network. A request whose peer the platform reports as a loopback address, or that reaches a Worker `wrangler dev` runs
+names a deployment is reached under. Name them in `allowedHosts`, or in `FRONTMCP_ALLOWED_HOSTS` (since 2.0; a
+Worker's `[vars]` work with `createEdgeMcp()` and the entry `frontmcp build` generates): it then answers those hosts only.
+With no list it checks nothing for a request from the network. A request whose peer the platform reports as a loopback address, or that reaches a Worker `wrangler dev` runs
 (also with `NODE_ENV = "production"` in `[vars]`), is a local server's, and is served
 under `localhost`, `127.0.0.1` and `[::1]` only, with the `Origin` check a loopback bind derives, as the Express
-host does (since 1.14; up to 1.13 it checked nothing there). A local reverse proxy in front of it sets
-`allowedHosts` to the names it serves, or `enabled: false`. With `routes` in wrangler's configuration, `wrangler dev`
+host does (since 1.14; up to 1.13 it checked nothing there). A local reverse proxy in front of it names
+the hosts it serves in one of the two, or `enabled: false`. With `routes` in wrangler's configuration, `wrangler dev`
 gives every request the host of the first route, which is answered `403`: run
-`npx wrangler dev --infer-origin-from-routes false`, which keeps `localhost`. A configured `allowedHosts` is checked against the
+`npx wrangler dev --infer-origin-from-routes false`, which keeps `localhost`. A list of hosts is checked against the
 host of the request URL, which the server serves under, and against the `Host` header when it names another
 (up to 1.13 the `Host` header only).
 

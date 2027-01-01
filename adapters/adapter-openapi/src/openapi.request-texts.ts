@@ -3,7 +3,7 @@ import type { McpOpenAPITool } from 'mcp-from-openapi';
 import { pathParameterProblem } from '@frontmcp/utils';
 
 import { labelOf, refusedHeaderValue, refusedInput, refusedPath } from './openapi.request-errors';
-import { sendsItemsApart, sendsPropertiesApart, type StyledValue } from './openapi.request-names';
+import { MAX_DEPTH, sendsItemsApart, sendsPropertiesApart, type StyledValue } from './openapi.request-names';
 import { declaredDefaults, takesType } from './openapi.schema-check';
 import { cookieTextProblem, hasOpenQuote, headerTextProblem } from './openapi.wire-texts';
 
@@ -11,9 +11,6 @@ export interface TextOptions {
   /** Accept a `/` in the value of a path parameter. */
   allowPathSlashes?: boolean;
 }
-
-/** The most objects inside each other a value is sent with. */
-const MAX_DEPTH = 30;
 
 /**
  * A value as `buildHttpRequest` takes it: every item a text, which the API reads back as it was given.
@@ -141,7 +138,9 @@ class ValueTexts {
   /** Whether the value is a default of the parameter, which the author of the document wrote as the API reads it. */
   private isDeclaredDefault(input: unknown): boolean {
     const defaults = declaredDefaults(this.tool.inputSchema, this.value.schema);
-    return defaults.some((declared) => JSON.stringify(declared) === JSON.stringify(input));
+    if (defaults.length === 0) return false;
+    const text = JSON.stringify(input);
+    return defaults.some((declared) => JSON.stringify(declared) === text);
   }
 
   /**

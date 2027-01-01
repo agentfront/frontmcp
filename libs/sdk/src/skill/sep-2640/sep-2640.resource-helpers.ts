@@ -94,8 +94,8 @@ export async function findExternalProviderSkill(
 }
 
 /**
- * The skill a read-only external provider serves at a single-segment `skillPath`, unless a registered skill owns it
- * or its name or description breaks the Agent Skills rules.
+ * The skill a read-only external provider serves over MCP at a single-segment `skillPath`, unless a registered skill
+ * owns it, it is for the HTTP endpoints only, or its name or description breaks the Agent Skills rules.
  */
 export async function loadExternalProviderSkill(
   scope: ScopeEntry,
@@ -108,6 +108,7 @@ export async function loadExternalProviderSkill(
   const skill = (await registry.loadSkill(skillPath))?.skill;
   // Content that turns out to be a registered skill is served only through that skill's own URI
   if (!skill || registered(skill.id) || registered(skill.name)) return undefined;
+  if ((skill as Pick<SkillMetadata, 'visibility'>).visibility === 'http') return undefined;
   return brokenAgentSkillRule(skill) ? undefined : skill;
 }
 

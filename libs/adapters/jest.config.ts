@@ -34,6 +34,7 @@ module.exports = {
   moduleNameMapper: {
     ...require('../../jest.imports-mapper'),
     '^@frontmcp/adapter-openapi$': '<rootDir>/../../adapters/adapter-openapi/src/index.ts',
+    '^@frontmcp/adapter-openapi/document-loader$': '<rootDir>/../../adapters/adapter-openapi/src/document-loader.ts',
     '^@frontmcp/adapter-openapi/output-schema$': '<rootDir>/../../adapters/adapter-openapi/src/output-schema.ts',
     '^@frontmcp/skill-bundles$': '<rootDir>/../../libs/skill-bundles/src/index.ts',
   },

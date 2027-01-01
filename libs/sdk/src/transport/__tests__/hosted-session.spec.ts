@@ -1,6 +1,6 @@
 /** The session ids that reach a session's own object, and the requests that open one. */
 import { createSessionId } from '../../auth/session/utils/session-id.utils';
-import { isHostedSessionId, openHostedSession } from '../hosted-session';
+import { forwardToHostedSession, isHostedSessionId, openHostedSession } from '../hosted-session';
 
 const post = (body: string, headers: Record<string, string> = {}) =>
   new Request('http://localhost/', {
@@ -44,6 +44,15 @@ describe('openHostedSession', () => {
     });
     expect(open).not.toHaveBeenCalled();
   });
+});
+
+it('hands a request that names a hosted session to the host of the session', async () => {
+  const forward = jest.fn(async () => new Response('from the session'));
+  const pair = forwardToHostedSession(forward);
+  const request = post(JSON.stringify(message('tools/list')));
+
+  expect(await (await pair.forward?.(request))?.text()).toBe('from the session');
+  expect(forward).toHaveBeenCalledWith(request);
 });
 
 it('tells a hosted session id from any other id', () => {

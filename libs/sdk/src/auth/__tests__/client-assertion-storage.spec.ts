@@ -7,7 +7,7 @@ import 'reflect-metadata';
 
 import { exportJWK, generateKeyPair, type JWK } from 'jose';
 
-import { resetRuntimeContext, StorageNotSupportedError } from '@frontmcp/utils';
+import { MemoryStorageAdapter, resetRuntimeContext, StorageNotSupportedError } from '@frontmcp/utils';
 
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { disposeServers } from '../../__test-utils__/helpers/oauth-flow.helpers';
@@ -107,12 +107,13 @@ describe('used client assertions', () => {
 });
 
 describe('a token storage that all instances share', () => {
-  /** A storage in place of the Redis a deployment has: it writes a value once, unless `fault` stops it. */
-  const withStorage = (fault?: Error) => {
+  /** A storage in place of the Redis a deployment has: it writes a value once, unless `faults` stop its first writes. */
+  const withStorage = (...faults: Error[]) => {
     const values = new Map<string, string>();
     const storage = {
       get: async (key: string) => values.get(key) ?? null,
       set: async (key: string, value: string) => {
+        const fault = faults.shift();
         if (fault) throw fault;
         if (!values.has(key)) values.set(key, value);
       },
@@ -134,5 +135,47 @@ describe('a token storage that all instances share', () => {
     await expect(startWith({})).rejects.toThrow('no conditional write');
     withStorage(new Error('storage is away'));
     await expect(startWith({})).rejects.toThrow('storage is away');
+  });
+
+  /** A server whose clients have secrets, so only what people and tools use is recorded. */
+  const withSecrets = (auth?: object) => startWith({ method: 'client_secret_basic', auth });
+  const authOf = (server: TestFetchServer) => server.instance.getScopes()[0].auth as unknown as LocalPrimaryAuth;
+
+  it('stops the start without a client that signs too, for what works once besides', async () => {
+    withStorage(new StorageNotSupportedError('ifNotExists', 'kv'));
+    const refused = withSecrets();
+    await expect(refused).rejects.toThrow('no conditional write, so used connect links');
+    await expect(refused).rejects.toThrow(OPTION);
+  });
+
+  it('serves with the option, and says once at the start that each instance records on its own', async () => {
+    withStorage(new StorageNotSupportedError('ifNotExists', 'kv'));
+    const lines = await withSecrets(ACCEPTED);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('in its own memory');
+
+    const auth = authOf(servers[0]);
+    expect([await auth.claimOnce('link:1', 60_000), await auth.claimOnce('link:1', 60_000)]).toEqual([true, false]);
+  });
+
+  it('that does not answer at the start is asked again on use', async () => {
+    withStorage(new Error('storage is away'));
+    expect(await withSecrets()).toEqual([]);
+
+    const auth = authOf(servers[0]);
+    expect([await auth.claimOnce('link:1', 60_000), await auth.claimOnce('link:1', 60_000)]).toEqual([true, false]);
+  });
+
+  it('records with setIfAbsent() where set() has no condition', async () => {
+    const store = new MemoryStorageAdapter();
+    const plainSet = store.set.bind(store);
+    jest.spyOn(store, 'set').mockImplementation(async (key, value, options) => {
+      if (options?.ifNotExists) throw new StorageNotSupportedError('ifNotExists', 'own');
+      return plainSet(key, value, options);
+    });
+    await withSecrets({ tokenStorage: { adapter: store } });
+
+    const auth = authOf(servers[0]);
+    expect([await auth.claimOnce('link:1', 60_000), await auth.claimOnce('link:1', 60_000)]).toEqual([true, false]);
   });
 });

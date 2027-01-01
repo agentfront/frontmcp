@@ -21,6 +21,7 @@ import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { FileLogTransportInstance } from '../../logger/instances/instance.file-logger';
 import type { Scope } from '../../scope/scope.instance';
 import { RUN_TASK_LIMITS_ENV_VAR } from '../helpers/cli-task-runner';
+import { HEARTBEAT_MS, keepRunning } from '../helpers/task-keeping';
 import { TaskNotifier } from '../helpers/task-notifier';
 import { markAdmittedTaskRun } from '../helpers/task-run-context';
 import { runTaskInBackground } from '../helpers/task-runner';
@@ -163,7 +164,17 @@ export async function executeTaskWorker(options: FrontMcpConfigInput, taskId: st
       spawnedAt: new Date().toISOString(),
       hostname: getHostname(),
     },
+    ...keepRunning(record),
   });
+  // The task is kept past its ttl while this process runs it
+  const heartbeat = setInterval(() => {
+    const kept = keepRunning(record);
+    if (!kept) return;
+    taskStore
+      .update(taskId, sessionId, kept, { ifStatus: ['working'] })
+      .catch((error: unknown) => logger.warn('task worker: could not keep the task', { taskId, error: String(error) }));
+  }, HEARTBEAT_MS);
+  heartbeat.unref();
 
   // Wire SIGTERM → AbortController. The in-process TaskRegistry tracks the
   // controller; when the parent sends SIGTERM, we trigger `abort()` on the
@@ -200,6 +211,7 @@ export async function executeTaskWorker(options: FrontMcpConfigInput, taskId: st
     });
     return 1;
   } finally {
+    clearInterval(heartbeat);
     process.off('SIGTERM', onSignal);
     process.off('SIGINT', onSignal);
     await shutdownScopeResources(scopes);

@@ -59,7 +59,7 @@ interface TimeoutConfig {
 interface IpFilterConfig {
   allowList?: string[]; // IP addresses or CIDR ranges
   denyList?: string[];
-  defaultAction?: 'allow' | 'deny'; // default: 'allow'; also applies when no client IP is known
+  defaultAction?: 'allow' | 'deny'; // default: 'allow'; also applies when no client IP is known and there is no denyList
   trustProxy?: boolean; // true reads X-Forwarded-For (like FRONTMCP_TRUST_PROXY); false defers to it
   trustedProxyDepth?: number; // proxies appending to X-Forwarded-For, read with trustProxy: true
 }

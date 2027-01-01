@@ -8,28 +8,36 @@ import { readFile } from '@frontmcp/utils';
 import { type ExecManifest } from '../build/exec/manifest';
 
 const ADDON_NAME = /^(?:@[a-z0-9][\w.~-]*\/)?[a-z0-9][\w.~-]*$/i;
-const ARCHIVE_SUFFIX = /\.(?:tgz|tar|tar\.gz)$/i;
+/** Names that the registry has no package for: npm reads each as a tag of a package without a name. */
+const RESERVED_NAME = /^(?:node_modules|favicon\.ico)$/i;
+/** A dist-tag, such as `latest`, `beta.1` or `v1-lts`: letters, digits, `_`, `-` and `~`, and dots but for the first. */
+const DIST_TAG = /^[\w~-][\w.~-]*$/;
 /**
- * What npm (npm-package-arg) reads as a directory, a file, a URL, a git repository or an alias rather than a registry
- * range or tag: a part that starts with `.`, or that has a `/`, a backslash or a `:` (`~/dir`, `/dir`, `C:dir`, `file:`,
- * `npm:`, `github:`). No range or tag has any of them.
+ * The end of a name, version or tag that a package manager opens as an archive file, instead of asking the registry:
+ * `.tgz`, `.tar` or `.tar.gz`, with any character for the second dot, as the npm of Node 24.0 reads it.
  */
-const NPM_NON_REGISTRY_PART = /^\.|[/\\:]/;
-/** A version, maybe partial (`1`, `1.2`, `1.x`, `*`), with its prerelease and build parts. */
-const PARTIAL_VERSION =
+const ARCHIVE_END = /\.(?:tgz|tar|tar.gz)$/i;
+/** The shape of a version, maybe partial (`1`, `1.2`, `1.x`, `*`), with its prerelease and build parts. */
+const VERSION_SHAPE =
   /^=?v?(?:[xX*]|0|[1-9]\d*)(?:\.(?:[xX*]|0|[1-9]\d*)(?:\.(?:[xX*]|0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)?)?$/;
+/** `1.x.5`: a version has no number after a wildcard. */
+const NUMBER_AFTER_WILDCARD = /^[^-+]*[xX*]\.\d/;
 const COMPARATOR_OPERATOR = /^(?:<=|>=|<|>|=|~>|~|\^)/;
+
+function isPartialVersion(text: string): boolean {
+  return VERSION_SHAPE.test(text) && !NUMBER_AFTER_WILDCARD.test(text);
+}
 
 /** Whether `comparator` is a version with an optional operator: `1.2.3`, `>=1`, `<2.0.0-0`, `~1.2`, `^1`. */
 function isComparator(comparator: string): boolean {
-  return PARTIAL_VERSION.test(comparator.replace(COMPARATOR_OPERATOR, ''));
+  return isPartialVersion(comparator.replace(COMPARATOR_OPERATOR, ''));
 }
 
 /** Whether `range` is one `||` alternative of a semver range: a hyphen range, or comparators split by spaces. */
 function isRangeAlternative(range: string): boolean {
   const words = range.split(' ').filter(Boolean);
   if (words.length === 0) return false;
-  if (words.length === 3 && words[1] === '-') return PARTIAL_VERSION.test(words[0]) && PARTIAL_VERSION.test(words[2]);
+  if (words.length === 3 && words[1] === '-') return isPartialVersion(words[0]) && isPartialVersion(words[2]);
   const comparators: string[] = [];
   for (let index = 0; index < words.length; index++) {
     // `>= 1.2.3` is one comparator, as in semver.
@@ -44,27 +52,21 @@ export function isSemverRange(range: string): boolean {
   return range.split('||').every(isRangeAlternative);
 }
 
-/**
- * Whether `tag` is a dist-tag as npm (npm-package-arg) reads it, such as `latest`, `next`, `beta.1` or `v1-lts`: text
- * that `encodeURIComponent` leaves as it is. One that starts with `.` is read as a directory.
- */
-function isDistTag(tag: string): boolean {
-  return tag.length > 0 && !tag.startsWith('.') && encodeURIComponent(tag) === tag;
-}
-
 /** `range` with each run of whitespace made one space and none at either end, as semver reads it. */
 function collapseWhitespace(range: string): string {
   return range.split(/\s+/).filter(Boolean).join(' ');
 }
 
 /**
- * The semver range or dist-tag that `range`, the part of a spec after `@`, names for npm to look up in the registry,
- * its whitespace collapsed; `undefined` when npm reads it as something else.
+ * The semver range or dist-tag that `range`, the part of a spec after `@`, names for a package manager to look up in
+ * the registry, its whitespace collapsed; `undefined` when it is neither, has the shape of a version that is none
+ * (`1.x.5`), or ends like an archive file.
  */
 export function registryRangeOf(range: string): string | undefined {
   const collapsed = collapseWhitespace(range);
-  if (ARCHIVE_SUFFIX.test(collapsed) || NPM_NON_REGISTRY_PART.test(collapsed)) return undefined;
-  return isSemverRange(collapsed) || isDistTag(collapsed) ? collapsed : undefined;
+  if (ARCHIVE_END.test(collapsed)) return undefined;
+  const isTag = DIST_TAG.test(collapsed) && !VERSION_SHAPE.test(collapsed);
+  return isSemverRange(collapsed) || isTag ? collapsed : undefined;
 }
 
 /**
@@ -74,7 +76,9 @@ export function registryRangeOf(range: string): string | undefined {
 export function registryAddonSpecOf(spec: string): string | undefined {
   const at = spec.indexOf('@', 1);
   const name = at > 0 ? spec.slice(0, at) : spec;
-  if (!ADDON_NAME.test(name) || ARCHIVE_SUFFIX.test(name)) return undefined;
+  // npm reads what starts with a scope as a package, whatever the scope is called
+  const unscoped = name.slice(name.indexOf('/') + 1);
+  if (!ADDON_NAME.test(name) || RESERVED_NAME.test(name) || ARCHIVE_END.test(unscoped)) return undefined;
   if (at < 0) return spec;
   const range = registryRangeOf(spec.slice(at + 1));
   return range === undefined ? undefined : `${name}@${range}`;

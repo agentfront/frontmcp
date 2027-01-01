@@ -158,12 +158,14 @@ export interface PluginMetadata {
 
   /**
    * Entry metadata keys this plugin's hooks enforce (e.g. `['approval']`), on the entries of the
-   * flows those hooks run in: `tools/call` for tools and agents, `resources/read` for resources and
-   * resource templates, `prompts/get` for prompts, and `skills:filter` for skills.
+   * flows those hooks run in: `tools:call-tool` for tools and agents; `resources:read-resource`,
+   * `resources:subscribe` (which each update's check runs too) and `completion:complete` for resources
+   * and resource templates; `prompts:get-prompt` and `completion:complete` for prompts;
+   * `skills:filter` for skills; and `jobs:execute-job` for jobs.
    *
    * Declare it on the plugin class whose hooks do the enforcing. A server where an entry declares
-   * such a key and no hook of a plugin that enforces it reaches the entry refuses to start, so a
-   * field that looks protective never silently does nothing.
+   * such a key and a flow that serves the entry runs no hook of a plugin that enforces it refuses to
+   * start, so a field that looks protective never silently does nothing.
    */
   enforcesMetadata?: string[];
 

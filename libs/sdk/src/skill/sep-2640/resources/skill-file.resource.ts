@@ -98,13 +98,12 @@ export class Sep2640SkillFileResource extends ResourceContext<Params> {
       await findAndLoadSkillByPath(this.scope, params.skillPath);
       throw new SkillResourceNotFoundError(uri);
     }
-    if (!(await isSkillServable(this.scope, found.skill))) {
-      throw new SkillResourceNotFoundError(uri);
-    }
+    // A skill the caller may not use answers as an unknown skill's files do: not found, naming the `SKILL.md` at the
+    // path the template gives
+    const skillMdUri = `skill://${params.skillPath}/SKILL.md`;
+    if (!(await isSkillServable(this.scope, found.skill))) throw new SkillResourceNotFoundError(skillMdUri);
 
     const instance = found.skill as SkillInstance;
-    // A skill the caller may not use answers as an unknown skill's files do: not found, naming its SKILL.md
-    const skillMdUri = `skill://${instance.getSkillPath()}/SKILL.md`;
     await assertSkillReadable(this.scope, instance, this.getAuthInfo() as Record<string, unknown>, skillMdUri);
     const result = await readSkillFileByPath(instance, found.filePath);
 

@@ -204,7 +204,7 @@ describe('skills HTTP endpoints with auth "bearer"', () => {
       apps: [DeskApp],
       auth: { mode: 'public' },
       authorities,
-      skillsConfig: { enabled: true, auth: 'bearer', jwt: { issuer: SKILLS_ISSUER } },
+      skillsConfig: { enabled: true, auth: 'bearer', jwt: { issuer: SKILLS_ISSUER, audience: 'skills-api' } },
     });
   });
 
@@ -213,7 +213,7 @@ describe('skills HTTP endpoints with auth "bearer"', () => {
   });
 
   it('serves a request with a token from the configured issuer', async () => {
-    const token = await issuer.sign({}, 'ada');
+    const token = await issuer.sign({ aud: 'skills-api' }, 'ada');
 
     const statuses = await Promise.all(
       PATHS.map(async (path) => (await get(server, path, { authorization: `Bearer ${token}` })).status),
@@ -223,7 +223,7 @@ describe('skills HTTP endpoints with auth "bearer"', () => {
   });
 
   it('refuses a token without exp, which would never expire', async () => {
-    const token = await issuer.sign({}, 'ada', { exp: false });
+    const token = await issuer.sign({ aud: 'skills-api' }, 'ada', { exp: false });
 
     const statuses = await Promise.all(
       PATHS.map(async (path) => (await get(server, path, { authorization: `Bearer ${token}` })).status),

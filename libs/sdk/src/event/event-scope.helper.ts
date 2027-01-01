@@ -20,6 +20,7 @@ import { contextStorageOf } from '../context/frontmcp-context-storage';
 import { ownRequest } from '../context/request-owner';
 import { isLongLivedProcess } from '../duty/lease-store';
 import { EventSubscriptionStoreError } from '../errors';
+import { mayOmitArgument } from '../front-mcp/authorities-missing-values.check';
 import { assertEntryAuthorities, type EntryAuthorities } from '../front-mcp/authorities-rules.check';
 import { isManifestMode } from '../front-mcp/manifest-mode.flag';
 import { outlasts } from '../provider/provider.lifecycle';
@@ -73,7 +74,12 @@ function eventsWithAuthorities(events: readonly EventEntry[]): EntryAuthorities[
   const guarded: EntryAuthorities[] = [];
   for (const event of events) {
     const authorities = event.getAuthorities();
-    if (authorities !== undefined) guarded.push({ label: `Event "${event.name}"`, authorities });
+    if (authorities === undefined) continue;
+    guarded.push({
+      label: `Event "${event.name}"`,
+      authorities,
+      mayOmit: (argument) => mayOmitArgument(event.metadata, argument),
+    });
   }
   return guarded;
 }
@@ -82,7 +88,7 @@ function eventsWithAuthorities(events: readonly EventEntry[]): EntryAuthorities[
 function assertEventAuthorities(scope: ScopeEntry, events: readonly EventEntry[]): void {
   const guarded = eventsWithAuthorities(events);
   if (guarded.length === 0) return;
-  assertEntryAuthorities(scope.authoritiesEngine, scope.authoritiesContextBuilder, guarded);
+  assertEntryAuthorities(scope.authoritiesEngine, scope.authoritiesContextBuilder, guarded, scope.logger);
 }
 
 /** Turn the `channel` option of events off, and say once which events lose it. */

@@ -20,6 +20,7 @@
  *   when
  *   neither is set a random per-process pepper is used and a warning is logged
  *   (credentials then do not survive a restart — fail-safe, never plaintext).
+ * - Each record carries, encrypted, the storage key it was written for, and opens only under that key.
  * - The plaintext `secret` and `metadata` are NEVER written unencrypted. Only
  *   the unencrypted index (key names, vaultId pointer) is stored in the clear,
  *   and it carries no PII.
@@ -29,7 +30,7 @@
  * and this vault.
  */
 
-import { randomUUID, type SetOptions, type StorageAdapter } from '@frontmcp/utils';
+import { randomUUID, StorageNotSupportedError, type SetOptions, type StorageAdapter } from '@frontmcp/utils';
 
 import { noopAuthLogger, type AuthLogger } from '../common/auth-logger.interface';
 import { CredentialStorageError } from '../errors/auth-internal.errors';
@@ -70,9 +71,15 @@ export interface SessionCredentialVaultOptions {
   logger?: AuthLogger;
 }
 
+/** Internal: what a record encrypts. */
+interface SealedCredential extends StoredCredential {
+  /** The storage key the record belongs to. Unset by an earlier version, and added when such a record is read. */
+  storageKey?: string;
+}
+
 /** Internal: the encrypted record stored per credential. */
 interface EncryptedCredentialRecord {
-  /** AES-256-GCM envelope of the JSON-serialized {@link StoredCredential}. */
+  /** AES-256-GCM envelope of the JSON-serialized {@link SealedCredential}. */
   enc: EncryptedData;
   /** Set for one that the sign-in stored which started the vault. */
   fromSignIn?: true;
@@ -238,9 +245,10 @@ export class SessionCredentialVault {
     { fromSignIn = false, addedAt }: { fromSignIn?: boolean; addedAt?: number } = {},
   ): Promise<void> {
     const aesKey = await this.deriveKey(sub, vaultId);
-    const enc = await this.encryption.encryptObject(this.normalize(value), aesKey);
+    const storageKey = this.dataKey(sub, vaultId, key);
+    const enc = await this.seal(storageKey, value, aesKey);
     const record: EncryptedCredentialRecord = { enc, ...(fromSignIn && { fromSignIn }), addedAt };
-    await this.storage.set(this.dataKey(sub, vaultId, key), JSON.stringify(record), this.credentialSetOpts);
+    await this.storage.set(storageKey, JSON.stringify(record), this.credentialSetOpts);
     await this.addKeyToSet(sub, vaultId, key);
   }
 
@@ -276,18 +284,27 @@ export class SessionCredentialVault {
 
   /**
    * Decrypt and return a credential by key for a subject's CURRENT vault.
-   * Returns undefined when there is no live vault or no such key, or when
-   * decryption fails (e.g. a stale pointer to rotated-away ciphertext).
+   * Returns undefined when there is no live vault or no such key, when
+   * decryption fails (e.g. a stale pointer to rotated-away ciphertext), or when
+   * the record belongs to another key.
    */
   async get(sub: UserStoreOwner, key: string): Promise<StoredCredential | undefined> {
     const vaultId = await this.getVaultId(sub);
     if (!vaultId) return undefined;
-    const raw = await this.storage.get(this.dataKey(sub, vaultId, key));
+    const storageKey = this.dataKey(sub, vaultId, key);
+    const raw = await this.storage.get(storageKey);
     if (!raw) return undefined;
     try {
       const record = JSON.parse(raw) as EncryptedCredentialRecord;
       const aesKey = await this.deriveKey(sub, vaultId);
-      return await this.encryption.decryptObject<StoredCredential>(record.enc, aesKey);
+      const sealed = await this.encryption.decryptObject<SealedCredential>(record.enc, aesKey);
+      if (sealed.storageKey === undefined) {
+        await this.addStorageKey(storageKey, raw, { ...record, enc: await this.seal(storageKey, sealed, aesKey) });
+      } else if (sealed.storageKey !== storageKey) {
+        this.logger.warn(`SessionCredentialVault: the record of credential "${key}" belongs to another key`);
+        return undefined;
+      }
+      return this.normalize(sealed);
     } catch (err) {
       // Wrong key (rotated vault) or corrupted/tampered data — fail closed.
       this.logger.warn(`SessionCredentialVault: failed to read credential "${key}": ${errMsg(err)}`);
@@ -342,7 +359,7 @@ export class SessionCredentialVault {
     for (const cred of credentials) {
       const aesKey = await this.deriveKey(sub, vaultId);
       const { key, ...value } = cred;
-      creds[key] = { enc: await this.encryption.encryptObject(this.normalize(value), aesKey) };
+      creds[key] = { enc: await this.seal(this.dataKey(sub, vaultId, key), value, aesKey) };
     }
     const batch: PendingCredentialBatch = { sub, vaultId, creds };
     await this.storage.set(this.pendingKey(pendingId), JSON.stringify(batch), {
@@ -414,6 +431,31 @@ export class SessionCredentialVault {
     if (!keys.includes(key)) {
       keys.push(key);
       await this.writeKeySet(sub, vaultId, keys);
+    }
+  }
+
+  /** Encrypt a credential together with the storage key it belongs to. */
+  private seal(storageKey: string, value: StoredCredential, aesKey: Uint8Array): Promise<EncryptedData> {
+    return this.encryption.encryptObject<SealedCredential>({ storageKey, ...this.normalize(value) }, aesKey);
+  }
+
+  /**
+   * Replace the record of an earlier version with one that carries its storage key, for the time it has left, unless it
+   * changed or was removed meanwhile. A store without compare-and-set keeps it as it is until the next sign-in.
+   */
+  private async addStorageKey(storageKey: string, raw: string, record: EncryptedCredentialRecord): Promise<void> {
+    if (!this.storage.setIfEquals) return;
+    try {
+      const ttlSeconds = await this.storage.ttl(storageKey);
+      // Null: removed meanwhile. 0: in its last second, and a write without a time to live would keep it
+      if (ttlSeconds === null || ttlSeconds === 0) return;
+      const options = ttlSeconds > 0 ? { ttlSeconds } : undefined;
+      await this.storage.setIfEquals(storageKey, raw, JSON.stringify(record), options);
+    } catch (err) {
+      if (err instanceof StorageNotSupportedError) return;
+      this.logger.debug(
+        `SessionCredentialVault: a record of an earlier version was read, but not written: ${errMsg(err)}`,
+      );
     }
   }
 

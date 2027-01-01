@@ -49,6 +49,17 @@
         "default": "./dist/esm/index.mjs"
       }
     },
+    "./document-loader": {
+      "development": "./src/document-loader.ts",
+      "require": {
+        "types": "./dist/document-loader.d.ts",
+        "default": "./dist/document-loader.js"
+      },
+      "import": {
+        "types": "./dist/document-loader.d.ts",
+        "default": "./dist/esm/document-loader.mjs"
+      }
+    },
     "./output-schema": {
       "development": "./src/output-schema.ts",
       "require": {

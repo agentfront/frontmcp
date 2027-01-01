@@ -91,14 +91,15 @@ export interface TaskRecord {
   /**
    * Task lifetime in milliseconds from creation. `null` means unlimited (server
    * may still delete at its discretion). The receiver MAY clamp a client's
-   * requested TTL down to `TasksConfig.maxTtlMs`.
+   * requested TTL down to `TasksConfig.maxTtlMs`. A task that runs longer is
+   * kept, and counted against `maxConcurrentPerSession`, until it ends.
    */
   ttlMs: number | null;
 
   /** Suggested polling interval in milliseconds (hint to the client). */
   pollIntervalMs?: number;
 
-  /** Absolute epoch ms after which the store may delete this record. */
+  /** Absolute epoch ms after which the store may delete this record; a running task moves it on (`task-keeping.ts`). */
   expiresAt: number;
 
   /**

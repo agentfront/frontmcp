@@ -13,6 +13,7 @@ import { TaskResultNotKeptError, TaskStoreNotInitializedError } from '../../erro
 import { type Scope } from '../../scope';
 import { MrtrExchange } from '../../transport/mcp-20260728/mrtr';
 import { endOfLostTask, failedTask } from '../helpers/lost-task';
+import { keptWhileRunning } from '../helpers/task-keeping';
 import { TaskNotifier } from '../helpers/task-notifier';
 import { markCountedTaskRun } from '../helpers/task-run-context';
 import { runTaskInBackground } from '../helpers/task-runner';
@@ -59,11 +60,12 @@ export class HandedOverTask implements HandedOverWork {
       await this.end(failedTask('The server cannot tell which skills were active when this task was created.'));
       return;
     }
+    const endsBy = startedAt + RUN_ENDS_WITHIN_MS;
     // A cancel, an end or another hand-over that landed first wins: this run then never starts
     const record = await this.store.update(
       runId,
       owner,
-      { executor: { ...stored.executor, endsBy: startedAt + RUN_ENDS_WITHIN_MS } },
+      { executor: { ...stored.executor, endsBy }, expiresAt: keptWhileRunning(stored, endsBy) },
       { ifStatus: ['working'], ifHandOver: handOver, ifStarted: false },
     );
     if (!record) return;

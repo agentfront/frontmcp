@@ -22,6 +22,7 @@ import { publicAccessFor, publicAccessMatcher } from '../../auth/public-access.u
 import { callSurfaceOf, isOfferedOnSurface } from '../../common/availability';
 import { InvalidInputError, InvalidMethodError } from '../../errors';
 import { listHookSlicesOf } from '../../hooks/own-app-slices';
+import { requestTextForLog } from '../../logger/request-text';
 import { enabledItems, SURFACE_META_KEY, surfaceHash, switchesOf } from '../../surface';
 import { isListedByAuthorities } from '../../surface/entry-authorized';
 import { appOwnerIdOf } from '../../utils/lineage.utils';
@@ -126,7 +127,7 @@ export default class PromptsListFlow extends FlowBase<typeof name> {
     }
 
     const cursor = params?.cursor;
-    if (cursor) this.logger.verbose(`parseInput: cursor=${cursor}`);
+    if (cursor) this.logger.verbose(`parseInput: cursor=${requestTextForLog(cursor)}`);
     this.state.set('cursor', cursor);
     this.logger.verbose('parseInput:done');
   }

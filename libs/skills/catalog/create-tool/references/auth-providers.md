@@ -80,11 +80,12 @@ export default class Server {}
   unless the provider sets `refreshableByCaller: true` (since 2.0, BC2-071). The factory still runs when the
   credential is missing or expired.
 - `origins: ['https://api.example.com', 'https://*.example.com']` on a provider limits where
-  `this.fetch(url, { credentials: { provider } })` sends its credential: any other origin, or a loopback, private or
-  link-local address not listed exactly, is refused with `CredentialOriginNotAllowedError`. On Node.js a host a
+  `this.fetch(url, { credentials: { provider } })` sends its credential: any other origin, or a loopback, private,
+  link-local, cloud metadata or other address that is not public and not listed exactly, is refused with `CredentialOriginNotAllowedError`. On Node.js a host a
   wildcard entry names is resolved first: one resolving to such an address, or to one a `fetch.egress.deny` entry lists,
-  is refused too, and a request with a string body or none connects only to the addresses checked (any other request
-  goes through the `fetch.egress` checks). Since 2.0 a provider without `origins` sends its credential
+  is refused too, and the request connects only to the addresses checked, whatever its body is and also when it is a
+  `Request`, whose body can have 10 MiB there (a stream in `init.body` any length). A request with a `dispatcher` of its
+  own needs the exact origin in the list. Since 2.0 a provider without `origins` sends its credential
   nowhere through `this.fetch`: the first such request is refused with `CredentialOriginNotAllowedError`
   (`CREDENTIAL_ORIGIN_NOT_ALLOWED`), naming `origins` (BC2-010). A provider read only through `get()` or `headers()`
   needs no `origins`, and an empty `origins` list is refused the same way. `fetch.egress` applies on top: a private origin listed here also needs an egress rule.
@@ -518,7 +519,8 @@ class WorkReposTool extends ToolContext {
   use the default connection, which keeps the credential and the key a provider had before: nothing changes for
   credentials already kept.
 - `FetchCredentialMiddleware` from `@frontmcp/auth` (the standalone middleware that sends a token from a
-  `TokenAccessor`) sends the default connection only: `credentials: { provider, connection: 'work' }` throws
+  `TokenAccessor`) takes the origins of each provider as its third argument, `originsOf`, sends the token to those only,
+  and nowhere without them. It sends the default connection only: `credentials: { provider, connection: 'work' }` throws
   `AuthInvalidInputError` (`AUTH_INVALID_INPUT`) before it reads a token. Send a named connection with `this.fetch` in
   a tool, or outside one with `providerHeadersCredentials()`, which resolves the headers of the connection it is given.
 - A connection id is 1 to 64 letters, digits, `_` or `-`, starting with a letter or a digit (`CREDENTIAL_CONNECTION_PATTERN`

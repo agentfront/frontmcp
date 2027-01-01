@@ -78,6 +78,33 @@ describe('bundle.schema', () => {
       expect(result.success).toBe(false);
     });
 
+    it('takes no argument for a header that the HTTP client, a credential or a proxy sets', () => {
+      const withHeader = (key: string, more = {}) => {
+        const bundle = JSON.parse(JSON.stringify(validBundle));
+        for (const operation of Object.values<{ mapper: unknown[] }>(bundle.operations)) {
+          operation.mapper = [{ inputKey: 'value', type: 'header', key, ...more }];
+        }
+        return resolvedBundleSchema.safeParse(bundle);
+      };
+
+      for (const key of [
+        'Host',
+        'accept',
+        'Content-Type',
+        'Cookie',
+        'X-Forwarded-Proto',
+        'x_real_ip',
+        'X-HTTP-Method',
+      ]) {
+        expect(withHeader(key).error?.issues[0]).toMatchObject({
+          message: 'a header that the HTTP client, a credential or a proxy sets takes no argument',
+        });
+      }
+      expect(withHeader('X-Trace').success).toBe(true);
+      // The place of a credential, which no argument fills
+      expect(withHeader('Authorization', { security: { scheme: 'login', type: 'http' } }).success).toBe(true);
+    });
+
     it('rejects bundles whose sourceDigest is not hex', () => {
       const result = resolvedBundleSchema.safeParse({ ...validBundle, sourceDigest: 'not-hex!!' });
       expect(result.success).toBe(false);

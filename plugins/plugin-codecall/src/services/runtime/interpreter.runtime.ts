@@ -27,9 +27,12 @@ import type {
   ToolHandler,
 } from '@enclave-vm/core/worker';
 
+import { INTERPRETER_BUDGET_LIMITS } from '../../codecall.types';
+import { SANDBOX_DEFAULTS } from '../../sandbox-defaults';
 import { CodeCallRuntimeError } from './runtime.errors';
 import {
-  CODECALL_ENCLAVE_SECURITY_LEVEL,
+  FIXED_ENCLAVE_OPTIONS,
+  maxHostFunctionCallsOf,
   runOptionsOf,
   type CodeCallHostFunction,
   type CodeCallReplayedCall,
@@ -69,27 +72,25 @@ export type AgentScriptRunnerCapability =
   | 'refused-call';
 
 /** The options CodeCall gives the runner. */
-export interface AgentScriptRunnerOptions {
-  securityLevel: typeof CODECALL_ENCLAVE_SECURITY_LEVEL;
+export interface AgentScriptRunnerOptions extends Readonly<typeof FIXED_ENCLAVE_OPTIONS> {
   timeout: number;
   maxToolCalls: number;
   maxIterations: number;
   /** Interpreter instruction budget. */
-  maxSteps?: number;
-  maxCallDepth?: number;
-  maxPendingCalls?: number;
+  maxSteps: number;
+  maxCallDepth: number;
+  maxPendingCalls: number;
   /** Allocation and result-serialization budget in bytes. */
-  memoryLimit?: number;
+  memoryLimit: number;
   maxSanitizeDepth: number;
   maxSanitizeProperties: number;
-  sanitizeStackTraces: true;
   toolHandler: ToolHandler;
   hostFunctions: Readonly<Record<string, CodeCallHostFunction>>;
   maxHostFunctionCalls: number;
   consoleHandler?: ConsoleHandler;
   toolNamespaces?: Record<string, Record<string, string>>;
   sidecar?: ReferenceSidecarOptions;
-  rapidEnumeration: { threshold?: number; overrides?: Record<string, number> };
+  rapidEnumeration: { threshold: number; overrides: Record<string, number> };
   review?: ReviewOptions;
   toolResultOrder?: 'call';
   clock?: () => number;
@@ -123,11 +124,6 @@ export type WorkerEntryLoader = () => Promise<Record<string, unknown>>;
 export const loadWorkerEntry: WorkerEntryLoader = async () =>
   (await import('@enclave-vm/core/worker')) as unknown as Record<string, unknown>;
 
-/** Host-function calls a script may make: as many as the Node VM allows by default. */
-export function maxHostFunctionCallsOf(maxToolCalls: number): number {
-  return maxToolCalls * 10;
-}
-
 /** What a spec needs the runner to enforce. */
 export function requiredCapabilities(spec: CodeCallScriptRunSpec): AgentScriptRunnerCapability[] {
   const required: AgentScriptRunnerCapability[] = ['validated-agentscript', 'host-functions', 'rapid-enumeration'];
@@ -139,27 +135,32 @@ export function requiredCapabilities(spec: CodeCallScriptRunSpec): AgentScriptRu
   return required;
 }
 
-/** The runner options for a run spec. */
+/**
+ * The runner options for a run spec, with every limit the runner takes named. It applies Enclave's checks on tool
+ * calls with their own settings (100 calls a second among them), which it takes no option for.
+ */
 export function toRunnerOptions(spec: CodeCallScriptRunSpec): AgentScriptRunnerOptions {
   return {
-    securityLevel: CODECALL_ENCLAVE_SECURITY_LEVEL,
+    ...FIXED_ENCLAVE_OPTIONS,
     timeout: spec.timeoutMs,
     maxToolCalls: spec.maxToolCalls,
     maxIterations: spec.maxIterations,
-    ...(spec.maxInterpreterSteps !== undefined && { maxSteps: spec.maxInterpreterSteps }),
-    ...(spec.maxCallDepth !== undefined && { maxCallDepth: spec.maxCallDepth }),
-    ...(spec.maxPendingCalls !== undefined && { maxPendingCalls: spec.maxPendingCalls }),
-    ...(spec.memoryLimitBytes !== undefined && { memoryLimit: spec.memoryLimitBytes }),
+    maxSteps: spec.maxInterpreterSteps ?? INTERPRETER_BUDGET_LIMITS.maxInterpreterSteps.default,
+    maxCallDepth: spec.maxCallDepth ?? INTERPRETER_BUDGET_LIMITS.maxCallDepth.default,
+    maxPendingCalls: spec.maxPendingCalls ?? INTERPRETER_BUDGET_LIMITS.maxPendingCalls.default,
+    memoryLimit: spec.memoryLimitBytes ?? SANDBOX_DEFAULTS.memoryLimitBytes,
     maxSanitizeDepth: spec.maxSanitizeDepth,
     maxSanitizeProperties: spec.maxSanitizeProperties,
-    sanitizeStackTraces: true,
     toolHandler: spec.toolHandler,
     hostFunctions: spec.hostFunctions,
     maxHostFunctionCalls: maxHostFunctionCallsOf(spec.maxToolCalls),
     consoleHandler: spec.consoleHandler,
     toolNamespaces: spec.toolNamespaces,
     sidecar: spec.sidecar,
-    rapidEnumeration: { ...spec.rapidEnumeration },
+    rapidEnumeration: {
+      threshold: spec.rapidEnumeration.threshold ?? SANDBOX_DEFAULTS.rapidEnumerationThreshold,
+      overrides: spec.rapidEnumeration.overrides ?? {},
+    },
     ...(spec.review && { review: spec.review }),
     ...(spec.clock && { toolResultOrder: spec.toolResultOrder, clock: spec.clock, random: spec.random }),
   };

@@ -23,6 +23,7 @@ import { callerOfInput, personEntriesOf } from '../../app/person-entries.utils';
 import { callSurfaceOf, isOfferedOnSurface } from '../../common/availability';
 import { InvalidInputError, InvalidMethodError } from '../../errors';
 import { listHookSlicesOf } from '../../hooks/own-app-slices';
+import { requestTextForLog } from '../../logger/request-text';
 import { filterServableSkills } from '../../skill/skill-filter.helper';
 import { buildSkillUri } from '../../skill/skill-uri';
 import { enabledItems, SURFACE_META_KEY, surfaceHash, switchesOf } from '../../surface';
@@ -125,7 +126,7 @@ export default class ResourcesListFlow extends FlowBase<typeof name> {
     }
 
     const cursor = params?.cursor;
-    if (cursor) this.logger.verbose(`parseInput: cursor=${cursor}`);
+    if (cursor) this.logger.verbose(`parseInput: cursor=${requestTextForLog(cursor)}`);
     this.state.set('cursor', cursor);
     this.logger.verbose('parseInput:done');
   }

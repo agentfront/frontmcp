@@ -53,7 +53,8 @@
     "@frontmcp/adapter-openapi": "2.0.0-rc.5",
     "@frontmcp/auth": "2.0.0-rc.5",
     "@frontmcp/skill-bundles": "2.0.0-rc.5",
-    "@frontmcp/utils": "2.0.0-rc.5"
+    "@frontmcp/utils": "2.0.0-rc.5",
+    "mcp-from-openapi": "2.13.1"
   },
   "peerDependencies": {
     "@enclave-vm/ast": "^2.21.10",

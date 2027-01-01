@@ -58,7 +58,7 @@ export interface IncrementalAuthTicketPayload {
   profile?: string;
   /** The times of the grant the ticket expands, as the caller's token says. */
   grantTimes?: GrantTimes;
-  /** The server and endpoint the ticket was minted for; the authorize flow refuses it anywhere else. */
+  /** The server and endpoint the ticket was minted for; the authorize flow takes a ticket only where this names it. */
   aud?: string;
   /** Unique ticket id, used to enforce single use. */
   jti: string;
@@ -105,7 +105,7 @@ export function signIncrementalAuthTicket(
     claims?: Record<string, unknown>;
     /** The times of the grant the ticket expands, so one expanded without a sign-in ends when it did. */
     grantTimes?: GrantTimes;
-    /** The server and endpoint the ticket is for, so it is refused at another one sharing the secret. */
+    /** The server and endpoint the ticket is for; the authorize flow takes no ticket without it. */
     audience?: string;
     ttlMs?: number;
   },

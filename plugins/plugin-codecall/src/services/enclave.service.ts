@@ -11,15 +11,12 @@ import type { CodeCallSidecarOptions } from '../codecall.types';
 import { createPublicToolCallError, TOOL_CALL_ERROR_CODES } from '../errors';
 import { isKeptValueCall } from '../kept-values/kept-value-script';
 import type CodeCallConfig from '../providers/code-call.config';
-import {
-  extractionThresholdOf,
-  MAX_ITERATIONS_PER_LOOP,
-  rapidEnumerationThresholdOf,
-} from '../providers/code-call.config';
+import { MAX_ITERATIONS_PER_LOOP, rapidEnumerationThresholdOf } from '../providers/code-call.config';
 import { refusalsEndedWith } from '../review/run-review';
 import { isClientStop, isRefusedBeforeTool } from '../runs/call-stage';
 import { RunJournal } from '../runs/run-journal';
 import { callOrReplay, journaledReviewHooks, replayedEnvironment, type RunReplay } from '../runs/run-replay';
+import { SANDBOX_DEFAULTS, sidecarLimitsOf } from '../sandbox-defaults';
 import { findScriptPolicyIssues, REGEX_ALTERNATIVE } from '../security/script-policy';
 import { toSandboxToolNamespaces } from '../utils/build-tool-namespaces';
 import { parallelFailuresOf } from '../utils/parallel-failure';
@@ -441,18 +438,11 @@ export default class EnclaveService {
 
     // Build sidecar configuration if enabled
     const sidecar: ReferenceSidecarOptions | undefined = this.sidecarOptions.enabled
-      ? {
-          enabled: true,
-          maxTotalSize: this.sidecarOptions.maxTotalSize,
-          maxReferenceSize: this.sidecarOptions.maxReferenceSize,
-          extractionThreshold: extractionThresholdOf(this.sidecarOptions),
-          maxResolvedSize: this.sidecarOptions.maxResolvedSize,
-          allowComposites: this.sidecarOptions.allowComposites,
-        }
+      ? { enabled: true, ...sidecarLimitsOf(this.sidecarOptions) }
       : undefined;
 
     const hostFunctions = this.hostFunctionsOf(environment, logs, gate, replay);
-    const { rapidEnumerationThreshold, rapidEnumerationOverrides } = this.vmOptions;
+    const { rapidEnumerationOverrides } = this.vmOptions;
 
     const spec: CodeCallScriptRunSpec = {
       timeoutMs: this.vmOptions.timeoutMs,
@@ -478,11 +468,16 @@ export default class EnclaveService {
       sidecar,
       ...(preloadReferences.length > 0 && { preloadReferences }),
       rapidEnumeration: {
-        ...(rapidEnumerationThreshold !== undefined && { threshold: rapidEnumerationThreshold }),
+        threshold: rapidEnumerationThresholdOf(this.vmOptions),
         ...(rapidEnumerationOverrides !== undefined && { overrides: rapidEnumerationOverrides }),
       },
       ...(review && {
-        review: gate.guardReviewHooks(journaledReviewHooks(review.hooks, journal)),
+        review: gate.guardReviewHooks(
+          journaledReviewHooks(
+            { ...review.hooks, timeoutMs: review.hooks.timeoutMs ?? SANDBOX_DEFAULTS.reviewTimeoutMs },
+            journal,
+          ),
+        ),
         reviewContext: review.context,
       }),
       ...replay?.hooks,

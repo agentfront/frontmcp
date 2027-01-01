@@ -14,6 +14,7 @@ import {
 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+import { TransportService } from '../transport.registry';
 
 /**
  * A session id (`iv.tag.ct`, each part base64url) is accepted only as the server spelled it.
@@ -158,7 +159,7 @@ async function statusOf(
   return response.status;
 }
 
-/** Open a Streamable HTTP session; with `sessionId`, open it on that (server-minted or minted here) id. */
+/** Open a Streamable HTTP session; with `sessionId`, with an `initialize` that names that id. */
 async function openSession(origin: string, headers: Record<string, string> = {}, sessionId?: string): Promise<string> {
   const initialize = await post(
     origin,
@@ -181,6 +182,14 @@ async function openSession(origin: string, headers: Record<string, string> = {},
   await initialized.text();
   return issued;
 }
+
+/** Open a session on an id minted here, which the server is told is open: an `initialize` goes on with an open session. */
+function openMintedSession(origin: string, minted: string): Promise<string> {
+  jest.spyOn(TransportService.prototype, 'isSessionOpen').mockResolvedValueOnce(true);
+  return openSession(origin, {}, minted);
+}
+
+afterEach(() => jest.restoreAllMocks());
 
 const answers = async (origin: string, sessionId: string, headers: Record<string, string> = {}) =>
   (await statusOf(origin, sessionId, 'tools/list', {}, headers)) === 200;
@@ -226,7 +235,7 @@ describe('session ids are accepted only as the server spelled them', () => {
       'answers a DELETE of each other spelling of a ciphertext part %i past a multiple of 4 as an unknown id',
       async (mod) => {
         const minted = publicSessionIdWithCiphertextLengthMod(mod);
-        const sessionId = await openSession(server.origin, {}, minted);
+        const sessionId = await openMintedSession(server.origin, minted);
         expect(sessionId).toBe(minted);
         const aliases = aliasesOf(sessionId, 2);
         expect(aliases).toHaveLength(mod === 2 ? 15 : 3);
@@ -239,7 +248,7 @@ describe('session ids are accepted only as the server spelled them', () => {
     );
 
     it('refuses requests with another spelling of the id with 404', async () => {
-      const sessionId = await openSession(server.origin, {}, publicSessionIdWithCiphertextLengthMod(2));
+      const sessionId = await openMintedSession(server.origin, publicSessionIdWithCiphertextLengthMod(2));
       const aliases = [...aliasesOf(sessionId, 1), ...aliasesOf(sessionId, 2)];
 
       for (const alias of aliases) {
@@ -250,7 +259,7 @@ describe('session ids are accepted only as the server spelled them', () => {
     });
 
     it('refuses another spelling of an ended session, for requests and DELETE alike', async () => {
-      const sessionId = await openSession(server.origin, {}, publicSessionIdWithCiphertextLengthMod(3));
+      const sessionId = await openMintedSession(server.origin, publicSessionIdWithCiphertextLengthMod(3));
       expect((await deleteSession(server.origin, sessionId)).status).toBe(204);
 
       for (const alias of [...aliasesOf(sessionId, 1), ...aliasesOf(sessionId, 2)]) {

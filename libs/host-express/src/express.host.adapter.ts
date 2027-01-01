@@ -26,6 +26,7 @@ const {
   isUrlencoded,
   joinSmallPieces,
   keepBodyBytes,
+  keepPeerAddress,
   markCorsPreflight,
   pendingBodiesOf,
   planHostValidation,
@@ -68,7 +69,8 @@ export class ExpressHostAdapter extends HostServerAdapter {
     // probes, metrics, 404s and every MCP protocol revision included.
     this.app.disable('x-powered-by');
     const securityHeaders = resolveSecurityHeaders(options?.securityHeaders);
-    this.app.use((_req, res, next) => {
+    this.app.use((req, res, next) => {
+      keepPeerAddress(req);
       for (const [name, value] of Object.entries(securityHeaders)) res.setHeader(name, value);
       applyMachineIdHeader(res);
       next();

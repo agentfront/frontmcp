@@ -8,6 +8,7 @@ module.exports = {
     ...require('../../jest.imports-mapper'),
     '^@frontmcp/sdk$': '<rootDir>/../../libs/sdk/src/index.ts',
     '^@frontmcp/adapter-openapi$': '<rootDir>/../../adapters/adapter-openapi/src/index.ts',
+    '^@frontmcp/adapter-openapi/document-loader$': '<rootDir>/../../adapters/adapter-openapi/src/document-loader.ts',
     '^@frontmcp/adapter-openapi/output-schema$': '<rootDir>/../../adapters/adapter-openapi/src/output-schema.ts',
     // The old name of skill-bundles, which a spec can still import
     '^@frontmcp/adapters/skills$': '<rootDir>/../../libs/adapters/src/skills/index.ts',

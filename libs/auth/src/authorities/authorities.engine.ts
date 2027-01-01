@@ -3,9 +3,18 @@
  *
  * Orchestrates policy evaluation with profile resolution,
  * built-in evaluators, custom evaluators, and combinators.
+ *
+ * A rule is true, false or undecided (`unresolved`), and only true grants: false wins in `allOf` and `operator: 'AND'`,
+ * true wins in `anyOf` and `operator: 'OR'`, both are undecided otherwise, and `not` keeps an undecided rule undecided.
  */
 
-import { evaluateAbac, evaluateRbacPermissions, evaluateRbacRoles, evaluateRebac } from './authorities.evaluator';
+import {
+  evaluateAbac,
+  evaluateRbacPermissions,
+  evaluateRbacRoles,
+  evaluateRebac,
+  unreadableList,
+} from './authorities.evaluator';
 import type { AuthoritiesEvaluatorRegistry, AuthoritiesProfileRegistry } from './authorities.registry';
 import type {
   AuthoritiesEvaluationContext,
@@ -36,6 +45,22 @@ function invalidRule(problems: string[], policies: string[] = []): AuthoritiesRe
     granted: false,
     deniedBy: `invalid authorities rule: ${problems.join('; ')}`,
     evaluatedPolicies: policies,
+  };
+}
+
+/**
+ * The undecided result of a guard or a custom evaluator while a list of the caller can't be read, undefined otherwise.
+ * Which lists the server's own code reads is not known, so it is not called with one that says less than its source.
+ */
+function undecidedOwnCode(path: string, ctx: AuthoritiesEvaluationContext): AuthoritiesResult | undefined {
+  const unreadable = ctx.user.unreadable?.[0];
+  if (unreadable === undefined) return undefined;
+  return {
+    granted: false,
+    unresolved: true,
+    deniedBy: `${path}: could not be checked: ${unreadableList(unreadable, ctx)}`,
+    denial: { kind: 'custom', path },
+    evaluatedPolicies: [path],
   };
 }
 
@@ -289,7 +314,7 @@ export class AuthoritiesEngine {
   }
 
   /**
-   * Evaluate custom evaluators.
+   * Evaluate custom evaluators. Each is undecided, and not called, while a list of the caller can't be read.
    */
   private async evaluateCustom(
     custom: Record<string, unknown>,
@@ -305,7 +330,18 @@ export class AuthoritiesEngine {
           evaluatedPolicies: [`custom.${name}`],
         };
       }
+      const undecided = undecidedOwnCode(`custom.${name}`, ctx);
+      if (undecided) return undecided;
       const result = await evaluator.evaluate(config, ctx);
+      if ((result.granted as unknown) === undefined || (result.granted as unknown) === null) {
+        return {
+          ...result,
+          granted: false,
+          unresolved: true,
+          deniedBy: result.deniedBy ?? `custom evaluator '${name}' gave no answer (\`granted\` is not set)`,
+          evaluatedPolicies: [`custom.${name}`, ...result.evaluatedPolicies],
+        };
+      }
       return { ...result, evaluatedPolicies: [`custom.${name}`, ...result.evaluatedPolicies] };
     });
   }
@@ -313,12 +349,16 @@ export class AuthoritiesEngine {
   /**
    * Evaluate async guard functions in sequence.
    * Only `true` grants. A string is the denial message; anything else (`false`, but also
-   * `undefined` from a guard that forgot to return, `null`, `0` or an object) denies.
+   * `undefined` from a guard that forgot to return, `null`, `0` or an object) denies. `false` and a string are the
+   * guard's answers; anything else is none, so it denies under `not` too. No guard is called while a list of the caller
+   * can't be read, which leaves the rule undecided.
    */
   private async evaluateGuards(
     guards: AuthorityGuardFn[],
     ctx: AuthoritiesEvaluationContext,
   ): Promise<AuthoritiesResult> {
+    const undecided = undecidedOwnCode('guards', ctx);
+    if (undecided) return undecided;
     for (let i = 0; i < guards.length; i++) {
       const guard = guards[i];
       const result: unknown = await guard(ctx);
@@ -331,6 +371,7 @@ export class AuthoritiesEngine {
               : `guard[${i}] did not return true (returned ${result === null ? 'null' : typeof result})`;
         return {
           granted: false,
+          ...(result !== false && typeof result !== 'string' && { unresolved: true }),
           deniedBy: `guards[${i}]: ${denialMessage}`,
           denial: { kind: 'custom', path: `guards[${i}]` },
           evaluatedPolicies: ['guards'],

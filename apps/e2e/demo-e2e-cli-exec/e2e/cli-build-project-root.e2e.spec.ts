@@ -6,11 +6,12 @@
  * - With `http: { entryPath }` in `@FrontMcp` and a `main.ts` that imports
  *   another `.ts` file, the build-time loader failed silently and the build
  *   reported the default path instead of the decorator's.
+ * - A config found in the parent folder is one that only its owner can change.
  */
 
 import * as path from 'node:path';
 
-import { fileExists, rm } from '@frontmcp/utils';
+import { chmod, fileExists, rm } from '@frontmcp/utils';
 
 import { createScratchProject, helloServerFiles } from './helpers/dev-cli';
 import { runFrontmcpCli } from './helpers/exec-cli';
@@ -56,6 +57,29 @@ describe('frontmcp build — project root and served path (#679)', () => {
       expect(stripAnsi(stdout)).toContain('project root:');
       expect(await fileExists(path.join(projectDir, 'dist', 'node', 'build-root-demo.manifest.json'))).toBe(true);
       expect(await fileExists(path.join(projectDir, 'src', 'dist'))).toBe(false);
+    },
+    TEST_TIMEOUT,
+  );
+
+  const onPosix = process.platform === 'win32' ? it.skip : it;
+  onPosix(
+    'names the folder of the config when others can write to it, and --config as the way to use it',
+    async () => {
+      // Not the group: a private one, as the user of Linux CI has, counts as the user
+      await chmod(projectDir, 0o702);
+      try {
+        const { exitCode, stderr } = runFrontmcpCli(
+          ['build', '--target', 'node'],
+          { NODE_ENV: 'production' },
+          path.join(projectDir, 'src'),
+        );
+
+        expect(exitCode).toBe(1);
+        expect(stderr).toContain(`the group or others can write to the folder ${projectDir}`);
+        expect(stderr).toContain(`Pass --config ${path.join(projectDir, 'frontmcp.config.js')}`);
+      } finally {
+        await chmod(projectDir, 0o700);
+      }
     },
     TEST_TIMEOUT,
   );

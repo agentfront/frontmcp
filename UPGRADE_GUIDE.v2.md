@@ -236,29 +236,29 @@ what is left for you.
 
 Find the entries of an area:
 
-| Area                                                           |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203, BC2-204, BC2-207, BC2-356, BC2-380                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130, BC2-231, BC2-256, BC2-290, BC2-296, BC2-359, BC2-455, BC2-456                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| Configuration and ports                                        | BC2-022, BC2-161, BC2-267, BC2-487                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019, BC2-230, BC2-281, BC2-282, BC2-291, BC2-292, BC2-336, BC2-348, BC2-350, BC2-363, BC2-386, BC2-387, BC2-480, BC2-481, BC2-482, BC2-483, BC2-484, BC2-486, BC2-490, BC2-491, BC2-492                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120, BC2-246, BC2-272, BC2-282, BC2-283, BC2-287, BC2-290, BC2-292, BC2-298, BC2-299, BC2-320, BC2-323, BC2-347, BC2-386, BC2-387, BC2-455                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217, BC2-263, BC2-274, BC2-283, BC2-290, BC2-297, BC2-320, BC2-370, BC2-437, BC2-456, BC2-485, BC2-486, BC2-487                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229, BC2-240, BC2-241, BC2-242, BC2-243, BC2-254, BC2-258, BC2-260, BC2-261, BC2-262, BC2-263, BC2-264, BC2-265, BC2-266, BC2-270, BC2-271, BC2-275, BC2-280, BC2-284, BC2-285, BC2-286, BC2-287, BC2-294, BC2-318, BC2-323, BC2-324, BC2-326, BC2-327, BC2-332, BC2-336, BC2-339, BC2-343, BC2-344, BC2-345, BC2-361, BC2-362, BC2-364, BC2-371, BC2-372, BC2-374, BC2-376, BC2-377, BC2-379, BC2-382, BC2-390, BC2-391, BC2-392, BC2-393, BC2-394, BC2-395, BC2-396, BC2-397, BC2-398, BC2-399, BC2-438, BC2-486, BC2-496 |
-| Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224, BC2-228, BC2-243, BC2-260, BC2-301, BC2-332, BC2-361, BC2-377, BC2-486                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223, BC2-243, BC2-247, BC2-288, BC2-292, BC2-293, BC2-294, BC2-296, BC2-361, BC2-377                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-250, BC2-251, BC2-255, BC2-271, BC2-276, BC2-335, BC2-338, BC2-347, BC2-349, BC2-357, BC2-358, BC2-365, BC2-370, BC2-453                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200, BC2-273, BC2-274, BC2-284, BC2-325, BC2-327, BC2-332, BC2-453, BC2-484, BC2-495                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257, BC2-297, BC2-298, BC2-299, BC2-355, BC2-359, BC2-378, BC2-397, BC2-454, BC2-491                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-272, BC2-314, BC2-315, BC2-318, BC2-319, BC2-378, BC2-381, BC2-493, BC2-494, BC2-495, BC2-496, BC2-499                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-237, BC2-244, BC2-272, BC2-295, BC2-316, BC2-383, BC2-384, BC2-385, BC2-434, BC2-435, BC2-436, BC2-454, BC2-497, BC2-498                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-232, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302, BC2-303, BC2-304, BC2-305, BC2-306, BC2-319, BC2-324, BC2-325, BC2-326, BC2-327, BC2-330, BC2-331, BC2-332, BC2-333, BC2-337, BC2-339, BC2-340, BC2-342, BC2-346, BC2-353, BC2-354, BC2-360, BC2-361, BC2-375, BC2-377, BC2-381, BC2-450, BC2-451, BC2-452                                                                                                                                                                                                                         |
-| Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| Jobs and workflows                                             | BC2-035, BC2-050, BC2-235, BC2-253, BC2-283, BC2-322, BC2-339, BC2-357, BC2-369, BC2-388, BC2-457                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313, BC2-317, BC2-366, BC2-367, BC2-433                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| Servers in the browser                                         | BC2-076, BC2-185, BC2-321, BC2-326, BC2-342                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| Channels                                                       | BC2-220, BC2-221, BC2-222, BC2-259, BC2-320, BC2-321, BC2-361                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189, BC2-372                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Area                                                           |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203, BC2-204, BC2-207, BC2-356, BC2-380                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130, BC2-231, BC2-256, BC2-290, BC2-296, BC2-359, BC2-455, BC2-456, BC2-514                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Configuration and ports                                        | BC2-022, BC2-161, BC2-267, BC2-487                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019, BC2-230, BC2-281, BC2-282, BC2-291, BC2-292, BC2-336, BC2-348, BC2-350, BC2-363, BC2-386, BC2-387, BC2-480, BC2-481, BC2-482, BC2-483, BC2-484, BC2-486, BC2-490, BC2-491, BC2-492                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120, BC2-246, BC2-272, BC2-282, BC2-283, BC2-287, BC2-290, BC2-292, BC2-298, BC2-299, BC2-320, BC2-323, BC2-347, BC2-386, BC2-387, BC2-455, BC2-511, BC2-515, BC2-516                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217, BC2-263, BC2-274, BC2-283, BC2-290, BC2-297, BC2-320, BC2-370, BC2-437, BC2-456, BC2-485, BC2-486, BC2-487, BC2-512                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229, BC2-240, BC2-241, BC2-242, BC2-243, BC2-254, BC2-258, BC2-260, BC2-261, BC2-262, BC2-263, BC2-264, BC2-265, BC2-266, BC2-270, BC2-271, BC2-275, BC2-280, BC2-284, BC2-285, BC2-286, BC2-287, BC2-294, BC2-318, BC2-323, BC2-324, BC2-326, BC2-327, BC2-332, BC2-336, BC2-339, BC2-343, BC2-344, BC2-345, BC2-361, BC2-362, BC2-364, BC2-371, BC2-372, BC2-374, BC2-376, BC2-377, BC2-379, BC2-382, BC2-390, BC2-391, BC2-392, BC2-393, BC2-394, BC2-395, BC2-396, BC2-397, BC2-398, BC2-399, BC2-438, BC2-486, BC2-496, BC2-510, BC2-526, BC2-528, BC2-532, BC2-533 |
+| Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224, BC2-228, BC2-243, BC2-260, BC2-301, BC2-332, BC2-361, BC2-377, BC2-486, BC2-502, BC2-531                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223, BC2-243, BC2-247, BC2-288, BC2-292, BC2-293, BC2-294, BC2-296, BC2-361, BC2-377, BC2-509, BC2-513, BC2-527                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-250, BC2-251, BC2-255, BC2-271, BC2-276, BC2-335, BC2-338, BC2-347, BC2-349, BC2-357, BC2-358, BC2-365, BC2-370, BC2-453, BC2-504, BC2-505                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200, BC2-273, BC2-274, BC2-284, BC2-325, BC2-327, BC2-332, BC2-453, BC2-484, BC2-495                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257, BC2-297, BC2-298, BC2-299, BC2-355, BC2-359, BC2-378, BC2-397, BC2-454, BC2-491                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-272, BC2-314, BC2-315, BC2-318, BC2-319, BC2-378, BC2-381, BC2-493, BC2-494, BC2-495, BC2-496, BC2-499, BC2-503, BC2-508                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-237, BC2-244, BC2-272, BC2-295, BC2-316, BC2-383, BC2-384, BC2-385, BC2-434, BC2-435, BC2-436, BC2-454, BC2-497, BC2-498, BC2-506                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-232, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302, BC2-303, BC2-304, BC2-305, BC2-306, BC2-319, BC2-324, BC2-325, BC2-326, BC2-327, BC2-330, BC2-331, BC2-332, BC2-333, BC2-337, BC2-339, BC2-340, BC2-342, BC2-346, BC2-353, BC2-354, BC2-360, BC2-361, BC2-375, BC2-377, BC2-381, BC2-450, BC2-451, BC2-452, BC2-501, BC2-504, BC2-506, BC2-507, BC2-517, BC2-518, BC2-519, BC2-520, BC2-521, BC2-522, BC2-523, BC2-524, BC2-525, BC2-534                                                                                                                                        |
+| Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Jobs and workflows                                             | BC2-035, BC2-050, BC2-235, BC2-253, BC2-283, BC2-322, BC2-339, BC2-357, BC2-369, BC2-388, BC2-457, BC2-505, BC2-529                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313, BC2-317, BC2-366, BC2-367, BC2-433, BC2-500, BC2-530                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Servers in the browser                                         | BC2-076, BC2-185, BC2-321, BC2-326, BC2-342                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Channels                                                       | BC2-220, BC2-221, BC2-222, BC2-259, BC2-320, BC2-321, BC2-361                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189, BC2-372                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 ### Changes
 
@@ -1135,9 +1135,9 @@ CachePlugin.init({ type: 'redis', config: { host: 'cache', port: 6379 }, singleF
 **Applies when:** the project uses `CachePlugin` without `partition`, or added `keyBy: keyByGrants` on 1.15:
 `rg -n 'CachePlugin|keyByGrants|partition\s*:'`.
 
-**Change:** the cache key now holds the caller's tenant and granted scopes, roles and permissions, so 1.x entries are
-missed once after the upgrade. Nothing to change for most servers. Drop `keyBy: keyByGrants` (now the default). Where every
-grant of a caller must share an entry, as in 1.x:
+**Change:** the cache key now holds the caller's tenant, granted scopes, roles and permissions, and the apps their token
+names, so 1.x entries are missed once after the upgrade. Nothing to change for most servers. Drop `keyBy: keyByGrants`
+(now the default). Where every grant of a caller must share an entry, as in 1.x:
 
 ```ts
 CachePlugin.init({ type: 'memory', partition: 'caller' });
@@ -3071,12 +3071,16 @@ With a function as `auth.tenant`, list what it returns, not the claim. Where `au
 `tenant`, list the tenants of each `id-jag` entry in its `tenants` too. A webhook subscription whose tenant is not listed
 ends, and its owner subscribes again.
 
-A caller whose tenant is not listed has no `user.tenantId`, so a rule that leaves a tenant out admits them. Ask for a
-tenant beside it, or for the server's own users:
+A caller whose tenant is not listed has no `user.tenantId`, so a rule that leaves a tenant out refuses them, and one that
+asks for no tenant admits them. Beside the second, ask for the server's own users:
 
 ```ts
-{ conditions: [{ path: 'user.tenantId', op: 'neq', value: 'acme' }, { path: 'user.tenantId', op: 'exists', value: true }] }
-{ path: 'user.principalIssuer', op: 'exists', value: false } // the server's own users
+const ownUsersWithoutTenant = {
+  conditions: [
+    { path: 'user.tenantId', op: 'exists', value: false },
+    { path: 'user.principalIssuer', op: 'exists', value: false },
+  ],
+};
 ```
 
 **Verify:** a user of each additional issuer is served in its tenant, and the server log has no line that names
@@ -3344,7 +3348,7 @@ rg -n "incrementalAuth|authorized_apps|authorizedAppIds" -g '!node_modules'
 **Change:** request every app the client uses when the user signs in, or open the `authUrl` of the `AUTHORIZATION_REQUIRED`
 answer to add one. An entry every token may use belongs to no app: declare it on the server. Give a job or event that
 several apps declare a class and a name of its own in each: one class for all of them needs the grant of the app that declares
-it last.
+it last. Install Skilled OpenAPI on the server when every token may use the skills of its bundle: on an app they need its grant.
 
 ```ts
 @FrontMcp({
@@ -6023,6 +6027,710 @@ only after it has checked the visitor's own sign-in: `POST` on this path can cal
 old paths can.
 
 **Verify:** the dashboard page shows its graph, and `POST` to its path without a sign-in gets the proxy's refusal.
+
+#### BC2-500: A frontmcp.config in a parent folder is loaded when only its owner can change it
+
+**Package:** `frontmcp` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-500-a-frontmcpconfig-in-a-parent-folder-is-loaded-when-only-its-owner-can-change-it)
+
+**Applies when:** `frontmcp` commands run in a folder below the one that holds `frontmcp.config.*`, and other users can
+write to that config, its folder or a folder above it, through a group with other members or as others, or own one of them,
+or the config is a symbolic link. Such are a Windows drive in WSL, a clone made with a umask of `0`, as on some CI runners, a
+workspace that a group shares, and a container on a mounted folder of the host. The write access of a group that holds
+your user alone, as on Ubuntu and Fedora, needs no change where `/usr/bin/getfacl` (package `acl`) is installed and shows
+no access control list that names somebody else. In the folder that holds the config, as the user who runs the
+commands, this lists it and its folder when the group or others can write to them or another user owns them, and a config
+that is a link:
+
+```bash
+find . -maxdepth 1 \( -name . -o -name 'frontmcp.config.*' \) \
+  \( -perm -g+w -o -perm -o+w -o -type l -o ! -user root ! -user "$(id -u)" \)
+```
+
+**Change:** name the file with `--config` or `FRONTMCP_CONFIG`, or run the command in the folder that holds the config.
+Where modes can be changed (not on a Windows drive in WSL, for example), you can take the access away instead; do it again
+when git has written the config anew:
+
+```bash
+chmod go-w . frontmcp.config.*
+```
+
+Where only your private group can write, install the package `acl` instead, which many container images are without. When
+root runs the command on macOS, or where `/etc/nsswitch.conf` names a directory service, that group also needs the name of
+the user who owns the folder, in `/etc/group`; otherwise name the file or take the access away.
+
+Replace a link with a `.ts` or `.js` file that imports the shared config.
+
+**Verify:** a command run in the folder below, such as `npx frontmcp check`, loads the config and ends without
+`so it was not loaded`.
+
+#### BC2-501: compileSkilledBundleFromOpenApi reads no other document unless refResolution allows it
+
+**Package:** `@frontmcp/skill-bundles`, `@frontmcp/adapter-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-501-compileskilledbundlefromopenapi-reads-no-other-document-unless-refresolution-allows-it)
+
+**Applies when:** code calls `compileSkilledBundleFromOpenApi()` (`rg -n "compileSkilledBundleFromOpenApi" -g '!node_modules'`) with an
+OpenAPI document that has a `$ref` to another document, one that does not start with `#`; or an `OpenapiAdapter` for such
+a document sets `loadOptions.refResolution` without `allowedProtocols` (`rg -n "refResolution" -g '!node_modules'`).
+
+**Change:** pass the hosts the document may read from, or put the schemas in the document:
+
+```typescript
+const refResolution = { allowedProtocols: ['https'], allowedHosts: ['schemas.example.com'] };
+await compileSkilledBundleFromOpenApi(openapiDocument, skills, { bundleId, version, refResolution });
+```
+
+In an adapter, add `allowedProtocols` to `loadOptions.refResolution`. These options say nothing of the servers that the
+tools call (BC2-518). For the other changes of `compileSkilledBundleFromOpenApi()`, see BC2-519 and BC2-521.
+
+**Verify:** the call returns a bundle, and its operations have the `inputSchema` and `outputSchema` of the other document.
+
+#### BC2-502: FetchCredentialMiddleware takes the origins of its providers
+
+**Package:** `@frontmcp/auth` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-502-fetchcredentialmiddleware-takes-the-origins-of-its-providers)
+
+**Applies when:** code makes a `FetchCredentialMiddleware`: `rg -n "FetchCredentialMiddleware" -g '!node_modules'`; or a request
+with the credential of a provider, to a host that only a wildcard entry of its origins allows, has a `dispatcher`, goes to an
+address that is not public, or is a `Request` with a body of more than 10 MiB.
+
+**Change:** list the origins of each provider, and pass them as the third argument:
+
+```typescript
+const origins: Record<string, string[]> = { maps: ['https://maps.example.com'] };
+const middleware = new FetchCredentialMiddleware(
+  tokenAccessor,
+  { maps: queryApplier('key') },
+  (provider) => origins[provider],
+);
+
+const {
+  init,
+  url = target,
+  send = fetch,
+} = await middleware.applyCredentials(target, { credentials: { provider: 'maps' } });
+const response = await send(url, init);
+```
+
+`send` is the fetch that connects to the addresses that were checked, for a host that only a wildcard entry allows; your own
+`fetch` looks the host up again. For a `dispatcher`, or an address that is not public, list the exact origin of the host.
+Give a longer body as a stream in `init.body`.
+
+**Verify:** the project compiles, and a request to each API your providers are for still carries its credential.
+
+#### BC2-503: A token for skills HTTP with auth 'bearer' names its audience
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-503-a-token-for-skills-http-with-auth-bearer-names-its-audience)
+
+**Applies when:** `skillsConfig` sets `auth: 'bearer'` without `jwt.audience`:
+
+```bash
+rg -n -A8 "skillsConfig" -g '!node_modules' | rg "bearer|audience"
+```
+
+**Change:** set the audience your identity provider puts in the tokens for the skills endpoints:
+
+```ts
+skillsConfig: { enabled: true, auth: 'bearer', jwt: { issuer: 'https://login.example.com', audience: 'skills-api' } },
+```
+
+Without the option, a token must name the server's own address, such as `FRONTMCP_PUBLIC_URL`. Set that variable behind a proxy
+that ends TLS: the address has the scheme of the connection otherwise.
+
+**Verify:** `curl -H "Authorization: Bearer <token>" https://<server>/llm.txt` answers 200 with a token for that audience.
+
+#### BC2-504: A subscription follows the feature flag of its resource, and runs the hooks of its app
+
+**Package:** `@frontmcp/plugin-feature-flags, @frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-504-a-subscription-follows-the-feature-flag-of-its-resource-and-runs-the-hooks-of-its-app)
+
+**Applies when:** a resource has a `featureFlag`, or a plugin installed on an app hooks `resources:subscribe`:
+
+```bash
+rg -n "featureFlag|resources:subscribe" -g '!node_modules'
+```
+
+**Change:** let the client go on when a subscription is answered `FEATURE_FLAG_DISABLED`. For a hook that is to see every app:
+
+```ts
+@(FlowHooksOf('resources:subscribe').Will('subscribe', { appliesTo: 'all-apps' }))
+```
+
+**Verify:** subscribe to a resource with its flag on, change the resource and see the update arrive; turn the flag off, and the next change brings none.
+
+#### BC2-505: A field that a plugin enforces needs a hook on every flow that serves the entry
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-505-a-field-that-a-plugin-enforces-needs-a-hook-on-every-flow-that-serves-the-entry)
+
+**Applies when:** a plugin of yours declares `enforcesMetadata`, or a job or a workflow declares `approval` or `featureFlag`:
+
+```bash
+rg -n "enforcesMetadata|@Job\(|@Workflow\(" -g '!node_modules'
+```
+
+**Change:** give the plugin a hook on each flow that the error names:
+
+```ts
+@(FlowHooksOf('resources:subscribe').Will('subscribe'))
+subscribe(ctx: FlowCtxOf<'resources:subscribe'>) {
+  assertNoEmbargo(ctx.state.resource);
+}
+```
+
+Take `approval` and `featureFlag` off jobs and workflows, and give those `permissions`.
+
+**Verify:** the server starts, and a subscription and a completion for an entry with the field are refused as its read is.
+
+#### BC2-506: The page of a tool follows its feature flag
+
+**Package:** `@frontmcp/sdk, @frontmcp/plugin-feature-flags` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-506-the-page-of-a-tool-follows-its-feature-flag)
+
+**Applies when:** a tool has a `ui` and a `featureFlag`, or a plugin of yours hooks `tools:filter`:
+
+```bash
+rg -n "featureFlag|tools:filter" -g '!node_modules'
+```
+
+**Change:** where the flag is on for some users only, serve the page through the host instead of from a route:
+
+```ts
+ui: { template: SalesChart, servingMode: 'static' },
+```
+
+**Verify:** with the flag on, the host shows the widget; with the flag off, `resources/read` of its page answers `Resource not found`.
+
+#### BC2-507: An error result of a tool is the script's in CodeCall, whatever its code
+
+**Package:** `@frontmcp/plugin-codecall` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-507-an-error-result-of-a-tool-is-the-scripts-in-codecall-whatever-its-code)
+
+**Applies when:** a tool that CodeCall scripts call answers with an error result that has a `_meta.code`:
+
+```bash
+rg -n "isError: true" -g '!node_modules'
+```
+
+**Change:** raise the error where the client has to act:
+
+```ts
+throw new ToolCredentialsRequiredError({ toolId: 'github-deploy', providers: ['github'] });
+```
+
+**Verify:** a script that calls the tool without the credential stops, and `codecall.execute` answers `TOOL_CREDENTIALS_REQUIRED`.
+
+#### BC2-508: A skill is served by name where its `visibility` says
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-508-a-skill-is-served-by-name-where-its-visibility-says)
+
+**Applies when:** a skill has `visibility: 'http'`, or an external provider serves skills with `visibility`, `availableWhen` or `featureFlag`:
+
+```bash
+rg -n "visibility: 'http'|externalProvider" -g '!node_modules'
+```
+
+**Change:** give a skill that MCP clients load the default `visibility`:
+
+```ts
+visibility: 'both',
+```
+
+**Verify:** `frontmcp/skills/load` returns the skills your clients load by name, and the server's log names no skill that is not served.
+
+#### BC2-509: A task that runs longer than its ttl is kept, and counted, until it ends
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-509-a-task-that-runs-longer-than-its-ttl-is-kept-and-counted-until-it-ends)
+
+**Applies when:** the server has `tasks` enabled, and a tool with `taskSupport` can run longer than the ttl of its tasks:
+
+```bash
+rg -n "taskSupport|defaultTtlMs|maxConcurrentPerSession" -g '!node_modules'
+```
+
+**Change:** bound how long the tool runs, and pass its signal on:
+
+```ts
+timeout: { executeMs: 10 * 60_000 },
+```
+
+**Verify:** a caller at `maxConcurrentPerSession` gets a new task once one of its tasks ended or was cancelled.
+
+#### BC2-510: A condition in a rule needs two values it can compare
+
+**Package:** `@frontmcp/auth` | **Severity:** high | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-510-a-condition-in-a-rule-needs-two-values-it-can-compare)
+
+**Applies when:** a rule of `authorities` leaves someone or something out, by a claim, an argument or a variable that can be
+missing, or compares one whose type varies (a number sent as text, a claim that is a text or a list):
+
+```bash
+rg -n "op: '(neq|notIn)'|\bnot: \{|value: (null|'')" -g '!node_modules'
+```
+
+The 2.0 server names each such rule at startup, in one warning that ends with `(BC2-510)`: go through that list.
+
+**Change:** for each such rule, decide what a caller without the claim, or a call without the argument, gets. Admitted: say
+so with `empty: true`, which holds for a value that is absent, `null`, an empty text or an empty list. Refused: for a claim, put
+`empty: false` beside the condition; for an argument, make it required (in the `inputSchema`, with a prompt's `required`, or
+as a path parameter), with `.min(1)` where it can be empty. Both end the warning. Don't put `empty: false` or `exists: true`
+on an argument: a list has no arguments, so the entry leaves `tools/list`. Read rules with `exists: true` on a claim that can
+be an empty text or list by hand: they deny on it, and most of them are not in the list.
+
+```ts
+const notSuspended = {
+  anyOf: [
+    { attributes: { conditions: [{ path: 'claims.status', op: 'empty', value: true }] } },
+    { attributes: { conditions: [{ path: 'claims.status', op: 'neq', value: 'suspended' }] } },
+  ],
+};
+// match: { 'claims.deleted_at': null }, and eq with '', now deny every caller: ask for no value instead. This also
+// admits a token without the claim, which 1.x did not
+const notDeleted = { attributes: { conditions: [{ path: 'claims.deleted_at', op: 'empty', value: true }] } };
+// not: { attributes: { match: { 'input.region': 'eu' } } }, for a call without `region` too
+const otherRegion = {
+  anyOf: [
+    { attributes: { conditions: [{ path: 'input.region', op: 'empty', value: true }] } },
+    { not: { attributes: { match: { 'input.region': 'eu' } } } },
+  ],
+};
+```
+
+Write each `value` in the type the token and the arguments have, `5` or `'5'`: nothing is converted. For a claim that is a
+list, write `not` around `contains` instead of `neq` or `notIn`. Where that list can be empty, add the `empty: true`
+branch, or map it with `claimsMapping.roles` and write `not: { roles: { any: [...] } }`.
+
+Look at the claim behind `roles` and `permissions` in a real token: a list of texts, or a text with spaces between the names.
+For any other shape, such as a list of objects, map the path of the names or build the list in a `claimsResolver`, which
+returns `[]` for a caller who has none. A text a `claimsResolver` returns, `'staff,editor'` or `'staff'`, is no list, and
+every rule on it denies: split it there. Names are compared whole. A token without the claim still is a caller without roles.
+While either list can't be read, guards, custom evaluators and the relationship resolver are not called, and a rule that needs
+one denies, under `not` too.
+
+**Verify:** the server starts without a warning that names BC2-510; a caller with a token of each kind you issue reaches
+the entries meant for them; outside production, the refusal of a condition that has no two values to compare reads
+`could not be checked`, with the reason.
+
+#### BC2-511: An initialize goes on with an anonymous session only while that session is open
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-511-an-initialize-goes-on-with-an-anonymous-session-only-while-that-session-is-open)
+
+**Applies when:** the server serves anonymous session clients, and a client of your own sends `initialize` or opens `/sse` with a session id it kept:
+
+```bash
+rg -n "mode: 'public'|allowAnonymous" -g '!node_modules'
+rg -n -i "mcp-session-id|sse\?sessionId" -g '!node_modules'
+```
+
+**Change:** read the session id from the answer to each `initialize`, and open `/sse` without one:
+
+```ts
+const sessionId = answer.headers.get('mcp-session-id');
+```
+
+**Verify:** restart the server, and the client goes on after its next `initialize`, without a `404`.
+
+#### BC2-512: Legacy SSE streams count towards transport.sessions.maxSessions
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-512-legacy-sse-streams-count-towards-transportsessionsmaxsessions)
+
+**Applies when:** the server has legacy SSE clients (the default `transport.protocol` serves them), and sets `maxSessions` or has thousands of clients connected to one process:
+
+```bash
+rg -n "maxSessions" -g '!node_modules'
+```
+
+**Change:** count the legacy SSE clients that are connected at once too:
+
+```ts
+transport: { sessions: { maxSessions: 3_000 } }, // Streamable HTTP sessions and open SSE streams
+```
+
+**Verify:** no `GET /sse` and no `initialize` is answered `503` with `SESSION_LIMIT_REACHED` at your peak load.
+
+#### BC2-514: A fetch handler and a Worker answer the hosts named in FRONTMCP_ALLOWED_HOSTS
+
+**Package:** `@frontmcp/sdk, @frontmcp/edge` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-514-a-fetch-handler-and-a-worker-answer-the-hosts-named-in-frontmcp_allowed_hosts)
+
+**Applies when:** the environment of a server on `createFetchHandler()`, a Worker included, sets the variable:
+
+```bash
+rg -n "FRONTMCP_ALLOWED_HOSTS" --hidden -g '!node_modules' -g '!.git'
+```
+
+**Change:** name every host the server is reached under:
+
+```toml
+# wrangler.toml
+[vars]
+FRONTMCP_ALLOWED_HOSTS = "api.example.com,my-worker.example.workers.dev"
+```
+
+**Verify:** a request under each of those hosts is served, and one under another host is answered `403` with
+`Invalid Host header`.
+
+#### BC2-515: The server's log lines show the start of a long text a request sent
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-515-the-servers-log-lines-show-the-start-of-a-long-text-a-request-sent)
+
+**Applies when:** something reads the server's own log lines, such as an alert, a parser or a `@LogTransport` that
+looks for a long value of a request, or a widget logs more than 4,000 characters at once.
+
+**Change:** match on the start of the value, or find the line by its `requestId` or `errorId`. Log a long value you need
+whole from the tool itself:
+
+```typescript
+this.logger.info(report); // written whole
+```
+
+**Verify:** the alert or parser still finds the line of a usual request.
+
+#### BC2-513: A Worker with sessions counts a caller's requests over all its sessions
+
+**Package:** `@frontmcp/edge, @frontmcp/sdk, @frontmcp/guard` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-513-a-worker-with-sessions-counts-a-callers-requests-over-all-its-sessions)
+
+**Applies when:** a Worker is built with `sessions`, and its clients have several sessions open, share an address, or the
+server hooks the `http:request` flow:
+
+```bash
+rg -n "sessions:|http:request|throttle" -g '*.ts' -g '!node_modules' -g '!dist'
+```
+
+**Change:** set `throttle.global` to what one caller sends over all its sessions, and give the limits one store:
+
+```typescript
+throttle: {
+  enabled: true,
+  global: { maxRequests: 1800, windowMs: 60_000, partitionBy: 'caller' },
+  storage: { type: 'cloudflare-durable-object' },
+}
+```
+
+Put a hook of `http:request` that must run once for a request in a session at a stage that only the object runs:
+`handleWebFetch`, or `handleMcp2026` for MCP 2026-07-28.
+
+**Verify:** a client with two sessions gets `429` once both together passed the limit.
+
+#### BC2-516: A request that names a legacy SSE session is answered on every path and method
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-516-a-request-that-names-a-legacy-sse-session-is-answered-on-every-path-and-method)
+
+**Applies when:** a client you wrote yourself uses legacy SSE and names its session on `GET /sse`, or sends its messages
+to a path other than the one in the `endpoint` event:
+
+```bash
+rg -n "/sse|/message" -g '*.ts' -g '!node_modules' -g '!dist'
+```
+
+**Change:** open a stream with `GET /sse` without a session id, and post to the URL of the `endpoint` event.
+
+**Verify:** the client reconnects after its stream closed, and gets `202` for each message.
+
+#### BC2-517: The input schemas of an OpenAPI document have a limit for all tools together
+
+**Package:** `@frontmcp/adapter-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-517-the-input-schemas-of-an-openapi-document-have-a-limit-for-all-tools-together)
+
+**Applies when:** the server loads a very large OpenAPI document with `OpenapiAdapter`
+(`rg -n "OpenapiAdapter" -g '!node_modules'`), and its start fails with "The input schemas of the tools have more than
+500000 parts"; or a call of a bundle's operation is refused with "The schema repeats more than 100000 parts".
+
+**Change:** choose the operations with `generateOptions.includeTags`, `includePaths` or `includeOperations`, or set
+`generateOptions.maxTotalSchemaNodes` to a number above 500,000. For the operation of a bundle, take
+`additionalProperties: false` out of the schema that its references share, and compile the bundle again.
+
+**Verify:** the server starts, and `tools/list` has the tools of the operations you need.
+
+#### BC2-518: With an empty baseUrl, an adapter with credentials calls only the origin of its document
+
+**Package:** `@frontmcp/adapter-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-518-with-an-empty-baseurl-an-adapter-with-credentials-calls-only-the-origin-of-its-document)
+
+**Applies when:** an `OpenapiAdapter` has an empty `baseUrl`:
+
+```bash
+rg -n "baseUrl: ''" -g '!node_modules'
+```
+
+**Change:** set `baseUrl` to the server of the document, with its path (`https://api.example.com/v1`). An API at an address
+inside your network always needs it: `loadOptions.refResolution.allowInternalIPs` is for the documents that are read.
+
+**Verify:** the server starts, and a call of a tool of the adapter returns an answer of the API.
+
+#### BC2-519: An operationId that several operations have chooses none of them
+
+**Package:** `@frontmcp/adapter-openapi`, `@frontmcp/skill-bundles` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-519-an-operationid-that-several-operations-have-chooses-none-of-them)
+
+**Applies when:** an `OpenapiAdapter` has `includeOperations`, or code calls `compileSkilledBundleFromOpenApi()`, with a document that
+repeats an `operationId`:
+
+```bash
+rg -n "includeOperations|compileSkilledBundleFromOpenApi" -g '!node_modules'
+```
+
+**Change:** give each operation an `operationId` of its own, in the document or with `loadOptions.overlays`, or add `includePaths`
+or `includeMethods` for the operation you mean.
+
+**Verify:** the startup log has no line with "of includeOperations to", and `tools/list` has the tool you expect.
+
+#### BC2-520: What the aliases of a YAML file repeat has a limit
+
+**Package:** `@frontmcp/utils`, `@frontmcp/sdk`, `@frontmcp/skill-bundles`, `@frontmcp/plugin-skilled-openapi`, `frontmcp` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-520-what-the-aliases-of-a-yaml-file-repeat-has-a-limit)
+
+**Applies when:** a YAML file that FrontMCP reads, or a Skilled OpenAPI bundle, repeats large parts or long texts with
+aliases, or one schema of a bundle has more than 2,000,000 characters and writes many of them more than once:
+
+```bash
+rg -n "[:-] \*[A-Za-z0-9_-]+\s*$" -g '*.{yml,yaml,md}' -g '!node_modules'
+```
+
+**Change:** use `$defs` and `$ref` for the parts of a schema that repeat, or split the file. An alias of a small part needs no
+change. `limitAliases: false` is an option of `loadYaml()` and `loadAllYaml()` in your own code; the limits of a bundle have none.
+
+**Verify:** the server starts, its log has no line with "repeat too much" or "Bundle repeats too much", and `load_skill` answers
+for each skill.
+
+#### BC2-521: A bundle has no argument for a header that a client, a credential or a proxy sets
+
+**Package:** `@frontmcp/skill-bundles`, `@frontmcp/plugin-skilled-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-521-a-bundle-has-no-argument-for-a-header-that-a-client-a-credential-or-a-proxy-sets)
+
+**Applies when:** a Skilled OpenAPI bundle that `compileSkilledBundleFromOpenApi()` did not build has header entries in a `mapper`, or an
+earlier version built it from a document with a header parameter such as `X-Real-IP`:
+
+```bash
+rg -n "\"type\": ?\"header\"|type: '?header" -g '!node_modules'
+```
+
+**Change:** build the bundle again with 2.0, or remove the entry and its input from `inputSchema`. Set the media type of a body in
+`serialization.contentType`, and send a credential with the auth binding.
+
+**Verify:** the bundle is applied at startup: the log has no line with "takes no argument".
+
+#### BC2-522: Headers that name the client are no inputs, and path filters leave out unclear paths
+
+**Package:** `@frontmcp/adapter-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-522-headers-that-name-the-client-are-no-inputs-and-path-filters-leave-out-unclear-paths)
+
+**Applies when:** an OpenAPI document has a header parameter that names the client, or `includePaths` or `excludePaths` is set and a
+path of the document has `%2F`, `%5C`, a backslash or `//`:
+
+```bash
+rg -n -i "x-real-ip|client-ip|connecting-ip|includePaths|excludePaths" -g '!node_modules'
+```
+
+**Change:** send the header with `headersMapper` or `additionalHeaders`, and choose an operation with such a path by its
+`operationId`, its tags or `filterFn`. `excludePaths` compares a path as the document writes it (`/admin/` is not `/admin`):
+for a document that is not your own, name what you want with `includePaths` or `includeOperations`.
+
+**Verify:** `tools/list` has the tools you expect, and the startup log has no line that begins with "includePaths and
+excludePaths make no tool".
+
+#### BC2-523: run_workflow in a web page ends after 8 seconds, its calls included
+
+**Package:** `@frontmcp/plugin-skilled-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-523-run_workflow-in-a-web-page-ends-after-8-seconds-its-calls-included)
+
+**Applies when:** a server that runs in a web page has `SkilledOpenApiPlugin`, and its scripts make slow or many calls:
+
+```bash
+rg -n "SkilledOpenApiPlugin|@enclave-vm/browser" -g '!node_modules'
+```
+
+**Change:** run slow actions with `execute_action`, or split a script that needs more than 8 seconds.
+
+**Verify:** `run_workflow` in the page answers without `Script execution timed out after 8000ms`.
+
+#### BC2-524: CodeCall's sidecar has default limits of its own
+
+**Package:** `@frontmcp/plugin-codecall` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-524-codecalls-sidecar-has-default-limits-of-its-own)
+
+**Applies when:** a server turns CodeCall's sidecar on:
+
+```bash
+rg -n "sidecar" -g '!node_modules'
+```
+
+**Change:** name the limits your scripts need. For scripts that pass on files of up to 20 MiB, or join strings to them:
+
+```ts
+CodeCallPlugin.init({
+  sidecar: {
+    enabled: true,
+    maxReferenceSize: 20 * 1024 * 1024,
+    maxTotalSize: 64 * 1024 * 1024,
+    maxResolvedSize: 20 * 1024 * 1024,
+    allowComposites: true,
+  },
+});
+```
+
+**Verify:** the server starts, and `codecall.execute` runs a script that handles your largest tool result without
+`TOOL_RESULT_NOT_STORED` or `Cannot concatenate reference IDs`.
+
+#### BC2-525: CodeCall on node-vm does not start with --unhandled-rejections=strict
+
+**Package:** `@frontmcp/plugin-codecall` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-525-codecall-on-node-vm-does-not-start-with---unhandled-rejectionsstrict)
+
+**Applies when:** a server with the CodeCall plugin is started with the flag:
+
+```bash
+rg -n -e "--unhandled[-_]rejections" -g '!node_modules'
+```
+
+Look in the environment of the deployment too (`NODE_OPTIONS`), and in a Node configuration file (`node.config.json`).
+
+**Change:** take the flag away, or keep it and run scripts in the interpreter:
+
+```ts
+CodeCallPlugin.init({ vm: { runtime: 'interpreter' } });
+```
+
+**Verify:** the server starts, and `codecall.execute` runs a script.
+
+#### BC2-526: A server accepts only tokens that name it
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-526-a-server-accepts-only-tokens-that-name-it)
+
+**Applies when:** the server runs in public, local or remote mode without `auth.local.issuer` (`auth.issuer` in public mode), and
+the project comes from 1.15.4 or older, or code or tests of its own sign tokens with the server's `JWT_SECRET` or
+`signKey`:
+
+```bash
+rg -n -g '!node_modules' 'JWT_SECRET|hmacSecret|signKey|SignJWT|jwt\.sign'
+```
+
+**Change:** add the claim `frontmcp_server`, with the server's `info.name`, to each token your own code signs. Give a
+`TestTokenFactory` that signs with `hmacSecret` the option `serverName`; `auth.createToken()` of `@frontmcp/testing` needs
+nothing, unless the server sets `health: { enabled: false }`: then name it with `test.use({ serverName })`. Coming from
+1.15.4 or older, run the latest 1.15.x on every instance for a day before 2.0, or let clients renew their tokens once.
+
+```ts
+new SignJWT({ sub: 'user-1', scope: 'openid', frontmcp_server: 'desk' }); // info: { name: 'desk' }
+```
+
+**Verify:** a request with a token of your own code gets 200, and the server log has no `Token does not name the server that
+issued it` a day after the upgrade.
+
+#### BC2-527: A deny list refuses a request whose client address is not known
+
+**Package:** `@frontmcp/guard` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-527-a-deny-list-refuses-a-request-whose-client-address-is-not-known)
+
+**Applies when:** the config has `throttle.ipFilter.denyList`, and the server runs on the fetch handler inside code of its own or as
+a route handler of a web framework, or code calls `IpFilter` or `checkIpFilter()` of `@frontmcp/guard`:
+
+```bash
+rg -n -g '!node_modules' 'denyList|checkIpFilter|new IpFilter'
+rg -n -g '!node_modules' 'createFetchHandler|createHandler|createEdgeMcp'
+```
+
+**Change:** hand the runtime's second argument to the handler (`(request, info) => handler(request, info)`), or
+`{ remoteAddr: { hostname: <client address> } }`. Behind a proxy that writes `X-Forwarded-For`, set
+`ipFilter.trustProxy: true` instead. Where the address cannot be known, take `denyList` out and filter at the proxy.
+
+**Verify:** a request from an address on neither list gets 200, and the server log has no `request rejected by ipFilter` with
+the reason `unknown-address`.
+
+#### BC2-528: Local and remote mode need a token storage with a conditional write
+
+**Package:** `@frontmcp/auth, @frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-528-local-and-remote-mode-need-a-token-storage-with-a-conditional-write)
+
+**Applies when:** `auth.mode` is `local` or `remote`, and `auth.tokenStorage` is Cloudflare KV or an adapter of your own:
+
+```bash
+rg -n -A4 -g '!node_modules' 'tokenStorage'
+rg -n -g '!node_modules' 'CloudflareKv|cloudflare-kv|extends BaseStorageAdapter|implements StorageAdapter'
+```
+
+**Change:** use Redis, Upstash, SQLite, D1 or a Durable Object for `auth.tokenStorage`, or give your adapter `set()` with
+`ifNotExists: true`. For one use per instance, set the option:
+
+```ts
+auth: { mode: 'local', tokenStorage, clientAssertions: { allowPerInstanceReplay: true } },
+```
+
+**Verify:** the server starts, and a connect link that connected a credential is refused when its page is submitted again.
+
+#### BC2-529: A distributed server that takes signed requests, DPoP proofs or uploads needs a store
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-529-a-distributed-server-that-takes-signed-requests-dpop-proofs-or-uploads-needs-a-store)
+
+**Applies when:** the server runs in the deployment mode `distributed`, takes signed requests, DPoP proofs or uploads, and has no
+`redis` or other shared store:
+
+```bash
+rg -n -g '!node_modules' "FRONTMCP_DEPLOYMENT_MODE|target: 'distributed'"
+rg -n -g '!node_modules' "trigger: 'webhook'|type: 'hmac'|publishEndpoint|dpop:|files:"
+```
+
+**Change:** set the top-level `redis`. To let each instance remember its own, set the option:
+
+```ts
+idempotency: { allowPerInstanceReplay: true },
+```
+
+**Verify:** the server starts, and of two copies of one signed request sent to two instances the second gets a 401.
+
+#### BC2-530: The CLI takes a version, a range or a dist-tag of plain letters
+
+**Package:** `frontmcp` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-530-the-cli-takes-a-version-a-range-or-a-dist-tag-of-plain-letters)
+
+**Applies when:** a script or a `package.json` names a dist-tag with a character other than letters, digits, `_`, `-`, `~` and `.`,
+or a range with a number after a wildcard (`1.x.5`, `^1.x.5`), or a command installs `node_modules` or `favicon.ico`, which npm has no package
+for:
+
+```bash
+rg -n -g '!node_modules' 'frontmcp (upgrade|install)'
+```
+
+**Change:** name the version, a range such as `1.x`, or a tag of plain letters: `frontmcp upgrade --to next`.
+
+**Verify:** `frontmcp upgrade --dry-run --to <tag>` names the version it would move to.
+
+#### BC2-531: A wildcard origin of a provider stands for public addresses
+
+**Package:** `@frontmcp/auth` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-531-a-wildcard-origin-of-a-provider-stands-for-public-addresses)
+
+**Applies when:** a provider in `authProvidersVault` lists an origin with `*.`, and a host under it resolves to an address that is
+not public:
+
+```bash
+rg -n "origins:.*\*\." -g '!node_modules'
+```
+
+**Change:** list the exact origin of that host: `origins: ['https://*.example.com', 'https://crm.corp.example']`.
+
+**Verify:** a tool that calls the host with the provider's credential gets its answer, not `CREDENTIAL_ORIGIN_NOT_ALLOWED`.
+
+#### BC2-532: A ticket your own code signs names its server and endpoint
+
+**Package:** `@frontmcp/auth, @frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-532-a-ticket-your-own-code-signs-names-its-server-and-endpoint)
+
+**Applies when:** code of your own signs tickets: `rg -n "signIncrementalAuthTicket" -g '!node_modules'`.
+
+**Change:** name the server and endpoint in each ticket:
+
+```ts
+signIncrementalAuthTicket({ sub, appId: 'billing', audience: incrementalTicketAudience(this.scope) }, secret);
+```
+
+**Verify:** the link adds the app as the server's own links do (BC2-219), and the server's log has no
+`does not name this server and endpoint`.
+
+#### BC2-533: An app is granted by its own id only
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-533-an-app-is-granted-by-its-own-id-only)
+
+**Applies when:** an app's id is `constructor`, `toString`, `valueOf`, `hasOwnProperty` or another member of every object:
+
+```bash
+rg -n "id: '(constructor|toString|valueOf|toLocaleString|hasOwnProperty|isPrototypeOf|propertyIsEnumerable)'" -g '!node_modules'
+```
+
+**Change:** give the app another id, or list its id among the apps a caller is granted.
+
+**Verify:** a caller with the grant calls the app's tools.
+
+#### BC2-534: Three names are no CodeCall namespace
+
+**Package:** `@frontmcp/plugin-codecall` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-534-three-names-are-no-codecall-namespace)
+
+**Applies when:** a server with the CodeCall plugin has a tool whose name starts with one of the three names:
+
+```bash
+rg -n "name: '(hasOwnProperty|isPrototypeOf|propertyIsEnumerable)\." -g '!node_modules'
+```
+
+**Change:** call it by name in stored scripts: `callTool('hasOwnProperty.check', { ... })`.
+
+**Verify:** `codecall.execute` runs a script that calls the tool.
 
 ### Removals
 

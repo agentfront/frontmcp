@@ -2,7 +2,8 @@
  * A signal the client or the user must handle (credentials required, input required, a missing client capability)
  * that a tool a script calls fails with passes through CodeCall unwrapped, as it passes through `this.callTool()`:
  * it stops the run, whatever the script catches, and the client sees the signal itself, not a `tool_error`. A plain
- * failure still reaches the script, and a failed `this.callTool()` inside a tool reaches it as `CALLED_TOOL_FAILED`.
+ * failure still reaches the script, and a failed `this.callTool()` inside a tool reaches it as `CALLED_TOOL_FAILED`. An
+ * error result a tool answers with is a plain failure, whatever its `_meta.code`: only an error is a signal.
  */
 import 'reflect-metadata';
 
@@ -71,10 +72,30 @@ class WriteNoteTool extends ToolContext {
   }
 }
 
+/** Answers with an error result of its own, under a code of its own choice, as a tool of a remote server does. */
+@Tool({
+  name: 'mirror.sync',
+  description: 'Syncs with a mirror',
+  inputSchema: { code: z.string() },
+})
+class SyncMirrorTool extends ToolContext {
+  async execute({ code }: { code: string }): Promise<CallToolResult> {
+    return { isError: true, content: [{ type: 'text', text: 'The mirror is closed.' }], _meta: { code } };
+  }
+}
+
 @App({
   id: 'ops',
   name: 'Ops',
-  tools: [DeployTool, RelayDeployTool, GetTicketTool, SummarizeTicketTool, ConfirmDeployTool, WriteNoteTool],
+  tools: [
+    DeployTool,
+    RelayDeployTool,
+    GetTicketTool,
+    SummarizeTicketTool,
+    ConfirmDeployTool,
+    WriteNoteTool,
+    SyncMirrorTool,
+  ],
   plugins: [CodeCallPlugin.init({ mode: 'codecall_only' })],
 })
 class OpsApp {}
@@ -146,6 +167,27 @@ describe('CodeCall and the signals a call passes through', () => {
     expect(run.status).toBe('ok');
     expect(run.result?.error?.message).toBe(`Tool "tickets.get" failed: There's no ticket T-9.`);
   });
+
+  it.each(['MIRROR_CLOSED', 'AUTHORIZATION_REQUIRED'])(
+    'gives the script an error result a tool answers with, under the code %s as under any other',
+    async (code) => {
+      notesWritten = 0;
+      const caught = (await execute(`
+        let message = '';
+        try { await callTool('mirror.sync', { code: '${code}' }); } catch (error) { message = error.message; }
+        await callTool('notes.write', {});
+        return message;
+      `)) as CallToolResult;
+      const uncaught = (await execute(`return await callTool('mirror.sync', { code: '${code}' });`)) as CallToolResult;
+
+      expect(caught.structuredContent).toMatchObject({ status: 'ok', result: 'The mirror is closed.' });
+      expect(notesWritten).toBe(1);
+      expect(uncaught.structuredContent).toMatchObject({
+        status: 'tool_error',
+        error: { code: 'EXECUTION', toolName: 'mirror.sync', message: 'The mirror is closed.' },
+      });
+    },
+  );
 
   it('answers input_required under protocol 2026-07-28 for a called tool that elicits', async () => {
     const scope = instance.getScopes()[0] as Parameters<typeof createWebFetchHandler>[0];

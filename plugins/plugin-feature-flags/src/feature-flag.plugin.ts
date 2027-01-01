@@ -38,11 +38,12 @@ import type {
 import { createFeatureFlagAccessor } from './providers/feature-flag-accessor.provider';
 import { FeatureFlagSessionCache } from './providers/feature-flag-session-cache';
 
-// Local hook references for prompts, resource reads and completion flows.
+// Local hook references for prompts, resource reads, subscriptions and completion flows.
 // These flows register their ExtendFlows types in their own modules, which are not
 // re-exported from the SDK barrel. We cast to bypass the type constraint at compile time.
 const ListPromptsHook = (FlowHooksOf as any)('prompts:list-prompts');
 const ReadResourceHook = (FlowHooksOf as any)('resources:read-resource');
+const SubscribeResourceHook = (FlowHooksOf as any)('resources:subscribe');
 const GetPromptHook = (FlowHooksOf as any)('prompts:get-prompt');
 const CompleteHook = (FlowHooksOf as any)('completion:complete');
 
@@ -434,6 +435,15 @@ export default class FeatureFlagPlugin extends DynamicPlugin<FeatureFlagPluginOp
    */
   @ReadResourceHook.Will('execute', { priority: 50, appliesTo: 'uncovered-apps' })
   async gateResourceRead(flowCtx: any) {
+    await this.gateEntryExecution('Resource', flowCtx.state.resource);
+  }
+
+  /**
+   * Execution gate: block resources/subscribe when the resource's feature flag is off. The server runs the same flow
+   * before it sends each `notifications/resources/updated`, so a flag that is turned off also ends the updates.
+   */
+  @SubscribeResourceHook.Will('subscribe', { priority: 50, appliesTo: 'uncovered-apps' })
+  async gateResourceSubscription(flowCtx: any) {
     await this.gateEntryExecution('Resource', flowCtx.state.resource);
   }
 

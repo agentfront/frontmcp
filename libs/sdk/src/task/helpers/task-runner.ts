@@ -30,6 +30,7 @@ import type { TaskStore } from '../store';
 import type { TaskRegistry } from '../task.registry';
 import { isTerminal, type TaskOutcome, type TaskRecord } from '../task.types';
 import { endOfRun, failedRunOutcome, toJsonRpcError } from './run-outcome';
+import { keptOnceEnded } from './task-keeping';
 import type { TaskNotifier } from './task-notifier';
 import { markTaskRunContext } from './task-run-context';
 
@@ -168,6 +169,7 @@ async function executeTask(params: RunTaskParams): Promise<void> {
         status: 'cancelled',
         statusMessage: 'The task was cancelled before completion.',
       }),
+      expiresAt: keptOnceEnded(record),
     });
 
     // The store never overwrites a terminal state: a `tasks/cancel` (on any node) that settled the task first keeps
@@ -199,6 +201,7 @@ async function executeTask(params: RunTaskParams): Promise<void> {
         status: 'failed',
         statusMessage: failure.message,
         outcome: { kind: 'error', error: failure },
+        expiresAt: keptOnceEnded(record),
       });
       if (failed) {
         try {

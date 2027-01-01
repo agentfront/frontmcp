@@ -168,6 +168,8 @@ describe('cimd.validator', () => {
       it.each([
         ['https://trusted.example.com./client', 'trusted.example.com'],
         ['https://trusted.example.com/client', 'Trusted.Example.com.'],
+        ['https://trusted.example.com../client', 'trusted.example.com'],
+        ['https://trusted.example.com/client', '*.example.com...'],
         ['https://bücher.example/client', 'bücher.example'],
         ['https://shop.xn--bcher-kva.example/client', '*.bücher.example'],
       ])('matches %s with the entry %s, whichever way each writes the domain', (clientId, entry) => {
@@ -281,6 +283,13 @@ describe('cimd.validator', () => {
       expect(checkSsrfProtection('LOCALHOST').allowed).toBe(false);
       expect(checkSsrfProtection('sub.localhost').allowed).toBe(false);
     });
+
+    it.each(['localhost.', 'localhost..', 'sub.localhost.', 'localhost.localdomain.'])(
+      'blocks %s, the name of this machine with dots at its end',
+      (hostname) => {
+        expect(checkSsrfProtection(hostname).allowed).toBe(false);
+      },
+    );
 
     it('should block loopback addresses', () => {
       expect(checkSsrfProtection('127.0.0.1').allowed).toBe(false);

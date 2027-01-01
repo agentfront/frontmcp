@@ -38,6 +38,7 @@ describe('EgressPolicy', () => {
       expect(policy.hostVerdict('localhost')).toMatchObject({ kind: 'refused' });
       expect(policy.hostVerdict('api.localhost')).toMatchObject({ kind: 'refused' });
       expect(policy.hostVerdict('metadata.google.internal.')).toMatchObject({ kind: 'refused' });
+      expect(policy.hostVerdict('Metadata.google.internal..')).toMatchObject({ kind: 'refused' });
     });
 
     it('allows a public IP literal, and resolves a name first', () => {

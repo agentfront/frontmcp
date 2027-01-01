@@ -1035,23 +1035,11 @@ export class FrontMcpContext {
           const url = egress.requestUrlOf(input);
           const result = await this._credentialMiddleware.applyCredentials(url, init as FrontMcpFetchInit, {
             checkAddresses: egress.egressAddressCheck(this.config.egress, url),
-            fallback: send,
           });
           effectiveInit = result.init;
           if (result.send) send = egress.egressCheckedSend(this.config.egress, result.send);
-          // Preserve Request method/body when URL changes (e.g., queryApplier)
-          if (result.url) {
-            if (input instanceof Request) {
-              effectiveInput = new Request(result.url, {
-                method: input.method,
-                headers: input.headers,
-                body: input.body,
-                signal: input.signal,
-              });
-            } else {
-              effectiveInput = result.url;
-            }
-          }
+          // A Request keeps all it asks for when its URL changes (e.g., queryApplier)
+          if (result.url) effectiveInput = input instanceof Request ? new Request(result.url, input) : result.url;
         } else {
           // No middleware configured — strip non-standard credentials to prevent passing to native fetch
           const { credentials: _removed, ...rest } = init as FrontMcpFetchInit;
@@ -1097,7 +1085,7 @@ export class FrontMcpContext {
     // Use a manual AbortController + setTimeout instead of AbortSignal.timeout()
     // to avoid listener leaks under high concurrency (AbortSignal.timeout() creates
     // fire-and-forget signals whose internal abort listeners are never cleaned up).
-    // A Request always carries a signal, so only a signal passed in init replaces the timeout.
+    // A Request always carries a signal, so only a signal passed in init replaces the timeout; null takes that one away.
     let requestSignal = effectiveInit.signal ?? undefined;
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
@@ -1107,7 +1095,8 @@ export class FrontMcpContext {
         () => controller.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')),
         this.config.requestTimeout ?? 30000,
       );
-      requestSignal = inputRequest ? AbortSignal.any([inputRequest.signal, controller.signal]) : controller.signal;
+      const ofInput = effectiveInit.signal === null ? undefined : inputRequest?.signal;
+      requestSignal = ofInput ? AbortSignal.any([ofInput, controller.signal]) : controller.signal;
     }
 
     const signal = executionSignal ? AbortSignal.any([executionSignal, requestSignal]) : requestSignal;

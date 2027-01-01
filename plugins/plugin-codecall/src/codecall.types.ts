@@ -5,6 +5,8 @@ import type { ReviewDecision, ReviewerRequest } from '@enclave-vm/core/worker';
 import { z } from '@frontmcp/lazy-zod';
 import type { StorageConfig } from '@frontmcp/utils';
 
+import { SANDBOX_DEFAULTS, sidecarLimitsOf } from './sandbox-defaults';
+
 // ===== Filter Function Types =====
 
 /**
@@ -105,10 +107,10 @@ export const INTERPRETER_BUDGET_LIMITS = {
   maxInterpreterSteps: { default: 1_000_000, max: 5_000_000 },
   /**
    * Bytes a script may allocate, by the interpreter's estimate; also the most its result may serialize to. The
-   * default is Enclave's own `memoryLimit` default, the limit `'node-vm'` scripts run under unless the server sets
-   * a higher one; the maximum is the interpreter's allocation ceiling.
+   * default is the limit `'node-vm'` scripts run under too, unless the server sets a higher one; the maximum is the
+   * interpreter's allocation ceiling.
    */
-  memoryLimitBytes: { default: 1024 * 1024, max: 64 * 1024 * 1024 },
+  memoryLimitBytes: { default: SANDBOX_DEFAULTS.memoryLimitBytes, max: 64 * 1024 * 1024 },
   /** How deep a script's calls may nest. */
   maxCallDepth: { default: 256, max: 256 },
   /** Calls of a script that may be unfinished at once, running or waiting. */
@@ -388,34 +390,36 @@ export const codeCallSidecarOptionsSchema = z
     enabled: z.boolean().default(false),
 
     /**
-     * Maximum total size of all stored references in bytes
-     * @default 16MB (from security level)
+     * Maximum total size of all stored references in bytes. What a script has resolved for its tool calls in total
+     * is limited to twice this.
+     * @default 16_777_216 (16 MiB)
      */
     maxTotalSize: z.number().positive().optional(),
 
     /**
-     * Maximum size of a single reference in bytes
-     * @default 4MB (from security level)
+     * Maximum size of a single reference in bytes, at most `maxTotalSize`: a longer tool result fails its call
+     * @default 4_194_304 (4 MiB), or `maxTotalSize` when that is lower
      */
     maxReferenceSize: z.number().positive().optional(),
 
     /**
-     * Threshold in bytes to trigger extraction from source code
-     * Strings larger than this are lifted to the sidecar
-     * @default 64KB (from security level)
+     * The size in bytes, at most `maxReferenceSize`, from which a string is lifted to the sidecar: a string in the
+     * source code, and a tool result that is one string. The script gets a reference, which it can pass to a tool
+     * and cannot read: `text.length` or `text.includes()` answer for the short text of the reference.
+     * @default 1_048_576 (1 MiB), or `maxReferenceSize` when that is lower
      */
     extractionThreshold: z.number().positive().optional(),
 
     /**
-     * Maximum expanded size when resolving references for tool calls
-     * @default 8MB (from security level)
+     * Maximum expanded size in bytes when resolving references for one tool call
+     * @default 8_388_608 (8 MiB)
      */
     maxResolvedSize: z.number().positive().optional(),
 
     /**
-     * Whether to allow composite handles from string concatenation
-     * If false, concatenating references throws an error
-     * @default false (strict mode)
+     * Whether a script may join references to strings, or to each other; a tool then gets the joined string
+     * If false, joining a reference throws an error
+     * @default false
      */
     allowComposites: z.boolean().optional(),
 
@@ -430,6 +434,24 @@ export const codeCallSidecarOptionsSchema = z
       .positive()
       .nullable()
       .default(64 * 1024),
+  })
+  .superRefine((sidecar, ctx) => {
+    if (!sidecar.enabled) return;
+    const { maxTotalSize, maxReferenceSize, extractionThreshold } = sidecarLimitsOf(sidecar);
+    if (maxReferenceSize > maxTotalSize) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['maxReferenceSize'],
+        message: `sidecar.maxReferenceSize (${maxReferenceSize}) must be at most sidecar.maxTotalSize (${maxTotalSize}): raise sidecar.maxTotalSize with it`,
+      });
+    }
+    if (extractionThreshold > maxReferenceSize) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['extractionThreshold'],
+        message: `sidecar.extractionThreshold (${extractionThreshold}) must be at most sidecar.maxReferenceSize (${maxReferenceSize}): raise sidecar.maxReferenceSize with it`,
+      });
+    }
   })
   .default(() => ({
     enabled: false,

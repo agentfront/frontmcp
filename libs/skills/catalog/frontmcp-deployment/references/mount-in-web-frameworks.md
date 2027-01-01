@@ -236,7 +236,7 @@ const response = await handle(
 ```
 
 - Send the credentials the request needs: without them it is anonymous. To call a tool of the same server for the same caller, use `this.callTool()`.
-- It has no client address either, unless you send one: as the second argument, `handle(request, { remoteAddr: { hostname: this.context.metadata.clientIp } })`, or on Workers as its `cf-connecting-ip` header. Without one, a `throttle.ipFilter` with `defaultAction: 'deny'` answers `403`, and `partitionBy: 'ip'` counts the request by its signed-in caller, or with every other anonymous request that has no address.
+- It has no client address either, unless you send one: as the second argument, `handle(request, { remoteAddr: { hostname: this.context.metadata.clientIp } })`, or on Workers as its `cf-connecting-ip` header. Without one, a `throttle.ipFilter` with a `denyList` or `defaultAction: 'deny'` answers `403`, and `partitionBy: 'ip'` counts the request by its signed-in caller, or with every other anonymous request that has no address.
 - A Node `(req, res)` handler (`createHandler()`, `createRequestListener()`) is for requests that arrive over HTTP: send it one with `fetch()`. A tool may open a Node server with the listener of `createRequestListener()`: each request it answers is one of its own. Do not open one with the handler of `createHandler()`, nor call that handler as a function: the handlers of `http.routes` then run in the tool's request.
 - In a browser build without `AsyncContext` a tool must not wait for the handler: requests run one at a time, so it would wait for its own turn (see `build-for-browser`).
 
@@ -246,7 +246,7 @@ const response = await handle(
 - **No standing stream:** there is no `GET` notification stream, so list-changed and resource-updated notifications reach a client only inside the response of its own request.
 - **One server per instance:** each serverless instance builds its own server on its first request (a cold start), and in-memory state (cache, rate limits, task store) is per instance.
 - **The body is FrontMCP's:** hand the request to FrontMCP before any middleware reads its body.
-- **Peer address:** a route handler passes no client address, so `throttle.ipFilter` decides every request by its `defaultAction` (`deny` refuses them all); filter by address at the edge or proxy instead.
+- **Peer address:** a route handler passes no client address, so a `throttle.ipFilter` with a `denyList` or `defaultAction: 'deny'` refuses every request (`403`); filter by address at the edge or proxy instead.
 
 ## Verification Checklist
 

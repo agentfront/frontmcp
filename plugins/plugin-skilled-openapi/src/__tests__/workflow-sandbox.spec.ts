@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 
 import { getRuntimeContext, type RuntimeContext } from '@frontmcp/utils';
 
 import { loadWorkflowSandbox, splitCallOptions, type WorkflowSandbox } from '../executor/workflow-sandbox';
+import { SANDBOX_DEFAULTS } from '../sandbox-defaults';
 
 jest.mock('@frontmcp/utils', () => {
   const actual = jest.requireActual('@frontmcp/utils');
@@ -12,6 +15,8 @@ jest.mock('@frontmcp/utils', () => {
 type SandboxRun = { sandbox: string; options: unknown; program: string; disposed: boolean };
 const mockRuns: SandboxRun[] = [];
 let mockBrowserEnclaveMissing = false;
+/** Whether the page's sandbox makes a call and does not end. */
+let mockWaits = false;
 /** What the script returns; undefined for a text that names the sandbox. */
 let mockReturned: unknown;
 
@@ -24,8 +29,12 @@ jest.mock('@enclave-vm/browser', () => {
         this.record = { sandbox: 'BrowserEnclave', options, program: '', disposed: false };
         mockRuns.push(this.record);
       }
-      async run(program: string) {
+      async run(program: string, toolHandler: (actionId: string) => Promise<unknown>) {
         this.record.program = program;
+        if (mockWaits) {
+          await toolHandler('slow');
+          await new Promise(() => undefined);
+        }
         return {
           success: true,
           value: mockReturned ?? 'from the page',
@@ -86,6 +95,7 @@ async function callsOf(program: string): Promise<unknown[][]> {
 beforeEach(() => {
   mockRuns.length = 0;
   mockBrowserEnclaveMissing = false;
+  mockWaits = false;
   mockReturned = undefined;
 });
 
@@ -104,7 +114,7 @@ describe('the workflow sandbox', () => {
     expect(mockRuns).toEqual([
       {
         sandbox: 'BrowserEnclave',
-        options: { timeout: 8_000, maxToolCalls: 25 },
+        options: expect.objectContaining({ timeout: 8_000, toolCallGraceMs: 0, maxToolCalls: 25 }),
         program: expect.stringContaining('async function __ag_main()'),
         disposed: true,
       },
@@ -119,7 +129,10 @@ describe('the workflow sandbox', () => {
     expect(mockRuns).toEqual([
       {
         sandbox: 'InterpreterAdapter',
-        options: [{ maxSteps: 2_000_000 }, { maxToolCalls: 25, timeout: 8_000 }],
+        options: [
+          { maxSteps: 2_000_000, maxCallDepth: 256, maxPendingCalls: 4096, maxAllocationBytes: 64 * 1024 * 1024 },
+          expect.objectContaining({ maxToolCalls: 25, timeout: 8_000 }),
+        ],
         program: expect.stringMatching(/^async function callTool\(actionId, input, options\)/),
         disposed: false,
       },
@@ -164,6 +177,60 @@ describe('the workflow sandbox', () => {
         success: false,
         error: { message: expect.stringContaining('returned more than 8388608 characters of JSON') },
       });
+    });
+  });
+
+  it('ends a script in a page after 8 seconds, its calls included, and disposes its sandbox', async () => {
+    const sandbox = await sandboxFor('browser page');
+    const program = await sandbox.compile('return 1;');
+    mockWaits = true;
+    jest.useFakeTimers();
+    try {
+      const ended = sandbox.run(program, async () => undefined);
+      await jest.advanceTimersByTimeAsync(8_000);
+
+      expect(await ended).toEqual({
+        success: false,
+        error: { message: 'Script execution timed out after 8000ms' },
+        stats: { duration: 8_000, toolCallCount: 1, iterationCount: 0 },
+      });
+      expect(mockRuns).toMatchObject([{ disposed: true }]);
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('has the limits that the README names', () => {
+    const readme = readFileSync(join(__dirname, '../../README.md'), 'utf8');
+    const row = (limit: string) => new RegExp(`^\\| ${limit} +\\| ([^|]+?) +\\| None`, 'm').exec(readme)?.[1];
+    const count = (value: number) => value.toLocaleString('en-US');
+    const { interpreter, maxResultValues, ...all } = SANDBOX_DEFAULTS;
+
+    expect({
+      calls: row('Calls of one script'),
+      time: row('Time of one script'),
+      steps: row('Steps of one script, outside a page'),
+      iterations: row('Iterations of one loop, in a page'),
+      depth: row('Calls inside each other, outside a page'),
+      memory: row('Memory of one script, outside a page'),
+      memoryInPage: row('Memory of the text and list methods, in a page'),
+      payload: row('Input or answer of one call, outside a page'),
+      result: row('What a script returns'),
+      values: row('Values in what a script returns'),
+      nesting: row('Levels in what a script returns'),
+    }).toEqual({
+      calls: count(all.maxToolCalls),
+      time: `${all.timeoutMs / 1000} seconds`,
+      steps: count(interpreter.maxSteps),
+      iterations: count(all.maxIterationsPerLoop),
+      depth: `${interpreter.maxCallDepth}, ${count(interpreter.maxPendingCalls)} unfinished ones in all`,
+      memory: `${interpreter.maxAllocationBytes / 1024 ** 2} MiB, as estimated`,
+      memoryInPage: `${all.memoryLimitBytes / 1024 ** 2} MiB`,
+      payload: `${all.maxToolPayloadBytes / 1024 ** 2} MiB of JSON`,
+      result: `${count(all.maxResultLength)} characters of JSON`,
+      values: `${count(maxResultValues.interpreter)}, in a page ${maxResultValues.page}`,
+      nesting: count(all.maxResultDepth),
     });
   });
 

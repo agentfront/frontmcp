@@ -1,5 +1,11 @@
 import 'reflect-metadata';
 
+import {
+  AuthoritiesContextBuilder,
+  AuthoritiesEngine,
+  AuthoritiesEvaluatorRegistry,
+  AuthoritiesProfileRegistry,
+} from '@frontmcp/auth';
 import type { ScopeEntry, SkillEntry } from '@frontmcp/sdk';
 import type { ResolvedBundle } from '@frontmcp/skill-bundles';
 
@@ -87,8 +93,36 @@ describe('SkillVisibility', () => {
       authInfo: viewer,
     });
 
-    expect(await withEngine.isVisible('gated')).toBe(false);
-    expect(await withoutEngine.isVisible('gated')).toBe(false);
+    for (const visibility of [withEngine, withoutEngine]) {
+      expect(await visibility.isVisible('gated')).toBe(false);
+      expect(await visibility.filterVisibleEntries([gated])).toEqual([]);
+    }
+  });
+
+  it('lists an @Skill whose rule waits for a value of the arguments, as skills/list does, and loads only one whose rule holds', async () => {
+    const when = (op: string, value: unknown) => ({ attributes: { conditions: [{ path: 'input.env', op, value }] } });
+    const entries = [
+      entry('not-prod', when('neq', 'prod')),
+      entry('dev-only', when('eq', 'dev')),
+      entry('for-viewers', { roles: { any: ['viewer'] } }),
+      entry('for-admins', { allOf: [{ roles: { any: ['admin'] } }, when('neq', 'prod')] }),
+    ];
+    const visibility = new SkillVisibility({
+      scope: scopeWith(entries, {
+        authoritiesEngine: new AuthoritiesEngine(new AuthoritiesProfileRegistry(), new AuthoritiesEvaluatorRegistry()),
+        authoritiesContextBuilder: new AuthoritiesContextBuilder(),
+      }),
+      guard: new AuthorityGuard(),
+      bundle: undefined,
+      unprotectedOps: 'allow',
+      authInfo: viewer,
+    });
+    const names = entries.map(({ name }) => name);
+    const loadable = await Promise.all(names.map((name) => visibility.isVisible(name)));
+
+    expect(await visibility.filterVisible(names, (name) => name)).toEqual(['not-prod', 'for-viewers']);
+    expect(await visibility.filterVisibleEntries(entries)).toEqual([entries[0], entries[2]]);
+    expect(names.filter((_, index) => loadable[index])).toEqual(['for-viewers']);
   });
 
   it('has nothing to resolve without a skill registry', async () => {

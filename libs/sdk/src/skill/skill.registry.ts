@@ -198,6 +198,12 @@ export interface RegisterSkillContentOptions {
    * the others stay registered until the caller re-registers or unregisters them.
    */
   supersedes?: readonly string[];
+
+  /**
+   * The providers of the plugin that registers the skill. The skill belongs to the app the plugin is installed on, and is
+   * served to a caller whose token was granted that app. Without them, or for a plugin of the server, it belongs to no app.
+   */
+  providers?: ProviderRegistry;
 }
 
 /**
@@ -1538,7 +1544,7 @@ export default class SkillRegistry
       metadata,
     };
 
-    const instance = createSkillInstance(record, this.providers, this.owner);
+    const instance = createSkillInstance(record, opts?.providers ?? this.providers, this.owner);
     runtimeSkills.add(instance);
 
     // Pre-load instructions so subsequent loads return the same content (no file/URL

@@ -12,6 +12,7 @@ import CheckFlagTool from './tools/check-flag.tool';
 import DefaultTrueTool from './tools/default-true.tool';
 import ExperimentalAgentTool from './tools/experimental-agent.tool';
 import UnflaggedTool from './tools/unflagged.tool';
+import { ForecastChartTool, UsageChartTool } from './tools/usage-chart.tools';
 
 @App({
   name: 'flagged',
@@ -31,7 +32,16 @@ import UnflaggedTool from './tools/unflagged.tool';
       },
     }),
   ],
-  tools: [AlwaysEnabledTool, BetaSearchTool, ExperimentalAgentTool, DefaultTrueTool, UnflaggedTool, CheckFlagTool],
+  tools: [
+    AlwaysEnabledTool,
+    BetaSearchTool,
+    ExperimentalAgentTool,
+    DefaultTrueTool,
+    UnflaggedTool,
+    CheckFlagTool,
+    UsageChartTool,
+    ForecastChartTool,
+  ],
   resources: [FlagStatusResource, HiddenReportResource, HiddenReportByIdResource],
   prompts: [FlagReportPrompt],
   skills: [EnabledWorkflowSkill, HiddenWorkflowSkill],

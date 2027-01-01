@@ -351,8 +351,8 @@ post goes from `https` to `http`. A `fetch()` POST sends the page's origin under
 
 The check compares the `Origin` with the request's own `Host`, which a page on a DNS-rebound name sets to that name.
 Host validation (`http.security.dnsRebindingProtection`) is what refuses such a host: it is on by default on a loopback
-Node server, and `createFetchHandler()` applies it once `allowedHosts` is set, so set it when a fetch handler listens on
-loopback. The session cookie is host-only, so a rebound page never carries it to a people route.
+Node server, and for a loopback caller of `createFetchHandler()`. Name the hosts of any other server in `allowedHosts` or
+`FRONTMCP_ALLOWED_HOSTS`. The session cookie is host-only, so a rebound page never carries it to a people route.
 
 ## Hooks
 

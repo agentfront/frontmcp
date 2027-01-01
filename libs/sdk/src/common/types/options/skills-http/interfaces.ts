@@ -96,8 +96,9 @@ export interface SkillsConfigJwtOptions {
   issuer: string;
 
   /**
-   * Expected audience claim (optional).
-   * If provided, the JWT must have this audience.
+   * The audience a token must name.
+   * Unset, it is this server's own address, as for the MCP endpoint in transparent mode: `FRONTMCP_PUBLIC_URL`, the
+   * one allowed host, the production address on Vercel, or, in development and tests, loopback on `http.port`.
    */
   audience?: string;
 

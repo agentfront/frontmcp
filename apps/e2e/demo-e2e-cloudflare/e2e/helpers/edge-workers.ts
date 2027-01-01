@@ -9,6 +9,8 @@ const ROOT_DIR = resolve(__dirname, '../../../../..');
 const E2E_DIR = resolve(__dirname, '../..');
 const WRANGLER_BIN = join(ROOT_DIR, 'node_modules', '.bin', 'wrangler');
 const JSON_RPC_HEADERS = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+/** An address for documentation (RFC 5737), on no list of a fixture. */
+const CLIENT_ADDRESS = '198.51.100.7';
 
 /** A Worker of the fixture's bundle: its bindings, and the Durable Object classes it binds. */
 export interface EdgeWorkerOptions {
@@ -67,9 +69,15 @@ export class EdgeWorkers {
     return this.runtimeLog.join('');
   }
 
+  /**
+   * A request to a Worker by name. It carries a client address, as every request that Cloudflare hands to a Worker does;
+   * a Worker reached through Miniflare's `getWorker()` gets none, and a server with a deny list refuses such a request.
+   */
   async fetch(worker: string, url: string, init?: RequestInit): Promise<Response> {
     const fetcher = await this.miniflare.getWorker(worker);
-    return fetcher.fetch(url, { redirect: 'manual', ...init } as never) as unknown as Promise<Response>;
+    const headers = new Headers(init?.headers);
+    if (!headers.has('cf-connecting-ip')) headers.set('cf-connecting-ip', CLIENT_ADDRESS);
+    return fetcher.fetch(url, { redirect: 'manual', ...init, headers } as never) as unknown as Promise<Response>;
   }
 
   /** A request to the first Worker over its local socket, which takes an `Origin` header that Miniflare's own `fetch` refuses. */

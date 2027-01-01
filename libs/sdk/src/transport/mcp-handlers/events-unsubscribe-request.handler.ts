@@ -4,6 +4,7 @@ import {
   type UnsubscribeEventResult,
 } from '@frontmcp/protocol';
 
+import { requestTextForLog } from '../../logger/request-text';
 import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
@@ -17,7 +18,7 @@ export default function eventsUnsubscribeRequestHandler({
   return {
     requestSchema: UnsubscribeEventRequestSchema,
     handler: async (request: UnsubscribeEventRequest, ctx) => {
-      logger.verbose(`events/unsubscribe requested for "${request.params.name}"`);
+      logger.verbose(`events/unsubscribe requested for "${requestTextForLog(request.params.name)}"`);
       try {
         return await scope.runFlowForOutput('events:unsubscribe', { request, ctx: withMcpSurface(scope, ctx) });
       } catch (error) {

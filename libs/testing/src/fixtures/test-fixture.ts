@@ -34,7 +34,7 @@ import type {
   TestUser,
   TestWithFixtures,
 } from './fixture-types';
-import { gatewayTokenBinding } from './gateway-token-binding';
+import { gatewayTokenBinding, serverNameOf } from './gateway-token-binding';
 
 // ═══════════════════════════════════════════════════════════════════
 // JEST BINDINGS
@@ -176,6 +176,7 @@ function serverKey(config: TestConfig): string {
     project: config.project,
     port: config.port,
     entryPath: config.entryPath,
+    serverName: config.serverName,
     startupTimeout: config.startupTimeout,
     logLevel: config.logLevel,
     auth: config.auth,
@@ -248,13 +249,14 @@ async function startServerEntry(config: TestConfig, owner: Scope): Promise<Serve
   // public/local/remote verify tokens against their own HS256 secret), sign fixture tokens with that
   // SAME secret so `auth.createToken` mints genuinely-valid tokens, and mint them the way that
   // server does: its MCP URL (address + entry path) as issuer (`iss`) and as audience (`aud`),
-  // since a gateway token is only accepted by the server it was issued by and for. Without a shared
-  // secret the factory stays RS256 + JWKS for transparent mode.
+  // and its name (`frontmcp_server`), since a gateway token is only accepted by the server it was
+  // issued by and for. Without a shared secret the factory stays RS256 + JWKS for transparent mode.
   const sharedSecret = config.env?.['JWT_SECRET'];
   const binding = sharedSecret
     ? gatewayTokenBinding(config.baseUrl ?? server.info.baseUrl, config.entryPath)
     : undefined;
-  const tokenFactory = new TestTokenFactory(sharedSecret ? { hmacSecret: sharedSecret, ...binding } : {});
+  const serverName = sharedSecret ? (config.serverName ?? (await serverNameOf(server.info.baseUrl))) : undefined;
+  const tokenFactory = new TestTokenFactory(sharedSecret ? { hmacSecret: sharedSecret, serverName, ...binding } : {});
 
   return { server, startedByUs, tokenFactory, owner };
 }

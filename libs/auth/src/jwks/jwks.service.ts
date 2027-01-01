@@ -259,7 +259,7 @@ export class JwksService {
   }
 
   /**
-   * Issuer constraint passed to `jose` for a provider: the configured issuer
+   * The issuers a token of a provider may name, for `jose` and for {@link verifyWithWeakKey}: the configured issuer
    * URL plus any explicitly configured `additionalIssuers`, each accepted with
    * and without a trailing slash (`jose` compares `iss` byte-for-byte and IdPs
    * differ on the trailing slash).
@@ -322,6 +322,18 @@ export class JwksService {
       const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8'));
       const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
 
+      const jwtAlg = typeof header.alg === 'string' ? header.alg : undefined;
+      if (!jwtAlg) {
+        return { ok: false, error: 'missing_alg', failure: 'malformed' };
+      }
+      // The algorithms of the primary path. No extension of a token's `crit` is understood here (RFC 7515 §4.1.11).
+      if (!TRANSPARENT_JWT_ALGS.some((alg) => alg === jwtAlg)) {
+        return { ok: false, error: 'unsupported_alg', failure: 'unsupported_algorithm' };
+      }
+      if (header.crit !== undefined) {
+        return { ok: false, error: 'unsupported_crit', failure: 'malformed' };
+      }
+
       // Find matching key
       const matchingKey = this.findMatchingKey(jwks, header);
       if (!matchingKey) {
@@ -342,11 +354,6 @@ export class JwksService {
       const signatureInput = `${headerB64}.${payloadB64}`;
       const signature = Buffer.from(signatureB64, 'base64url');
 
-      const jwtAlg = typeof header.alg === 'string' ? header.alg : undefined;
-      if (!jwtAlg) {
-        return { ok: false, error: 'missing_alg', failure: 'malformed' };
-      }
-
       const isValid = await rsaVerify(
         jwtAlg,
         Buffer.from(signatureInput),
@@ -358,20 +365,9 @@ export class JwksService {
         return { ok: false, error: 'signature_invalid', failure: 'bad_signature' };
       }
 
-      // Validate issuer unless the provider explicitly opts out
-      // (`verifyIssuer: false`) — mirrors the primary `jose` path above.
-      if (provider.verifyIssuer !== false) {
-        const payloadIssuerRaw = typeof payload.iss === 'string' ? payload.iss : undefined;
-        if (!payloadIssuerRaw) {
-          return { ok: false, error: 'issuer_mismatch', failure: 'wrong_issuer' };
-        }
-        const trustedIssuers = new Set(
-          [provider.issuerUrl, ...(provider.additionalIssuers ?? [])].map((issuer) => normalizeIssuer(issuer)),
-        );
-        const payloadIssuer = normalizeIssuer(payloadIssuerRaw);
-        if (!trustedIssuers.has(payloadIssuer)) {
-          return { ok: false, error: 'issuer_mismatch', failure: 'wrong_issuer' };
-        }
+      const trustedIssuers = this.issuerConstraintFor(provider);
+      if (trustedIssuers && !(typeof payload.iss === 'string' && trustedIssuers.includes(payload.iss))) {
+        return { ok: false, error: 'issuer_mismatch', failure: 'wrong_issuer' };
       }
 
       // Check expiration. `exp` is REQUIRED, as on the primary `jose` path: a
@@ -419,25 +415,18 @@ export class JwksService {
   }
 
   /**
-   * Find a matching key from JWKS based on token header
+   * The RSA key of `jwks` that a token with `header` names, by the rules `jose` picks one with: the token's `kid` when it
+   * has one, never another key instead; and a key for this `alg` and for signatures, as far as the key says what it is for.
    */
   private findMatchingKey(jwks: JSONWebKeySet, header: { kid?: string; alg?: string }): JWK | undefined {
-    // When the token carries a `kid`, require an EXACT match — never fall back to
-    // another key. Falling back (to an alg match or "first RSA key") when the kid
-    // is unknown is key-confusion-prone and lets a token whose kid names a
-    // rotated/foreign key be verified against a different one.
-    if (header.kid) {
-      return jwks.keys.find((k) => k.kid === header.kid);
-    }
-
-    // No kid: match by algorithm.
-    if (header.alg) {
-      const byAlg = jwks.keys.find((k) => k.alg === header.alg || (k.kty === 'RSA' && header.alg?.startsWith('RS')));
-      if (byAlg) return byAlg;
-    }
-
-    // Last resort (still no kid): first RSA key.
-    return jwks.keys.find((k) => k.kty === 'RSA');
+    return jwks.keys.find(
+      (key) =>
+        key.kty === 'RSA' &&
+        (!header.kid || key.kid === header.kid) &&
+        (key.alg === undefined || key.alg === header.alg) &&
+        (key.use === undefined || key.use === 'sig') &&
+        (key.key_ops === undefined || key.key_ops.includes('verify')),
+    );
   }
 
   // ===========================================================================

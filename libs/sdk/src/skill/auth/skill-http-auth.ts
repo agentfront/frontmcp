@@ -6,7 +6,7 @@
  * Supports multiple authentication modes:
  * - public: No authentication required
  * - api-key: API key in X-API-Key header or Authorization: ApiKey <key>
- * - bearer: JWT token validated against configured issuer using JWKS
+ * - bearer: JWT token validated against configured issuer using JWKS, for `jwt.audience` or this server's address
  *
  * @module skill/auth/skill-http-auth
  */
@@ -14,9 +14,12 @@
 import { providerAddressProblem, tokenBindingOf } from '@frontmcp/auth';
 import { shownAddress, timingSafeEqual } from '@frontmcp/utils';
 
+import { ambiguousServerHosts, knowsServerAddress, transparentTokenAudiences } from '../../auth/transparent-audience';
 import {
   authInfoFromAuthorization,
+  getRequestBaseUrl,
   isPublicMode,
+  normalizeEntryPrefix,
   type FrontMcpLogger,
   type ScopeEntry,
   type ServerRequest,
@@ -28,13 +31,28 @@ import { importWithRequireFallback } from '../../utils/dynamic-import.utils';
 /** One remote key set per JWKS URL, so its keys are fetched once and kept, not on every request. */
 const remoteKeySets = new Map<string, ReturnType<typeof import('jose').createRemoteJWKSet>>();
 
-/** The startup warning for skills HTTP `auth: 'bearer'` without `jwt.audience`. */
-export function describeBearerWithoutAudience(skillsConfig: SkillsConfigOptions | undefined): string | undefined {
-  if (skillsConfig?.auth !== 'bearer' || skillsConfig.jwt?.audience) return undefined;
+/**
+ * The startup warning for skills HTTP `auth: 'bearer'` without `jwt.audience` on a server that knows no address of its
+ * own: no token can name it.
+ *
+ * @throws AuthConfigurationError when several allowed hosts could be the address
+ */
+export function checkBearerAudience(skillsConfig: SkillsConfigOptions, scope: ScopeEntry): string | undefined {
+  if (skillsConfig.auth !== 'bearer' || skillsConfig.jwt?.audience) return undefined;
+  const toChange =
+    'Set skillsConfig.jwt.audience to the audience of the tokens meant for this server, or FRONTMCP_PUBLIC_URL to ' +
+    'the URL clients use.';
+  const hosts = ambiguousServerHosts(scope);
+  if (hosts.length) {
+    throw new AuthConfigurationError(
+      `skillsConfig.auth is 'bearer' with no jwt.audience, so a token must name this server's address, and the allowed ` +
+        `hosts name ${hosts.length} hosts (${hosts.join(', ')}). ${toChange}`,
+    );
+  }
+  if (knowsServerAddress(scope)) return undefined;
   return (
-    `skillsConfig.auth is 'bearer' with no jwt.audience: every unexpired token ${skillsConfig.jwt?.issuer ?? 'the issuer'} ` +
-    'signs, for any application, opens the skills HTTP endpoints. Set skillsConfig.jwt.audience to the audience of ' +
-    'tokens meant for this server.'
+    `skillsConfig.auth is 'bearer' with no jwt.audience, and the server knows no address of its own that a token could ` +
+    `name: the skills HTTP endpoints refuse every token. ${toChange}`
   );
 }
 
@@ -84,6 +102,8 @@ export interface SkillHttpAuthValidatorOptions {
   skillsConfig: SkillsConfigOptions;
   /** Optional logger for debugging */
   logger?: FrontMcpLogger;
+  /** For `auth: 'bearer'` without `jwt.audience`: the audiences a token may name. Without either, none is accepted. */
+  serverAudiences?: string[];
 }
 
 /**
@@ -111,10 +131,12 @@ export interface SkillHttpAuthValidatorOptions {
 export class SkillHttpAuthValidator {
   private readonly skillsConfig: SkillsConfigOptions;
   private readonly logger?: FrontMcpLogger;
+  private readonly serverAudiences: string[];
 
   constructor(options: SkillHttpAuthValidatorOptions) {
     this.skillsConfig = options.skillsConfig;
     this.logger = options.logger;
+    this.serverAudiences = options.serverAudiences ?? [];
   }
 
   /**
@@ -226,7 +248,7 @@ export class SkillHttpAuthValidator {
    * Validate Bearer token (JWT) authentication.
    *
    * Uses JWKS from the configured issuer to validate the JWT.
-   * Validates issuer and optionally audience claims. `exp` is required, as for
+   * Validates issuer and audience claims: `jwt.audience`, else `serverAudiences`. `exp` is required, as for
    * every other bearer token FrontMCP accepts: a token without it never expires.
    */
   private async validateBearer(ctx: SkillHttpAuthContext): Promise<SkillHttpAuthResult> {
@@ -234,6 +256,32 @@ export class SkillHttpAuthValidator {
 
     if (!jwtConfig?.issuer) {
       this.logger?.error('bearer auth mode requires jwt.issuer to be configured');
+      return {
+        authorized: false,
+        error: 'Server misconfiguration',
+        statusCode: 500,
+      };
+    }
+
+    const audience = jwtConfig.audience ? [jwtConfig.audience] : this.serverAudiences;
+    if (audience.length === 0) {
+      this.logger?.error(
+        'bearer auth mode requires jwt.audience to be configured, or a server that knows its own address',
+      );
+      return {
+        authorized: false,
+        error: 'Server misconfiguration',
+        statusCode: 500,
+      };
+    }
+
+    // The startup check covers the server's own skillsConfig; this one also a validator that a custom route makes
+    const jwksUrl = bearerKeysUrl(jwtConfig);
+    const addressProblem = providerAddressProblem(jwksUrl);
+    if (addressProblem) {
+      this.logger?.error(
+        `bearer auth mode: the address of its keys, ${shownAddress(jwksUrl, { path: true })}, ${addressProblem}`,
+      );
       return {
         authorized: false,
         error: 'Server misconfiguration',
@@ -260,7 +308,6 @@ export class SkillHttpAuthValidator {
         () => require('jose') as typeof import('jose'),
       );
 
-      const jwksUrl = bearerKeysUrl(jwtConfig);
       let JWKS = remoteKeySets.get(jwksUrl);
       if (!JWKS) {
         JWKS = createRemoteJWKSet(new URL(jwksUrl));
@@ -269,7 +316,7 @@ export class SkillHttpAuthValidator {
 
       const { payload } = await jwtVerify(token, JWKS, {
         issuer: jwtConfig.issuer,
-        audience: jwtConfig.audience,
+        audience,
         requiredClaims: ['exp'],
       });
       if (tokenBindingOf(payload) !== undefined) {
@@ -281,6 +328,8 @@ export class SkillHttpAuthValidator {
     } catch (error) {
       this.logger?.warn('JWT validation failed', {
         error: error instanceof Error ? error.message : String(error),
+        // Tells an operator which audience the tokens need while the option is unset
+        ...(!jwtConfig.audience && { expectedAudience: audience }),
       });
 
       return {
@@ -323,7 +372,8 @@ export type SkillHttpAccess =
  *   endpoint runs. A public server lets everyone in; any other mode needs the credential it
  *   asks for, and the verified caller's claims are what skill `authorities` are evaluated against.
  * - `'public'`: everyone, anonymously.
- * - `'api-key'` / `'bearer'`: the endpoint's own credential; skill `authorities` see an anonymous caller.
+ * - `'api-key'` / `'bearer'`: the endpoint's own credential; skill `authorities` see an anonymous caller. Without
+ *   `jwt.audience`, a bearer token must name this server's address, as one for the MCP endpoint does.
  *
  * @param scope - The scope serving the request; its auth options and `session:verify` flow apply for `'inherit'`
  * @param skillsConfig - The server's `skillsConfig`
@@ -359,7 +409,11 @@ export async function authorizeSkillHttpRequest(
       : { allowed: false, status: 401, error: 'Authentication required', headers };
   }
 
-  const validator = createSkillHttpAuthValidator(skillsConfig, logger);
+  const serverAudiences =
+    mode === 'bearer' && !skillsConfig?.jwt?.audience
+      ? transparentTokenAudiences({}, getRequestBaseUrl(request, normalizeEntryPrefix(scope.entryPath)), scope)
+      : undefined;
+  const validator = createSkillHttpAuthValidator(skillsConfig, logger, serverAudiences);
   if (!validator) return { allowed: true, authInfo: {} }; // auth: 'public'
   const result = await validator.validate({
     headers: request.headers as Record<string, string | string[] | undefined>,
@@ -390,11 +444,13 @@ export async function authorizeSkillHttpRequest(
  *
  * @param skillsConfig - Skills configuration
  * @param logger - Optional logger
+ * @param serverAudiences - For `auth: 'bearer'` without `jwt.audience`: the audiences a token may name
  * @returns Validator instance or null
  */
 export function createSkillHttpAuthValidator(
   skillsConfig: SkillsConfigOptions | undefined,
   logger?: FrontMcpLogger,
+  serverAudiences?: string[],
 ): SkillHttpAuthValidator | null {
   if (skillsConfig?.auth === 'public') {
     return null; // No validation needed
@@ -403,5 +459,6 @@ export function createSkillHttpAuthValidator(
   return new SkillHttpAuthValidator({
     skillsConfig: { ...skillsConfig, auth: skillsConfig?.auth ?? 'inherit' },
     logger,
+    serverAudiences,
   });
 }

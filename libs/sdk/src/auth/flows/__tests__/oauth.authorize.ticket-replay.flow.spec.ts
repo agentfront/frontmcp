@@ -72,7 +72,7 @@ describe('OAuth Authorize Flow — replayed incremental ticket', () => {
   it('drops the ticket-supplied prior grants, not just the target app', async () => {
     const scope = slackScope();
     const ticket = signIncrementalAuthTicket(
-      { sub: 'user-1', appId: 'slack', priorAppIds: ['github'] },
+      { sub: 'user-1', appId: 'slack', priorAppIds: ['github'], audience: incrementalTicketAudience(scope) },
       MOCK_SIGNING_SECRET,
     );
 
@@ -95,7 +95,13 @@ describe('OAuth Authorize Flow — the profile an incremental ticket carries', (
   it("keeps the subject's email and name, sealed, on the pending authorization", async () => {
     const scope = slackScope();
     const ticket = signIncrementalAuthTicket(
-      { sub: 'user-1', appId: 'slack', email: 'ada@example.com', name: 'Ada Lovelace' },
+      {
+        sub: 'user-1',
+        appId: 'slack',
+        email: 'ada@example.com',
+        name: 'Ada Lovelace',
+        audience: incrementalTicketAudience(scope),
+      },
       MOCK_SIGNING_SECRET,
     );
     const params = { ...createValidOAuthRequest(), mode: 'incremental', app: 'slack', ticket };
@@ -127,18 +133,26 @@ describe('OAuth Authorize Flow — a ticket this endpoint does not authorize', (
   }
 
   it('runs an ordinary login where incremental authorization is not enabled', async () => {
-    const ticket = signIncrementalAuthTicket({ sub: 'user-1', appId: 'slack' }, MOCK_SIGNING_SECRET);
+    const scope = slackScope(false);
+    const ticket = signIncrementalAuthTicket(
+      { sub: 'user-1', appId: 'slack', audience: incrementalTicketAudience(scope) },
+      MOCK_SIGNING_SECRET,
+    );
 
-    const pending = await pendingFor(slackScope(false), ticket);
+    const pending = await pendingFor(scope, ticket);
 
     expect(pending?.isIncremental).toBe(false);
     expect(pending?.incrementalSub).toBeUndefined();
   });
 
   it('runs an ordinary login for a ticket naming an app this endpoint does not serve', async () => {
-    const ticket = signIncrementalAuthTicket({ sub: 'user-1', appId: 'billing' }, MOCK_SIGNING_SECRET);
+    const scope = slackScope();
+    const ticket = signIncrementalAuthTicket(
+      { sub: 'user-1', appId: 'billing', audience: incrementalTicketAudience(scope) },
+      MOCK_SIGNING_SECRET,
+    );
 
-    const pending = await pendingFor(slackScope(), ticket);
+    const pending = await pendingFor(scope, ticket);
 
     expect(pending?.isIncremental).toBe(false);
     expect(pending?.incrementalSub).toBeUndefined();
@@ -153,6 +167,15 @@ describe('OAuth Authorize Flow — a ticket this endpoint does not authorize', (
     const pending = await pendingFor(slackScope(), ticket);
 
     expect(pending?.isIncremental).toBe(false);
+  });
+
+  it('runs an ordinary login for a ticket that names no endpoint', async () => {
+    const ticket = signIncrementalAuthTicket({ sub: 'user-1', appId: 'slack' }, MOCK_SIGNING_SECRET);
+
+    const pending = await pendingFor(slackScope(), ticket);
+
+    expect(pending?.isIncremental).toBe(false);
+    expect(pending?.incrementalSub).toBeUndefined();
   });
 
   it('expands the grant for a ticket minted for this endpoint', async () => {

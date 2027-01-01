@@ -1,5 +1,5 @@
 import { openDevTunnel, tunnelProvider } from '../open-tunnel';
-import { publicMcpUrl, tunnelEnv, TunnelSetupError } from '../tunnel';
+import { publicMcpUrl, tunnelEnv, TunnelSetupError, withSecretsNamed } from '../tunnel';
 
 const forward = jest.fn();
 
@@ -58,6 +58,46 @@ describe('frontmcp dev --tunnel (#1575)', () => {
 
     await expect(failure).rejects.toThrow(/ngrok could not open the tunnel: authentication failed/);
     await expect(failure).rejects.not.toThrow(new RegExp(TOKEN));
+  });
+
+  it('names the variable in place of its value when the reason of ngrok quotes a credential', async () => {
+    forward.mockRejectedValue(new Error(`Your authtoken: ${TOKEN}\nAPI key: my-api-key\nERR_NGROK_107`));
+
+    const failure = openDevTunnel(true, { port: 3000 }, { NGROK_AUTHTOKEN: ` ${TOKEN} `, NGROK_API_KEY: 'my-api-key' });
+
+    await expect(failure).rejects.toThrow(
+      new TunnelSetupError(
+        'ngrok could not open the tunnel: Your authtoken: <NGROK_AUTHTOKEN>\nAPI key: <NGROK_API_KEY>\nERR_NGROK_107',
+      ),
+    );
+  });
+
+  it('gives the reason of a failure that is not an Error', async () => {
+    forward.mockRejectedValue(`session closed for ${TOKEN}`);
+
+    await expect(openDevTunnel(true, { port: 3000 }, { NGROK_AUTHTOKEN: TOKEN })).rejects.toThrow(
+      new TunnelSetupError('ngrok could not open the tunnel: session closed for <NGROK_AUTHTOKEN>'),
+    );
+  });
+
+  it('reports a tunnel that does not close in the same way', async () => {
+    const close = jest.fn().mockRejectedValue(new Error(`session of ${TOKEN} is gone`));
+    forward.mockResolvedValue({ url: () => 'https://calm-otter.ngrok.app', close });
+
+    const tunnel = await openDevTunnel(true, { port: 3000 }, { NGROK_AUTHTOKEN: TOKEN });
+
+    await expect(tunnel.close()).rejects.toThrow(
+      new TunnelSetupError('ngrok could not close the tunnel: session of <NGROK_AUTHTOKEN> is gone'),
+    );
+  });
+
+  it('names a variable for each spelling of its value, the longest value first', () => {
+    const env = { LONG: 'abc def"1', SHORT: 'abc', EMPTY: ' ' };
+
+    expect(withSecretsNamed('abc def"1 abc%20def%221 abc def\\"1 abc', ['SHORT', 'LONG', 'EMPTY', 'UNSET'], env)).toBe(
+      '<LONG> <LONG> <LONG> <SHORT>',
+    );
+    expect(withSecretsNamed('the tunnel is at its limit', ['TWO'], { TWO: 'it' })).toBe('the tunnel is at its limit');
   });
 
   it('refuses a provider it does not know, naming the ones it has', () => {

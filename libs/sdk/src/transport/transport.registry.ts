@@ -49,6 +49,7 @@ import {
   type TransportType,
   type TransportTypeBucket,
 } from './transport.types';
+import { UnremovedSessions } from './unremoved-sessions';
 
 /** Backoff bounds for reconnecting a session store that was unreachable at startup. */
 const SESSION_STORE_RETRY_BASE_MS = 1000;
@@ -69,7 +70,7 @@ const MAX_ROUTABLE_SESSION_ID_LENGTH = 4096;
 /** How many sessions a node remembers as ended on every instance, so a repeated DELETE does not ask them again. */
 const MAX_CONFIRMED_ENDS = 10_000;
 
-/** Session protocols that live on one node and can be relayed to it. */
+/** Session protocols: each session lives on one node, can be relayed to it, and has a place in `maxSessions`. */
 const RELAYABLE_TYPES: ReadonlySet<TransportType> = new Set<TransportType>(['streamable-http', 'sse']);
 
 /** Wait for `work`, at most `ms`; its failure is not waited on either. */
@@ -254,7 +255,7 @@ export class TransportService {
   private sessionEndRetryTimer: ReturnType<typeof setTimeout> | undefined;
   private sessionEndRetryAttempt = 0;
 
-  /** The Streamable HTTP sessions held here, by session key, with their last request and end of life. */
+  /** The sessions held here, by session key, with their last request and end of life. */
   private readonly sessionLives = new Map<string, SessionLife>();
   private readonly sessionIdleTimeoutMs: number | undefined;
   private readonly maxSessions: number | undefined;
@@ -262,7 +263,6 @@ export class TransportService {
   private lastSessionSweepAt = 0;
   /** The holders of new sessions that passed the capacity check and are being created, not yet in `sessionLives`. */
   private readonly reservedSessionPlaces = new Set<Pick<SessionLife, 'holder'>>();
-  private warnedOverLimit = false;
 
   /** Sessions this node is recreating from the store, with how many recreations are in flight. */
   private readonly recreatingSessions = new Map<string, number>();
@@ -271,6 +271,8 @@ export class TransportService {
 
   /** Sessions every instance confirmed closed after a DELETE through this one, oldest first. */
   private readonly confirmedEnds = new Set<string>();
+  /** The sessions that ended here and whose stored record the store has not removed. */
+  private readonly unremovedSessions: UnremovedSessions;
   /** The request to the other instances in flight for a session, shared by DELETEs that repeat it meanwhile. */
   private readonly pendingEnds = new Map<string, Promise<void>>();
 
@@ -284,6 +286,7 @@ export class TransportService {
 
   constructor(scope: Scope, persistenceConfig?: false | TransportPersistenceConfigInput, bus?: TransportBus) {
     this.scope = scope;
+    this.unremovedSessions = new UnremovedSessions(scope.logger);
     this.persistenceConfig = persistenceConfig;
     this.distributed = !!bus;
     this.bus = bus;
@@ -504,6 +507,7 @@ export class TransportService {
     this.storedLocalSessions.clear();
     this.lostSessions.clear();
     this.confirmedEnds.clear();
+    await this.unremovedSessions.close(this.sessionStore, this.sessionCheckTimeoutMs);
     await this.teardownSessionStore();
   }
 
@@ -916,6 +920,7 @@ export class TransportService {
     },
   ): Promise<StoredSession | undefined> {
     if (!this.sessionStore || (type !== 'streamable-http' && type !== 'sse')) return undefined;
+    if (this.unremovedSessions.has(sessionId)) return undefined;
 
     const tokenHash = this.sha256(token);
     const stored = await this.sessionStore.get(sessionId);
@@ -1015,8 +1020,7 @@ export class TransportService {
     if (existing) return existing;
 
     // Use mutex to prevent concurrent recreation of the same transport
-    // Use JSON encoding for mutex key (consistent with history key format, handles colons in sessionId)
-    const mutexKey = JSON.stringify({ t: type, h: key.tokenHash, s: sessionId });
+    const mutexKey = this.mutexKeyOf(key);
     const pendingCreation = this.creationMutex.get(mutexKey);
     if (pendingCreation) {
       // Another request is already recreating this transport - wait for it
@@ -1054,10 +1058,14 @@ export class TransportService {
     return (await this.readStoredState(sessionId)) !== 'absent';
   }
 
-  /** Whether the session store holds the session's record now, by a read of its own; `unknown` without an answer. */
+  /**
+   * Whether the session store holds the record of an open session now, by a read of its own; `unknown` without an answer.
+   * One that ended here and whose record the store has not removed is `absent`.
+   */
   private async readStoredState(sessionId: string): Promise<'stored' | 'absent' | 'unknown'> {
     const store = this.sessionStore;
     if (!store) return 'unknown';
+    if (this.unremovedSessions.has(sessionId)) return 'absent';
     try {
       return (await this.raceSessionCheckTimeout(store.exists(sessionId))) ? 'stored' : 'absent';
     } catch {
@@ -1132,7 +1140,7 @@ export class TransportService {
     const defaultTtlMs = this.getDefaultTtlMs();
 
     // Create new transport, within the same session limit as a new session
-    const releasePlace = key.type === 'streamable-http' ? await this.reserveSessionPlace(holder) : undefined;
+    const releasePlace = RELAYABLE_TYPES.has(key.type) ? await this.reserveSessionPlace(holder) : undefined;
     let transporter: LocalTransporter;
     try {
       transporter = await this.newLocalTransporter(key, res, () =>
@@ -1212,8 +1220,7 @@ export class TransportService {
     if (existing) return existing;
 
     // Use mutex to prevent concurrent creation of the same transport
-    // Use JSON encoding for mutex key (consistent with history key format, handles colons in sessionId)
-    const mutexKey = JSON.stringify({ t: type, h: key.tokenHash, s: sessionId });
+    const mutexKey = this.mutexKeyOf(key);
     const pendingCreation = this.creationMutex.get(mutexKey);
     if (pendingCreation) {
       // Another request is already creating this transport - wait for it
@@ -1248,7 +1255,7 @@ export class TransportService {
     const sessionStore = this.sessionStore;
     const defaultTtlMs = this.getDefaultTtlMs();
 
-    const releasePlace = type === 'streamable-http' ? await this.reserveSessionPlace(holder) : undefined;
+    const releasePlace = RELAYABLE_TYPES.has(type) ? await this.reserveSessionPlace(holder) : undefined;
     let transporter: LocalTransporter;
     try {
       transporter = await this.newLocalTransporter(key, res, () =>
@@ -1308,7 +1315,8 @@ export class TransportService {
       this.bus.revoke(key).catch(() => void 0);
     }
     if (sessionStore && !this.relinquishing.has(sessionId)) {
-      sessionStore.delete(sessionId).catch(() => void 0);
+      // A store that refuses is logged there, and asked again
+      this.unremovedSessions.remove(sessionStore, sessionId).catch(() => void 0);
     }
   }
 
@@ -1392,7 +1400,7 @@ export class TransportService {
    * Delete a session's stored record, as when its client ends it with DELETE (#713). Without
    * this a record whose transport is not live here (after a restart or a takeover) would bring
    * the deleted session back. A store failure is logged and rethrown, so the DELETE fails
-   * instead of confirming a termination that did not persist; so does a Redis or Upstash store not reached yet.
+   * instead of confirming a termination that did not persist, and the removal is tried again; so does a Redis or Upstash store not reached yet.
    */
   async deleteStoredSession(sessionId: string): Promise<void> {
     if (!this.sessionStore) {
@@ -1406,7 +1414,7 @@ export class TransportService {
       );
     }
     try {
-      await this.sessionStore.delete(sessionId);
+      await this.unremovedSessions.remove(this.sessionStore, sessionId);
     } catch (err) {
       this.scope.logger.warn(`[TransportService] Failed to delete session from ${this.sessionStoreLabel()}`, {
         sessionId: sessionId.slice(0, 20),
@@ -1543,7 +1551,29 @@ export class TransportService {
     return this.lookupLocal(this.keyOf(type, token, sessionId)) !== undefined;
   }
 
-  /** The number of Streamable HTTP sessions this server holds in memory. */
+  /** Whether this node holds a transport for the session, or another request is waiting for the one it makes. */
+  hasOrMakesTransporter(type: TransportType, token: string, sessionId: string): boolean {
+    const isBeingMade = this.creationMutex.has(this.mutexKeyOf(this.keyOf(type, token, sessionId)));
+    return isBeingMade || this.hasLocalTransporter(type, token, sessionId);
+  }
+
+  /** The key of a transport in `creationMutex`: JSON, as in the history, since a session id can have a colon. */
+  private mutexKeyOf({ type, tokenHash, sessionId }: TransportKey): string {
+    return JSON.stringify({ t: type, h: tokenHash, s: sessionId });
+  }
+
+  /**
+   * Whether the session of an id is open: this instance holds its transport, or the session store its record. The id of
+   * a session that ended, expired or was released names none, however long ago that was. A store that does not answer
+   * counts as one without the record.
+   */
+  async isSessionOpen(token: string, sessionId: string): Promise<boolean> {
+    if (this.scope.notifications.isSessionTerminated(sessionId)) return false;
+    const isHeldHere = [...RELAYABLE_TYPES].some((type) => this.hasLocalTransporter(type, token, sessionId));
+    return isHeldHere ? this.holdsLocalSession(sessionId) : (await this.readStoredState(sessionId)) === 'stored';
+  }
+
+  /** The number of sessions this server holds in memory, legacy SSE ones included. */
   get sessionCount(): number {
     return this.sessionLives.size;
   }
@@ -1722,17 +1752,6 @@ export class TransportService {
     return tokenBucket.get(key.sessionId);
   }
 
-  /** SSE sessions are not refused at the limit: each ends with its stream, and clients rely on opening one. */
-  private warnOfSessionsOverLimit(): void {
-    if (this.warnedOverLimit || this.maxSessions === undefined || this.localSessionIds.size <= this.maxSessions) return;
-    this.warnedOverLimit = true;
-    this.scope.logger.warn(
-      `[TransportService] The server has more than ${this.maxSessions} sessions with those of legacy SSE clients, which ` +
-        '`transport.sessions.maxSessions` does not limit. Limit the open connections in front of the server, or turn ' +
-        'legacy SSE off (`transport.protocol.sse: false`).',
-    );
-  }
-
   private insertLocal(key: TransportKey, t: Transporter, holder: string): void {
     const typeBucket = this.ensureTypeBucket(key.type);
     const tokenBucket = this.ensureTokenBucket(typeBucket, key.tokenHash);
@@ -1744,8 +1763,8 @@ export class TransportService {
       }
     }
     tokenBucket.set(key.sessionId, t);
-    if (key.type === 'streamable-http') this.trackSession(key, holder);
-    if (key.type === 'sse') this.warnOfSessionsOverLimit();
+    this.unremovedSessions.forget(key.sessionId);
+    if (RELAYABLE_TYPES.has(key.type)) this.trackSession(key, holder);
     const generation = this.distributed ? this.scope.haManager?.livenessGeneration() : undefined;
     if (generation !== undefined) this.ownershipGeneration.set(key.sessionId, generation);
 

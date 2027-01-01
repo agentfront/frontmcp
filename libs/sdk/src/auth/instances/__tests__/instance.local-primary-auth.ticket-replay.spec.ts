@@ -101,10 +101,8 @@ describe('LocalPrimaryAuth.claimIncrementalTicket', () => {
     await expect(auth.claimIncrementalTicket('jti-down', TTL_MS)).resolves.toBe(false);
   });
 
-  it('falls back to an in-memory guard when the backend has no conditional write', async () => {
-    // Cloudflare KV raises StorageNotSupportedError for a conditional set.
-    // Rejecting every ticket there would disable incremental auth silently, so
-    // the guard degrades to per-instance single use instead.
+  it('takes nothing on a store without a conditional write', async () => {
+    // Cloudflare KV raises StorageNotSupportedError for a conditional set; the server refuses to start on such a store
     const { StorageNotSupportedError } = await import('@frontmcp/utils');
     const auth = await makeAuth();
     (auth as unknown as { ticketReplayStorage: Promise<unknown> }).ticketReplayStorage = Promise.resolve({
@@ -114,7 +112,6 @@ describe('LocalPrimaryAuth.claimIncrementalTicket', () => {
       get: async () => null,
     });
 
-    await expect(auth.claimIncrementalTicket('jti-kv', TTL_MS)).resolves.toBe(true);
     await expect(auth.claimIncrementalTicket('jti-kv', TTL_MS)).resolves.toBe(false);
   });
 });

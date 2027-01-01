@@ -23,6 +23,7 @@ const ABAC_OPERATORS: ReadonlySet<AbacOperator> = new Set<AbacOperator>([
   'startsWith',
   'endsWith',
   'exists',
+  'empty',
   'matches',
 ]);
 
@@ -116,8 +117,8 @@ const OPERATOR_VALUES: Partial<Record<AbacOperator, { accepts: (value: unknown) 
 function checkConditionValue(op: AbacOperator, condition: Record<string, unknown>, path: string): string[] {
   const value = condition['value'];
   if (value === undefined) return [`${path} is missing`];
-  if (op === 'exists') {
-    return typeof value === 'boolean' ? [] : [`${path} must be true or false for "exists"`];
+  if (op === 'exists' || op === 'empty') {
+    return typeof value === 'boolean' ? [] : [`${path} must be true or false for "${op}"`];
   }
   if (op === 'matches' && isValueReference(value) && 'fromInput' in value) {
     return [`${path} cannot come from the input for "matches": write the pattern, or read it from a claim`];

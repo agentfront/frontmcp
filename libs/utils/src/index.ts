@@ -82,6 +82,7 @@ export {
   fetchWithoutRedirect,
   isRedirectResponse,
   pinnedFetch,
+  comparableHostname,
   validateOutboundUrl,
   sendOutboundRequest,
   outboundFailureCategory,
@@ -149,6 +150,7 @@ export type {
   FileWatchEvent,
   FileWatchEventType,
   ReplaceableDirectorySync,
+  TrustedOwnersSync,
   WatchFilesOptions,
 } from './fs';
 
@@ -240,6 +242,7 @@ export { safeStringify, canonicalJson } from './serialization';
 
 // YAML loading with js-yaml 4's defaults kept on js-yaml 5
 export { loadYaml, loadAllYaml, dumpYaml, type LoadYamlOptions, type DumpYamlOptions } from './yaml/yaml';
+export { repeatProblem, YAML_REPEAT_LIMITS, type RepeatLimits } from './yaml/repeated-values';
 
 // Crypto utilities (cross-platform: Node.js and browser)
 // Includes: core crypto, encrypted blobs, PKCE (RFC 7636), secret persistence

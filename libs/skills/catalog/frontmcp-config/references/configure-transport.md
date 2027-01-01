@@ -174,7 +174,8 @@ It covers the Streamable HTTP `POST` response stream and the standalone `GET` st
 
 ## Session Limits
 
-A Streamable HTTP session holds a transport and an MCP server in the memory of the process that serves it.
+A session, of a Streamable HTTP or a legacy SSE client, holds a transport and an MCP server in the memory of the
+process that serves it.
 `transport.sessions` bounds how long and how many:
 
 ```typescript
@@ -192,6 +193,8 @@ transport: {
   stream, or runs a long tool call, is never idle.
 - A public-mode session is released when its `auth.sessionTtl` ends, as its id stops resuming it then.
 - An `initialize` the server refuses (invalid params) keeps no session.
+- A legacy SSE session lasts as long as its `GET /sse` stream and counts towards `maxSessions` like any other (since
+  2.0). Opening a stream past the limit follows the rules below, and is answered `503` where an `initialize` is.
 - A new session past `maxSessions` releases one of the caller who holds the most sessions, or of the caller who opens
   it when they hold as many: the one unused the longest. A signed-in user is one caller (per tenant, with
   `auth.tenant`), with every token and client of theirs; everyone else is one caller together. When all of those
@@ -234,6 +237,8 @@ RFC 6749 `{ error, error_description }`, and health and custom `http.routes` kee
 | No session id on a request other than `initialize`            | 400 (`missingSessionStatus`) | `-32600`     | `SESSION_NOT_INITIALIZED`              |
 | A session the server does not hold (`POST`, `GET`, `DELETE`)  | 404                          | `-32600`     | `SESSION_NOT_FOUND`                    |
 | `GET` / `DELETE` under protocol 2026-07-28                    | 405 + `Allow: POST`          | `-32600`     | `METHOD_NOT_ALLOWED`                   |
+| Another method on `/sse` (`GET`) or `/message` (`POST`)       | 405 + `Allow`                | `-32600`     | `METHOD_NOT_ALLOWED`                   |
+| `GET /sse` naming a session whose stream is open              | 409                          | `-32600`     | `SESSION_STREAM_OPEN`                  |
 | Session owner unreachable (distributed)                       | 503 + `Retry-After`          | `-32603`     | `SESSION_OWNER_UNREACHABLE`            |
 | Rate-limit store unreachable                                  | 503 + `Retry-After`          | `-32603`     | `GUARD_STORAGE_UNAVAILABLE`            |
 | `DELETE` not confirmed by every instance                      | 503 + `Retry-After`          | `-32603`     | `SESSION_END_UNCONFIRMED`              |

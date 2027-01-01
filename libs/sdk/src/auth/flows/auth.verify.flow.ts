@@ -44,6 +44,7 @@ import { scopesFromClaims } from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { refusedTokenDescription } from '../../common/utils/workload-owner.utils';
+import { errorMessageForLog } from '../../logger/request-text';
 import { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 import { transparentTokenAudiences, type TransparentAudienceOptions } from '../transparent-audience';
 
@@ -353,7 +354,7 @@ export default class AuthVerifyFlow extends FlowBase<typeof name> {
     }
 
     if (!verifyResult.ok) {
-      this.logger.warn(`Token verification failed: ${verifyResult.error}`);
+      this.logger.warn(`Token verification failed: ${errorMessageForLog(verifyResult.error)}`);
       this.respond({
         kind: 'unauthorized',
         wwwAuthenticateHeader: buildInvalidTokenHeader(prmUrl, verifyResult.error),
@@ -376,7 +377,7 @@ export default class AuthVerifyFlow extends FlowBase<typeof name> {
     });
 
     if (!audResult.valid) {
-      this.logger.warn(`Audience validation failed: ${audResult.error}`);
+      this.logger.warn(`Audience validation failed: ${errorMessageForLog(audResult.error)}`);
       this.respond({
         kind: 'unauthorized',
         wwwAuthenticateHeader: buildInvalidTokenHeader(prmUrl, audResult.error),

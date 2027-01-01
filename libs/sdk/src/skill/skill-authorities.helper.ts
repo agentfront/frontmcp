@@ -24,11 +24,10 @@
 
 import { AuthorityDeniedError, resolveRequiredScopes } from '@frontmcp/auth';
 
-import { assertAppGranted, isAppGranted } from '../auth/app-grant';
+import { appIdOfEntry, assertAppGranted, isAppGranted } from '../auth/app-grant';
 import { AUTHORITIES_NOT_CONFIGURED } from '../builtin/authorities/authorities-not-configured';
 import type { FrontMcpLogger, ScopeEntry, SkillEntry } from '../common';
 import { isListedByAuthorities } from '../surface/entry-authorized';
-import { appOwnerIdOf } from '../utils/lineage.utils';
 import { SkillInstance } from './skill.instance';
 import { isSameSkill } from './skill.utils';
 
@@ -42,7 +41,8 @@ type AuthoritiesScopeView = Pick<
   | 'auth'
   | 'fullPath'
   | 'skills'
-> & { readonly logger?: Pick<FrontMcpLogger, 'warn'> };
+> &
+  Partial<Pick<ScopeEntry, 'providers'>> & { readonly logger?: Pick<FrontMcpLogger, 'warn'> };
 
 /**
  * Normalise the request AuthInfo so the authorities context builder can read
@@ -75,9 +75,9 @@ export function getSkillAuthorities(skill: SkillEntry): import('@frontmcp/auth')
   return authorities as import('@frontmcp/auth').AuthoritiesMetadata | undefined;
 }
 
-/** The app a skill belongs to; none for a skill an external provider serves. */
+/** The app a skill belongs to: its own, or that of the plugin that registered it; none for an external provider's. */
 function appIdOf(scope: AuthoritiesScopeView, skill: SkillEntry): string | undefined {
-  return appOwnerIdOf(scope.skills?.lineageOf?.(skill) ?? [], skill.owner);
+  return appIdOfEntry(scope as Pick<ScopeEntry, 'apps' | 'providers'>, skill, scope.skills?.lineageOf?.(skill));
 }
 
 /**
@@ -206,4 +206,31 @@ export async function filterSkillsByAuthorities<T extends SkillEntry>(
   );
 
   return skills.filter((_, i) => grants[i]);
+}
+
+/**
+ * The skills of `skills` that the server serves this caller, in their order: `'list'` as `skills/list` does, `'load'` as
+ * `skills/load` does. A skill of an app the caller's token was not granted, and one whose `authorities` refuse the
+ * caller, is left out of both; the `skills:filter` flow is not run.
+ *
+ * Exported for FrontMCP's own plugins that read the skill registry themselves: its signature can change in a minor
+ * release.
+ */
+export async function skillsServedTo<T extends SkillEntry>(
+  scope: AuthoritiesScopeView,
+  skills: readonly T[],
+  authInfo: unknown,
+  shownFor: 'list' | 'load',
+): Promise<T[]> {
+  const caller = (authInfo ?? {}) as Record<string, unknown>;
+  if (shownFor === 'list') return filterSkillsByAuthorities(scope, skills, caller);
+  const isServed = await Promise.all(
+    skills.map((skill) =>
+      assertSkillAuthorized(scope, skill, caller).then(
+        () => true,
+        () => false,
+      ),
+    ),
+  );
+  return skills.filter((_, index) => isServed[index]);
 }

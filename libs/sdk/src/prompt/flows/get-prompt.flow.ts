@@ -45,6 +45,7 @@ import { shortenZodMessage } from '../../errors/validation-issues';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
 import { hooksBoundTo } from '../../hooks/hooks.utils';
+import { requestTextForLog } from '../../logger/request-text';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
 import { assertEntryEnabled, switchesOf } from '../../surface';
 import { appOwnerIdOf } from '../../utils/lineage.utils';
@@ -247,7 +248,7 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
     this.logger.verbose('findPrompt:start');
 
     const { name } = this.state.required.input;
-    this.logger.verbose(`findPrompt: looking for prompt with name "${name}"`);
+    this.logger.verbose(`findPrompt: looking for prompt with name "${requestTextForLog(name)}"`);
 
     let found = resolvedPrompts.find(this.rawInput, name, () => lookupPrompt(this.scope.prompts, name));
 
@@ -255,7 +256,7 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
       // Throws when the prompt is of a remote app this person could not be signed in at
       found = await findPersonPrompt(this.scope, name, this.state.authInfo);
       if (!found) {
-        this.logger.warn(`findPrompt: prompt "${name}" not found`);
+        this.logger.warn(`findPrompt: prompt "${requestTextForLog(name)}" not found`);
         throw new PromptNotFoundError(name);
       }
     }
@@ -267,11 +268,11 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
     const callSurface = callSurfaceOf(this.input.ctx);
     const availability = availabilityForCall(availableWhen, callSurface);
     if (availability === 'not-offered') {
-      this.logger.warn(`findPrompt: prompt "${name}" is not offered on surface "${callSurface}"`);
+      this.logger.warn(`findPrompt: prompt "${requestTextForLog(name)}" is not offered on surface "${callSurface}"`);
       throw new PromptNotFoundError(name);
     }
     if (availability === 'unavailable') {
-      this.logger.warn(`findPrompt: prompt "${name}" is unavailable in this environment`);
+      this.logger.warn(`findPrompt: prompt "${requestTextForLog(name)}" is unavailable in this environment`);
       throw entryUnavailableError('Prompt', name, availableWhen, callSurface);
     }
 
