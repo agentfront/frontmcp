@@ -412,6 +412,38 @@ describe('ResourceRegistry', () => {
       expect(registry.findResourceForUri('files://my%20report')?.instance.name).toBe('spaced');
     });
 
+    it('finds a static resource under the longest spelling of its URI, and none under a longer one', async () => {
+      const name = '\u20ac'.repeat(50);
+
+      @Resource({ name: 'prices', uri: `x://${name}` })
+      class Prices {
+        async execute() {
+          return { text: 'prices' };
+        }
+      }
+
+      const registry = new ResourceRegistry(createMockProviderRegistry(), [Prices], createMockOwner());
+      await registry.ready;
+
+      expect(registry.findResourceForUri(`X://${encodeURIComponent(name)}`)?.instance.name).toBe('prices');
+      expect(registry.findResourceForUri(`X://${encodeURIComponent(name)}${'%61'.repeat(1_000)}`)).toBeUndefined();
+    });
+
+    it('finds a static resource whose URI has a zero-width character under its encoded spelling', async () => {
+      @Resource({ name: 'marked', uri: 'files://\ufeffreport' })
+      class Marked {
+        async execute() {
+          return { text: 'marked' };
+        }
+      }
+
+      const registry = new ResourceRegistry(createMockProviderRegistry(), [Marked], createMockOwner());
+      await registry.ready;
+
+      expect(registry.findResourceForUri('files://%EF%BB%BFreport')?.instance.name).toBe('marked');
+      expect(registry.findResourceForUri('FILES://report')).toBeUndefined();
+    });
+
     it('keeps an encoded delimiter apart from the delimiter itself', async () => {
       @Resource({ name: 'nested', uri: 'files://host/a/b' })
       class Nested {

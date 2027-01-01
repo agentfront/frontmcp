@@ -43,7 +43,10 @@ import {
 /** The characters whose percent-encoding means something else than the character itself (RFC 3986), and `%`. */
 const RESERVED_URI_CHARACTERS = new Set(":/?#[]@!$&'()*+,;=%");
 
-const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+/** The most characters that a URI has for each one of its decoded form: three bytes of UTF-8, each as `%XX`. */
+const MAX_ENCODED_LENGTH = 9;
 
 /** Whether `text` is two hexadecimal digits. */
 function isHexPair(text: string): boolean {
@@ -109,6 +112,7 @@ export default class ResourceRegistry extends RegistryAbstract<
   private byName = new Map<string, IndexedResource[]>(); // baseName -> rows
   private byUri = new Map<string, IndexedResource>(); // uri -> row (static resources)
   private byDecodedUri = new Map<string, IndexedResource>(); // decoded uri -> row (static resources)
+  private longestDecodedUri = 0;
   private byUriTemplate = new Map<string, IndexedResource>(); // uriTemplate -> row (templates)
   private templatesInServingOrder: IndexedResource[] = [];
   private byOwnerAndName = new Map<string, IndexedResource>(); // "ownerKey:name" -> row
@@ -405,6 +409,7 @@ export default class ResourceRegistry extends RegistryAbstract<
 
   /** Find a resource whose URI is the same as this one once both are decoded. */
   private findByDecodedUri(uri: string): ResourceEntry | undefined {
+    if (uri.length > this.longestDecodedUri * MAX_ENCODED_LENGTH) return undefined;
     const decoded = decodedUriOf(uri);
     return decoded === undefined ? undefined : this.byDecodedUri.get(decoded)?.instance;
   }
@@ -495,6 +500,7 @@ export default class ResourceRegistry extends RegistryAbstract<
     this.byName.clear();
     this.byUri.clear();
     this.byDecodedUri.clear();
+    this.longestDecodedUri = 0;
     this.byUriTemplate.clear();
     this.byOwnerAndName.clear();
     this.byOwner.clear();
@@ -526,7 +532,9 @@ export default class ResourceRegistry extends RegistryAbstract<
       if (!served) uriIndex.set(uriKey, r);
       else if (served.instance !== r.instance) this.warnDuplicateUri(uriKey, served, r);
       const decoded = r.isTemplate ? undefined : decodedUriOf(uriKey);
-      if (decoded !== undefined && !this.byDecodedUri.has(decoded)) this.byDecodedUri.set(decoded, served ?? r);
+      if (decoded === undefined || this.byDecodedUri.has(decoded)) continue;
+      this.byDecodedUri.set(decoded, served ?? r);
+      this.longestDecodedUri = Math.max(this.longestDecodedUri, decoded.length);
     }
   }
 
