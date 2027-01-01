@@ -5,9 +5,9 @@ import { findScriptPolicyIssues } from '../security/script-policy';
 const PRESETS: CodeCallVmPreset[] = ['locked_down', 'secure', 'balanced', 'experimental'];
 
 const SCRIPTS = [
-  ['Reflect', 'return Reflect.ownKeys({ id: 1 });'],
-  ['Proxy', 'const wrapped = new Proxy({}, {});\nreturn wrapped;'],
-  ['globalThis', "return globalThis['JSON'];"],
+  ['Reflect', 'return Reflect.ownKeys({ id: 1 });', 'use Object.keys(value) and value[key]'],
+  ['Proxy', 'const wrapped = new Proxy({}, {});\nreturn wrapped;', 'use a plain object'],
+  ['globalThis', "return globalThis['JSON'];", 'use names declared with const or let'],
 ] as const;
 
 const EMPTY_LISTS = { allowLoops: true, disabledBuiltins: [], disabledGlobals: [], allowConsole: true };
@@ -30,17 +30,20 @@ describe('findScriptPolicyIssues and Reflect, Proxy and globalThis', () => {
     });
   });
 
-  it.each(SCRIPTS)('refuses a script that names %s when the disabled lists leave it out', async (name, script) => {
-    expect(await messagesFor(script, EMPTY_LISTS)).toEqual([
-      `DISALLOWED_IDENTIFIER: ${name} is not available in CodeCall scripts`,
-    ]);
-  });
+  it.each(SCRIPTS)(
+    'refuses a script that names %s when the disabled lists leave it out',
+    async (name, script, instead) => {
+      expect(await messagesFor(script, EMPTY_LISTS)).toEqual([
+        `DISALLOWED_IDENTIFIER: ${name} is not available in CodeCall scripts; ${instead}`,
+      ]);
+    },
+  );
 
   it('reports one issue, with the message of the list, when a disabled list names Reflect too', async () => {
     const options = { ...EMPTY_LISTS, disabledGlobals: ['Reflect'] };
 
     expect(await messagesFor('return Reflect.ownKeys({ id: 1 });', options)).toEqual([
-      'DISALLOWED_IDENTIFIER: Reflect is disabled by vm.disabledGlobals',
+      'DISALLOWED_IDENTIFIER: Reflect is disabled by vm.disabledGlobals; use Object.keys(value) and value[key]',
     ]);
   });
 
@@ -48,10 +51,39 @@ describe('findScriptPolicyIssues and Reflect, Proxy and globalThis', () => {
     const script = 'const Reflect = 1;\nconst read = (Proxy) => Proxy;\nreturn read(Reflect);';
 
     expect(await messagesFor(script, EMPTY_LISTS)).toEqual([
-      'DISALLOWED_IDENTIFIER: Reflect is not available in CodeCall scripts',
-      'DISALLOWED_IDENTIFIER: Proxy is not available in CodeCall scripts',
-      'DISALLOWED_IDENTIFIER: Proxy is not available in CodeCall scripts',
-      'DISALLOWED_IDENTIFIER: Reflect is not available in CodeCall scripts',
+      'DISALLOWED_IDENTIFIER: Reflect is not available in CodeCall scripts; use Object.keys(value) and value[key]',
+      'DISALLOWED_IDENTIFIER: Proxy is not available in CodeCall scripts; use a plain object',
+      'DISALLOWED_IDENTIFIER: Proxy is not available in CodeCall scripts; use a plain object',
+      'DISALLOWED_IDENTIFIER: Reflect is not available in CodeCall scripts; use Object.keys(value) and value[key]',
+    ]);
+  });
+});
+
+describe('findScriptPolicyIssues and what to use instead', () => {
+  it.each([
+    ['require', "return require('fs');", 'a script reaches what is outside it with callTool(name, args)'],
+    [
+      'fetch',
+      "return await fetch('https://example.com');",
+      'a script reaches what is outside it with callTool(name, args)',
+    ],
+    ['setTimeout', 'setTimeout(() => 1, 10);\nreturn 1;', 'a script has no timers, so await its calls'],
+    ['eval', "return eval('1 + 1');", 'write the code in the script, with arrow functions'],
+  ])('says what to use instead of %s, which a preset disables', async (name, script, instead) => {
+    const [message] = await messagesFor(script, resolveVmOptions({ preset: 'secure' }));
+
+    expect(message).toMatch(
+      new RegExp(`^DISALLOWED_IDENTIFIER: ${name} is disabled by vm\\.disabled(Globals|Builtins); `),
+    );
+    expect(message.endsWith(`; ${instead}`)).toBe(true);
+  });
+
+  it('names the loops a script may use in the refusal of a while loop, with vm.allowLoops too', async () => {
+    const script =
+      'let count = 0;\nwhile (count < 3) { count++; }\nfor (let i = 0; i < 3; i++) { count++; }\nreturn count;';
+
+    expect(await messagesFor(script, EMPTY_LISTS)).toEqual([
+      'FORBIDDEN_LOOP: Only for and for-of loops are allowed (while loop)',
     ]);
   });
 });

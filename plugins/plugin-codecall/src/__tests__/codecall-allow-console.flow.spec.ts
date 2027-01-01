@@ -107,7 +107,7 @@ describe('vm.allowConsole: true', () => {
     const execute = tools.tools.find((tool) => tool.name === 'codecall.execute');
 
     expect(execute?.description).toContain('LOGGING: console.log/info/warn/error/debug');
-    expect(execute?.description).not.toContain('console (use mcpLog)');
+    expect(execute?.description).not.toContain('console (use mcpLog');
   });
 
   it("enforces the sandbox's console call limit and the server's lines per second", async () => {

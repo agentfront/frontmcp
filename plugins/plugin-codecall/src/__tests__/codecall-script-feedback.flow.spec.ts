@@ -111,6 +111,15 @@ describe.each(['node-vm', 'interpreter'] as const)('codecall.execute feedback on
     expect(outcome.error?.['message']).toContain(`${name} is not available in AgentScript; ${alternative}`);
   });
 
+  it('refuses a regex literal with what to use instead', async () => {
+    const outcome = await server.run("return 'INV-1000'.replace(/[^0-9]/g, '');");
+
+    expect(outcome.status).toBe('illegal_access');
+    expect(outcome.error?.['message']).toMatch(
+      /Regex literals are blocked .*; use string methods such as includes, startsWith, split and replaceAll$/,
+    );
+  });
+
   it('runs a script with Set, Map, and an Error it throws and catches', async () => {
     const outcome = await server.run(
       "const seen = new Set(['a', 'b', 'a']);\nconst totals = new Map([['k', 1]]);\n" +

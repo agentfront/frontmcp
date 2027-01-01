@@ -10,6 +10,7 @@ interface RunAnswer {
   status: string;
   runId?: string;
   result?: unknown;
+  reason?: string;
   approval?: { id: string; toolName?: string };
   paused?: { call: { position: number; tool: string }; expiresAt: string };
   calls?: number;
@@ -66,6 +67,21 @@ test.describe('CodeCall pause and resume E2E', () => {
     const offboarded = await mcp.tools.call('codecall.invoke', { tool: 'users-get', input: { id: 'user-3' } });
     expect(offboarded.json<{ user: unknown }>().user).toBeNull();
     expect(await mcp.tools.call('codecall.resume', { runId: paused.runId })).toBeError();
+  });
+
+  test('says in the paused answer which call did not run and how to resume, and resumes by what it says', async ({
+    mcp,
+  }) => {
+    const { reason = '', approval } = (
+      await mcp.tools.call('codecall.execute', { script: scriptOffboarding(7, 'explain-e2e') })
+    ).json<RunAnswer>();
+
+    expect(reason).toContain('The run is paused before call 3, "users-offboard", which did not run.');
+    const [, runId] = /After the approval, call codecall\.resume with "runId": "([^"]+)"/.exec(reason) ?? [];
+    expect(runId).toBeDefined();
+
+    await mcp.tools.call('approvals-grant', { id: approval?.id });
+    expect((await mcp.tools.call('codecall.resume', { runId })).json<RunAnswer>().status).toBe('ok');
   });
 
   test('keeps a resumed run that needs a credential paused at that call, and a later resume runs no earlier call again', async ({

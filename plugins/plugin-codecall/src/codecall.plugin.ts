@@ -366,13 +366,10 @@ export default class CodeCallPlugin extends DynamicPlugin<CodeCallPluginOptions,
     const pausing = config.runs.enabled && config.runs.resume;
     Reflect.defineMetadata(
       FrontMcpToolTokens.description,
-      buildExecuteToolDescription(
-        config.resolvedVm,
-        config.review !== undefined,
-        config.keep.enabled ? config.keep.ttlSeconds : undefined,
-        config.budgets !== undefined,
-        pausing,
-      ),
+      buildExecuteToolDescription(config.resolvedVm, {
+        keepTtlSeconds: config.keep.enabled ? config.keep.ttlSeconds : undefined,
+        reviewed: config.review !== undefined,
+      }),
       ConfiguredExecuteTool,
     );
     return [
