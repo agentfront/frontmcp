@@ -77,6 +77,7 @@ export class RequestSpanProcessor implements SpanProcessor {
       bodyOf: (spans) => `{"resourceSpans":[{"resource":${resource},"scopeSpans":[${spans.join(',')}]}]}`,
     });
     this.queue = new RequestExportQueue({
+      name: 'OtlpTraces',
       request,
       send: (spans) => collector.send(spans),
       maxRecords: MAX_SPANS,

@@ -87,7 +87,7 @@ Set `OTEL_EXPORTER_OTLP_ENDPOINT` in `[vars]`, and the collector's key with `npx
 - **Each request sends its own spans** in one `POST` of OTLP/JSON, 0.1 to 0.2 seconds after the last one ended, through the platform's `waitUntil`: the client does not wait. A request that goes on for long sends what it has every 5 seconds, or at 512 spans.
 - **A collector that is down costs no call.** An export may take 10 seconds, or less with `OTEL_EXPORTER_OTLP_TIMEOUT` (milliseconds). When the collector was not reached, redirects, or answers `408`, `429`, `502`, `503` or `504`, the spans go with a later request: after 5 seconds, or after the wait its `Retry-After` names, a minute at most. After any other refusal they are dropped. An isolate keeps up to 2,048 spans and 8 million characters, drops the oldest beyond that, and loses what it holds when Cloudflare ends it.
 - **Each export is a subrequest**, one for spans and one for an `otlp` log sink, and counts toward the limit of the Worker's plan.
-- **An export has a limited size**: one span, or several of up to a million characters together. A text in it (a name, an attribute, an error's stack) has up to 32,768 characters. After a `413` the spans go in smaller exports, so that only a span that is too large by itself is dropped.
+- **An export has a limited size**: one span, or several of up to a million characters together. A text in it has up to 32,768 characters. After a `413` the spans go in smaller exports, so that only a span that is too large by itself is dropped.
 - The endpoint needs its scheme, `http://` or `https://`: without it the server logs a warning and exports no traces.
 - `OTEL_EXPORTER_OTLP_PROTOCOL` and `_COMPRESSION` have no effect there, and neither does `setupOTel()`, which needs Node.js.
 
@@ -131,6 +131,8 @@ HTTP Server Span: "POST /mcp"
   │
   └── event: stage.finalize
 ```
+
+A span shows the start of a long text, with its full length behind it: up to 200 characters of its own name, 4,000 of the name or URI of a tool, prompt or resource and of an error's message and stack, and 32,768 of another attribute that the instrumentation sets. What your code sets with `this.telemetry` stays as it is, except for the errors it records.
 
 ## Fine-Grained Control
 

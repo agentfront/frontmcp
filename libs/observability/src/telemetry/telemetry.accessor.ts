@@ -43,6 +43,7 @@ import {
 } from '@opentelemetry/api';
 
 import { FrontMcpAttributes, McpAttributes } from '../otel/otel.types';
+import { endSpanError, failSpan } from '../otel/spans/span.utils';
 import { createOTelContextFromTrace, type TraceContextLike } from '../otel/trace-context-bridge';
 import { ACTIVE_OTEL_CTX_KEY, ACTIVE_SPAN_KEY, sessionTracingId } from '../plugin/observability.hooks';
 import { createCounter, type TelemetryCounter } from './telemetry.counters';
@@ -88,8 +89,7 @@ export class TelemetrySpan {
 
   /** Record an error on this span */
   recordError(error: Error): this {
-    this.span.recordException(error);
-    this.span.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
+    failSpan(this.span, error);
     this.hasError = true;
     return this;
   }
@@ -104,10 +104,7 @@ export class TelemetrySpan {
 
   /** End the span with error */
   endWithError(error: Error | string): void {
-    const msg = typeof error === 'string' ? error : error.message;
-    if (error instanceof Error) this.span.recordException(error);
-    this.span.setStatus({ code: SpanStatusCode.ERROR, message: msg });
-    this.span.end();
+    endSpanError(this.span, error);
   }
 
   /** Start a span under this one. You MUST call `end()` or `endWithError()` on it. */

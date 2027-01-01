@@ -22,7 +22,6 @@
 import {
   context as otelContext,
   SpanKind,
-  SpanStatusCode,
   trace,
   type Context as OTelContext,
   type Span,
@@ -37,7 +36,7 @@ import {
   toMcpError,
   type HookObserver,
 } from '@frontmcp/sdk';
-import { redactSecrets, sha256Hex } from '@frontmcp/utils';
+import { sha256Hex } from '@frontmcp/utils';
 
 import { FrontMcpAttributes, McpAttributes, type TracingOptions } from '../otel/otel.types';
 import { setAuthResult, startAuthSpan } from '../otel/spans/auth.span';
@@ -47,7 +46,7 @@ import { setHttpResponseStatus, startHttpServerSpan } from '../otel/spans/http-s
 import { startPromptSpan } from '../otel/spans/prompt.span';
 import { startResourceSpan } from '../otel/spans/resource.span';
 import { startRpcSpan } from '../otel/spans/rpc.span';
-import { endSpanError, endSpanOk, startSpan } from '../otel/spans/span.utils';
+import { endSpanError, endSpanOk, failSpan, startSpan } from '../otel/spans/span.utils';
 import { emitStartupReport, type StartupTelemetryData } from '../otel/spans/startup.span';
 import { startToolSpan } from '../otel/spans/tool.span';
 import { setTransportRequestType, startTransportSpan } from '../otel/spans/transport.span';
@@ -209,15 +208,8 @@ export function flowFailureOf(flowError: unknown): FlowFailure {
 
 /** Ends a span of a failed flow with status ERROR and an `exception` event of the failure, `redacted` left out of both. */
 function endFailedSpan(span: Span, flowError: unknown, redacted: readonly string[] = []): void {
-  const failure = flowFailureOf(flowError);
-  const message = redactSecrets(failure.message, redacted) as string;
-  span.setStatus({ code: SpanStatusCode.ERROR, message });
-  span.recordException({
-    name: failure.type,
-    message,
-    code: failure.code,
-    stack: redactSecrets(failure.error.stack, redacted) as string | undefined,
-  });
+  const { type, message, code, error } = flowFailureOf(flowError);
+  failSpan(span, { name: type, message, code, stack: error.stack }, redacted);
   span.end();
 }
 

@@ -24,8 +24,11 @@
  * ```
  */
 
+import { runOutsideRequest } from '@frontmcp/utils';
+
 import { OtlpCollector, RequestExportQueue, type RequestLifetime } from '../../otlp';
-import { otlpNumber, otlpText, type OtlpAttribute } from '../../otlp/otlp-attributes';
+import { otlpJson, otlpNumber, otlpText, type OtlpAttribute } from '../../otlp/otlp-attributes';
+import { MAX_KEPT_CHARACTERS, reportDropped } from '../../otlp/request-export-queue';
 import type { LogSink } from '../log-sink.interface';
 import type { StructuredLogEntry } from '../structured-log.types';
 
@@ -39,7 +42,7 @@ export interface OtlpSinkOptions {
   /** Max batch size before auto-flush (default: 100) */
   batchSize?: number;
 
-  /** Max queue capacity — oldest entries are dropped when exceeded (default: 5000) */
+  /** Max queue capacity — oldest entries are dropped when exceeded (default: 5000), or 8 million characters */
   maxQueueSize?: number;
 
   /** Flush interval in ms (default: 5000) */
@@ -51,12 +54,28 @@ export interface OtlpSinkOptions {
 
 const DEFAULT_FLUSH_INTERVAL_MS = 5000;
 const RETRY_PAUSE_MS = 5_000;
+/** The most attributes of its own that an entry has in an export: the limit of OpenTelemetry. */
+const MAX_ATTRIBUTES = 128;
+
+const TIME = /^\d{1,19}$/;
+const TRACE_ID = /^[0-9a-f]{32}$/i;
+const SPAN_ID = /^[0-9a-f]{16}$/i;
+/** The severity numbers of OpenTelemetry. */
+const SEVERITIES = new Set(Array.from({ length: 24 }, (_, index) => index + 1));
+
+const charactersOf = (records: readonly string[]) => records.reduce((total, { length }) => total + length, 0);
 
 /**
  * OtlpSink — batches structured log entries and exports via OTLP HTTP.
  */
 export class OtlpSink implements LogSink {
-  private batch: OtlpLogRecord[] = [];
+  /** Entries as the export has them. */
+  private batch: string[] = [];
+  /** The size of the batch and of the entries under way. */
+  private keptCharacters = 0;
+  private exportedCharacters = 0;
+  /** Entries dropped since this was last printed. */
+  private dropped = 0;
   private readonly collector: OtlpCollector;
   /** On a Worker, in place of the batch and its timer. */
   private readonly requestQueue?: RequestExportQueue;
@@ -87,6 +106,7 @@ export class OtlpSink implements LogSink {
     const flushMs = options.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS;
     if (request) {
       this.requestQueue = new RequestExportQueue({
+        name: 'OtlpSink',
         request,
         send: (records) => this.collector.send(records),
         maxRecords: this.maxQueueSize,
@@ -103,46 +123,79 @@ export class OtlpSink implements LogSink {
   }
 
   write(entry: StructuredLogEntry): void {
-    // Written out now: an object in it can be another one by the time the batch is sent
-    const record = this.entryToLogRecord(entry);
-    if (this.requestQueue) return this.requestQueue.add(JSON.stringify(record));
-    this.batch.push(record);
+    // Written out now, so that it holds neither the entry nor the text that a part was cut from
+    const json = JSON.stringify(this.entryToLogRecord(entry));
+    if (this.requestQueue) return this.requestQueue.add(json);
+    if (json.length > MAX_KEPT_CHARACTERS - this.exportedCharacters) {
+      this.dropped++;
+      return;
+    }
+    this.batch.push(json);
+    this.keptCharacters += json.length;
     this.enforceCapacity();
     if (this.batch.length >= this.batchSize) this.flushUnlessPaused();
   }
 
   async flush(): Promise<void> {
     if (this.requestQueue) return this.requestQueue.flush();
-    if (this.batch.length === 0) return;
-    const exported = this.exportBatch();
-    this.exporting.add(exported);
-    await exported;
-    this.exporting.delete(exported);
+    await this.startExport();
+  }
+
+  /** Starts an export outside the request that wrote the last entry. */
+  private startExport(): Promise<void> {
+    let exported = Promise.resolve();
+    if (this.batch.length === 0) {
+      this.reportDropped();
+      return exported;
+    }
+    runOutsideRequest(() => {
+      exported = this.exportBatch();
+      this.exporting.add(exported);
+      void exported.then(() => this.exporting.delete(exported));
+    });
+    return exported;
   }
 
   private async exportBatch(): Promise<void> {
     const records = this.batch.splice(0);
-    const { done, retryAfterMs } = await this.collector.send(records.map((record) => JSON.stringify(record)));
+    const characters = charactersOf(records);
+    this.exportedCharacters += characters;
+    const { done, retryAfterMs } = await this.collector.send(records);
+    this.exportedCharacters -= characters;
+    this.keptCharacters -= charactersOf(records.slice(0, done));
     if (retryAfterMs !== undefined) {
       this.pausedUntil = Math.max(this.pausedUntil, Date.now() + Math.max(retryAfterMs, RETRY_PAUSE_MS));
     }
     if (done < records.length) this.requeue(records.slice(done));
+    this.reportDropped();
   }
 
   /** What the sink does by itself waits after the collector was not reached or asked to try again later. */
   private flushUnlessPaused(): void {
-    if (Date.now() >= this.pausedUntil) void this.flush();
+    if (Date.now() >= this.pausedUntil) void this.startExport();
   }
 
-  private requeue(records: OtlpLogRecord[]): void {
-    this.batch.unshift(...records);
+  private requeue(records: string[]): void {
+    this.batch = [...records, ...this.batch];
     this.enforceCapacity();
   }
 
   private enforceCapacity(): void {
-    if (this.batch.length > this.maxQueueSize) {
-      this.batch.splice(0, this.batch.length - this.maxQueueSize);
+    let dropped = 0;
+    while (
+      dropped < this.batch.length &&
+      (this.batch.length - dropped > this.maxQueueSize || this.keptCharacters > MAX_KEPT_CHARACTERS)
+    ) {
+      this.keptCharacters -= this.batch[dropped++].length;
     }
+    if (dropped > 0) this.batch.splice(0, dropped);
+    this.dropped += dropped;
+  }
+
+  private reportDropped(): void {
+    if (this.dropped === 0) return;
+    reportDropped('OtlpSink', this.maxQueueSize, this.dropped);
+    this.dropped = 0;
   }
 
   async close(): Promise<void> {
@@ -152,100 +205,68 @@ export class OtlpSink implements LogSink {
     }
     // An export that has begun ends too, before the process may
     await Promise.all([...this.exporting, this.flush()]);
+    this.reportDropped();
   }
 
   /**
-   * Build OTLP Logs JSON payload per the OTel spec.
+   * The OTLP Logs JSON payload of records that are written out already, per the OTel spec.
    *
    * @see https://opentelemetry.io/docs/specs/otlp/#otlphttp-request
    * @see https://opentelemetry.io/docs/specs/otel/logs/data-model/
    */
-  private buildOtlpPayload(logRecords: OtlpLogRecord[]): OtlpLogsPayload {
-    return {
-      resourceLogs: [
-        {
-          resource: {
-            attributes: [{ key: 'service.name', value: { stringValue: this.serviceName } }],
-          },
-          scopeLogs: [
-            {
-              scope: { name: '@frontmcp/observability' },
-              logRecords,
-            },
-          ],
-        },
-      ],
-    };
-  }
-
-  /** The payload of records that are written out already. */
   private payloadOf(records: readonly string[]): string {
-    const empty = JSON.stringify(this.buildOtlpPayload([]));
-    return empty.replace('"logRecords":[]', () => `"logRecords":[${records.join(',')}]`);
+    const resource = { attributes: [{ key: 'service.name', value: { stringValue: otlpText(this.serviceName) } }] };
+    return (
+      `{"resourceLogs":[{"resource":${JSON.stringify(resource)},"scopeLogs":[` +
+      `{"scope":{"name":"@frontmcp/observability"},"logRecords":[${records.join(',')}]}]}]}`
+    );
   }
 
   private entryToLogRecord(entry: StructuredLogEntry): OtlpLogRecord {
     const attrs: OtlpAttribute[] = [];
+    const time = String(Date.parse(entry.timestamp) * 1_000_000);
     const record: OtlpLogRecord = {
-      timeUnixNano: String(new Date(entry.timestamp).getTime() * 1_000_000),
-      severityNumber: entry.severity_number,
-      severityText: entry.level.toUpperCase(),
+      ...(TIME.test(time) ? { timeUnixNano: time } : {}),
+      ...(SEVERITIES.has(entry.severity_number) ? { severityNumber: entry.severity_number } : {}),
+      severityText: otlpText(entry.level.toUpperCase()),
       body: { stringValue: otlpText(entry.message) },
       attributes: attrs,
     };
 
-    // Trace correlation
-    if (entry.trace_id) {
-      record.traceId = entry.trace_id;
-    }
-    if (entry.span_id) {
-      record.spanId = entry.span_id;
-    }
-    if (entry.trace_flags !== undefined) {
-      record.flags = entry.trace_flags;
-    }
+    // Trace correlation, in the form OTLP gives these fields
+    const { trace_id: traceId = '', span_id: spanId = '', trace_flags: flags = -1 } = entry;
+    if (TRACE_ID.test(traceId)) record.traceId = traceId;
+    if (SPAN_ID.test(spanId)) record.spanId = spanId;
+    if (Number.isInteger(flags) && flags >= 0 && flags <= 255) record.flags = flags;
+
+    const addText = (key: string, text: string | undefined): void => {
+      if (text) attrs.push({ key, value: { stringValue: otlpText(text) } });
+    };
 
     // Standard attributes
-    if (entry.request_id) {
-      attrs.push({ key: 'frontmcp.request.id', value: { stringValue: entry.request_id } });
-    }
-    if (entry.session_id_hash) {
-      attrs.push({ key: 'mcp.session.id', value: { stringValue: entry.session_id_hash } });
-    }
-    if (entry.scope_id) {
-      attrs.push({ key: 'frontmcp.scope.id', value: { stringValue: entry.scope_id } });
-    }
-    if (entry.flow_name) {
-      attrs.push({ key: 'frontmcp.flow.name', value: { stringValue: entry.flow_name } });
-    }
-    if (entry.prefix) {
-      attrs.push({ key: 'log.prefix', value: { stringValue: entry.prefix } });
-    }
-    if (entry.elapsed_ms !== undefined) {
-      attrs.push({
-        key: 'elapsed_ms',
-        value: otlpNumber(entry.elapsed_ms),
-      });
+    addText('frontmcp.request.id', entry.request_id);
+    addText('mcp.session.id', entry.session_id_hash);
+    addText('frontmcp.scope.id', entry.scope_id);
+    addText('frontmcp.flow.name', entry.flow_name);
+    addText('log.prefix', entry.prefix);
+    if (typeof entry.elapsed_ms === 'number') {
+      attrs.push({ key: 'elapsed_ms', value: otlpNumber(entry.elapsed_ms) });
     }
 
     // Error attributes
     if (entry.error) {
-      attrs.push({ key: 'error.type', value: { stringValue: entry.error.type } });
-      attrs.push({ key: 'error.message', value: { stringValue: otlpText(entry.error.message) } });
-      if (entry.error.code) {
-        attrs.push({ key: 'error.code', value: { stringValue: entry.error.code } });
-      }
-      if (entry.error.error_id) {
-        attrs.push({ key: 'error.id', value: { stringValue: entry.error.error_id } });
-      }
-      if (entry.error.stack) {
-        attrs.push({ key: 'error.stack', value: { stringValue: otlpText(entry.error.stack) } });
-      }
+      addText('error.type', entry.error.type);
+      addText('error.message', entry.error.message);
+      addText('error.code', entry.error.code);
+      addText('error.id', entry.error.error_id);
+      addText('error.stack', entry.error.stack);
     }
 
     // User attributes
     if (entry.attributes) {
-      for (const [name, value] of Object.entries(entry.attributes)) {
+      const attributes = Object.entries(entry.attributes);
+      if (attributes.length > MAX_ATTRIBUTES) record.droppedAttributesCount = attributes.length - MAX_ATTRIBUTES;
+      for (const [name, value] of attributes.slice(0, MAX_ATTRIBUTES)) {
         if (value == null) continue;
         const key = otlpText(name);
         if (typeof value === 'string') {
@@ -255,7 +276,7 @@ export class OtlpSink implements LogSink {
         } else if (typeof value === 'boolean') {
           attrs.push({ key, value: { boolValue: value } });
         } else {
-          attrs.push({ key, value: { stringValue: otlpText(JSON.stringify(value) ?? '') } });
+          attrs.push({ key, value: { stringValue: otlpJson(value) } });
         }
       }
     }
@@ -265,22 +286,13 @@ export class OtlpSink implements LogSink {
 }
 
 // OTLP JSON types (minimal, per spec)
-interface OtlpLogsPayload {
-  resourceLogs: Array<{
-    resource: { attributes: OtlpAttribute[] };
-    scopeLogs: Array<{
-      scope: { name: string };
-      logRecords: OtlpLogRecord[];
-    }>;
-  }>;
-}
-
 interface OtlpLogRecord {
-  timeUnixNano: string;
-  severityNumber: number;
+  timeUnixNano?: string;
+  severityNumber?: number;
   severityText: string;
   body: { stringValue: string };
   attributes?: OtlpAttribute[];
+  droppedAttributesCount?: number;
   traceId?: string;
   spanId?: string;
   flags?: number;

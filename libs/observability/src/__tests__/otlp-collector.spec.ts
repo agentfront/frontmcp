@@ -207,6 +207,18 @@ describe('OtlpCollector', () => {
     expect(errorSpy).toHaveBeenCalledTimes(1);
     expect(errorSpy.mock.calls[0][0]).not.toMatch(/key-abcdef|t-98765|tenants/);
   });
+
+  it.each([
+    ['the start of a key', COLLECTOR, 'unknown key key01234...'],
+    ['the decoded address', `${COLLECTOR}/%2B01234567`, 'no route /+01234567-/v1/logs'],
+  ])('prints no refusal that repeats %s', async (_name, endpoint, answer) => {
+    fetchSpy.mockResolvedValue(new Response(answer, { status: 401 }));
+
+    await collectorAt(endpoint, { 'x-key': 'key0123456789' }).send(['one']);
+
+    const reason = '(not shown: it repeats a part of a configured header or the address)';
+    expect(errorSpy).toHaveBeenCalledWith(`[OtlpSink] Export failed: HTTP 401 (1 entries dropped) — ${reason}`);
+  });
 });
 
 describe('the values of an export', () => {

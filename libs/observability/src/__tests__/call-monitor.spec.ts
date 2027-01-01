@@ -243,6 +243,18 @@ describe('CallMonitor', () => {
     ).toEqual(['tools/call no-such-tool', 'prompts/get no-such-prompt', 'resources/read ']);
   });
 
+  it('names an unknown tool by the start of a long name', async () => {
+    const sink = recordingSink();
+    const monitor = new CallMonitor(false, { ipc: false, sinks: [sink], maxQueue: 10 }, logger());
+    const tool = { state: {}, toolName: 'x'.repeat(40_000) };
+
+    monitor.markToolCallStart(tool);
+    monitor.reportToolCall(tool);
+    await monitor.devEvents?.flush();
+
+    expect(sink.events).toMatchObject([{ entry: `${'x'.repeat(200)}... (40000 characters)` }]);
+  });
+
   it('reports a stall as a warning, a metric and a dev event, and starts and stops with the server', async () => {
     resetTelemetrySnapshotForTesting();
     const sink = recordingSink();
