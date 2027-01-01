@@ -99,6 +99,8 @@ export function escapeRegex(literal: string): string {
  * placeholders. Returns null when the URI does not match.
  */
 function matchTemplateParts(parts: TemplatePart[], uri: string): string[] | null {
+  const [start] = parts;
+  if (start.kind === 'literal' && !uri.startsWith(start.text)) return null;
   // fitsFrom[index] holds the positions from which parts index.. match the rest of the URI
   const fitsFrom: PositionSet[] = new Array(parts.length + 1);
   fitsFrom[parts.length] = new PositionSet(uri.length);
