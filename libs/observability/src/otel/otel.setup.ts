@@ -13,7 +13,7 @@ import type { SpanProcessor } from '@opentelemetry/sdk-trace';
 
 import { isEdgeRuntime, registerOptionalModule, requireOptionalModule, runOutsideRequest } from '@frontmcp/utils';
 
-import { exportAddress, type RequestLifetime } from '../otlp';
+import { exportAddress, mergeHeaders, type RequestLifetime } from '../otlp';
 import type { OTelSetupOptions } from './otel.types';
 import { RequestSpanProcessor } from './request-span-processor';
 import { samplerFromEnv } from './sampler-from-env';
@@ -100,13 +100,13 @@ const SDK_TRACE_PACKAGE = '@opentelemetry/sdk-trace';
 
 /** `key=value` pairs, percent-encoded, as `OTEL_EXPORTER_OTLP_HEADERS` lists them. */
 function headersFromEnv(variable: string): Record<string, string> {
-  const headers: Record<string, string> = {};
+  const headers: Array<Record<string, string>> = [];
   for (const pair of (process.env[variable] ?? '').split(',')) {
     const [name, ...value] = pair.split('=');
     // One header without a name would have every export refused
-    if (name.trim() && value.length > 0) headers[name.trim()] = decoded(value.join('=').trim());
+    if (name.trim() && value.length > 0) headers.push({ [name.trim()]: decoded(value.join('=').trim()) });
   }
-  return headers;
+  return mergeHeaders(...headers);
 }
 
 function decoded(value: string): string {
@@ -127,11 +127,11 @@ function requestSpanProcessorFromEnv(request: RequestLifetime): SpanProcessor {
         path: '/v1/traces',
         setting: 'OTEL_EXPORTER_OTLP_ENDPOINT',
       };
-  const headers = {
-    ...headersFromEnv('OTEL_EXPORTER_OTLP_HEADERS'),
-    ...headersFromEnv('OTEL_EXPORTER_OTLP_TRACES_HEADERS'),
-    'Content-Type': 'application/json',
-  };
+  const headers = mergeHeaders(
+    headersFromEnv('OTEL_EXPORTER_OTLP_HEADERS'),
+    headersFromEnv('OTEL_EXPORTER_OTLP_TRACES_HEADERS'),
+    { 'Content-Type': 'application/json' },
+  );
   if (!/^https?:\/\//i.test(destination.endpoint)) {
     throw new Error(`${destination.setting} needs http:// or https:// before the collector's host.`);
   }

@@ -75,7 +75,8 @@ export interface TokenStore {
 
   /**
    * Copy tokens from one authorization ID to another, keeping them under the source ID too.
-   * Optional: without it a client refresh moves them with `migrateTokens` once the refresh token is rotated.
+   * Optional: without it a client refresh moves them with `migrateTokens` once the refresh token is rotated,
+   * and that of a grant that expands another one takes them from the other grant.
    *
    * @param fromAuthId - Source authorization ID
    * @param toAuthId - Target authorization ID

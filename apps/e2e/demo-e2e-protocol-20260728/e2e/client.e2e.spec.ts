@@ -118,6 +118,16 @@ test.describe('protocol 2026-07-28 — McpStatelessClient', () => {
     });
   });
 
+  test('reads no more of an error than its call allows, and still names the HTTP status', async ({ server }) => {
+    const mcp = client(server);
+
+    await expect(mcp.request('no/such-method')).rejects.toMatchObject({ code: -32601, http: { status: 404 } });
+    await expect(mcp.request('no/such-method', {}, { maxResponseBytes: 16 })).rejects.toMatchObject({
+      message: 'HTTP 404',
+      http: { status: 404 },
+    });
+  });
+
   test('receives request-scoped log notifications when it opts in', async ({ server }) => {
     const received: string[] = [];
     const mcp = client(server, {

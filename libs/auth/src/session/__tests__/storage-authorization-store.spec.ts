@@ -56,6 +56,14 @@ describe('StorageAuthorizationStore', () => {
     });
   }
 
+  it('keeps that the provider tokens of a refresh token are of another grant', async () => {
+    const providerTokens = { providerTokensId: 'authorization-1', providerTokensOfAnotherGrant: true };
+    const record = makeRefreshRecord(providerTokens);
+    await store.storeRefreshToken(record);
+
+    expect(await store.getRefreshToken(record.token)).toMatchObject(providerTokens);
+  });
+
   describe('the issuer that named the user', () => {
     it('is kept by a code, a refresh token and an incremental pending authorization', async () => {
       const code = makeCodeRecord({ subjectIssuer: 'https://partner.example' });
