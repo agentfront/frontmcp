@@ -352,6 +352,15 @@ describe('OtlpSink (edges)', () => {
     expect(record.droppedAttributesCount).toBe(2);
   });
 
+  it('counts an attribute without a value neither as exported nor as dropped', async () => {
+    const empty = Object.fromEntries(
+      Array.from({ length: 128 }, (_, index) => [`a${index}`, index % 2 ? null : undefined]),
+    );
+    const [record] = await recordsOf(fetchSpy, makeEntry({ attributes: { ...empty, order: 'A-17' } }));
+    expect(record.attributes).toEqual([{ key: 'order', value: { stringValue: 'A-17' } }]);
+    expect(record.droppedAttributesCount).toBeUndefined();
+  });
+
   it('exports at most 32,768 characters of each text', async () => {
     const long = 'x'.repeat(40_000);
     const [record] = await recordsOf(
@@ -361,11 +370,11 @@ describe('OtlpSink (edges)', () => {
         prefix: long,
         flow_name: long,
         error: { type: long, message: long, stack: long, code: long, error_id: long },
-        attributes: { [long]: long, list: [long] },
+        attributes: { [long]: long, list: [long], count: 10n ** 40_000n },
       }),
     );
     const texts = [record.body, ...record.attributes.map(({ value }) => value)].map(({ stringValue }) => stringValue);
-    expect(texts).toHaveLength(10);
+    expect(texts).toHaveLength(11);
     expect(texts.map((text) => text?.length)).toEqual(texts.map(() => 32_768));
     expect(Math.max(...record.attributes.map(({ key }) => key.length))).toBe(32_768);
   });

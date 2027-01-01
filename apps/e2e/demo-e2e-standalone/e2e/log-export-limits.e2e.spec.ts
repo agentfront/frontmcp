@@ -90,4 +90,15 @@ describe('An OTLP log sink with a slow collector', () => {
     const texts = records().flatMap(({ attributes }) => attributes.filter(({ key }) => key.startsWith('text')));
     expect(new Set(texts.map(({ value }) => value.stringValue?.length))).toEqual(new Set([32_768]));
   });
+
+  it('receives the values of a line with many empty attributes, a very large integer shortened', async () => {
+    answerAll();
+    await client.tools.call('write-sparse-line', {});
+    await until(() => messages().includes('sparse'));
+
+    const line = records().find(({ body }) => body.stringValue === 'sparse');
+    const valueOf = (name: string) => line?.attributes.find(({ key }) => key === name)?.value.stringValue;
+    expect(valueOf('order')).toBe('A-17');
+    expect(valueOf('count')).toBe(`1${'0'.repeat(32_767)}`);
+  });
 });

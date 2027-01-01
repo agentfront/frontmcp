@@ -264,10 +264,9 @@ export class OtlpSink implements LogSink {
 
     // User attributes
     if (entry.attributes) {
-      const attributes = Object.entries(entry.attributes);
+      const attributes = Object.entries(entry.attributes).filter(([, value]) => value != null);
       if (attributes.length > MAX_ATTRIBUTES) record.droppedAttributesCount = attributes.length - MAX_ATTRIBUTES;
       for (const [name, value] of attributes.slice(0, MAX_ATTRIBUTES)) {
-        if (value == null) continue;
         const key = otlpText(name);
         if (typeof value === 'string') {
           attrs.push({ key, value: { stringValue: otlpText(value) } });
