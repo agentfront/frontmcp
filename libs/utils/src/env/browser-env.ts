@@ -2,7 +2,8 @@
  * Browser environment stubs.
  *
  * Returns safe defaults when running in a browser context
- * where `process` is not available.
+ * where `process` is not available. Vercel's edge runtime gets
+ * this build too: its variables are read.
  */
 
 import { hasEdgeGlobalScope } from './edge-scope';
@@ -21,10 +22,15 @@ function bundlerDefinedNodeEnv(): string | undefined {
   }
 }
 
-export function getEnv(_key: string): string | undefined;
-export function getEnv(_key: string, defaultValue: string): string;
-export function getEnv(_key: string, defaultValue?: string): string | undefined {
-  return defaultValue;
+/** The `process.env` of a runtime that defines `EdgeRuntime`, as Vercel's does; none in a page, also in one with a `process` shim. */
+function edgeRuntimeEnv(): ProcessShim['env'] {
+  return 'EdgeRuntime' in globalThis ? (globalThis as { process?: ProcessShim }).process?.env : undefined;
+}
+
+export function getEnv(key: string): string | undefined;
+export function getEnv(key: string, defaultValue: string): string;
+export function getEnv(key: string, defaultValue?: string): string | undefined {
+  return edgeRuntimeEnv()?.[key] ?? defaultValue;
 }
 
 export function getCwd(): string {
@@ -59,12 +65,12 @@ export function isDevelopment(): boolean {
   return getNodeEnv() === 'development';
 }
 
-export function getEnvFlag(_key: string): boolean {
-  return false;
+export function getEnvFlag(key: string): boolean {
+  return isEnvFlagOn(getEnv(key));
 }
 
 export function isDebug(): boolean {
-  return false;
+  return getEnvFlag('DEBUG');
 }
 
 export function setEnv(_key: string, _value: string): void {}

@@ -10,10 +10,16 @@ import { getRuntimeContext, type RuntimeContext } from '@frontmcp/utils';
 import { FrontMcp } from '../front-mcp.decorator';
 
 const bootstrapMock = jest.fn().mockResolvedValue(undefined);
+const otherEntryPoint = jest.fn().mockResolvedValue(undefined);
 
 jest.mock('../../../front-mcp/front-mcp', () => ({
   get FrontMcpInstance() {
-    return { bootstrap: bootstrapMock };
+    return {
+      bootstrap: bootstrapMock,
+      runStdio: otherEntryPoint,
+      createHandler: otherEntryPoint,
+      createFetchHandler: otherEntryPoint,
+    };
   },
 }));
 jest.mock('@frontmcp/utils', () => {
@@ -44,6 +50,25 @@ describe('FrontMcp decorator in a browser', () => {
     expect(bootstrapMock).not.toHaveBeenCalled();
     expect(consoleError).not.toHaveBeenCalled();
     consoleError.mockRestore();
+  });
+
+  // Vercel's edge runtime gets the browser build and shares its variables with the project's Node functions
+  it.each(['FRONTMCP_SERVERLESS', 'FRONTMCP_STDIO'])('starts nothing with %s set on an edge runtime', async (flag) => {
+    runtimeContext.mockImplementation(() => ({ ...realRuntimeContext(), runtime: 'browser' }));
+    const saved = process.env[flag];
+    process.env[flag] = '1';
+    try {
+      @FrontMcp(config as never)
+      class EdgeServer {}
+      void EdgeServer;
+      await serverLoaded();
+    } finally {
+      if (saved === undefined) delete process.env[flag];
+      else process.env[flag] = saved;
+    }
+
+    expect(otherEntryPoint).not.toHaveBeenCalled();
+    expect(bootstrapMock).not.toHaveBeenCalled();
   });
 
   it('still starts the HTTP server on Node', async () => {

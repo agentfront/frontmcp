@@ -71,7 +71,8 @@ tool; on several apps the server lists one, and it reads the handles of every ap
 memory store holds 1000 answers at most (`storage.memory.maxEntries`, `0` for no limit; it limits nothing when `type: 'auto'` picks Redis or SQLite). In a
 browser build, `{ type: 'redis' }` or `{ type: 'sqlite' }` fails startup with `BrowserStoreUnavailableError`, in the
 one error that names the server's own stores too, naming `storage: { type: 'memory' }` (up to 1.10 it threw from
-`init()`); `{ type: 'auto' }` picks memory in a page. A build (`frontmcp build`) reads the server without opening the
+`init()`); `{ type: 'auto' }` picks memory in a page, and on Vercel's edge runtime Upstash when its two variables are
+set, else memory. A build (`frontmcp build`) reads the server without opening the
 store: on Redis it connects to nothing and on SQLite it writes no file until the server starts (up to 1.10 the build
 opened it).
 

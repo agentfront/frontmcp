@@ -9,7 +9,7 @@ export interface VaultSecretFromEnv {
 }
 
 export function vaultSecretFromEnv(): VaultSecretFromEnv {
-  // An edge runtime has a process.env that `getEnv()` leaves alone, and a page has no process
+  // `secretFromEnv()` gives a blank value as unset; a page has no process
   const vaultSecret = globalThis.process?.env?.['VAULT_SECRET'];
   return {
     secret: secretFromEnv('VAULT_SECRET') ?? secretFromEnv('JWT_SECRET'),
