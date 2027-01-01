@@ -26,6 +26,19 @@ class WriteLinesTool extends ToolContext {
   }
 }
 
+@Tool({
+  name: 'write-sparse-line',
+  description: 'Write a log line with many attributes that have no value, a text and a very large integer',
+  inputSchema: {},
+})
+class WriteSparseLineTool extends ToolContext {
+  async execute() {
+    const empty = Object.fromEntries(Array.from({ length: 128 }, (_, index) => [`empty${index}`, null]));
+    this.logger.warn('sparse', { ...empty, order: 'A-17', count: 10n ** 40_000n });
+    return { written: 1 };
+  }
+}
+
 /** Writes log lines of any size, for the limits of a log export. */
-@App({ id: 'log-export', name: 'Log Export', tools: [WriteLinesTool] })
+@App({ id: 'log-export', name: 'Log Export', tools: [WriteLinesTool, WriteSparseLineTool] })
 export class LogExportApp {}

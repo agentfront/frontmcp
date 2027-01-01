@@ -28,9 +28,19 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 test('takes the projects whose run failed, and those that left no result', () => {
   assert.deepEqual(failedProjects(dir, ['desk', 'shop', 'covered', 'crashed']), [
-    { project: 'desk', failures: ['apps/e2e/desk/e2e/orders.e2e.spec.ts: orders › are listed'] },
-    { project: 'covered', failures: ['It failed without a failed test'] },
+    { project: 'desk', failures: ['apps/e2e/desk/e2e/orders.e2e.spec.ts: orders › are listed'], failed: 1 },
+    { project: 'covered', failures: ['It failed without a failed test'], failed: 0 },
     { project: 'crashed', failures: ['It ended before its tests did'] },
+  ]);
+});
+
+test('takes a project whose result was not written to its end', () => {
+  for (const [project, text] of Object.entries({ empty: '', half: '{"project":"half","succ' })) {
+    writeFileSync(join(dir, `${project}.json`), text);
+  }
+  assert.deepEqual(failedProjects(dir, ['empty', 'shop', 'half']), [
+    { project: 'empty', failures: ['It ended before its tests did'] },
+    { project: 'half', failures: ['It ended before its tests did'] },
   ]);
 });
 
@@ -70,5 +80,7 @@ for (const [ending, succeeded] of [
 
 test('says how many more failed when a project has many', () => {
   const failures = Array.from({ length: 23 }, (_, index) => `test ${index}`);
-  assert.match(summaryOf([{ project: 'desk', failures }]), /- `test 19`\n- and 3 more/);
+  assert.match(summaryOf([{ project: 'desk', failures, failed: 23 }]), /- `test 19`\n- and 3 more/);
+  // A result holds fewer names than tests that failed
+  assert.match(summaryOf([{ project: 'desk', failures, failed: 60 }]), /- `test 19`\n- and 40 more/);
 });
