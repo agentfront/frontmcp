@@ -7,6 +7,7 @@
 import { z } from '@frontmcp/lazy-zod';
 
 import { crossValidate, resolvedBundleSchema } from '../bundle/bundle.schema';
+import { parseOverlay } from '../bundle/overlay-parser';
 import { compileSkilledBundleFromOpenApi, type SkillOpenApiRef } from '../openapi/compile-skilled-bundle';
 
 const JSON_ANSWER = { plan: 'growth', seats: 5 };
@@ -424,5 +425,57 @@ describe('compileSkilledBundleFromOpenApi: a $ref to another document', () => {
     const bundle = await compile({ responses: { '200': { description: 'ok' }, '404': { $ref: PLAN } } });
 
     expect(Object.keys(bundle.operations)).toEqual(['readPlan']);
+  });
+});
+
+describe('compileSkilledBundleFromOpenApi: a schema that is used many times', () => {
+  const documentWith = (uses: number) => ({
+    openapi: '3.0.3',
+    info: { title: 'Plans', version: '1.0.0' },
+    paths: {
+      '/plans': {
+        get: {
+          operationId: 'readPlan',
+          responses: {
+            '200': {
+              description: 'ok',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: Object.fromEntries(
+                      Array.from({ length: uses }, (_, index) => [
+                        `plan${index}`,
+                        { $ref: '#/components/schemas/Plan' },
+                      ]),
+                    ),
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    components: { schemas: { Plan: { type: 'string', description: 'The name of a plan. '.repeat(1_000) } } },
+  });
+  const compile = (uses: number) =>
+    compileSkilledBundleFromOpenApi(
+      documentWith(uses),
+      [{ id: 'plans', name: 'plans', description: 'Plans.', instructions: '# Plans', operationIds: ['readPlan'] }],
+      { bundleId: 'acme:plans', version: '1.0.0', baseUrl: 'https://plans.example.com' },
+    );
+
+  it('writes it out for each use, as far as parseOverlay reads the bundle', async () => {
+    const bundle = await compile(50);
+
+    expect(parseOverlay({ kind: 'json', content: JSON.stringify(bundle) }).bundleId).toBe('acme:plans');
+  });
+
+  it('throws where it would repeat more, as parseOverlay does', async () => {
+    await expect(compile(150)).rejects.toThrow(
+      'Bundle repeats too much (1 issue(s)): operations.readPlan.outputSchema: its repeated parts come to more than ' +
+        '2000000 characters',
+    );
   });
 });

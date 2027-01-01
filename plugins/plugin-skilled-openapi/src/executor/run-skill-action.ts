@@ -34,7 +34,12 @@ export function skillActionDepsOf(
   const resolver = credentialResolverOf(ctx);
   const auditWriter = ctx.tryGet<SkillAuditWriter>(SkillAuditWriterToken);
   return {
-    config: { outbound: config.outbound, unprotectedOps: config.unprotectedOps, confirm: config.confirm },
+    config: {
+      outbound: config.outbound,
+      unprotectedOps: config.unprotectedOps,
+      confirm: config.confirm,
+      maxCheckSteps: config.maxCheckSteps,
+    },
     confirmAction,
     resolver: { resolve: (ref, opts) => resolver.resolve(ref, opts) },
     guard: ctx.get(AuthorityGuard),

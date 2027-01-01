@@ -3,8 +3,10 @@ import {
   checkValue,
   compileAnswerCheck,
   compileSchemaCheck,
+  countSchemaCheck,
   declaredPropertyNames,
   SchemaPartsError,
+  SchemaPartsMeter,
   uncheckedSchemaKeywords,
 } from '../openapi.schema-check';
 
@@ -300,20 +302,42 @@ describe('compileSchemaCheck', () => {
     expect(() => compileSchemaCheck(closed)).toThrow('The schema repeats more than 100000 parts: a closed object');
   });
 
+  it.each<[string, (size: number) => Json]>([
+    [
+      'names matched with patterns',
+      (size) => ({
+        type: 'object',
+        patternProperties: Object.fromEntries(Array.from({ length: size }, (_, index) => [`^a${index}`, {}])),
+        required: Array.from({ length: size }, (_, index) => `b${index}`),
+      }),
+    ],
+    [
+      'a schema of additional properties, written out for each required name',
+      (size) => ({
+        type: 'object',
+        required: Array.from({ length: size }, (_, index) => `b${index}`),
+        additionalProperties: { anyOf: Array.from({ length: size }, () => ({ type: 'string' })) },
+      }),
+    ],
+  ])('counts to the limit of a schema: %s', (_what, schemaOf) => {
+    const { schema } = compileSchemaCheck(schemaOf(2));
+
+    expect(checkValue(schema, { b0: 'x', b1: 'x' }).ok).toBe(true);
+    expect(checkValue(schema, { b0: 'x' }).ok).toBe(false);
+    expect(() => compileSchemaCheck(schemaOf(400))).toThrow(SchemaPartsError);
+  });
+
   it.each<[string, Json, unknown, string]>([
     ['numbers', { enum: [1, 2, 3] }, 4, 'Invalid option: expected one of 1|2|3'],
     ['numbers of a type', { type: 'integer', enum: [1, 2] }, 'x', 'Invalid option: expected one of 1|2'],
     ['texts and null', { enum: ['a', null] }, 'b', 'Invalid option: expected one of "a"|null'],
     ['one text', { const: 'a' }, 'b', 'Invalid input: expected "a"'],
-  ])('names the values of a list of %s in one problem for each item it refuses', (_what, items, refused, message) => {
+  ])('names the values of a list of %s for the first item it refuses', (_what, items, refused, message) => {
     const { schema } = compileSchemaCheck({ type: 'array', items });
 
     expect(checkValue(schema, [refused, refused])).toEqual({
       ok: false,
-      problems: [
-        { path: [0], message },
-        { path: [1], message },
-      ],
+      problems: [{ path: [0], message }],
     });
   });
 
@@ -608,6 +632,52 @@ describe('compileSchemaCheck', () => {
   });
 });
 
+describe('countSchemaCheck', () => {
+  const objectOf = (properties: Json): Json => ({ type: 'object', properties });
+  const address = objectOf({ street: { type: 'string', maxLength: 80 }, zip: { type: 'string', pattern: '^\\d+$' } });
+  const count = (schema: Json, isOfAnswers?: boolean): number =>
+    countSchemaCheck(schema, new SchemaPartsMeter(1_000, String), isOfAnswers).keptParts;
+
+  it('counts equal parts of a schema once, as they are compiled', () => {
+    const other = objectOf({ street: { type: 'string', maxLength: 90 }, zip: { type: 'string', pattern: '^\\d*$' } });
+    const [one, equal, unequal] = [{ from: address }, { from: address, to: address }, { from: address, to: other }].map(
+      (properties) => count(objectOf(properties)),
+    );
+
+    expect(equal - one).toBe(2);
+    expect(unequal - one).toBeGreaterThan(10);
+  });
+
+  it.each(['properties', 'patternProperties'])(
+    'counts what stands beside a $ref in %s like an inline schema',
+    (place) => {
+      const beside = { default: 'x'.repeat(3_200), title: 'Name' };
+      const countWith = (inner: Json) =>
+        count({ type: 'object', [place]: { a: inner }, $defs: { T: { type: 'string' } } });
+      const reference = { $ref: '#/$defs/T' };
+      const added = countWith({ ...reference, ...beside }) - countWith(reference);
+
+      expect(added).toBeGreaterThan(100);
+      expect(added).toBe(count({ type: 'string', ...beside }));
+    },
+  );
+
+  it('counts both checks of an answer whose texts can be too long to match', () => {
+    const slow = { type: 'string', pattern: '^(a+)+$' };
+
+    expect(count(slow, true)).toBe(2 * count(slow));
+    expect(count(address, true)).toBe(count(address));
+  });
+
+  it('names the keywords that are left out, and throws where all schemas together have too many parts', () => {
+    const meter = new SchemaPartsMeter(40, (maxParts) => `more than ${maxParts}`);
+
+    expect(countSchemaCheck({ type: 'string', not: { const: 'x' } }, meter).unchecked).toEqual(['/not']);
+    countSchemaCheck(address, meter);
+    expect(() => [1, 2, 3].map(() => countSchemaCheck(address, meter))).toThrow(new SchemaPartsError('more than 40'));
+  });
+});
+
 describe('compileAnswerCheck', () => {
   const mail = { type: 'string', pattern: '[a-z]+@' };
   const long = 'a'.repeat(21_000);
@@ -668,6 +738,84 @@ describe('compileAnswerCheck', () => {
 describe('checkValue', () => {
   const misfit = { path: [], message: 'the value does not fit every part of its schema' };
 
+  it('takes a list of many rows, and names the first wrong one', () => {
+    const row = {
+      type: 'object',
+      properties: { id: { type: 'integer' }, name: { type: ['string', 'null'], maxLength: 9 } },
+    };
+    const { schema } = compileSchemaCheck({ type: 'array', items: row });
+    const rows = Array.from({ length: 5_000 }, (_, id): Record<string, unknown> => ({ id, name: 'a', note: null }));
+    expect(checkValue(schema, rows)).toEqual({ ok: true, value: rows });
+
+    rows[4_000] = { id: '1' };
+    rows[4_500] = { id: '2' };
+    expect(checkValue(schema, rows)).toEqual({
+      ok: false,
+      problems: [
+        { path: [4_000, 'id'], message: 'Invalid input: expected number, received string' },
+        { path: [], message: 'there can be more problems than the ones named' },
+      ],
+    });
+  });
+
+  it('reads a large union once to find whether it is too large, and counts it', () => {
+    const any = { anyOf: Array.from({ length: 1_000 }, (_, index) => ({ type: 'string', minLength: index + 1 })) };
+    const properties = (size: number) =>
+      Object.fromEntries(Array.from({ length: size }, (_, index) => [`p${index}`, { $ref: '#/$defs/any' }]));
+    const partsOf = (size: number, maxSteps: number) => {
+      const meter = new SchemaPartsMeter(100_000, () => 'too many parts');
+      const schema = { type: 'object', properties: properties(size), $defs: { any } };
+      const { tooLargeUnions } = countSchemaCheck(schema, meter, false, maxSteps);
+      return { tooLargeUnions, parts: meter.countedParts };
+    };
+    const [few, many, unread] = [partsOf(10, 20_000), partsOf(100, 20_000), partsOf(100, 800_000)];
+
+    expect(many.tooLargeUnions).toEqual(['/$defs/any']);
+    expect(unread.tooLargeUnions).toEqual([]);
+    expect(many.parts - unread.parts).toBe(1_101);
+    expect(many.parts - few.parts).toBeLessThan(500);
+  });
+
+  it('resolves every reference when it compiles a schema, and none for a value', () => {
+    const next = { $ref: '#', description: 'The next one' };
+    const properties = { next, all: { type: 'array', items: { anyOf: [{ type: 'null' }, next] } } };
+    const { schema } = compileSchemaCheck({ type: 'object', properties, additionalProperties: { $ref: '#' } });
+    const has = jest.spyOn(Map.prototype, 'has');
+    const checked = checkValue(schema, { next: { next: {} }, all: [null, {}], other: {} });
+    const asked = has.mock.calls.filter(([key]) => String(key).startsWith('#'));
+    has.mockRestore();
+
+    expect(checked.ok).toBe(true);
+    expect(asked).toEqual([]);
+  });
+
+  it('takes objects of 300 properties 39 times in each other, and refuses a fortieth for the levels', () => {
+    const names = Object.fromEntries(Array.from({ length: 299 }, (_, index) => [`name${index}`, { type: 'string' }]));
+    const { schema } = compileSchemaCheck({ type: 'object', properties: { ...names, next: { $ref: '#' } } });
+    const objects = (count: number) => Array.from({ length: count - 1 }).reduce<object>((next) => ({ next }), {});
+
+    expect(checkValue(schema, objects(39)).ok).toBe(true);
+    expect(checkValue(schema, objects(40))).toEqual({
+      ok: false,
+      problems: [{ path: [], message: 'the value has too many levels' }],
+    });
+  });
+
+  it('takes a value of 450 levels, and refuses one of 3,000 for its levels', () => {
+    const node = { type: 'object', properties: { next: { $ref: '#' }, id: { type: 'integer' } }, required: ['id'] };
+    const { schema } = compileSchemaCheck(node);
+    const levels = (count: number) => {
+      let value: Record<string, unknown> = { id: 0 };
+      for (let id = 1; id < count; id++) value = { id, next: value };
+      return value;
+    };
+    expect(checkValue(schema, levels(450)).ok).toBe(true);
+    expect(checkValue(schema, levels(3_000))).toEqual({
+      ok: false,
+      problems: [{ path: [], message: 'the value has too many levels' }],
+    });
+  });
+
   it('returns the value with the defaults of the schema, and every other property', () => {
     const { schema } = compileSchemaCheck({ type: 'object', properties: { limit: { type: 'integer', default: 20 } } });
 
@@ -716,7 +864,7 @@ describe('checkValue', () => {
   it.each([
     ['with a type', { type: 'object' }],
     ['without a type', {}],
-  ])('names the place and the reason of each problem, in a schema %s', (_case, type) => {
+  ])('names the place and the reason of the first problem, in a schema %s', (_case, type) => {
     const lineSchema = {
       ...type,
       properties: { sku: { type: 'string', maxLength: 2 }, count: { ...type, required: ['of'] } },
@@ -725,10 +873,7 @@ describe('checkValue', () => {
 
     expect(checkValue(schema, { line: { sku: 1, count: {} } })).toEqual({
       ok: false,
-      problems: [
-        { path: ['line', 'sku'], message: 'Invalid input: expected string, received number' },
-        { path: ['line', 'count', 'of'], message: expect.any(String) },
-      ],
+      problems: [{ path: ['line', 'sku'], message: 'Invalid input: expected string, received number' }],
     });
   });
 

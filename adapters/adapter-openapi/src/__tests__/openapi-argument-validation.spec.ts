@@ -11,6 +11,7 @@ import type { CallToolResult } from '@frontmcp/protocol';
 import { App, FrontMcpInstance, LogLevel, type DirectMcpServer } from '@frontmcp/sdk';
 
 import OpenapiAdapter from '../openapi.adapter';
+import { checkValue, compileSchemaCheck } from '../openapi.schema-check';
 import type { JsonSchemaType } from '../openapi.types';
 import { createMockLogger } from './fixtures';
 
@@ -68,6 +69,20 @@ const spec: OAS30.OpenAPIObject = {
             schema: { type: 'string', enum: ['csv', 'json'], default: 'csv' },
           },
           { name: 'limit', in: 'query', schema: { type: 'integer', default: 20 } },
+        ],
+        responses: { '200': { description: 'ok' } },
+      },
+    },
+    '/tickets/labels': {
+      get: {
+        operationId: 'listLabels',
+        parameters: [
+          {
+            name: 'ids',
+            in: 'query',
+            explode: false,
+            schema: { type: 'array', items: { anyOf: [{ type: 'integer' }, { type: 'string', maxLength: 9 }] } },
+          },
         ],
         responses: { '200': { description: 'ok' } },
       },
@@ -149,6 +164,7 @@ describe('OpenAPI tool arguments', () => {
           name: 'desk',
           baseUrl: 'https://api.example.com',
           spec,
+          maxCheckSteps: 2_000,
           inputTransforms: { perTool: { addNote: [{ inputKey: 'channel', inject: () => 'mcp' }] } },
         }),
       ],
@@ -179,12 +195,41 @@ describe('OpenAPI tool arguments', () => {
     expect(requestedUrls).toEqual([]);
   });
 
-  it('names the first 20 problems of the arguments, and how many more there are', async () => {
+  it('names the first property that has a wrong value', async () => {
     const filter = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`size${i}`, 'large']));
     const text = await refusalTextOf(server.callTool('searchTickets', { filter }));
 
-    expect(text.match(/filter\.size\d+: /g)).toHaveLength(20);
-    expect(text).toContain('; and 5 more');
+    expect(text.match(/filter\.size\d+: /g)).toHaveLength(1);
+  });
+
+  it('refuses a call that takes more steps to check than maxCheckSteps, names the argument, and sends nothing', async () => {
+    const text = await refusalTextOf(server.callTool('listLabels', { ids: Array.from({ length: 200 }, (_, i) => i) }));
+    expect(text).toContain(
+      "Invalid arguments for tool 'listLabels': ids: too much work to check: it can take more than 2000",
+    );
+    expect(requestedUrls).toEqual([]);
+
+    await server.callTool('listLabels', { ids: [1, 'urgent'] });
+    expect(requestedUrls).toEqual(['https://api.example.com/tickets/labels?ids=1,urgent']);
+  });
+
+  it.each([0, 1.5, 100_000_001, NaN, Infinity])('takes no maxTotalSchemaNodes of %s', (maxTotalSchemaNodes) => {
+    const options = {
+      name: 'desk',
+      baseUrl: 'https://api.example.com',
+      spec,
+      generateOptions: { maxTotalSchemaNodes },
+    };
+    expect(() => new OpenapiAdapter(options)).toThrow(
+      '[OpenAPI Adapter: desk] generateOptions.maxTotalSchemaNodes must be a whole number from 1 to 100000000.',
+    );
+  });
+
+  it.each([0, 1.5, 10_000_001, NaN])('takes no maxCheckSteps of %s', (maxCheckSteps) => {
+    const options = { name: 'desk', baseUrl: 'https://api.example.com', spec, maxCheckSteps };
+    expect(() => new OpenapiAdapter(options)).toThrow(
+      '[OpenAPI Adapter: desk] maxCheckSteps must be a whole number from 1 to 10000000.',
+    );
   });
 
   it('shortens the name of a property that a problem is about', async () => {
@@ -397,6 +442,55 @@ describe('the arguments a tool does not check', () => {
           'only by the API',
       ],
     ]);
+  });
+
+  it('bring a warning for a union that is too large for maxCheckSteps, and none for one of constants', async () => {
+    const limits = { anyOf: Array.from({ length: 300 }, (_, index) => ({ type: 'string', minLength: index + 1 })) };
+    const constants = { oneOf: Array.from({ length: 300 }, (_, index) => ({ const: `c${index}` })) };
+
+    expect(await warningsFor(limits, { maxCheckSteps: 10_000 })).toEqual([
+      [
+        '[listCodes] The union at /properties/code of the input schema is too large: to check any value of it can take ' +
+          'more than 10000 steps, so a call with one is refused. Raise maxCheckSteps, or write the constants among its ' +
+          'branches as one enum',
+      ],
+    ]);
+    expect(await warningsFor(constants, { maxCheckSteps: 10_000 })).toEqual([]);
+  });
+
+  it('bring a warning for an object with more properties than a check can read, and refuse a value for it', async () => {
+    const wide = (size: number) => ({
+      type: 'object',
+      properties: Object.fromEntries(Array.from({ length: size }, (_, index) => [`name${index}`, { type: 'string' }])),
+    });
+    expect(await warningsFor(wide(12_481))).toEqual([
+      [
+        '[listCodes] The object at /properties/code of the input schema declares more properties than a check can read ' +
+          '(12480), so a call with one is refused. Put some of them into objects of their own, or describe equal ones ' +
+          'with additionalProperties or patternProperties',
+      ],
+    ]);
+    expect(await warningsFor(wide(12_480))).toEqual([]);
+    expect(checkValue(compileSchemaCheck(wide(12_481)).schema, {})).toEqual({
+      ok: false,
+      isTooMuch: true,
+      problems: [
+        {
+          path: [],
+          message:
+            'its schema declares an object with 12481 properties, and a check can read 12480: every object there is refused',
+        },
+      ],
+    });
+  });
+
+  it('takes what a union of constants takes, with a list or an object among them too', () => {
+    const takes = (schema: object, value: unknown) => checkValue(compileSchemaCheck(schema).schema, value).ok;
+    const texts = { oneOf: [{ enum: ['a', 'b', 1] }, { const: 'b' }, { const: null }] };
+    expect(['a', 'b', 1, null, 'c'].map((value) => takes(texts, value))).toEqual([true, false, true, true, false]);
+
+    const lists = { oneOf: [{ enum: [[1, 2], 'a'] }, { const: 'a' }, { const: { a: 1 } }] };
+    expect([1, 'a', { a: 1 }].map((value) => takes(lists, value))).toEqual([false, false, false]);
   });
 
   it('bring a warning for a pattern that can take too long for 1,000 characters', async () => {

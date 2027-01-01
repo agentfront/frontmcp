@@ -6,7 +6,7 @@
 /* eslint-disable no-restricted-syntax -- the one place that calls the loaders of mcp-from-openapi */
 import { OpenAPIToolGenerator, type LoadOptions } from 'mcp-from-openapi';
 
-import { withoutUserInfo } from './openapi.request-url';
+import { escapeControlCharacters } from '@frontmcp/utils';
 
 export type { LoadOptions, OpenAPIToolGenerator } from 'mcp-from-openapi';
 
@@ -53,8 +53,8 @@ const NAMED_SCHEMAS = new Set([
 
 /**
  * The distinct `$ref`s of `document`, or of a part of one, that point outside it (not `#...`), as a message shows them:
- * a URL without its user name and password. With `areSchemas`, the part is JSON Schemas, and a `$ref` in their data (an
- * example, a default, a value of an `enum`) is a key like any other.
+ * without the user name and password, the query string and the fragment of a URL. With `areSchemas`, the part is JSON
+ * Schemas, and a `$ref` in their data (an example, a default, a value of an `enum`) is a key like any other.
  */
 export function externalRefs(document: unknown, { areSchemas = false } = {}): string[] {
   const refs = new Set<string>();
@@ -66,7 +66,7 @@ export function externalRefs(document: unknown, { areSchemas = false } = {}): st
     if (!node || typeof node !== 'object' || seen[keys].has(node)) continue;
     seen[keys].add(node);
     const ref = (node as { $ref?: unknown }).$ref;
-    if (typeof ref === 'string' && !ref.startsWith('#')) refs.add(withoutUserInfo(ref));
+    if (typeof ref === 'string' && !ref.startsWith('#')) refs.add(shownRef(ref));
     const isSchema = areSchemas && keys === 'fields';
     for (const [key, value] of Object.entries(node)) {
       if (isSchema && DATA_KEYWORDS.has(key)) continue;
@@ -74,4 +74,40 @@ export function externalRefs(document: unknown, { areSchemas = false } = {}): st
     }
   }
   return [...refs];
+}
+
+/** The most characters of a `$ref` in a message. */
+const MAX_SHOWN_REF = 500;
+/** Stands for what is left out in front, so that the rest does not look like a whole address. */
+const LEFT_OUT = '...@';
+/** Spaces and control characters in front, which a URL is read without. */
+const NOT_VISIBLE = /^[^!-\uffff]+/;
+const POINTER = /#\/[^?#]*/;
+/** A text without a colon, a backslash and `//`, which are where a user name and a password can begin. */
+const PATH = /^(?!.*\/\/)[^:\\]*$/s;
+/** A host and a part of its path, neither with a colon: an `@` behind them is one of the path. */
+const PATH_OF_HOST = /^(?:[^:/\\]*:)?\/{2,}[^:/\\@]+\/[^:\\]*$/;
+/** A host, with its port, whose path has begun. */
+const WHOLE_HOST = /^(?:(?:[^:/\\]*:)?\/{2,})?[^:/\\@]+(?::\d+)?\//;
+
+/**
+ * A `$ref` without its query and fragment; of a path, a JSON Pointer stays, which says which part of the file it is. Where
+ * a user name or a password can stand before the last `@`, only what is behind it is shown.
+ */
+function shownRef(ref: string): string {
+  const [beforeQuery] = ref.split(/[?#]/, 1);
+  const rest = ref.slice(beforeQuery.length);
+  const address = beforeQuery.replace(NOT_VISIBLE, '');
+  // A URL is read without them
+  const text = address.replace(/[\t\n\r]/g, '');
+  const end = text.lastIndexOf('@') + 1;
+  const beforeEnd = text.slice(0, end);
+  const isWhole = PATH.test(beforeEnd) || PATH_OF_HOST.test(beforeEnd);
+  const left = isWhole ? text : text.slice(end);
+  const hasMore = rest.includes('@');
+  // A password can hold the `?` or the `#` that the address ends at
+  if (hasMore && !PATH.test(left) && !WHOLE_HOST.test(left)) return LEFT_OUT;
+  const pointer = PATH.test(text) && !hasMore ? (POINTER.exec(rest)?.[0] ?? '') : '';
+  const shown = isWhole ? `${address}${pointer}` : `${LEFT_OUT}${left}`;
+  return escapeControlCharacters(shown.length > MAX_SHOWN_REF ? `${shown.slice(0, MAX_SHOWN_REF)}...` : shown);
 }

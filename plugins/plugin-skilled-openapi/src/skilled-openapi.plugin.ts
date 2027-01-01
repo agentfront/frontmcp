@@ -437,6 +437,8 @@ export default class SkilledOpenApiPlugin extends DynamicPlugin<
               requireSignature: parsed.requireSignature,
               trustedKeys: parsed.trustedKeys,
               exposeOperationsAsInternalTools: parsed.exposeOperationsAsInternalTools,
+              maxSchemaParts: parsed.maxSchemaParts,
+              maxCheckSteps: parsed.maxCheckSteps,
               // Reuse the same telemetry adapter the BundleStore uses so the
               // signature verification counters are wired through the same
               // optional ObservabilityPlugin lookup. When observability isn't

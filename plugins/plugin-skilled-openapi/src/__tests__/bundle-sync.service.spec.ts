@@ -164,6 +164,100 @@ describe('BundleSyncService', () => {
     ]);
   });
 
+  it('warns of a union that is too large for maxCheckSteps, and names the operation and the place', async () => {
+    loggerMocks.warn.mockClear();
+    const bundle = buildBundle();
+    const size = { anyOf: Array.from({ length: 300 }, (_, index) => ({ type: 'string', minLength: index + 1 })) };
+    bundle.operations['createInvoice'].inputSchema = { type: 'object', properties: { size } };
+    bundle.operations['createInvoice'].outputSchema = { type: 'array', items: size };
+    const sync = new BundleSyncService(
+      new FakeRegistry() as unknown as SkillRegistryInterface,
+      new HiddenOpRegistry(),
+      new BundleStore(),
+      { requireSignature: false, trustedKeys: [], exposeOperationsAsInternalTools: false, maxCheckSteps: 10_000 },
+      fakeLogger,
+    );
+
+    await sync.apply(bundle);
+
+    const advice = 'Raise maxCheckSteps, or write the constants among its branches as one enum';
+    const reason = 'that is too large: to check any value of it can take more than 10000 steps, so';
+    expect(loggerMocks.warn.mock.calls).toEqual([
+      [
+        `[bundle-sync] operation "createInvoice" has a union at inputSchema /properties/size ${reason} an input with a ` +
+          `value of it is refused. ${advice}`,
+      ],
+      [
+        `[bundle-sync] operation "createInvoice" has a union at outputSchema /items ${reason} an answer with a value ` +
+          `of it is not checked, and left out. ${advice}`,
+      ],
+    ]);
+  });
+
+  it('warns of an object with more properties than a check can read, and names the operation and the place', async () => {
+    loggerMocks.warn.mockClear();
+    const bundle = buildBundle();
+    const names = Array.from({ length: 12_481 }, (_, index) => [`name${index}`, { type: 'string' }]);
+    const lines = { type: 'array', items: { type: 'object', properties: Object.fromEntries(names) } };
+    bundle.operations['createInvoice'].inputSchema = { type: 'object', properties: { lines } };
+    const sync = new BundleSyncService(
+      new FakeRegistry() as unknown as SkillRegistryInterface,
+      new HiddenOpRegistry(),
+      new BundleStore(),
+      { requireSignature: false, trustedKeys: [], exposeOperationsAsInternalTools: false },
+      fakeLogger,
+    );
+
+    await sync.apply(bundle);
+
+    expect(loggerMocks.warn.mock.calls).toEqual([
+      [
+        '[bundle-sync] operation "createInvoice" has an object at inputSchema /properties/lines/items that declares more ' +
+          'properties than a check can read (12480), so an input with a value of it is refused. Put some of them into ' +
+          'objects of their own, or describe equal ones with additionalProperties or patternProperties',
+      ],
+    ]);
+  });
+
+  it('does not apply a bundle whose schemas have more parts than maxSchemaParts, and serves the one before', async () => {
+    const fakeReg = new FakeRegistry();
+    const hiddenOps = new HiddenOpRegistry();
+    const store = new BundleStore();
+    const sync = new BundleSyncService(
+      fakeReg as unknown as SkillRegistryInterface,
+      hiddenOps,
+      store,
+      { requireSignature: false, trustedKeys: [], exposeOperationsAsInternalTools: false, maxSchemaParts: 100 },
+      fakeLogger,
+    );
+    const served = buildBundle();
+    await sync.apply(served);
+    const larger = buildBundle({ version: '2', generatedAt: '2026-05-05T00:00:00Z' });
+    larger.operations['createInvoice'].inputSchema = {
+      type: 'object',
+      properties: Object.fromEntries(Array.from({ length: 100 }, (_, index) => [`field${index}`, { type: 'string' }])),
+    };
+
+    expect(await sync.apply(larger)).toEqual({
+      applied: false,
+      reason:
+        'the schemas of its operations, read up to "createInvoice", have more than 100 parts. Take operations out of ' +
+        'the bundle, or allow more with the option maxSchemaParts',
+      bundleId: 'acme:prod',
+      bundleVersion: '2',
+    });
+    expect(store.current()).toBe(served);
+    expect(fakeReg.registered).toHaveLength(1);
+    expect(hiddenOps.get('invoices', 'createInvoice')?.op).toBe(served.operations['createInvoice']);
+    expect(await sync.apply(structuredClone(larger))).toMatchObject({ applied: false, bundleVersion: '2' });
+
+    // An operation that no skill lists can't be called, and does not count
+    const other = structuredClone(larger);
+    other.operations['createReceipt'] = other.operations['createInvoice'];
+    other.operations['createInvoice'] = served.operations['createInvoice'];
+    expect(await sync.apply(other)).toMatchObject({ applied: true });
+  });
+
   it('leaves the registries as they are for the bundle being served applied again, and re-registers one generated later', async () => {
     const fakeReg = new FakeRegistry();
     const store = new BundleStore();
@@ -296,6 +390,24 @@ describe('BundleSyncService', () => {
 
       await sync.ensureReady();
       expect(reg.registered).toHaveLength(1);
+    });
+
+    it('reads the schemas of a bundle once, however many times it is applied', async () => {
+      const reg = new FakeRegistry();
+      reg.failOn.add('invoices');
+      const sync = makeSync(reg);
+      const bundle = buildBundle();
+      const toJSON = jest.fn(() => ({ type: 'object' }));
+      bundle.operations['createInvoice'].inputSchema = { toJSON };
+      sync.attachSource(makeSource(bundle).source);
+
+      for (let call = 0; call < 4; call++) await sync.ensureReady();
+      expect(sync.loadState().status).toBe('failed');
+      reg.failOn.clear();
+      await sync.ensureReady();
+
+      expect(sync.loadState().status).toBe('loaded');
+      expect(toJSON).toHaveBeenCalledTimes(1);
     });
 
     it('starts the source, and applies what it gives then and later, outside the request that needs it first', async () => {
@@ -1856,12 +1968,12 @@ describe('BundleSyncService cold start, with the cached bundle of the source', (
   const withRefunds = (version: string) => buildBundle({ version, skills: [...buildBundle().skills, refunds] });
   const at = expect.any(String);
 
-  const makeSync = (registry = new FakeRegistry()) =>
+  const makeSync = (registry = new FakeRegistry(), limits: { maxSchemaParts?: number } = {}) =>
     new BundleSyncService(
       registry as unknown as SkillRegistryInterface,
       new HiddenOpRegistry(),
       new BundleStore(),
-      { requireSignature: false, trustedKeys: [], exposeOperationsAsInternalTools: false },
+      { requireSignature: false, trustedKeys: [], exposeOperationsAsInternalTools: false, ...limits },
       fakeLogger,
     );
 
@@ -2057,6 +2169,28 @@ describe('BundleSyncService cold start, with the cached bundle of the source', (
       reason: expect.stringContaining('older than the served bundle acme:prod@2.0.0'),
       at,
     });
+  });
+
+  it('reads the schemas of a pulled and of a cached bundle once when both are over the limit', async () => {
+    const overLimit = (version: string) => {
+      const properties = Object.fromEntries(Array.from({ length: 100 }, (_, index) => [`field${index}`, {}]));
+      const toJSON = jest.fn(() => ({ type: 'object', properties }));
+      const bundle = buildBundle({ version });
+      bundle.operations['createInvoice'].inputSchema = { toJSON };
+      return { bundle, toJSON };
+    };
+    const [pulled, cached] = [overLimit('2.0.0'), overLimit('1.0.0')];
+    const sync = makeSync(new FakeRegistry(), { maxSchemaParts: 100 });
+    sync.attachSource(sourceWithCache(cached.bundle, [pulled.bundle]).source);
+    await sync.ensureReady();
+    const readings = [pulled, cached].map(({ toJSON }) => toJSON.mock.calls.length);
+
+    await sync.ensureReady();
+    await sync.ensureReady();
+
+    expect([pulled, cached].map(({ toJSON }) => toJSON.mock.calls.length)).toEqual(readings);
+    expect(readings).not.toContain(0);
+    expect(sync.notLoadedReason()).toContain('have more than 100 parts');
   });
 
   it('applies the pulled bundle when the cache cannot be read, and logs why', async () => {

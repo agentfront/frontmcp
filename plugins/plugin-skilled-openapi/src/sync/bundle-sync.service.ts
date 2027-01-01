@@ -1,5 +1,6 @@
 // file: plugins/plugin-skilled-openapi/src/sync/bundle-sync.service.ts
 
+import { MAX_CHECK_STEPS, MOST_PROPERTIES } from '@frontmcp/adapter-openapi';
 import {
   SkillBundleNotLoadedError,
   type FrontMcpLogger,
@@ -35,9 +36,14 @@ import {
 } from '@frontmcp/skill-bundles';
 import { escapeControlCharacters, SharedRun, startSharedWork, Turns } from '@frontmcp/utils';
 
-import { slowPatternsOf, uncheckedKeywordsOf } from '../executor/schema-cache';
+import {
+  forgetCompiledSchemas,
+  readOperationSchemas,
+  slowPatternsOf,
+  type SchemaFindings,
+} from '../executor/schema-cache';
 import { type HiddenOpEntry, type HiddenOpRegistry } from '../registry/hidden-op.registry';
-import { type SignatureKey } from '../skilled-openapi.types';
+import { DEFAULT_MAX_SCHEMA_PARTS, type SignatureKey } from '../skilled-openapi.types';
 import { type OperationToolFactory } from '../tools/operation-tool.factory';
 import {
   describeLoadError,
@@ -68,6 +74,10 @@ export interface BundleSyncOptions {
    * through its internal tool when there is one.
    */
   exposeOperationsAsInternalTools: boolean;
+  /** The most parts that the schemas of a bundle's operations may have together; 250,000 by default. */
+  maxSchemaParts?: number;
+  /** The limit that inputs and answers are checked with, for the warning of a union that is too large for it. */
+  maxCheckSteps?: number;
   /**
    * Runs each apply as one batch of registry changes, so connected clients get one `list_changed` per list it
    * changed instead of one per skill, tool and resource. Wired to the scope's `batchListChanges` by the plugin.
@@ -128,6 +138,12 @@ export class BundleSyncService {
   private readonly applies = new Turns();
   /** The source's last bundle while it is not applied and no bundle serves: the next {@link ensureReady} applies it again. */
   private unappliedBundle?: { bundle: ResolvedBundle; origin?: BundleOrigin };
+  /** The last bundle whose schemas were read and refused, and why: it is not read again. */
+  private refusedForSchemas?: { bundle: ResolvedBundle; reason: string };
+  /** Every bundle refused for its schemas: {@link ensureReady} does not apply it again. */
+  private readonly settledBundles = new WeakSet<ResolvedBundle>();
+  /** The last bundle whose schemas were read and taken, and what was found: it can be applied again without a reading. */
+  private readBundle?: { bundle: ResolvedBundle; findings: ReadonlyMap<OperationDescriptor, SchemaFindings> };
   /** The apply of {@link unappliedBundle} in progress. */
   private readonly retryingApply = new SharedRun<BundleApplyResult>();
 
@@ -163,7 +179,7 @@ export class BundleSyncService {
    * (search_skill / load_skill / run_workflow) reads them. The source starts
    * once per service instance. While no bundle serves, a later call applies
    * the bundle the source gave again, as when the skills registry was not
-   * ready for the first apply.
+   * ready for the first apply, but not one that is refused for its schemas.
    */
   async ensureReady(): Promise<void> {
     const source = this.source;
@@ -315,7 +331,9 @@ export class BundleSyncService {
   /** {@link enqueueApply} for a bundle the source gave, kept for {@link ensureReady} to apply again while none serves. */
   private async enqueueSourceApply(bundle: ResolvedBundle, origin?: BundleOrigin): Promise<BundleApplyResult> {
     const result = await this.enqueueApply(bundle, origin);
-    this.unappliedBundle = result.applied || this.bundleStore.current() ? undefined : { bundle, origin };
+    // One that is refused for its schemas is refused until the source gives another
+    const isSettled = result.applied || this.settledBundles.has(bundle);
+    this.unappliedBundle = isSettled || this.bundleStore.current() ? undefined : { bundle, origin };
     return result;
   }
 
@@ -535,6 +553,27 @@ export class BundleSyncService {
       return { applied: true, bundleId: bundle.bundleId, bundleVersion: bundle.version, diff };
     }
 
+    // Gate 3: the schemas of all operations together, before anything of the served bundle changes.
+    let findings: ReadonlyMap<OperationDescriptor, SchemaFindings>;
+    try {
+      const { refusedForSchemas: refused, readBundle: known } = this;
+      if (refused && isSameBundle(refused.bundle, bundle)) throw new Error(refused.reason);
+      if (known && isSameBundle(known.bundle, bundle)) {
+        ({ findings } = known);
+        // What the reading counted is known by the operations that it read
+        if (known.bundle !== bundle) bundle = { ...bundle, operations: known.bundle.operations };
+      } else {
+        const { maxSchemaParts = DEFAULT_MAX_SCHEMA_PARTS, maxCheckSteps } = this.options;
+        findings = readOperationSchemas(operationsOfSkills(bundle), maxSchemaParts, maxCheckSteps);
+        this.readBundle = { bundle, findings };
+      }
+    } catch (e) {
+      const reason = (e as Error).message;
+      this.refusedForSchemas = { bundle, reason };
+      this.settledBundles.add(bundle);
+      return { applied: false, reason, bundleId: bundle.bundleId, bundleVersion: bundle.version };
+    }
+
     // Snapshot every piece of state we mutate so a failure mid-apply can be
     // fully reversed:
     //   - hiddenOps entries (the registry is rebuilt from scratch below).
@@ -663,9 +702,10 @@ export class BundleSyncService {
 
       // 6) Swap the active bundle pointer (this fires BundleStore listeners).
       this.bundleStore.swap(bundle);
+      for (const { op } of snapshotEntries) forgetCompiledSchemas(op);
 
       this.logger.info(`[bundle-sync] applied ${bundle.bundleId}@${bundle.version} (${formatDiffSummary(diff)})`);
-      this.warnOfSchemas();
+      this.warnOfSchemas(findings);
       return { applied: true, bundleId: bundle.bundleId, bundleVersion: bundle.version, diff };
     } catch (e) {
       this.logger.error(
@@ -754,20 +794,34 @@ export class BundleSyncService {
     }
   }
 
-  /** Name the keywords of each operation's schemas that its calls are not checked against, and its slow patterns. */
-  private warnOfSchemas(): void {
-    for (const op of new Set([...this.hiddenOps.values()].map((entry) => entry.op))) {
-      for (const { schema, place } of slowPatternsOf(op)) {
+  /** Name the keywords of each operation's schemas that its calls are not checked against, its slow patterns, and what no value passes. */
+  private warnOfSchemas(findings: ReadonlyMap<OperationDescriptor, SchemaFindings>): void {
+    const { maxCheckSteps = MAX_CHECK_STEPS } = this.options;
+    for (const [op, { unchecked: keywords, tooLargeUnions, tooWideObjects }] of findings) {
+      for (const { schema, place } of slowPatternsOf(op).slice(0, MAX_NAMED_IN_WARNING)) {
         const text = `operation "${op.operationId}" has the pattern ${place}, which can take too long for a text of`;
         const outcome =
           schema === 'inputSchema' ? 'the call is refused then' : 'an answer is then checked without the slow patterns';
         this.logger.warn(`[bundle-sync] ${escapeControlCharacters(text)} 1,000 characters; ${outcome}`);
       }
-      const keywords = uncheckedKeywordsOf(op);
+      for (const place of tooLargeUnions.slice(0, MAX_NAMED_IN_WARNING)) {
+        const text = `operation "${op.operationId}" has a union at ${place} that is too large`;
+        this.logger.warn(
+          `[bundle-sync] ${escapeControlCharacters(text)}: to check any value of it can take more than ` +
+            `${maxCheckSteps} steps, so ${outcomeAt(place)}. Raise maxCheckSteps, or write the constants among its branches as one enum`,
+        );
+      }
+      for (const place of tooWideObjects.slice(0, MAX_NAMED_IN_WARNING)) {
+        const text = `operation "${op.operationId}" has an object at ${place} that declares more properties than a check`;
+        this.logger.warn(
+          `[bundle-sync] ${escapeControlCharacters(text)} can read (${MOST_PROPERTIES}), so ${outcomeAt(place)}. Put some of ` +
+            'them into objects of their own, or describe equal ones with additionalProperties or patternProperties',
+        );
+      }
       if (keywords.length === 0) continue;
-      const names = escapeControlCharacters(
-        `operation "${op.operationId}" is not checked against ${keywords.join(', ')}`,
-      );
+      const others = keywords.length - MAX_NAMED_IN_WARNING;
+      const named = keywords.slice(0, MAX_NAMED_IN_WARNING).join(', ') + (others > 0 ? ` and ${others} more` : '');
+      const names = escapeControlCharacters(`operation "${op.operationId}" is not checked against ${named}`);
       this.logger.warn(`[bundle-sync] ${names}; the rest of its schemas is checked`);
     }
   }
@@ -832,6 +886,23 @@ export class BundleSyncService {
       }
     }
   }
+}
+
+/** How many keywords, and how many patterns, the warnings name for one operation. */
+const MAX_NAMED_IN_WARNING = 20;
+
+/** What comes of a value in a place of an operation's schemas that no value passes. */
+function outcomeAt(place: string): string {
+  return place.startsWith('inputSchema')
+    ? 'an input with a value of it is refused'
+    : 'an answer with a value of it is not checked, and left out';
+}
+
+/** The operations that a skill of the bundle lists, each once: the ones that can be called. */
+function operationsOfSkills(bundle: ResolvedBundle): Set<OperationDescriptor> {
+  const ids = new Set(bundle.skills.flatMap(({ operationIds }) => operationIds));
+  // One that the bundle does not have fails the apply where the operations are registered
+  return new Set([...ids].flatMap((id) => bundle.operations[id] ?? []));
 }
 
 /**

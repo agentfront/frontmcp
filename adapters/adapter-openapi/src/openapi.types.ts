@@ -1040,6 +1040,18 @@ interface BaseOptions {
   maxResponseSize?: number;
 
   /**
+   * The most work that the check of a call's arguments takes, in steps of about 0.1 microseconds. Each part of the
+   * arguments takes a step for every schema it is tried with: 5,000 items against a union of 50 schemas take about
+   * 260,000. A call that can take more is refused as one with wrong arguments, before the check, and the error names the
+   * argument that takes the most.
+   *
+   * A whole number from 1 to 10,000,000, which is a check of about a second: nothing else of the process runs in that
+   * time.
+   * @default 800000
+   */
+  maxCheckSteps?: number;
+
+  /**
    * Accept a `/` in the value of a path parameter and send it as `%2F`, for an API whose ids contain one
    * (`group/project`, `@scope/package`). Without it such a value fails the call with `INVALID_PATH_PARAMETER` and
    * nothing is sent. A `\` and an empty, `.` or `..` segment are refused either way.

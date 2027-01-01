@@ -1,5 +1,6 @@
 /** The checks of all input schemas of a document: they share their parts, and say the same as checks made one by one. */
 import { checkValue, compileSchemaCheck, MAX_SCHEMA_PARTS, SchemaPartsError } from '../openapi.schema-check';
+import { withPrefixedDefinitions } from '../openapi.schema-definitions';
 import { InputSchemaChecks } from '../openapi.schema-parts';
 
 type Json = Record<string, unknown>;
@@ -26,6 +27,27 @@ const CASES: Record<string, { schema: unknown; values: unknown[] }> = {
   'a schema for other inputs': {
     schema: inputs({ id: text }, { additionalProperties: { type: 'number', maximum: 5 }, required: ['total'] }),
     values: [{ total: 1 }, { total: 9 }, { id: 'a' }, { id: 1, total: 1 }, { total: 1, more: 'a' }],
+  },
+  'two inputs that are closed objects together, with patterns whose texts are counted': {
+    schema: inputs(
+      Object.fromEntries(
+        ['x+$', 'y+$'].map((pattern, index) => [
+          `body${index}`,
+          {
+            allOf: ['a', 'b'].map((name) =>
+              inputs({ [name]: { type: 'string', pattern } }, { additionalProperties: false }),
+            ),
+          },
+        ]),
+      ),
+    ),
+    values: [
+      { body0: { a: 'ax', b: 'xx' }, body1: { a: 'ay' } },
+      { body0: { a: 'ay' } },
+      { body1: { a: 'ax' } },
+      { body0: { c: 'x' } },
+      { body0: { a: 'x'.repeat(30_000) + 'a' } },
+    ],
   },
   'required names that are not declared': {
     schema: inputs({}, { required: ['id'] }),
@@ -184,7 +206,7 @@ describe('InputSchemaChecks', () => {
       const checks = new InputSchemaChecks();
       const withoutTitle = (schema: unknown) => JSON.parse(JSON.stringify(schema).replace(/,"title":"[^"]*"/, ''));
 
-      for (const number of [1, 2, 3]) {
+      for (const number of [1, 2]) {
         checks.read(large(number));
         expect(() => checks.read(large(number), { change: withoutTitle })).not.toThrow();
       }
@@ -214,11 +236,31 @@ describe('InputSchemaChecks', () => {
       expect(() => new InputSchemaChecks().read(schema)).toThrow('generateOptions.maxTotalSchemaNodes');
     });
 
-    it('takes a higher limit from the host, and no lower one', () => {
-      expect(() => new InputSchemaChecks(1).read(large(1))).not.toThrow();
+    it('takes the limit of the host, lower or higher', () => {
+      expect(() => new InputSchemaChecks(50_000).read(large(1))).toThrow('more than 50000 parts');
+      expect(() => new InputSchemaChecks(150_000).read(large(1))).not.toThrow();
       const checks = new InputSchemaChecks(2 * MAX_SCHEMA_PARTS);
 
-      expect(() => Array.from({ length: 6 }, (_, index) => checks.read(large(index)))).not.toThrow();
+      expect(() => Array.from({ length: 4 }, (_, index) => checks.read(large(index)))).not.toThrow();
+    });
+  });
+});
+
+describe('withPrefixedDefinitions', () => {
+  it('prefixes each $ref once, below any number of items', () => {
+    const inLists = (name: string): Json =>
+      Array.from({ length: 12 }).reduce<Json>((items) => ({ type: 'array', items }), { $ref: `#/$defs/${name}` });
+    const places = (name: string): Json => ({
+      ...inLists(name),
+      prefixItems: [inLists(name)],
+      additionalProperties: inLists(name),
+      anyOf: [inLists(name)],
+      properties: { a: inLists(name) },
+    });
+
+    expect(withPrefixedDefinitions({ ...places('a'), $defs: { a: places('a') } }, 'input1-')).toEqual({
+      ...places('input1-a'),
+      $defs: { 'input1-a': places('input1-a') },
     });
   });
 });

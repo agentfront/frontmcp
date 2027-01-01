@@ -427,10 +427,18 @@ All generated tools together may hold 10,000,000 nodes, more for a document of o
 server stops at startup: choose the operations with `includeTags` or `includePaths`, or raise
 `generateOptions.maxTotalSchemaNodes`.
 
-The inputs of all tools together may have 500,000 parts (a schema, an object in one, or an item of a list such as
+The inputs of all tools together may have 250,000 parts (a schema, an object in one, or an item of a list such as
 `enum`), where an input that several tools have counts once. A closed object (`additionalProperties: false`) counts again
-for each `$ref` to it that has other properties beside it, and so does each name it takes from the schemas beside it. The
-same option allows more.
+for each `$ref` to it that has other properties beside it, and so does each name it takes from the schemas beside it. So
+does a schema of `additionalProperties` for each name of `required` that `properties` lacks, and each name of such an
+object for each pattern of `patternProperties`. Above it the
+server stops at startup. The same option allows more, or fewer: a whole number up to 100,000,000.
+
+The check of a call's arguments takes up to 800,000 steps of about 0.1 microseconds, where each part of the arguments
+takes a step for every schema it is tried with. A larger call is refused before the check (`too much work to check`), and
+the error names the argument that takes the most. Send fewer items at once, or raise `maxCheckSteps` (up to 10,000,000).
+A union of more than about 19,500 branches that are not all constants is too large for any value by default: a warning at
+startup names it.
 
 ## Format Resolution
 

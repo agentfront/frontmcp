@@ -1,5 +1,6 @@
 // file: plugins/plugin-skilled-openapi/src/skilled-openapi.types.ts
 
+import { HIGHEST_CHECK_STEPS, MAX_CHECK_STEPS } from '@frontmcp/adapter-openapi';
 import { z } from '@frontmcp/lazy-zod';
 import { bundleSourceSchema, signatureKeySchema } from '@frontmcp/skill-bundles';
 
@@ -110,6 +111,11 @@ export type ConfirmOptions = z.infer<typeof confirmOptionsSchema>;
 /** What happens to an action that needs confirmation when the client can't ask the user. */
 export type WhenConfirmationUnsupported = ConfirmOptions['whenUnsupported'];
 
+/** About 900 operations of an ordinary API. To read the worst schemas with so many parts takes some seconds. */
+export const DEFAULT_MAX_SCHEMA_PARTS = 250_000;
+/** The highest `maxSchemaParts`: four times the time to apply a bundle. */
+const MAX_SCHEMA_PARTS_CEILING = 1_000_000;
+
 // ─── Plugin-level options ──────────────────────────────────────────────────
 
 const skilledOpenApiPluginOptionsObjectSchema = z.object({
@@ -201,8 +207,24 @@ const skilledOpenApiPluginOptionsObjectSchema = z.object({
    */
   exposeOperationsAsInternalTools: z.boolean().default(true),
 
+  /**
+   * The most work that the check of an action's input takes, and that of its answer, in steps of about 0.1 microseconds.
+   * Each part of a value takes a step for every schema it is tried with. An input that can take more is refused before the
+   * check and nothing is sent; an answer that can take more fails the action, and its error says that the request was
+   * sent. At most 10,000,000, which is a check of about a second: nothing else of the process runs in that time.
+   */
+  maxCheckSteps: z.number().int().min(1).max(HIGHEST_CHECK_STEPS).default(MAX_CHECK_STEPS),
+
   /** Actions that ask the user, through an MCP elicitation, before their request; without it nothing asks. */
   confirm: confirmOptionsSchema.optional(),
+
+  /**
+   * The most parts that the schemas of a bundle's operations may have together: the checks for their types, limits,
+   * properties and listed values, where equal parts of a schema count once, and what a schema repeats for its references.
+   * A bundle with more is not applied, and the bundle served stays in place. 200 operations of an ordinary API have
+   * 25,000 to 60,000. Default: 250,000. At most 1,000,000: the server answers nothing while it reads the schemas.
+   */
+  maxSchemaParts: z.number().int().positive().max(MAX_SCHEMA_PARTS_CEILING).default(DEFAULT_MAX_SCHEMA_PARTS),
 });
 
 const DEFAULT_OUTBOUND_OPTIONS: OutboundOptions = {

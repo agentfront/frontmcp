@@ -12,18 +12,29 @@ export const TOO_MANY_LEVELS = 'the value has too many levels';
 /** A value with many levels counts as large with fewer parts too. */
 const MOST_OF_LEVELS = 500_000;
 
+/** How {@link safeParseInput} reads a value. */
+export interface InputReading {
+  /** A refusal names the first problems only, whatever the size of the value: for a caller that shows a few. */
+  firstProblems?: boolean;
+}
+
 /**
  * `schema.safeParse(value)` of a value that a caller sends: of a large one, a refusal names the first problems only, and one
  * that a recursive schema reads through too many levels is refused.
  *
  * @internal
  */
-export function safeParseInput<T>(schema: ZodType<T>, value: unknown): ZodSafeParseResult<T> {
-  const reading = isLarge(value) ? newReading() : undefined;
+export function safeParseInput<T>(
+  schema: ZodType<T>,
+  value: unknown,
+  { firstProblems = false }: InputReading = {},
+): ZodSafeParseResult<T> {
+  const large = isLarge(value);
+  const reading = large || firstProblems ? newReading() : undefined;
   const copy = reading && namingFirstProblems(schema, reading);
   if (reading && copy) {
     try {
-      return answerOf(parsedBy(copy, value, contextOf(reading)), reading);
+      return answerOf(parsedBy(copy, value, contextOf(reading)), reading, large);
     } catch (error) {
       if (!reading.isTooDeep) throw error;
       return refusalOf(TOO_MANY_LEVELS);
@@ -88,11 +99,11 @@ function contextOf(reading: Reading): ParseContext<$ZodIssue> {
 }
 
 /** The answer of the copy. A value is refused if a function of the host did not get problems that it could have taken away. */
-function answerOf<T>(parsed: ZodSafeParseResult<T>, reading: Reading): ZodSafeParseResult<T> {
+function answerOf<T>(parsed: ZodSafeParseResult<T>, reading: Reading, large = true): ZodSafeParseResult<T> {
   if (reading.isTooDeep) return refusalOf(TOO_MANY_LEVELS);
   if (parsed.success) return reading.isAsked && reading.isCut ? refusalOf(LARGE_VALUE) : parsed;
   nameFirst(parsed.error.issues);
-  parsed.error.issues.push({ code: 'custom', path: [], message: LARGE_VALUE });
+  if (large) parsed.error.issues.push({ code: 'custom', path: [], message: LARGE_VALUE });
   return parsed;
 }
 

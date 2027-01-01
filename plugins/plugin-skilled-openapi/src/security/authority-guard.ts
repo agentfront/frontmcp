@@ -208,7 +208,7 @@ export class AuthorityGuard {
       const evaluatedPolicies: string[] = [];
       for (const p of policies) {
         const res = await engine.evaluate(p as AuthoritiesMetadata, ctx);
-        evaluatedPolicies.push(...(res.evaluatedPolicies ?? []));
+        for (const evaluated of res.evaluatedPolicies ?? []) evaluatedPolicies.push(evaluated);
         if (!res.granted) {
           return { ...res, evaluatedPolicies };
         }

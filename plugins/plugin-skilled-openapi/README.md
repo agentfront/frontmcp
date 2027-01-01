@@ -428,7 +428,9 @@ for a bad one.
 | `dev`                             | `boolean`                                                | `false`                             | For development only: turns off signature checks (unless `requireSignature` is set) and allows `http:` URLs. Logs a warning.                                   |
 | `bundleCacheDir`                  | `string`                                                 | `'.frontmcp/skilled-openapi/'`      | Where the `saas` source keeps the last bundle the plugin applied, served at startup when the pull fails, or brings an older or refused bundle.                 |
 | `exposeOperationsAsInternalTools` | `boolean`                                                | `true`                              | Register each operation as an internal tool for `this.callTool()`, which `execute_action` runs an action through.                                              |
+| `maxCheckSteps`                   | `number`                                                 | `800000`                            | The most work that the check of an action's input can take, and that of its answer: at most 10,000,000. See [Limits](#limits).                                 |
 | `confirm`                         | `{ methods?, tags?, operations?, whenUnsupported? }`     |                                     | Actions that ask the user before their request; `whenUnsupported` is `'refuse'` or `'allow'`. See [Asking the user](#asking-the-user-before-an-action).        |
+| `maxSchemaParts`                  | `number`                                                 | `250000`                            | The most parts that the schemas of a bundle's operations may have together, up to 1,000,000. See [The bundle](#the-bundle).                                    |
 | `sourceConflictPolicy`            | `'static-wins' \| 'last-wins' \| 'reject'`               | `'static-wins'`                     | Accepted and currently unused: the plugin has one source.                                                                                                      |
 
 `outbound`:
@@ -693,12 +695,26 @@ would: an unquoted timestamp such as `generatedAt: 2026-05-04T12:00:00.000Z`, as
 the string that was signed, and merge keys (`<<`) and tags such as `!!binary` aren't supported. Aliases (`*name`) are:
 what they repeat may come to 50,000 values or 2,000,000 characters in one schema of an operation when it is written out,
 and to 500,000 values or 50,000,000 characters in the bundle, where a text or a name counts from the second place it
-stands in, in JSON too. A bundle can also be
+stands in, in JSON too. `compileSkilledBundleFromOpenApi()` writes each schema of the document out where it is used, and
+throws for a bundle over these limits. A bundle can also be
 wrapped in an OpenAPI Overlay document, under `info["x-frontmcp-bundle"]`, so it can live next to the spec it
 describes. `compileSkilledBundleFromOpenApi()` from
 `@frontmcp/skill-bundles` builds the services and operations from an OpenAPI spec, and the same entry point exports
 `canonicalize()`, `bundleDigest()` and `verifyBundleSignature()` for signing in CI. See
 [The bundle](https://frontmcp.dev/reference/plugins/skilled-openapi#the-bundle) for every field.
+
+The schemas of the operations that skills list may have 250,000 parts together: the checks for their types, limits,
+properties and listed values, where equal parts of one schema count once, and what a schema repeats for its `$ref`s. What is
+written counts at least half of its parts, equal or not, before it is read, so a bundle that writes more than 500,000 is
+refused by default. 200
+operations of an ordinary API have 25,000 to 60,000. A bundle with more is not applied, and the bundle served stays in
+place; `maxSchemaParts` allows up to 1,000,000. While the plugin reads the schemas the server answers nothing, so a higher
+limit allows a longer pause. The branches of a union that has more than a
+hundredth of `maxCheckSteps` (8,000 by default), and the schemas that refer to it, count once more, as they are read to
+find whether it is too large for that limit. The checks of one operation may have 40,000 parts. The plugin keeps those that were used last,
+about 150 MB at most, and compiles the others again for their next call. Two operations with more than 40,000 parts
+together that are called in turn are compiled for each call, which can take some hundred milliseconds: make the schemas of
+such operations smaller.
 
 Each skill's `name` follows the Agent Skills rules: lowercase letters, digits and single hyphens, up to 64 characters,
 with a description of 1 to 1024 characters. A bundle with a skill that breaks them is not applied, and the bundle
@@ -834,27 +850,47 @@ for the full model.
 
 ## Limits
 
-| Limit                                          | Default                           | Option                                                                 |
-| ---------------------------------------------- | --------------------------------- | ---------------------------------------------------------------------- |
-| Calls of one script                            | 25                                | None                                                                   |
-| Time of one script                             | 8 seconds                         | None                                                                   |
-| Steps of one script, outside a page            | 2,000,000                         | None                                                                   |
-| Iterations of one loop, in a page              | 10,000                            | None                                                                   |
-| Calls inside each other, outside a page        | 256, 4,096 unfinished ones in all | None                                                                   |
-| Memory of one script, outside a page           | 64 MiB, as estimated              | None                                                                   |
-| Memory of the text and list methods, in a page | 1 MiB                             | None                                                                   |
-| Input or answer of one call, outside a page    | 5 MiB of JSON                     | None                                                                   |
-| What a script returns                          | 8,388,608 characters of JSON      | None                                                                   |
-| Values in what a script returns                | 10,000, in a page 500             | None                                                                   |
-| Levels in what a script returns                | 20                                | None                                                                   |
-| Time of one request to the API                 | 30 seconds                        | `outbound.defaultTimeoutMs`, `timeoutMs` of an operation               |
-| Size of one answer of the API                  | 256 KB                            | `outbound.defaultMaxResponseBytes`, `maxResponseBytes` of an operation |
-| Requests in flight to one host, in one process | 10                                | `outbound.maxConcurrencyPerHost`                                       |
-| The API's error body in an error               | 2 KB, the rest is cut             | `outbound.errorBodies` leaves it out                                   |
-| Skills `search_skill` returns                  | 20                                | Its `limit`, at most 50                                                |
-| Skills one `load_skill` call loads             | 10                                | None                                                                   |
-| The question `confirm` asks                    | 8,192 characters                  | None                                                                   |
+| Limit                                          | Default                                       | Option                                                                 |
+| ---------------------------------------------- | --------------------------------------------- | ---------------------------------------------------------------------- |
+| Calls of one script                            | 25                                            | None                                                                   |
+| Time of one script                             | 8 seconds                                     | None                                                                   |
+| Steps of one script, outside a page            | 2,000,000                                     | None                                                                   |
+| Iterations of one loop, in a page              | 10,000                                        | None                                                                   |
+| Calls inside each other, outside a page        | 256, 4,096 unfinished ones in all             | None                                                                   |
+| Memory of one script, outside a page           | 64 MiB, as estimated                          | None                                                                   |
+| Memory of the text and list methods, in a page | 1 MiB                                         | None                                                                   |
+| Input or answer of one call, outside a page    | 5 MiB of JSON                                 | None                                                                   |
+| What a script returns                          | 8,388,608 characters of JSON                  | None                                                                   |
+| Values in what a script returns                | 10,000, in a page 500                         | None                                                                   |
+| Levels in what a script returns                | 20                                            | None                                                                   |
+| Time of one request to the API                 | 30 seconds                                    | `outbound.defaultTimeoutMs`, `timeoutMs` of an operation               |
+| Size of one answer of the API                  | 256 KB                                        | `outbound.defaultMaxResponseBytes`, `maxResponseBytes` of an operation |
+| Requests in flight to one host, in one process | 10                                            | `outbound.maxConcurrencyPerHost`                                       |
+| Work to check an action's input, or its answer | 800,000 steps                                 | `maxCheckSteps`, up to 10,000,000                                      |
+| Levels of an action's input, or of its answer  | 500, fewer where objects have many properties | None                                                                   |
+| Problems that a refused input or answer names  | 3, each cut to 500 characters                 | None                                                                   |
+| The API's error body in an error               | 2 KB, the rest is cut                         | `outbound.errorBodies` leaves it out                                   |
+| Skills `search_skill` returns                  | 20                                            | Its `limit`, at most 50                                                |
+| Skills one `load_skill` call loads             | 10                                            | None                                                                   |
+| The question `confirm` asks                    | 8,192 characters                              | None                                                                   |
 
+- A step of `maxCheckSteps` is about 0.1 microseconds. Each part of a value takes at least one for every schema it is tried
+  with: 5,000 items against an `anyOf` of 50 schemas take about 260,000. The steps are counted before the check. An input
+  above the limit is refused and nothing is sent. An answer above it fails the action after its request was made: the error
+  says that the request was sent and the answer was not checked, so do not repeat an action that changes something. The error names the property that takes the most.
+  An input is checked again after defaults are filled in that can bring others: all of these checks together take at most
+  four times `maxCheckSteps`. An `anyOf` or
+  `oneOf` of constants alone (texts, numbers, `true`, `false` and `null`) is one comparison, as an `enum` is. Each branch of another union counts about 41 steps, once
+  for a value: by default a union of more than about 19,500 branches is too large for any value, and a warning names the
+  operation and the place of the union when the bundle is applied. 10,000,000 steps are a check of about a second, and
+  nothing else of the process runs in that time.
+- An input or an answer can have 500 levels that its schema reads. Each 25 properties that the schema of an object
+  declares, after the first five, count as one level more, and so do each 4 unions in each other, 7 schemas of an `allOf`
+  and 7 patterns of `patternProperties`. So objects of 30 properties can be in each other 250 times, of 55 properties 166
+  times and of 300 properties 39 times. An object whose schema declares more than 12,480 properties takes no value, and a
+  warning names the operation and the place when the bundle is applied: put some of them into objects of their own, or
+  describe equal ones with `additionalProperties` or `patternProperties`. This limit has no option: the check would use
+  the call stack up.
 - A request over `maxConcurrencyPerHost` waits for a free place. In a script, that time counts against its 8 seconds. The
   wait has no limit of its own, since `timeoutMs` starts once the request has its place: `throttle.defaultTimeout` of the
   server ends a call that waits longer. On Cloudflare Workers, waiting requests are served in no fixed order.

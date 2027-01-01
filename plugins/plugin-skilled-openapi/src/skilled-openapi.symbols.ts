@@ -22,6 +22,10 @@ export class SkilledOpenApiConfig {
   get outbound(): OutboundOptions {
     return this.options.outbound;
   }
+  /** The most work that the check of an action's input takes, and that of its answer. */
+  get maxCheckSteps(): number {
+    return this.options.maxCheckSteps;
+  }
   /** Default-deny policy for ops with no required-authorities (C1/C3). */
   get unprotectedOps(): UnprotectedOpsPolicy {
     return this.options.unprotectedOps;

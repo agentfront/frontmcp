@@ -24,12 +24,19 @@ export {
   checkValue,
   compileAnswerCheck,
   compileSchemaCheck,
+  countSchemaCheck,
+  SchemaPartsError,
+  SchemaPartsMeter,
   uncheckedSchemaKeywords,
   type CheckedAnswer,
   type CheckedValue,
+  type CountedSchema,
   type SchemaCheck,
   type SchemaProblem,
+  type ValueCheckOptions,
 } from './openapi.schema-check';
+export { textOfProblems, type ProblemTextOptions } from './openapi.problem-text';
+export { HIGHEST_CHECK_STEPS, MAX_CHECK_STEPS, MOST_PROPERTIES } from './openapi.check-work';
 export { OpenApiSpecPoller } from './openapi-spec-poller';
 export * from './openapi-spec-poller.types';
 export { OpenAPIFetchError, OpenApiRedirectNotFollowedError, OpenApiUpstreamError } from './openapi.errors';

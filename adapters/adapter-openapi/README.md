@@ -76,6 +76,7 @@ Parsing the spec, generating the tools and building the requests is done by [`mc
 | `requestTimeoutMs`       | `30000`         | How long one request to the API can take.                                                                                                             |
 | `maxRequestSize`         | 10 MB           | The largest request body, in bytes. A larger one is not sent.                                                                                         |
 | `maxResponseSize`        | 10 MB           | The largest answer, in bytes. Reading stops there and the call fails.                                                                                 |
+| `maxCheckSteps`          | `800000`        | The most work that the check of a call's arguments can take. See [Limits](#limits).                                                                   |
 | `allowPathSlashes`       | `false`         | Accepts a `/` in a path parameter and sends it as `%2F`.                                                                                              |
 | `logger`                 | The SDK's       | Where the adapter writes its log lines.                                                                                                               |
 
@@ -1753,21 +1754,27 @@ const adapter = new OpenapiAdapter({
 
 ## Limits
 
-| Limit                                  | Default                                    | Option                                            |
-| -------------------------------------- | ------------------------------------------ | ------------------------------------------------- |
-| Time for a request                     | 30 seconds                                 | `requestTimeoutMs`                                |
-| Request body                           | 10 MB                                      | `maxRequestSize`                                  |
-| Answer                                 | 10 MB                                      | `maxResponseSize`                                 |
-| Time to download the document          | 30 seconds                                 | `loadOptions.timeout`                             |
-| Size of a downloaded document          | 10 MB                                      | None                                              |
-| Time for an `inputTransforms` function | 5 seconds                                  | None                                              |
-| Size of a tool's schema                | 25,000 nodes, then it is cut shallower     | `generateOptions.maxSchemaNodes`                  |
-| Size of all generated tools            | 10,000,000 nodes, then the start fails     | `generateOptions.maxTotalSchemaNodes`             |
-| Inputs of all tools, each once         | 500,000 parts, then the start fails        | `generateOptions.maxTotalSchemaNodes`             |
-| Polling                                | Every 60 seconds, 10 seconds for a request | `polling.intervalMs` and `polling.fetchTimeoutMs` |
-| A poll that fails                      | 3 more tries, after 1, 2 and 4 seconds     | `polling.retry`                                   |
+| Limit                                  | Default                                       | Option                                            |
+| -------------------------------------- | --------------------------------------------- | ------------------------------------------------- |
+| Time for a request                     | 30 seconds                                    | `requestTimeoutMs`                                |
+| Request body                           | 10 MB                                         | `maxRequestSize`                                  |
+| Answer                                 | 10 MB                                         | `maxResponseSize`                                 |
+| Time to download the document          | 30 seconds                                    | `loadOptions.timeout`                             |
+| Size of a downloaded document          | 10 MB                                         | None                                              |
+| Time for an `inputTransforms` function | 5 seconds                                     | None                                              |
+| Size of a tool's schema                | 25,000 nodes, then it is cut shallower        | `generateOptions.maxSchemaNodes`                  |
+| Size of all generated tools            | 10,000,000 nodes, then the start fails        | `generateOptions.maxTotalSchemaNodes`             |
+| Inputs of all tools, each once         | 250,000 parts, then the start fails           | `generateOptions.maxTotalSchemaNodes`             |
+| Work to check a call's arguments       | 800,000 steps, then the call is refused       | `maxCheckSteps`, up to 10,000,000                 |
+| Levels of a call's arguments           | 500, fewer where objects have many properties | None                                              |
+| What the error of a refused call names | 20 problems, about 4,000 characters in all    | None                                              |
+| Polling                                | Every 60 seconds, 10 seconds for a request    | `polling.intervalMs` and `polling.fetchTimeoutMs` |
+| A poll that fails                      | 3 more tries, after 1, 2 and 4 seconds        | `polling.retry`                                   |
 
-- In the inputs of all tools, a closed object (`additionalProperties: false`) counts again for each `$ref` to it that has other properties beside it, and so does each name it takes from the schemas beside it.
+- `generateOptions.maxTotalSchemaNodes` sets both limits for all tools, lower or higher: a whole number up to 100,000,000. Inputs with more parts stop the start with an error that names the option. Raise it only as far as the document needs: a part takes up to 26 microseconds and 2.7 KB, so 250,000 parts can take 6.5 seconds and 670 MB.
+- In the inputs of all tools, a closed object (`additionalProperties: false`) counts again for each `$ref` to it that has other properties beside it, and so does each name it takes from the schemas beside it. So does a schema of `additionalProperties` for each name of `required` that `properties` lacks, and each name of such an object for each pattern of `patternProperties`. The branches of a union that has more than a hundredth of `maxCheckSteps` (8,000 by default), and the schemas that refer to it, count once more, as they are read to find whether it is too large for that limit.
+- A step of `maxCheckSteps` is about 0.1 microseconds. Each part of the arguments takes at least one for every schema it is tried with, so items and schemas multiply: 5,000 items against an `anyOf` of 50 schemas take about 260,000, and 5,000 rows of 10 texts with a `maxLength` about 650,000. The steps are counted before the check. A call above the limit is refused as one with wrong arguments, nothing is sent, and the error names the argument that takes the most. An `anyOf` or `oneOf` of constants alone (texts, numbers, `true`, `false` and `null`) is one comparison, as an `enum` is. Each branch of another union counts about 41 steps, once for a value: by default a union of more than about 19,500 branches is too large for any value, and a warning at startup names the tool and the place of the union. Raise the limit for larger calls: 10,000,000 steps are a check of about a second, and nothing else of the process runs in that time.
+- Arguments can have 500 levels that the schema reads. Each 25 properties that the schema of an object declares, after the first five, count as one level more, and so do each 4 unions in each other, 7 schemas of an `allOf` and 7 patterns of `patternProperties`. So objects of 30 properties can be in each other 250 times, of 55 properties 166 times and of 300 properties 39 times. An object whose schema declares more than 12,480 properties takes no value, and a warning at startup names the tool and the place: put some of them into objects of their own, or describe equal ones with `additionalProperties` or `patternProperties`. This limit has no option: the check would use the call stack up.
 - There is no limit on the number of tools. Choose operations with `generateOptions`, or use [`@frontmcp/plugin-skilled-openapi`](https://www.npmjs.com/package/@frontmcp/plugin-skilled-openapi) for an API too large to list as tools.
 - A failed request is not sent again.
 - An answer is read to its end before the tool returns it. JSON (`application/json`) is parsed, and everything else is returned as text, binary data too.
