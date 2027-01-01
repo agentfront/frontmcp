@@ -138,7 +138,8 @@ The client declares the extension on each request, in `_meta["io.modelcontextpro
   [`create-workflow`](../../frontmcp-development/references/create-workflow.md)), on Workers the D1 database or Durable
   Object of `jobs.store`, `events.store` or `idempotency.store`: a second retry is `-32602`, so concurrent retries run
   the tool once. Without a store each instance keeps its own marks, and a serverless or edge server logs a warning at
-  startup. While the store fails, or does not answer within 5 seconds, the retry gets `UPLOAD_NOT_CHECKED`.
+  startup; in the deployment mode `distributed` the server does not start (since 2.0), unless
+  `idempotency: { allowPerInstanceReplay: true }` is set. While the store fails, or does not answer within 5 seconds, the retry gets `UPLOAD_NOT_CHECKED`.
 - The first call counts against the tool's `rateLimit` before its targets are issued; the first retry that brings the
   bytes is that same call and does not count again.
 - Set `VAULT_SECRET` (or `JWT_SECRET`) to one value on every instance, so a retry can land on any of them.

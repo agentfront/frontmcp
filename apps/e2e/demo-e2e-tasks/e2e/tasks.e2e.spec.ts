@@ -244,6 +244,17 @@ test.describe('Background Tasks E2E', () => {
       expect(later.result?.status).toBe('cancelled');
     });
 
+    test('a task that runs longer than its ttl is still working, and can be cancelled', async ({ mcp }) => {
+      const { taskId } = await createTask(mcp, { name: 'cancellable-wait', ttl: 1_000 });
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+
+      const running = (await getTask(mcp, taskId)) as RpcResponse<{ status: string; ttl: number }>;
+      expect(running.result).toMatchObject({ status: 'working', ttl: 1_000 });
+
+      await cancelTask(mcp, taskId);
+      expect((await getTask(mcp, taskId)).result).toMatchObject({ status: 'cancelled' });
+    });
+
     test('tasks/cancel on terminal task returns -32602', async ({ mcp }) => {
       const { taskId } = await createTask(mcp, {
         name: 'slow-weather',

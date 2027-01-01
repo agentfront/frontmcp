@@ -57,6 +57,7 @@ export type AbacOperator =
   | 'startsWith'
   | 'endsWith'
   | 'exists'
+  | 'empty'
   | 'matches';
 
 /**
@@ -68,11 +69,18 @@ export type DynamicValueRef = { fromInput: string } | { fromClaims: string };
 /**
  * A single ABAC condition.
  *
+ * Both sides need a value: when the one `path` reads or the one `value` refers to is absent, `null`, an empty text or an
+ * empty list, the condition denies, under `not` too. So does one on values of types its operator does not compare: nothing
+ * is converted, and `'5'` is a text, not a number. To admit a caller or a call without the value, say so with `empty`,
+ * which decides on all of these: `anyOf: [{ empty: true }, { neq }]`. `exists` asks whether a value is there: it decides on
+ * an absent one and on `null`, and denies on an empty text and an empty list.
+ *
  * @example
  * ```typescript
  * { path: 'user.department', op: 'eq', value: 'engineering' }
  * { path: 'claims.org_id', op: 'eq', value: { fromInput: 'tenantId' } }
  * { path: 'env.NODE_ENV', op: 'in', value: ['staging', 'production'] }
+ * { path: 'claims.status', op: 'empty', value: true } // absent, null, '' or []
  * ```
  */
 export interface AbacCondition {
@@ -267,7 +275,7 @@ export interface AuthoritiesDenial {
 export interface AuthoritiesResult {
   /** Whether access was granted */
   granted: boolean;
-  /** With `granted: false`: the check couldn't be decided (e.g. a missing `{ fromInput }` value), so `not` keeps the denial */
+  /** With `granted: false`: the check couldn't be decided (e.g. a value it compares is missing or of another type), so `not` keeps the denial */
   unresolved?: boolean;
   /** Human-readable reason for denial (kept for backward compatibility) */
   deniedBy?: string;
@@ -311,6 +319,9 @@ export interface RelationshipResolver {
 // Evaluation Context
 // ============================================
 
+/** The fields of `user` that a claim gives as a list of names. */
+export type ListField = 'roles' | 'permissions';
+
 /**
  * Context provided to the evaluation engine for policy checks.
  * Built from AuthInfo + claimsMapping at request time.
@@ -331,6 +342,12 @@ export interface AuthoritiesEvaluationContext {
     roles: string[];
     /** User permissions (extracted via claimsMapping) */
     permissions: string[];
+    /**
+     * The lists above whose claim is there, but can't be read as a list of names: they hold the texts of it, if any,
+     * and every rule on them is undecided. Guards, custom evaluators and relationships are undecided too, and their code
+     * is not called, while one of the lists is named here. A caller without the claim has an empty list, which rules decide on.
+     */
+    unreadable?: ReadonlyArray<ListField>;
     /** Raw JWT claims */
     claims: Record<string, unknown>;
     /**
@@ -347,6 +364,12 @@ export interface AuthoritiesEvaluationContext {
   };
   /** Tool/prompt input arguments */
   input: Record<string, unknown>;
+  /**
+   * Set while a list (`tools/list`, say) is made, which has no arguments: a condition whose `path` reads `input.*` is
+   * then compared without a value, so an entry stays listed that its arguments decide about. Never set when an entry is
+   * used.
+   */
+  argumentsPending?: boolean;
   /** Runtime environment variables */
   env: Record<string, unknown>;
   /** Relationship resolver for ReBAC checks */

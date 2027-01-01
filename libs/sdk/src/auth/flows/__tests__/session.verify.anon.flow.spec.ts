@@ -27,8 +27,14 @@ function createMetadata(): FlowMetadata<'session:verify'> {
   } as unknown as FlowMetadata<'session:verify'>;
 }
 
-function runPublic(headers: Record<string, string>, body?: unknown, sessionTtl?: number) {
+function runPublic(
+  headers: Record<string, string>,
+  body?: unknown,
+  sessionTtl?: number,
+  isSessionOpen: (token: string, sessionId: string) => Promise<boolean> = async () => true,
+) {
   const scope = createMockScopeEntry({ auth: { mode: 'public' } as never });
+  (scope as unknown as Record<string, unknown>)['transportService'] = { isSessionOpen };
   (scope.auth as unknown as Record<string, unknown>)['options'] = { mode: 'public', sessionTtl };
   const input = createMockHttpRequest({ method: 'POST', path: '/', headers, body });
   const flow = new SessionVerifyFlow(createMetadata(), input as never, scope, jest.fn(), new Map());
@@ -77,29 +83,23 @@ describe('SessionVerifyFlow — anonymous session id is server-controlled', () =
     expect(second.output.authorization.session?.payload).toBeDefined();
   });
 
-  it('gives an initialize that names an ended session id a new id', async () => {
+  it('gives an initialize a new id, and a new caller, unless the session it names is open', async () => {
     const first = await runPublic({});
     if (first.output?.kind !== 'authorized') throw new Error('not authorized');
-    const endedId = first.output.authorization.session?.id as string;
+    const sessionId = first.output.authorization.session?.id as string;
+    const isSessionOpen = jest.fn(async () => false);
 
-    const scope = createMockScopeEntry({ auth: { mode: 'public' } as never });
-    (scope.auth as unknown as Record<string, unknown>)['options'] = { mode: 'public' };
-    (scope as unknown as Record<string, unknown>)['notifications'] = {
-      isSessionTerminated: (sessionId: string) => sessionId === endedId,
-    };
-    const input = createMockHttpRequest({
-      method: 'POST',
-      path: '/',
-      headers: { 'mcp-session-id': endedId },
-      body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
-    });
-    const flow = new SessionVerifyFlow(createMetadata(), input as never, scope, jest.fn(), new Map());
-    const { output } = await runFlowStages(flow, ['parseInput', 'handlePublicMode']);
+    const { output } = await runPublic(
+      { 'mcp-session-id': sessionId },
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
+      undefined,
+      isSessionOpen,
+    );
 
-    expect(output?.kind).toBe('authorized');
-    if (output?.kind !== 'authorized') return;
+    if (output?.kind !== 'authorized') throw new Error('not authorized');
+    expect(isSessionOpen).toHaveBeenCalledWith('', sessionId);
     expect(output.authorization.session?.id).toBeDefined();
-    expect(output.authorization.session?.id).not.toBe(endedId);
+    expect(output.authorization.session?.id).not.toBe(sessionId);
     expect(output.authorization.user.sub).not.toBe(first.output.authorization.user.sub);
   });
 
@@ -228,7 +228,7 @@ describe('SessionVerifyFlow — anonymous sessions across secrets and instances'
     expect(output.authorization.session?.payload?.nodeId).toBe('instance-b');
   });
 
-  it('keeps the id of an initialize that this instance owns', async () => {
+  it('keeps the id of an initialize whose session is open and this instance opened', async () => {
     useSessionSecret('shared-deployment-secret');
     setMachineIdOverride('instance-a');
     const first = await runPublic({});

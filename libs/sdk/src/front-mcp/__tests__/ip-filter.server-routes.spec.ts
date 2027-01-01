@@ -50,6 +50,16 @@ describe('throttle.ipFilter on /metrics', () => {
       expect((await scrape(allowed)).status).toBe(200);
     });
 
+    it('answers 403 while there is a deny list and the runtime names no peer', async () => {
+      const scrape = async (ipFilter: Record<string, unknown>) => {
+        const handler = await FrontMcpInstance.createFetchHandler(config(ipFilter));
+        return (await handler(new Request('http://localhost/metrics'))).status;
+      };
+
+      expect(await scrape({ denyList: ['203.0.113.0/24'] })).toBe(403);
+      expect(await scrape({ allowList: ['203.0.113.0/24'] })).toBe(200);
+    });
+
     it('hands the Worker env to the ip filter of /metrics, as to the other HTTP flows', async () => {
       const instance = await FrontMcpInstance.createForGraph(config({ denyList: ['203.0.113.0/24'] }));
       try {

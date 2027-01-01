@@ -32,6 +32,7 @@ export {
   SERVER_DRAIN_MS,
   withRequestTimeouts,
 } from './host-adapter.shared';
+export { keepPeerAddress } from './connection-peers';
 export { corsOriginInTime } from './node-http/cors';
 export { joinSmallPieces } from './node-http/joined-pieces';
 export { pendingBodiesOf } from './pending-bodies';

@@ -67,8 +67,11 @@ function isSameAddress(left: string, right: string): boolean {
   return leftGroups.every((group, index) => group === rightGroups[index]);
 }
 
+/** The body of a request `pinnedFetch` sends: text, bytes, or a stream of bytes. */
+export type PinnedRequestBody = string | Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array>;
+
 /** The request `pinnedFetch` sends: a body of text or bytes, or none. */
-export type PinnedRequestInit = Omit<RequestInit, 'body'> & { body?: string | Uint8Array<ArrayBuffer> };
+export type PinnedRequestInit = Omit<RequestInit, 'body'> & { body?: PinnedRequestBody };
 
 /** A `fetch` for a URL, not a `Request`, with a body of text or bytes, or none. */
 export type PinnedFetch = (input: string | URL, init?: PinnedRequestInit) => Promise<Response>;
@@ -78,7 +81,8 @@ export type PinnedFetch = (input: string | URL, init?: PinnedRequestInit) => Pro
  * resolves the hostname again, and a second answer can name an address the check never saw. The
  * hostname still goes in `Host` and names the TLS server (SNI and the certificate check).
  *
- * Node.js only. It sends a body of text or bytes, or none, sends `fetch`'s default `accept`, `accept-encoding`
+ * Node.js only. It sends a body of text or bytes, or none (a stream as it is read, in chunks unless the request has a
+ * `content-length`, which the stream must then match), sends `fetch`'s default `accept`, `accept-encoding`
  * and `user-agent` when the request has none, decodes a compressed body as `fetch` does, does not
  * follow a redirect, and opens a connection per request: a pooled one may lead elsewhere.
  */
@@ -103,7 +107,13 @@ export function pinnedFetch(addresses: readonly LookupAddress[]): PinnedFetch {
     if (!headers.has('accept')) headers.set('accept', '*/*');
     if (!headers.has('accept-encoding')) headers.set('accept-encoding', 'gzip, deflate');
     if (!headers.has('user-agent')) headers.set('user-agent', 'node');
-    if (body !== undefined) headers.set('content-length', String(Buffer.byteLength(body)));
+    if (body !== undefined) {
+      const isMeasured = !isStream(body) || headers.has('content-length');
+      if (!isStream(body)) headers.set('content-length', String(Buffer.byteLength(body)));
+      // One of the two, so that every host reads the same end of the body
+      if (isMeasured) headers.delete('transfer-encoding');
+      else headers.set('transfer-encoding', 'chunked');
+    }
     const outgoingHeaders: Record<string, string> = {};
     headers.forEach((value, name) => {
       outgoingHeaders[name] = value;
@@ -126,7 +136,7 @@ export function answerFrom(
   transport: Pick<typeof Http, 'request'>,
   url: URL,
   options: Http.RequestOptions,
-  body?: string | Uint8Array,
+  body?: string | Uint8Array | ReadableStream<Uint8Array>,
 ): Promise<Http.IncomingMessage> {
   return new Promise((resolve, reject) => {
     const outgoing = transport.request(url, options, (incoming) => {
@@ -135,8 +145,33 @@ export function answerFrom(
     });
     outgoing.on('error', reject);
     outgoing.on('close', () => reject(new Error('the host gave no final answer')));
-    outgoing.end(body);
+    if (isStream(body)) sendStream(body, outgoing).catch((error) => outgoing.destroy(error));
+    else outgoing.end(body);
   });
+}
+
+function isStream(
+  body: string | Uint8Array | ReadableStream<Uint8Array> | undefined,
+): body is ReadableStream<Uint8Array> {
+  return typeof body === 'object' && 'getReader' in body;
+}
+
+/** Sends the body as the host takes it, and cancels it when the request ends before the body does. */
+async function sendStream(body: ReadableStream<Uint8Array>, outgoing: Http.ClientRequest): Promise<void> {
+  Object.assign(outgoing, { strictContentLength: true });
+  const reader = body.getReader();
+  let resume = () => undefined as void;
+  outgoing.on('drain', () => resume());
+  outgoing.once('close', () => {
+    resume();
+    reader.cancel().catch(() => undefined);
+  });
+  for (let next = await reader.read(); !next.done; next = await reader.read()) {
+    if (outgoing.destroyed) return;
+    const drained = new Promise<void>((resolve) => (resume = resolve));
+    if (!outgoing.write(next.value)) await drained;
+  }
+  if (!outgoing.destroyed) outgoing.end();
 }
 
 /** The answer as `fetch` gives it, with its body decoded. */

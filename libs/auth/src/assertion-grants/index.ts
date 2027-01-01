@@ -51,7 +51,9 @@ export { assertionGrantTenantsOf, type AssertionGrantTenantFields } from './asse
 export {
   AssertionGrantStartupError,
   prepareAssertionReplayStore,
+  prepareSingleUseStore,
   type AssertionReplayStoreSetup,
+  type SingleUseStoreSetup,
 } from './assertion-replay-store';
 export {
   assertNamesNoGrantEntry,

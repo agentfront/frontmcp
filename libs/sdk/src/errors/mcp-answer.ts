@@ -29,6 +29,7 @@ import {
 } from '@frontmcp/utils';
 
 import { FlowControl } from '../common/interfaces/flow.interface';
+import { errorMessageForLog, errorStackForLog, requestTextForLog } from '../logger/request-text';
 import {
   answerDataOf,
   answerMessageOf,
@@ -294,14 +295,16 @@ function logOnce(error: AnswerableError, context: McpAnswerContext, isDevelopmen
       ? (error as unknown as { getInternalMessage: () => string }).getInternalMessage()
       : error.message;
   const meta = {
-    ...context.logContext,
-    method: context.method,
+    ...Object.fromEntries(
+      Object.entries(context.logContext ?? {}).map(([key, value]) => [key, requestTextForLog(value)]),
+    ),
+    method: requestTextForLog(context.method),
     errorId: error.errorId,
     code: error.code,
-    ...(isDevelopment && error.stack ? { stack: error.stack } : {}),
+    ...(isDevelopment && error.stack ? { stack: errorStackForLog(error) } : {}),
   };
   // An error's message can carry a caller's or a remote server's text: it stays on one line of the log
-  const line = escapeControlCharacters(internalMessage);
+  const line = escapeControlCharacters(errorMessageForLog(internalMessage));
   if (error.isPublic) logger.warn(`Public error: ${line}`, meta);
   else logger.error(`Internal error: ${line}`, meta);
 }

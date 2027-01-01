@@ -67,8 +67,9 @@ export function parseSkillMdFrontmatter(content: string): SkillMdParseResult {
 
   let frontmatter: Record<string, unknown> = {};
   try {
-    // Dates stay text, as other clients of the Skills extension read them
-    const parsed = loadYaml(yamlBlock, { core: true });
+    // Dates stay text, as other clients of the Skills extension read them. `frontmatterSizeProblem()` counts what
+    // aliases repeat, and its error names the skill.
+    const parsed = loadYaml(yamlBlock, { core: true, limitAliases: false });
     if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
       frontmatter = parsed as Record<string, unknown>;
     }

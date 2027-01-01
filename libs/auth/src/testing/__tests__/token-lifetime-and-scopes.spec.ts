@@ -38,6 +38,34 @@ describe('TestTokenFactory lifetime', () => {
   });
 });
 
+describe('TestTokenFactory serverName', () => {
+  const secret = 'token-factory-spec-shared-key-0123456789';
+
+  it('is on every token the factory makes, as a gateway-mode server names itself on its tokens', async () => {
+    const factory = new TestTokenFactory({ hmacSecret: secret, serverName: 'desk' });
+    const tokens = [
+      await factory.createTestToken({ sub: 'u' }),
+      await factory.createExpiredToken({ sub: 'u' }),
+      factory.createTokenWithInvalidSignature({ sub: 'u' }),
+    ];
+
+    expect(tokens.map((token) => decodePayload(token)['frontmcp_server'])).toEqual(['desk', 'desk', 'desk']);
+  });
+
+  it('gives way to the claims of one token', async () => {
+    const factory = new TestTokenFactory({ hmacSecret: secret, serverName: 'desk' });
+    const token = await factory.createTestToken({ sub: 'u', claims: { frontmcp_server: 'billing' } });
+
+    expect(decodePayload(token)['frontmcp_server']).toBe('billing');
+  });
+
+  it('adds no claim when it is not set', async () => {
+    const token = await new TestTokenFactory().createTestToken({ sub: 'u' });
+
+    expect(decodePayload(token)).not.toHaveProperty('frontmcp_server');
+  });
+});
+
 describe('MockOAuthServer token claims', () => {
   const factory = new TestTokenFactory();
   let server: MockOAuthServer;

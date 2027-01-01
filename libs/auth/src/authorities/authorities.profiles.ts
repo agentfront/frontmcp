@@ -75,7 +75,8 @@ export interface AuthoritiesConfig {
   claimsMapping?: AuthoritiesClaimsMapping;
   /**
    * Custom function to extract roles/permissions/claims from AuthInfo.
-   * Takes precedence over `claimsMapping` when provided.
+   * Takes precedence over `claimsMapping` when provided. `roles` and `permissions` are lists of names: any other value, a
+   * text included, denies every rule on that list (see {@link ClaimsResolverFn}).
    */
   claimsResolver?: ClaimsResolverFn;
   /** Pre-registered named authority profiles */

@@ -259,6 +259,19 @@ describe('keyByGrants', () => {
     expect(keyByGrants(contextWith(['read']))).not.toBe(keyByGrants(contextWith(['read', 'write'])));
     expect(keyByGrants(contextWith([], [], ['a']))).not.toBe(keyByGrants(contextWith([], ['a'])));
   });
+
+  it("differs for other apps in the caller's token, in any order, and for a token that names none", () => {
+    const withApps = (apps?: string[]) =>
+      ({
+        ...contextWith(['read']),
+        authInfo: { user: { sub: 'ada', authorized_apps: apps } },
+      }) as unknown as ToolContext;
+
+    expect(keyByGrants(withApps(['notes', 'payroll']))).toBe(keyByGrants(withApps(['payroll', 'notes'])));
+    expect(keyByGrants(withApps(['notes']))).not.toBe(keyByGrants(withApps(['notes', 'payroll'])));
+    expect(keyByGrants(withApps([]))).not.toBe(keyByGrants(withApps()));
+    expect(keyByGrants(withApps())).toBe(keyByGrants(contextWith(['read'])));
+  });
 });
 
 describe('keyByCredential', () => {

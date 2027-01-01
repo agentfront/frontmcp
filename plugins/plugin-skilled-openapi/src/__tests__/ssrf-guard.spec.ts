@@ -81,15 +81,19 @@ describe('checkOutboundUrl', () => {
     expect(r.reason).toMatch(/not in the bundle's declared services/);
   });
 
-  it('rejects cloud metadata hostnames even if technically allowlisted', async () => {
-    const r = await checkOutboundUrl(
-      'https://metadata.google.internal/computeMetadata/v1/',
-      new Set(['metadata.google.internal']),
-      baseOutbound(),
-    );
-    expect(r.ok).toBe(false);
-    expect(r.reason).toMatch(/cloud metadata/);
-  });
+  it.each(['metadata.google.internal', 'metadata.google.internal.', 'METADATA.google.internal..', 'metadata...'])(
+    'rejects cloud metadata hostnames even if technically allowlisted: %s',
+    async (hostname) => {
+      for (const allowPrivateNetworks of [false, true]) {
+        const r = await checkOutboundUrl(
+          `https://${hostname}/computeMetadata/v1/`,
+          new Set([hostname.toLowerCase()]),
+          baseOutbound({ allowPrivateNetworks }),
+        );
+        expect(r).toEqual({ ok: false, reason: `cloud metadata hostname "${hostname.toLowerCase()}" is blocked` });
+      }
+    },
+  );
 
   it('rejects malformed URLs', async () => {
     const r = await checkOutboundUrl('not a url', new Set(), baseOutbound());

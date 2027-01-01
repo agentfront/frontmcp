@@ -1,5 +1,5 @@
 import { IpFilter, isIpRule } from '@frontmcp/guard';
-import { classifyIpAddress, type SpecialPurposeIpRange } from '@frontmcp/utils';
+import { classifyIpAddress, comparableHostname, type SpecialPurposeIpRange } from '@frontmcp/utils';
 
 import type { FetchEgressOptionsInterface } from '../../common/types/options/outbound-fetch';
 
@@ -18,11 +18,6 @@ const METADATA_HOSTNAMES = new Set([
   'instance-data.ec2.internal',
 ]);
 
-function normalizedHost(hostname: string): string {
-  const host = withoutBrackets(hostname.toLowerCase());
-  return host.endsWith('.') ? host.slice(0, -1) : host;
-}
-
 function withoutBrackets(entry: string): string {
   return entry.replace(/^\[|\]$/g, '');
 }
@@ -32,7 +27,7 @@ function isAddressEntry(entry: string): boolean {
 }
 
 function hostEntryMatches(entry: string, host: string): boolean {
-  const pattern = normalizedHost(entry);
+  const pattern = comparableHostname(entry);
   return pattern.startsWith('*.') ? host.endsWith(pattern.slice(1)) : host === pattern;
 }
 
@@ -63,7 +58,7 @@ export class EgressPolicy {
 
   /** The verdict on a URL's host from its name alone, or from its address when it is an IP literal. */
   hostVerdict(hostname: string): HostVerdict {
-    const host = normalizedHost(hostname);
+    const host = comparableHostname(hostname);
     const deniedBy = this.deniedHosts.find((entry) => hostEntryMatches(entry, host));
     if (deniedBy) return { kind: 'refused', reason: `fetch.egress.deny lists ${deniedBy}` };
     if (this.isAllowListed(host)) return this.reachable();
@@ -93,7 +88,7 @@ export class EgressPolicy {
    * host an `allow` entry names, only the `deny` entries apply.
    */
   addressesRefusal(hostname: string, addresses: ReadonlyArray<{ address: string }>): string | undefined {
-    const host = normalizedHost(hostname);
+    const host = comparableHostname(hostname);
     const listed = this.isAllowListed(host);
     for (const { address } of addresses) {
       const why = listed ? this.denyEntryRefusal(address) : this.addressRefusal(address);

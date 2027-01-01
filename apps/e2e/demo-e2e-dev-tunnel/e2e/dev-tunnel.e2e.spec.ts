@@ -1,10 +1,11 @@
 /**
  * E2E: `frontmcp dev --tunnel` (#1575). A tunnel forwards public requests to the dev server with the public host in
  * `Host`, as ngrok does. Started with the environment the CLI gives it behind a tunnel, the server accepts those
- * requests and reports the public URL; without it, its Host check refuses them.
+ * requests and reports the public URL; without it, its Host check refuses them. A tunnel that cannot open ends the
+ * command with the provider's reason.
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -138,6 +139,44 @@ describe('frontmcp dev --tunnel E2E', () => {
     } finally {
       child.kill('SIGTERM');
       await new Promise((resolve) => child.once('exit', resolve));
+    }
+  }, 60_000);
+
+  it('ends with the reason ngrok gives, with the name of the variable where ngrok quotes the token', async () => {
+    const project = mkdtempSync(path.join(tmpdir(), 'frontmcp-dev-tunnel-'));
+    const ngrok = path.join(project, 'node_modules', '@ngrok', 'ngrok');
+    mkdirSync(ngrok, { recursive: true });
+    writeFileSync(path.join(ngrok, 'package.json'), JSON.stringify({ name: '@ngrok/ngrok', main: 'index.js' }));
+    writeFileSync(
+      path.join(ngrok, 'index.js'),
+      "exports.forward = async () => { throw new Error('Your authtoken: ' + process.env.NGROK_AUTHTOKEN); };",
+    );
+    writeFileSync(path.join(project, 'package.json'), JSON.stringify({ name: 'tunnel-reason', main: 'main.ts' }));
+    writeFileSync(path.join(project, 'main.ts'), '');
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      NGROK_AUTHTOKEN: 'my-ngrok-authtoken',
+      TSX_TSCONFIG_PATH: path.resolve('tsconfig.base.json'),
+    };
+    delete env['PORT'];
+
+    const child = spawn(
+      process.execPath,
+      ['--import', require.resolve('tsx'), path.resolve('libs/cli/src/core/cli.ts'), 'dev', '--tunnel', '--auto-port'],
+      { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    let output = '';
+    child.stdout.on('data', (chunk) => (output += String(chunk)));
+    child.stderr.on('data', (chunk) => (output += String(chunk)));
+    try {
+      const exitCode = await new Promise((resolve) => child.once('close', resolve));
+
+      expect(output).toContain('ngrok could not open the tunnel: Your authtoken: <NGROK_AUTHTOKEN>');
+      expect(output).not.toContain('my-ngrok-authtoken');
+      expect(exitCode).toBe(1);
+    } finally {
+      child.kill('SIGTERM');
+      rmSync(project, { recursive: true, force: true });
     }
   }, 60_000);
 });

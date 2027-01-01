@@ -381,15 +381,23 @@ denies such a rule if it runs anyway (even under `not`):
 - `{}`, `{ roles: {} }`, `{ roles: { all: [] } }`, `allOf: []`, `guards: []`
 - a misspelled field (`role:`), a profile name no profile has (`authorities: 'admn'`), a profile name inside
   `allOf`/`anyOf`, an `operator` other than `'AND'`/`'OR'`
-- an ABAC condition with no `value`, or one the operator can't use: `exists` needs `true`/`false`;
+- an ABAC condition with no `value`, or one the operator can't use: `exists` and `empty` need `true`/`false`;
   `in`/`notIn` a non-empty list; `gt`/`gte`/`lt`/`lte` a number; `startsWith`/`endsWith`/`matches`
-  a string (a `{ fromInput }` / `{ fromClaims }` reference works for all but `exists`, and `matches`
+  a string (a `{ fromInput }` / `{ fromClaims }` reference works for all but `exists` and `empty`, and `matches`
   takes `{ fromClaims }` only: a rule whose pattern comes from the arguments is refused)
 
-A `{ fromInput }` / `{ fromClaims }` reference that resolves to nothing at call time, or to an empty
-string for `startsWith`, `endsWith`, `contains` or `matches`, fails `match`
-and every operator, `neq` and `notIn` included, and a ReBAC `resourceId` reference that resolves to
-no string fails its relationship. Such a check is unknown rather than false, so it never leads to a
+A condition compares two values: the one its `path` reads, and its `value`, which can be a
+`{ fromInput }` / `{ fromClaims }` reference. When either is missing at call time (absent, `null`, an
+empty string or an empty list), or when they are of types the operator doesn't compare (`gt` with the
+text `'5'`), `match` and every operator fail, `neq` and `notIn` included. A guard, a custom evaluator or a
+relationship resolver that gives no answer (`undefined`, `null`) fails the same way, and so does a rule on
+`roles` or `permissions` whose claim is there but is neither a list of strings nor a string (a token without
+the claim is a caller who has none, which `not` around `roles` admits). Guards, custom evaluators and
+relationship resolvers aren't called for such a caller, and fail too. A ReBAC
+`resourceId` reference that resolves to no string, or to an empty one, fails its relationship, and so does
+a caller without a `user.sub`. To admit a missing value, name it: `anyOf` with an `empty: true` branch (see
+[`rbac-abac-rebac`](./references/rbac-abac-rebac.md), Missing values); the server names each rule that says nothing about
+one in a warning at startup. Such a check is unknown rather than false, so it never leads to a
 grant: `not` around it denies too, `anyOf` (or `operator: 'OR'`) grants only through another branch
 that passes, and `allOf` (or `operator: 'AND'`) counts as false only when another branch fails.
 
@@ -464,6 +472,7 @@ a tool whose `authorities` refuse that caller, unless its rule reads the argumen
 | All users denied despite correct roles                                                    | `claimsMapping.roles` path does not match the actual JWT claim path                                                                                                                       | Decode a real JWT and verify the dot-path resolves to the roles array                                                                                                                        |
 | `authorities` field not recognized on decorator                                           | `@frontmcp/auth` not imported (metadata augmentation not active)                                                                                                                          | Add `import '@frontmcp/auth'` (or `import type ... from '@frontmcp/auth'`) anywhere in your project to activate the metadata augmentation. There is no `@frontmcp/auth/authorities` subpath. |
 | ABAC condition always fails                                                               | `{ fromInput: 'tenantId' }` but tool input field is named `tenant_id`                                                                                                                     | The `fromInput` key must exactly match the tool's input schema field name                                                                                                                    |
+| A `neq`, `notIn` or `not` rule denies callers it doesn't name                             | Their token lacks the claim, or the call leaves the argument out, or the value has another type than the rule's (a list, a number as text)                                                | Add an `anyOf` branch with `{ path, op: 'empty', value: true }` when such a caller is to be admitted; compare a list with `contains`, and a number with a number                             |
 | ReBAC always denies                                                                       | No `relationshipResolver` provided                                                                                                                                                        | Implement `RelationshipResolver` and pass it to plugin options                                                                                                                               |
 | Custom evaluator not found                                                                | Key in `custom.*` policy does not match registered evaluator name                                                                                                                         | Ensure the evaluator is registered with the same key used in the policy                                                                                                                      |
 | List endpoints show all entries                                                           | No `authorities` config in `@FrontMcp()` or hook priority conflict                                                                                                                        | Verify `authorities: { ... }` is set on `@FrontMcp()` decorator                                                                                                                              |

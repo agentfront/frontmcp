@@ -40,6 +40,47 @@ function yamlWithBareTimestamp(value: unknown): string {
   return dumpYaml(value).replace("generatedAt: '2026-05-01T12:00:00.000Z'", 'generatedAt: 2026-05-01T12:00:00.000Z');
 }
 
+describe('the parts a bundle repeats', () => {
+  /** A schema whose parts each hold the one before twice. */
+  const doubled = (levels: number) => {
+    let schema: Record<string, unknown> = { type: 'string' };
+    for (let level = 0; level < levels; level++) schema = { anyOf: [schema, schema] };
+    return schema;
+  };
+  const bundleWith = (more: Record<string, unknown>) => ({
+    ...baseBundle,
+    operations: { createInvoice: { ...baseBundle.operations.createInvoice, ...more } },
+  });
+
+  it.each(['inputSchema', 'outputSchema'])('come to 50,000 values at most in an %s', (name) => {
+    expect(parseOverlay({ kind: 'object', content: bundleWith({ [name]: doubled(5) }) }).bundleId).toBe('acme:prod');
+    expect(() => parseOverlay({ kind: 'object', content: bundleWith({ [name]: doubled(16) }) })).toThrow(
+      `Bundle repeats too much (1 issue(s)): operations.createInvoice.${name}: its repeated parts come to more than ` +
+        '50000 values',
+    );
+  });
+
+  it.each(['inputSchema', 'outputSchema'])('come to 2,000,000 characters of text at most in an %s', (name) => {
+    const text = 'a description. '.repeat(1_000);
+    const schemaOf = (times: number) => ({
+      type: 'object',
+      properties: Object.fromEntries(Array.from({ length: times }, (_, at) => [`p${at}`, { description: text }])),
+    });
+    const bundleOf = (times: number) => JSON.stringify(bundleWith({ [name]: schemaOf(times) }));
+
+    expect(parseOverlay({ kind: 'json', content: bundleOf(100) }).bundleId).toBe('acme:prod');
+    expect(() => parseOverlay({ kind: 'json', content: bundleOf(140) })).toThrow(
+      `operations.createInvoice.${name}: its repeated parts come to more than 2000000 characters`,
+    );
+  });
+
+  it('come to 500,000 values at most in all of it', () => {
+    expect(() => parseOverlay({ kind: 'object', content: bundleWith({ inputSchema: doubled(40) }) })).toThrow(
+      '<root>: its repeated parts come to more than 500000 values',
+    );
+  });
+});
+
 describe('parseOverlay', () => {
   it('parses a bare bundle object directly (object input)', () => {
     const bundle = parseOverlay({ kind: 'object', content: baseBundle });

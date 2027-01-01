@@ -1,4 +1,4 @@
-import type { NamespacedStorage, StorageAdapter } from '@frontmcp/utils';
+import { createMemoryStorage, type NamespacedStorage, type StorageAdapter } from '@frontmcp/utils';
 
 import type { PartitionKeyContext } from '../../partition-key/index';
 import { GuardManager, type GuardConfig } from '../index';
@@ -183,6 +183,32 @@ describe('GuardManager', () => {
         expect.arrayContaining([expect.stringContaining('__global__:global:rl')]),
       );
     });
+
+    it('counts a request apart from the others in a counter of its own', async () => {
+      const config: GuardConfig = {
+        ...baseConfig,
+        global: { maxRequests: 1, windowMs: 60_000, partitionBy: 'ip' },
+      };
+      const memory = createMemoryStorage();
+      await memory.connect();
+      const manager = new GuardManager(memory.namespace('guard'), config);
+      const inFront = [await manager.checkGlobalRateLimit(context), await manager.checkGlobalRateLimit(context)];
+      const inSession = [
+        await manager.checkGlobalRateLimit(context, { counter: 'session' }),
+        await manager.checkGlobalRateLimit(context, { counter: 'session' }),
+      ];
+      const byAddress = [
+        await manager.checkUnauthenticatedRateLimit('192.0.2.1'),
+        await manager.checkUnauthenticatedRateLimit('192.0.2.1', { counter: 'session' }),
+        await manager.checkUnauthenticatedRateLimit('192.0.2.1', { counter: 'session' }),
+      ];
+
+      expect([inFront, inSession, byAddress].map((results) => results.map(({ allowed }) => allowed))).toEqual([
+        [true, false],
+        [true, false],
+        [true, true, false],
+      ]);
+    });
   });
 
   describe('acquireSemaphore', () => {
@@ -267,7 +293,7 @@ describe('GuardManager', () => {
     it('should apply the default action when clientIp is undefined', () => {
       const config: GuardConfig = {
         ...baseConfig,
-        ipFilter: { denyList: ['10.0.0.0/8'] },
+        ipFilter: { allowList: ['10.0.0.0/8'] },
       };
       const manager = new GuardManager(storage, config);
       const result = manager.checkIpFilter(undefined);

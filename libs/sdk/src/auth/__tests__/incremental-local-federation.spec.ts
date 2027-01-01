@@ -35,6 +35,7 @@ import {
 } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { type Scope } from '../../scope/scope.instance';
+import { incrementalTicketAudience } from '../authorized-apps.utils';
 import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 
 jest.mock('node:dns', () => ({ promises: { lookup: jest.fn() } }));
@@ -159,7 +160,15 @@ function ticketFor(scope: Scope, sub: string): string {
   const auth = scope.auth as unknown as LocalPrimaryAuth;
   const owner = credentialUserOwner({ sub, principalIssuer: auth.userStoreIssuer });
   return signIncrementalAuthTicket(
-    { sub, owner, appId: 'tasks', priorAppIds: ['notes'], subjectOrigin: 'server', clientId: CLIENT_ID },
+    {
+      sub,
+      owner,
+      appId: 'tasks',
+      priorAppIds: ['notes'],
+      subjectOrigin: 'server',
+      clientId: CLIENT_ID,
+      audience: incrementalTicketAudience(scope),
+    },
     auth.signingSecret ?? '',
   );
 }

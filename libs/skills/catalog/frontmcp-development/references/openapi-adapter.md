@@ -304,7 +304,8 @@ OpenapiAdapter.init({
   },
 });
 
-// Filter by path glob (`*` = within a segment, `**` = across segments, `?` = one character)
+// Filter by path glob (`*` = within a segment, `**` = across segments, `?` = one character). A path is compared as the
+// document writes it: `/admin/`, `/admin;v=1` and `/Admin` are not `/admin`, so prefer includePaths for a foreign document
 OpenapiAdapter.init({
   name: 'billing-api',
   url: 'https://api.example.com/openapi.json',
@@ -344,7 +345,7 @@ OpenapiAdapter.init({
   name: 'my-api',
   url: 'https://api.example.com/openapi.json',
   generateOptions: {
-    includeOperations: ['getUser', 'createUser', 'updateUser'], // operations without an operationId are left out
+    includeOperations: ['getUser', 'createUser', 'updateUser'], // operations without an operationId are left out, and all of an id that several have
   },
 });
 
@@ -426,6 +427,11 @@ All generated tools together may hold 10,000,000 nodes, more for a document of o
 server stops at startup: choose the operations with `includeTags` or `includePaths`, or raise
 `generateOptions.maxTotalSchemaNodes`.
 
+The inputs of all tools together may have 500,000 parts (a schema, an object in one, or an item of a list such as
+`enum`), where an input that several tools have counts once. A closed object (`additionalProperties: false`) counts again
+for each `$ref` to it that has other properties beside it, and so does each name it takes from the schemas beside it. The
+same option allows more.
+
 ## Format Resolution
 
 Enrich generated tool schemas with concrete constraints from OpenAPI `format` values (uuid, date-time, email, int32, etc.):
@@ -491,8 +497,9 @@ OpenapiAdapter.init({
 FrontMCP's secure defaults:
 
 - **External `$ref` resolution is disabled by default** — only internal `#/...`
-  refs resolve; inline `spec:` is unaffected. Enable by setting
-  `loadOptions.refResolution` explicitly. A spec with external refs left
+  refs resolve; inline `spec:` is unaffected. Enable by listing a protocol in
+  `loadOptions.refResolution.allowedProtocols`; the other options say only from
+  where. A spec with external refs left
   unresolved logs one warning naming them.
 - **Spec-URL redirects are not followed by default** — opt in with
   `loadOptions.followRedirects: true` (each hop is still re-validated).
@@ -562,10 +569,12 @@ OpenapiAdapter.init({
   },
 });
 
-// Local / internal development: allow loopback/private targets for the spec URL AND $refs
+// Local / internal development: allow loopback/private targets for the spec URL.
+// External $refs stay off until allowedProtocols lists a protocol for them
 OpenapiAdapter.init({
   name: 'local-api',
   url: 'http://localhost:3000/openapi.json',
+  baseUrl: 'http://localhost:3000',
   loadOptions: {
     refResolution: { allowInternalIPs: true },
   },
@@ -581,6 +590,9 @@ These apply to **both** the spec-URL fetch and external `$ref` resolution (`mcp-
 | `blockedHosts`     | `string[]` | `undefined`        | Additional hostnames/IPs to block beyond the built-in internal-address list, however an address is written (IPv4-mapped, 6to4, ...)   |
 | `allowInternalIPs` | `boolean`  | `false`            | Allow loopback/private/internal targets for the spec URL **and** `$ref`s (skips ranges + DNS recheck). Trusted/local only             |
 
+> These options are for the documents that are read. The API that the tools call is named in `baseUrl`; with
+> `baseUrl: ''` a server that the document names has to be at a public address, whatever `refResolution` allows.
+>
 > `followRedirects` (a `loadOptions` field, not `refResolution`) defaults to `false` in FrontMCP.
 
 ### Path parameters
@@ -717,7 +729,8 @@ and returns `{ url, method, headers, body, rawBody }`: `body` is ready for `fetc
 written from.
 
 The operations of `@frontmcp/plugin-skilled-openapi` are sent the same way: `compileSkilledBundleFromOpenApi` keeps each
-parameter's `style`, `explode` and media type in the operation's `mapper`.
+parameter's `style`, `explode` and media type in the operation's `mapper`. It loads the document with the adapter's
+defaults: pass its `refResolution` option for a document with external `$ref`s.
 
 Up to 1.15 every body was sent as JSON, a path, header or cookie parameter took a single value, a query was escaped as a
 form is (`+` for a space, `%5B` for a bracket), and `buildRequest()` returned the body as an object.

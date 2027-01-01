@@ -88,10 +88,17 @@ export async function enablePublishEndpoint(args: EnablePublishEndpointArgs): Pr
     );
   }
   if (authorities !== undefined) {
-    assertEntryAuthorities(scope.authoritiesEngine, scope.authoritiesContextBuilder, [
-      { label: 'events.publishEndpoint', authorities },
-      ...(crossTenant === undefined ? [] : [{ label: 'events.publishEndpoint.crossTenant', authorities: crossTenant }]),
-    ]);
+    assertEntryAuthorities(
+      scope.authoritiesEngine,
+      scope.authoritiesContextBuilder,
+      [
+        { label: 'events.publishEndpoint', authorities },
+        ...(crossTenant === undefined
+          ? []
+          : [{ label: 'events.publishEndpoint.crossTenant', authorities: crossTenant }]),
+      ],
+      scope.logger,
+    );
   }
   const path = `${normalizeScopeBase(scope.routeBase)}${configuredPath}`;
   assertPathFree(scope, path);

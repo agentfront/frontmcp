@@ -17,6 +17,7 @@ import {
 } from '../../common';
 import { InvalidMcpRequestError, TransportServiceNotAvailableError } from '../../errors';
 import { applyMachineIdHeader } from '../../ha/ha-headers';
+import { errorMessageForLog, requestTextForLog } from '../../logger/request-text';
 import { detectPlatformFromUserAgent } from '../../notification/notification.service';
 import { detectSkillsOnlyMode } from '../../skill/skill-mode.utils';
 import { mcpRefusal, requestIdOf } from '../mcp-refusal';
@@ -121,7 +122,7 @@ export default class HandleStatelessHttpFlow extends FlowBase<typeof name> {
       logger.verbose('router: requestType=initialize, method=POST');
     } else if (method && RequestSchema.safeParse(request.body).success) {
       this.state.set('requestType', 'message');
-      logger.verbose(`router: requestType=message, method=${method}`);
+      logger.verbose(`router: requestType=message, method=${requestTextForLog(method)}`);
     } else {
       logger.warn('router: invalid request, no valid method');
       this.respond(mcpRefusal(new InvalidMcpRequestError(), { id: requestIdOf(request.body) }));
@@ -154,7 +155,8 @@ export default class HandleStatelessHttpFlow extends FlowBase<typeof name> {
     } catch (error) {
       logger.error('handleRequest: transport failed', {
         requestType,
-        error: error instanceof Error ? { name: error.name, message: error.message } : String(error),
+        error:
+          error instanceof Error ? { name: error.name, message: errorMessageForLog(error) } : errorMessageForLog(error),
       });
       throw error;
     } finally {

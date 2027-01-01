@@ -28,6 +28,7 @@ import { ProviderScope } from '../common/metadata';
 import { ServerRequestTokens } from '../common/tokens';
 import { getRequestBaseUrl } from '../common/utils/path.utils';
 import { RequestContextNotAvailableError } from '../errors/mcp.error';
+import { peerAddressOf } from './connection-peer';
 import {
   FrontMcpContext,
   type FrontMcpContextArgs,
@@ -247,7 +248,7 @@ export class FrontMcpContextStorage {
       {
         sessionId,
         scopeId,
-        peerAddress: request.socket?.remoteAddress,
+        peerAddress: peerAddressOf(request),
         platformEnv,
         serverUrl,
         body: request.body,

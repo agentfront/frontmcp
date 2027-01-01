@@ -227,6 +227,8 @@ describe('resolveRuntimePackageSpecs', () => {
     '\t./vendor/sdk',
     '\n.x',
     'sdk-1.0.0.tgz\n',
+    '1.0.0-a.tar-gz',
+    'next.tar_gz',
     '1.0.0\n--global',
     '\t',
   ])(

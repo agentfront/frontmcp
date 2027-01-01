@@ -32,6 +32,8 @@ function fakeFactories(): EnclaveReviewerFactories & { functionReviewer: jest.Mo
 
 const PROVIDER = { provider: 'openai', apiKey: 'sk-secret', model: 'gpt-test' };
 const TOOLS = [{ name: 'users.list', description: 'Lists users' }];
+/** What each reviewer gets beside the policy and the tools. */
+const REVIEWER_LIMITS = { timeoutMs: 20_000, cache: { maxEntries: 1000, ttlMs: 300_000 } };
 
 describe('codeCallReviewOptionsSchema', () => {
   it('turns every rule on, with read-then-send asking for changes, and approvals counting for an hour', () => {
@@ -105,8 +107,18 @@ describe('CodeCallReviewService', () => {
     expect(await service.reviewersFor(TOOLS)).toHaveLength(2);
     await service.reviewersFor([...TOOLS]);
     expect(load).toHaveBeenCalledTimes(1);
-    expect(factories.functionReviewer).toHaveBeenCalledWith(reviewer, { policy: 'Read only', tools: TOOLS });
-    expect(factories.providerReviewer).toHaveBeenCalledWith({ ...PROVIDER, policy: 'Read only', tools: TOOLS });
+    expect(factories.functionReviewer).toHaveBeenCalledWith(reviewer, {
+      policy: 'Read only',
+      tools: TOOLS,
+      ...REVIEWER_LIMITS,
+    });
+    expect(factories.providerReviewer).toHaveBeenCalledWith({
+      ...PROVIDER,
+      policy: 'Read only',
+      tools: TOOLS,
+      baseUrl: 'https://api.openai.com/v1',
+      ...REVIEWER_LIMITS,
+    });
 
     await service.reviewersFor([{ name: 'mail.send', description: 'Sends mail' }]);
     expect(load).toHaveBeenCalledTimes(2);
@@ -197,7 +209,7 @@ describe('reviewInvocation', () => {
     });
   });
 
-  it("bounds the review by Enclave's default when review.timeoutMs is unset", () => {
+  it('gives the review 30 seconds when review.timeoutMs is unset', () => {
     expect(runReviewWith(async () => ({ decision: 'allow' })).timeoutMs).toBe(30_000);
   });
 
@@ -451,6 +463,7 @@ describe('createRunReview', () => {
     expect(factories.functionReviewer).toHaveBeenCalledWith(reviewer, {
       policy: '',
       tools: [{ name: 'users.close', description: 'Closes an account' }],
+      ...REVIEWER_LIMITS,
     });
   });
 
@@ -476,6 +489,7 @@ describe('createRunReview', () => {
         { name: 'summary', description: 'Summary of billing' },
         { name: 'support.summary', description: 'Summary of support' },
       ],
+      ...REVIEWER_LIMITS,
     });
   });
 

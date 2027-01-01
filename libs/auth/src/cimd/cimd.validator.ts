@@ -6,7 +6,7 @@
  */
 import type { LookupAddress } from 'node:dns';
 
-import { classifyIpAddress, isEdgeRuntime, pinnedFetch, type PinnedFetch } from '@frontmcp/utils';
+import { classifyIpAddress, comparableHostname, isEdgeRuntime, pinnedFetch, type PinnedFetch } from '@frontmcp/utils';
 
 import { CimdSecurityError, InvalidClientIdUrlError } from './cimd.errors';
 import type { CimdSecurityConfig } from './cimd.types';
@@ -147,14 +147,10 @@ interface SsrfCheckResult {
  * @returns Result indicating if the hostname is allowed
  */
 export function checkSsrfProtection(hostname: string): SsrfCheckResult {
-  const lowercaseHostname = hostname.toLowerCase();
+  const name = comparableHostname(hostname);
 
   // Block localhost and loopback
-  if (
-    lowercaseHostname === 'localhost' ||
-    lowercaseHostname === 'localhost.localdomain' ||
-    lowercaseHostname.endsWith('.localhost')
-  ) {
+  if (name === 'localhost' || name === 'localhost.localdomain' || name.endsWith('.localhost')) {
     return { allowed: false, reason: 'Localhost addresses are not allowed' };
   }
 
@@ -406,7 +402,7 @@ function checkIpAddress(ip: string): SsrfCheckResult {
 
 /**
  * Whether the host of a URL is a domain of the list or under one, with or without a leading `*.`, however either is
- * written: with a trailing dot, in capitals or in Unicode.
+ * written: with dots at its end, in capitals or in Unicode.
  */
 function isDomainInList(hostname: string, domainList: readonly string[]): boolean {
   const host = canonicalDomain(hostname);
@@ -416,12 +412,12 @@ function isDomainInList(hostname: string, domainList: readonly string[]): boolea
   });
 }
 
-/** A domain as the URL parser writes it, without a trailing dot; any other text in lower case. */
+/** A domain as the URL parser writes it, any other text as given, both in the form host names are compared in. */
 function canonicalDomain(domain: string): string {
-  const name = domain.toLowerCase().replace(/\.$/, '');
+  const name = comparableHostname(domain);
   if (/[/:@?#\\\s]/.test(name)) return name;
   try {
-    return new URL(`https://${name}`).hostname;
+    return comparableHostname(new URL(`https://${name}`).hostname);
   } catch {
     return name;
   }

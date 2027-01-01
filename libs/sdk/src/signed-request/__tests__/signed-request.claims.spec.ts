@@ -20,8 +20,10 @@ import {
 } from '@frontmcp/utils';
 
 import { createTestD1Database, createTestWorkerBindings } from '../../__test-utils__/helpers/cloudflare-stores.helpers';
-import { type ScopeEntry } from '../../common';
+import { type FrontMcpConfigType, type ScopeEntry } from '../../common';
 import { serverKeyPart } from '../../common/utils/server-keys.utils';
+import { ScopeConfigurationError } from '../../errors';
+import { markManifestMode } from '../../front-mcp/manifest-mode.flag';
 import { CLAIM_TIMEOUT_MS, type ClaimStorage } from '../../storage/shared-claims';
 import { signWorkflowWebhook } from '../../workflow/trigger/workflow-webhook.signature';
 import { SignedRequestClaims, signedRequestClaimsOf, type SignedRequestEndpoint } from '../signed-request.claims';
@@ -43,8 +45,8 @@ const signedAt = (timestamp: number, digit = 'a') => ({ signature: digit.repeat(
 const loggerOf = () => ({ warn: jest.fn(), error: jest.fn() });
 
 /** One instance of the server whose claims are in `store`. */
-const instanceOn = (store: ClaimStorage, owner = OWNER, logger = loggerOf()) =>
-  new SignedRequestClaims(owner, logger, async () => store);
+const instanceOn = (store: ClaimStorage, owner = OWNER, settle = jest.fn()) =>
+  new SignedRequestClaims(owner, loggerOf(), { open: async () => store, settle });
 
 async function memoryStore(): Promise<MemoryStorageAdapter> {
   const store = new MemoryStorageAdapter();
@@ -160,7 +162,7 @@ describe('a store that does not claim', () => {
     const store = await memoryStore();
     jest.spyOn(store, 'setIfAbsent').mockRejectedValueOnce(new Error('connection lost'));
     const logger = loggerOf();
-    const claims = instanceOn(store, OWNER, logger);
+    const claims = new SignedRequestClaims(OWNER, logger, { open: async () => store, settle: jest.fn() });
 
     expect(await claims.claim(DEPLOY, signedAt(NOW), NOW)).toBe('unavailable');
     expect(logger.error).toHaveBeenCalledWith('The store did not claim a signed request: connection lost');
@@ -168,10 +170,17 @@ describe('a store that does not claim', () => {
     expect(await store.keys('*')).toHaveLength(1);
   });
 
+  it('is unavailable for the request it failed without saying why', async () => {
+    const store = await memoryStore();
+    jest.spyOn(store, 'setIfAbsent').mockRejectedValue(undefined);
+
+    expect(await instanceOn(store).claim(DEPLOY, signedAt(NOW), NOW)).toBe('unavailable');
+  });
+
   it('is opened again after it could not be opened, and once when it could', async () => {
     const store = await memoryStore();
     const open = jest.fn(async () => store).mockRejectedValueOnce(new Error('no route to the store'));
-    const claims = new SignedRequestClaims(OWNER, loggerOf(), open);
+    const claims = new SignedRequestClaims(OWNER, loggerOf(), { open, settle: jest.fn() });
 
     expect(await claims.claim(DEPLOY, signedAt(NOW), NOW)).toBe('unavailable');
     expect(await claims.claim(DEPLOY, signedAt(NOW), NOW)).toBeUndefined();
@@ -202,7 +211,7 @@ describe('a store that does not claim', () => {
     try {
       const store = await memoryStore();
       const open = jest.fn(async () => store).mockReturnValueOnce(new Promise(() => undefined));
-      const claims = new SignedRequestClaims(OWNER, loggerOf(), open);
+      const claims = new SignedRequestClaims(OWNER, loggerOf(), { open, settle: jest.fn() });
 
       const first = claims.claim(DEPLOY, signedAt(NOW, 'a'), NOW);
       await jest.advanceTimersByTimeAsync(CLAIM_TIMEOUT_MS / 2);
@@ -226,7 +235,7 @@ describe('a store that does not claim', () => {
       const store = await memoryStore();
       jest.spyOn(store, 'setIfAbsent').mockReturnValueOnce(new Promise(() => undefined));
       const open = jest.fn(async () => store);
-      const claims = new SignedRequestClaims(OWNER, loggerOf(), open);
+      const claims = new SignedRequestClaims(OWNER, loggerOf(), { open, settle: jest.fn() });
 
       const answer = claims.claim(DEPLOY, signedAt(NOW, 'a'), NOW);
       await jest.advanceTimersByTimeAsync(CLAIM_TIMEOUT_MS);
@@ -256,18 +265,33 @@ describe('a store that does not claim', () => {
     expect(refusals.filter((refusal) => refusal === 'replayed')).toHaveLength(4);
   });
 
+  const withoutOneCallerWrite = () => ({
+    get: async () => null,
+    set: jest.fn().mockRejectedValue(new StorageNotSupportedError('ifNotExists', 'this storage')),
+    setIfAbsent: jest.fn().mockRejectedValue(new StorageNotSupportedError('setIfAbsent', 'this storage')),
+  });
+
   it('gives way to memory when it has no write that succeeds for one caller only, and says so once', async () => {
-    const setIfAbsent = jest.fn().mockRejectedValue(new StorageNotSupportedError('setIfAbsent', 'this storage'));
-    const set = jest.fn().mockRejectedValue(new StorageNotSupportedError('ifNotExists', 'this storage'));
-    const logger = loggerOf();
-    const claims = instanceOn({ get: async () => null, set, setIfAbsent }, OWNER, logger);
+    const store = withoutOneCallerWrite();
+    const settle = jest.fn();
+    const claims = instanceOn(store, OWNER, settle);
 
     expect(await claims.claim(DEPLOY, signedAt(NOW), NOW)).toBeUndefined();
     expect(await claims.claim(DEPLOY, signedAt(NOW), NOW)).toBe('replayed');
     expect(await claims.claim(RELEASE, signedAt(NOW), NOW)).toBeUndefined();
-    expect(setIfAbsent).toHaveBeenCalledTimes(1);
-    expect(logger.warn).toHaveBeenCalledTimes(1);
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("the store can't claim a request"));
+    expect(store.setIfAbsent).toHaveBeenCalledTimes(1);
+    expect(settle).toHaveBeenCalledTimes(1);
+    expect(settle).toHaveBeenCalledWith(expect.stringContaining("the store can't claim a request"));
+  });
+
+  it('takes no request when it has no such write and memory is not accepted in its place', async () => {
+    const settle = jest.fn(() => {
+      throw new Error('not accepted');
+    });
+    const claims = instanceOn(withoutOneCallerWrite(), OWNER, settle);
+
+    expect(await claims.claim(DEPLOY, signedAt(NOW), NOW)).toBe('unavailable');
+    expect(await claims.claim(DEPLOY, signedAt(NOW), NOW)).toBe('unavailable');
   });
 });
 
@@ -666,6 +690,32 @@ describe('signedRequestClaimsOf', () => {
       expect(await claims.claim(DEPLOY, signedAt(NOW), NOW)).toBeUndefined();
       expect(await claims.claim(DEPLOY, signedAt(NOW), NOW)).toBe('replayed');
       expect(openedStorage).not.toHaveBeenCalled();
+    });
+
+    it('stops the start of a distributed server, and names the store and the option it can set', () => {
+      process.env['FRONTMCP_DEPLOYMENT_MODE'] = 'distributed';
+      resetRuntimeContext();
+
+      const start = () => signedRequestClaimsOf(scopeOf({}).scope);
+
+      expect(start).toThrow(ScopeConfigurationError);
+      expect(start).toThrow('the server has no store its instances share');
+      expect(start).toThrow('idempotency: { allowPerInstanceReplay: true }');
+    });
+
+    it('claims in memory in a distributed server that accepts it, and in one a build only reads', async () => {
+      process.env['FRONTMCP_DEPLOYMENT_MODE'] = 'distributed';
+      resetRuntimeContext();
+      const accepted = scopeOf({ idempotency: { allowPerInstanceReplay: true } });
+      const read = scopeOf({});
+      markManifestMode(read.scope.metadata as FrontMcpConfigType);
+
+      for (const { scope, logger } of [accepted, read]) {
+        const claims = signedRequestClaimsOf(scope);
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(await claims.claim(DEPLOY, signedAt(NOW), NOW)).toBeUndefined();
+        expect(await claims.claim(DEPLOY, signedAt(NOW), NOW)).toBe('replayed');
+      }
     });
 
     it('says nothing in a long-lived process', () => {

@@ -10,13 +10,10 @@ import { keepRequestAlive } from '../../context/frontmcp-context-storage';
 import type { TaskStore } from '../store';
 import type { TaskRegistry } from '../task.registry';
 import type { TaskRecord } from '../task.types';
+import { HEARTBEAT_HOLDS_MS, HEARTBEAT_MS, keepRunning } from './task-keeping';
 import type { TaskNotifier } from './task-notifier';
 import { runTaskInBackground, type TaskRunnerScope } from './task-runner';
 import type { SpawnContext, TaskRunner } from './task-runner.types';
-
-/** How often a running task says that its process lives, and for how long that holds. */
-const HEARTBEAT_MS = 10_000;
-const HEARTBEAT_HOLDS_MS = 30_000;
 
 export interface InProcessTaskRunnerDeps {
   scope: TaskRunnerScope;
@@ -39,7 +36,7 @@ export class InProcessTaskRunner implements TaskRunner {
       store.update(
         taskId,
         sessionId,
-        { executor: { ...executor, endsBy: Date.now() + HEARTBEAT_HOLDS_MS } },
+        { executor: { ...executor, endsBy: Date.now() + HEARTBEAT_HOLDS_MS }, ...keepRunning(record) },
         { ifStatus: ['working'] },
       );
     await sayAlive();

@@ -8,6 +8,7 @@
 //   - bound recursion (e.g. on JSON Schemas embedded in operations)
 //   - reject path templates with `..`, shell metacharacters, etc.
 
+import { isReservedHeader } from '@frontmcp/adapter-openapi/output-schema';
 import { z } from '@frontmcp/lazy-zod';
 
 const httpMethodSchema = z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']);
@@ -94,6 +95,11 @@ const parameterMapperSchema = z
   .passthrough()
   .refine((mapper) => (mapper.type !== 'header' && mapper.type !== 'cookie') || RFC7230_TOKEN.test(mapper.key), {
     message: 'a header or cookie mapper key must match RFC 7230 token grammar',
+    path: ['key'],
+  })
+  // An entry with `security` is a credential, which no argument fills
+  .refine((mapper) => mapper.type !== 'header' || mapper.security !== undefined || !isReservedHeader(mapper.key), {
+    message: 'a header that the HTTP client, a credential or a proxy sets takes no argument',
     path: ['key'],
   });
 

@@ -293,3 +293,58 @@ describe('pinnedFetch', () => {
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
   });
 });
+
+describe('a body that is a stream', () => {
+  const streamOf = (...parts: string[]) =>
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const part of parts) controller.enqueue(new TextEncoder().encode(part));
+        controller.close();
+      },
+    });
+  const post = (body: ReadableStream<Uint8Array>, headers?: Record<string, string>, signal?: AbortSignal) =>
+    pinnedFetch(LOOPBACK)(`http://api.vendor.test:${port}/upload`, { method: 'POST', body, headers, signal });
+
+  it.each(['POST', 'DELETE'])('is sent whole, in chunks, with %s', async (method) => {
+    const url = `http://api.vendor.test:${port}/upload`;
+    const response = await pinnedFetch(LOOPBACK)(url, { method, body: streamOf('one ', 'two') });
+
+    expect(response.status).toBe(200);
+    expect(received).toMatchObject([{ method, body: 'one two', headers: { 'transfer-encoding': 'chunked' } }]);
+  });
+
+  it('is sent with the content-length of the request, and no other framing', async () => {
+    await post(streamOf('one ', 'two'), { 'content-length': '7', 'transfer-encoding': 'chunked' });
+
+    expect(received).toMatchObject([{ body: 'one two', headers: { 'content-length': '7' } }]);
+    expect(received[0].headers['transfer-encoding']).toBeUndefined();
+  });
+
+  it.each(['3', '9'])('fails when it does not match a content-length of %s', async (length) => {
+    await expect(post(streamOf('one ', 'two'), { 'content-length': length })).rejects.toThrow();
+  });
+
+  it('fails with the error of the stream', async () => {
+    const body = new ReadableStream<Uint8Array>({ pull: (controller) => controller.error(new Error('disk gone')) });
+
+    await expect(post(body)).rejects.toThrow('disk gone');
+  });
+
+  it('larger than the buffers of the connection arrives whole', async () => {
+    const part = 'x'.repeat(64 * 1024);
+    await post(streamOf(...Array.from({ length: 64 }, () => part)));
+
+    expect(received[0].body).toHaveLength(64 * part.length);
+  });
+
+  it('is cancelled when the request is aborted, also while it waits for more', async () => {
+    const cancelled = jest.fn();
+    const controller = new AbortController();
+    const answer = post(new ReadableStream<Uint8Array>({ cancel: cancelled }), undefined, controller.signal);
+    setTimeout(() => controller.abort(), 20);
+
+    await expect(answer).rejects.toThrow();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(cancelled).toHaveBeenCalled();
+  });
+});

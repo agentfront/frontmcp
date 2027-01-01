@@ -14,6 +14,8 @@ import type {
   ToolHandler,
 } from '@enclave-vm/core/worker';
 
+import { SANDBOX_DEFAULTS } from '../../sandbox-defaults';
+
 /**
  * The Enclave runtime a script runs in (`vm.runtime`).
  *
@@ -23,12 +25,6 @@ import type {
  *   build, Enclave's interpreter from `@enclave-vm/core/browser` (see `#node-vm-enclave`).
  */
 export type CodeCallRuntimeName = 'interpreter' | 'node-vm';
-
-/**
- * Enclave's security level for CodeCall, on every runtime: fixed, so a change of Enclave's default
- * cannot move CodeCall. It is not configurable.
- */
-export const CODECALL_ENCLAVE_SECURITY_LEVEL = 'STANDARD';
 
 /** Every runtime name CodeCall accepts. */
 export const CODECALL_RUNTIME_NAMES: readonly CodeCallRuntimeName[] = ['interpreter', 'node-vm'];
@@ -44,13 +40,13 @@ export interface CodeCallRuntimeSettings {
   runtime: CodeCallRuntimeName;
   /** Tool calls a script may make (`vm.maxToolCalls`, else 100). */
   maxToolCalls: number;
-  /** Interpreter instruction budget (`vm.maxInterpreterSteps`); the runner's default when unset. */
+  /** Interpreter instruction budget (`vm.maxInterpreterSteps`); 1,000,000 when unset. */
   maxInterpreterSteps?: number;
-  /** Interpreter call-depth cap (`vm.maxCallDepth`); the runner's default when unset. */
+  /** Interpreter call-depth cap (`vm.maxCallDepth`); 256 when unset. */
   maxCallDepth?: number;
-  /** Interpreter cap on unfinished calls (`vm.maxPendingCalls`); the runner's default when unset. */
+  /** Interpreter cap on unfinished calls (`vm.maxPendingCalls`); 4096 when unset. */
   maxPendingCalls?: number;
-  /** Per-run allocation/serialization budget (`vm.memoryLimitBytes`); the runtime's default when unset. */
+  /** Per-run allocation/serialization budget (`vm.memoryLimitBytes`); 1 MiB when unset. */
   memoryLimitBytes?: number;
 }
 
@@ -83,7 +79,7 @@ export interface CodeCallScriptRunSpec {
   maxCallDepth?: number;
   /** Interpreter cap on unfinished calls (interpreter only). */
   maxPendingCalls?: number;
-  /** Per-run memory limit in bytes, and the most the result may serialize to; the runtime's default when unset. */
+  /** Per-run memory limit in bytes, and the most the result may serialize to; 1 MiB when unset. */
   memoryLimitBytes?: number;
   /** Output sanitization limits for tool results and the script's return value. */
   maxSanitizeDepth: number;
@@ -124,6 +120,26 @@ export interface CodeCallReplayedCall {
   /** When the call reached the host, in ms from the start of the run that first made it. */
   elapsedMs: number;
 }
+
+/** Host-function calls a script may make, for its tool-call budget. */
+export function maxHostFunctionCallsOf(maxToolCalls: number): number {
+  return maxToolCalls * SANDBOX_DEFAULTS.hostFunctionCallsPerToolCall;
+}
+
+/** The options both runtimes give Enclave alike, whatever the run. */
+export const FIXED_ENCLAVE_OPTIONS = {
+  securityLevel: SANDBOX_DEFAULTS.securityLevel,
+  preset: SANDBOX_DEFAULTS.language,
+  preScan: { preset: SANDBOX_DEFAULTS.language },
+  validate: true,
+  transform: true,
+  // Error stacks name no host file, whatever stage raised them.
+  sanitizeStackTraces: true,
+  // Tool calls cross the sandbox as JSON text, never as values of the server.
+  toolBridge: { mode: 'string', maxPayloadBytes: SANDBOX_DEFAULTS.maxToolPayloadBytes },
+  maxConsoleCalls: SANDBOX_DEFAULTS.maxConsoleCalls,
+  maxConsoleOutputBytes: SANDBOX_DEFAULTS.maxConsoleOutputBytes,
+} as const;
 
 /** The outcome of one run, in Enclave's `ExecutionResult` shape. */
 export type CodeCallRunResult = ExecutionResult<unknown>;

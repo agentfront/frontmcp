@@ -15,3 +15,19 @@ export function gatewayTokenBinding(serverUrl: string, entryPath?: string): { is
   const mcpUrl = prefix ? `${base}/${prefix}` : base;
   return { issuer: mcpUrl, audience: mcpUrl };
 }
+
+/**
+ * The server's `info.name`, read from its `GET /health`: a gateway-mode server puts it on the tokens it mints
+ * (`frontmcp_server`), and requires it on the tokens it accepts. Undefined when the server does not tell it
+ * (`health.enabled: false`).
+ */
+export async function serverNameOf(serverUrl: string): Promise<string | undefined> {
+  try {
+    const response = await fetch(`${trimTrailing(serverUrl, '/')}/health`, { signal: AbortSignal.timeout(5000) });
+    const health = (await response.json()) as { server?: { name?: unknown } } | null;
+    const name = health?.server?.name;
+    return typeof name === 'string' ? name : undefined;
+  } catch {
+    return undefined;
+  }
+}

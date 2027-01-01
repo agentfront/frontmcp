@@ -89,15 +89,18 @@ describe('OpenapiAdapter — a spec from a local file', () => {
     ).toThrow('Polling requires an http(s) url, not a local file.');
   });
 
-  it('warns once that external $refs stay unresolved under the default refResolution', async () => {
-    const { logger } = await toolNames(path.join(dir, 'pets.json'));
+  it.each([{}, { loadOptions: { refResolution: { allowInternalIPs: true } } }])(
+    'warns once that external $refs stay unresolved without a protocol for them: %j',
+    async (options) => {
+      const { logger } = await toolNames(path.join(dir, 'pets.json'), options);
 
-    const warnings = logger.warn.mock.calls.map(([message]) => String(message));
-    const unresolved = warnings.filter((message) => message.includes('external $refs stay unresolved'));
-    expect(unresolved).toHaveLength(1);
-    expect(unresolved[0]).toContain('./pet.schema.json');
-    expect(unresolved[0]).toContain('loadOptions.refResolution');
-  });
+      const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+      const unresolved = warnings.filter((message) => message.includes('external $refs stay unresolved'));
+      expect(unresolved).toHaveLength(1);
+      expect(unresolved[0]).toContain('./pet.schema.json');
+      expect(unresolved[0]).toContain('loadOptions.refResolution');
+    },
+  );
 
   it("resolves a $ref next to the file with refResolution: { allowedProtocols: ['file'] }, without the warning", async () => {
     const logger = createMockLogger();

@@ -3,6 +3,8 @@
 import { BaseConfig, Provider, ProviderScope } from '@frontmcp/sdk';
 import { getRuntimeContext } from '@frontmcp/utils';
 
+import { nodeVmEnclave } from '#node-vm-enclave';
+
 import { type ResolvedCodeCallVmOptions } from '../codecall.symbol';
 import {
   codeCallPluginOptionsSchema,
@@ -14,6 +16,8 @@ import {
   type CodeCallVmPreset,
   type CodeCallVmRuntime,
 } from '../codecall.types';
+import { SANDBOX_DEFAULTS, sidecarLimitsOf } from '../sandbox-defaults';
+import { unhandledRejectionsMode } from './unhandled-rejections';
 
 /**
  * CodeCall configuration provider with convict-like API
@@ -56,6 +60,11 @@ export default class CodeCallConfig extends BaseConfig<
     // Resolve VM options with preset defaults
     const resolvedVm = resolveVmOptions(parsedConfig.vm);
 
+    // Named or not, the runtime must be one this process goes on with, whatever a script leaves behind.
+    if (resolvedVm.runtime === 'node-vm' && nodeVmEnclave.sandbox === 'node-vm') {
+      assertProcessOutlivesRejections(unhandledRejectionsMode());
+    }
+
     super({ ...parsedConfig, resolvedVm });
   }
 }
@@ -65,7 +74,7 @@ export default class CodeCallConfig extends BaseConfig<
  * set CodeCall's own syntax policy and limits on top of it, and nothing in the options turns Enclave's validation or
  * transformation off.
  */
-export const CODECALL_ENCLAVE_SECURITY_LEVEL = 'STANDARD' as const;
+export const CODECALL_ENCLAVE_SECURITY_LEVEL = SANDBOX_DEFAULTS.securityLevel;
 
 /**
  * The runtimes this version of CodeCall runs scripts in. A server that names another one in `vm.runtime` is refused
@@ -97,8 +106,21 @@ export function assertVmRuntimeAvailable(runtime: CodeCallVmRuntime, buildTarget
 }
 
 /**
- * Thrown when the plugin starts with a `vm.runtime` the deployment can't run scripts in. A startup error, like the
- * options schema's own refusals: no MCP client ever receives it.
+ * Throws when Node, in this `--unhandled-rejections` mode, ends the process at a promise a `'node-vm'` script left
+ * rejected: in `strict` it raises the error without asking anyone. In its other modes the sandbox answers for them.
+ */
+export function assertProcessOutlivesRejections(mode: string | undefined): void {
+  if (mode !== 'strict') return;
+  throw new CodeCallVmRuntimeUnavailableError(
+    "CodeCall vm.runtime 'node-vm' does not run with Node's --unhandled-rejections=strict, which ends the process at a " +
+      'promise a script does not await. Start Node without the flag (its default mode, throw, is fine; look in ' +
+      "NODE_OPTIONS and in a Node configuration file too), or set vm.runtime: 'interpreter'.",
+  );
+}
+
+/**
+ * Thrown when the plugin starts with a `vm.runtime` the deployment, or the process it runs in, can't run scripts in. A
+ * startup error, like the options schema's own refusals: no MCP client ever receives it.
  */
 export class CodeCallVmRuntimeUnavailableError extends Error {
   readonly code = 'CODECALL_VM_RUNTIME_UNAVAILABLE';
@@ -110,27 +132,21 @@ export class CodeCallVmRuntimeUnavailableError extends Error {
 }
 
 /** Iterations the sandbox allows each loop of a script; not configurable. */
-export const MAX_ITERATIONS_PER_LOOP = 10000;
+export const MAX_ITERATIONS_PER_LOOP = SANDBOX_DEFAULTS.maxIterationsPerLoop;
 
 /** Tool calls a script may make: `vm.maxToolCalls`, else the preset's. */
 export function maxToolCallsOf(vmOptions: ResolvedCodeCallVmOptions): number {
   return vmOptions.maxToolCalls;
 }
 
-/** The sandbox's own limit on calls to one tool within about 2 seconds. */
-const SANDBOX_RAPID_ENUMERATION_THRESHOLD = 30;
-
 /** Calls to one tool a script may make within about 2 seconds: `vm.rapidEnumerationThreshold`, else 30. */
 export function rapidEnumerationThresholdOf(vmOptions: ResolvedCodeCallVmOptions): number {
-  return vmOptions.rapidEnumerationThreshold ?? SANDBOX_RAPID_ENUMERATION_THRESHOLD;
+  return vmOptions.rapidEnumerationThreshold ?? SANDBOX_DEFAULTS.rapidEnumerationThreshold;
 }
-
-/** The sidecar's extraction threshold at Enclave's STANDARD level, the level of every CodeCall script. */
-const SANDBOX_EXTRACTION_THRESHOLD = 1024 * 1024;
 
 /** The UTF-8 bytes from which the sidecar keeps a string out of the sandbox: `sidecar.extractionThreshold`, else 1 MiB. */
 export function extractionThresholdOf(sidecar: CodeCallSidecarOptions): number {
-  return sidecar.extractionThreshold ?? SANDBOX_EXTRACTION_THRESHOLD;
+  return sidecarLimitsOf(sidecar).extractionThreshold;
 }
 
 // ---- VM Options Resolution ----

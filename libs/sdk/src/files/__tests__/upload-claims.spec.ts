@@ -218,6 +218,26 @@ describe('the marks of an upload', () => {
   });
 });
 
+describe('a distributed server that starts', () => {
+  beforeEach(() => {
+    process.env['FRONTMCP_DEPLOYMENT_MODE'] = 'distributed';
+    resetRuntimeContext();
+  });
+
+  it('takes uploads with a store its instances share', async () => {
+    await expect(startInstance(inStore('cloudflare-d1'))).resolves.toBeDefined();
+  });
+
+  it('stops when it takes uploads without one, unless each instance may remember its own', async () => {
+    await expect(startInstance({})).rejects.toThrow('File uploads: the server has no store its instances share');
+    await expect(startInstance({ idempotency: { allowPerInstanceReplay: true } })).resolves.toBeDefined();
+  });
+
+  it('needs none when it takes nothing that counts once', async () => {
+    await expect(startInstance({ files: { storage: objectStore, upload: false } })).resolves.toBeDefined();
+  });
+});
+
 describe('a server that starts', () => {
   it('stops when the Worker lacks the binding of the store', async () => {
     setWorkerBindings({});

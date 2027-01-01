@@ -6,6 +6,8 @@ import type { searchKnowledgeToolInputSchema, SearchKnowledgeToolOutput } from '
 import SearchKnowledgeTool from '../tools/search-knowledge.tool';
 
 jest.mock('@frontmcp/sdk', () => ({
+  isListedByAuthorities: jest.requireActual('@frontmcp/sdk').isListedByAuthorities,
+  skillsServedTo: jest.requireActual('@frontmcp/sdk').skillsServedTo,
   // Every skill is servable here; the real `skills:filter` flow is covered by codecall-skill-filter.flow.spec.ts.
   filterServableSkills: async (_scope: unknown, skills: unknown[]) => skills,
   Tool: () => (target: unknown) => target,
@@ -26,6 +28,7 @@ jest.mock('@frontmcp/sdk', () => ({
 function entry(name: string, knowledge: boolean) {
   return {
     name,
+    metadata: {},
     isExecutable: () => !knowledge,
     isKnowledgeOnly: () => knowledge,
   };

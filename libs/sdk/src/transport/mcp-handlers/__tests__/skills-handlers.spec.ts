@@ -744,7 +744,7 @@ describe('Skills MCP Handlers', () => {
         ctx as any,
       );
 
-      expect(authoritiesEngine.evaluate).toHaveBeenCalledWith(judged.metadata.authorities, {});
+      expect(authoritiesEngine.evaluate).toHaveBeenCalledWith(judged.metadata.authorities, { argumentsPending: true });
       expect(mockRunFlowForOutput).toHaveBeenCalledWith('skills:filter', {
         skills: [judged],
         ctx: { ...ctx, surface: 'mcp' },

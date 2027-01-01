@@ -110,12 +110,14 @@ import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
 import { UNKNOWN_ENTRY_OWNER } from '../../hooks/hook.registry';
 import { hooksBoundTo } from '../../hooks/hooks.utils';
+import { requestTextForLog } from '../../logger/request-text';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
 import { declaredShapeOf, isZodRawShape, isZodSchema } from '../../schema/entry-schema';
 import { type Scope } from '../../scope';
 import { isSkillsOnlyRequest } from '../../skill/skill-mode.utils';
 import { assertEntryEnabled, isEntryEnabled, SURFACE_META_KEY, switchesOf } from '../../surface';
 import { generateTaskId } from '../../task/helpers/task-id';
+import { keptWhileRunning } from '../../task/helpers/task-keeping';
 import { TaskNotifier } from '../../task/helpers/task-notifier';
 import {
   isAdmittedTaskRun,
@@ -498,7 +500,9 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     if (!this.isClientCall()) return;
     if (!isSkillsOnlyRequest(this.state.authInfo, this.tryGetContext())) return;
     const { name } = this.state.required.input;
-    this.logger.verbose(`checkSkillsOnlyMode: refusing tool "${escapeControlCharacters(name)}" in skills-only mode`);
+    this.logger.verbose(
+      `checkSkillsOnlyMode: refusing tool "${escapeControlCharacters(requestTextForLog(name))}" in skills-only mode`,
+    );
     throw new ToolNotFoundError(name);
   }
 
@@ -554,7 +558,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       return;
     }
     this.logger.verbose(
-      `checkSurface: "${escapeControlCharacters(name)}" is not in the tool list that replaced the caller's`,
+      `checkSurface: "${escapeControlCharacters(requestTextForLog(name))}" is not in the tool list that replaced the caller's`,
     );
     if (sessionId) surface?.refreshSession(sessionId);
     throw new StaleToolListError(name);
@@ -628,7 +632,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       // Throws when the tool is of a remote app this person could not be signed in at. One found only now is for the next
       // call: this one began without the hooks for its app, and some of their stages are over
       await findPersonTool(this.scope, name, this.state.authInfo);
-      this.logger.warn(`findTool: tool "${escapeControlCharacters(name)}" not found`);
+      this.logger.warn(`findTool: tool "${escapeControlCharacters(requestTextForLog(name))}" not found`);
       throw new ToolNotFoundError(name);
     }
 
@@ -830,14 +834,13 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         : rawTtl === undefined || !Number.isFinite(rawTtl)
           ? defaultTtl
           : rawTtl;
-    // A task is stored, and counted against the limit, for at least `minTtlMs`
+    // A task is stored for at least `minTtlMs`, and for as long as it runs
     const ttlMs = Math.min(Math.max(requestedTtl, TASK_DEFAULTS.minTtlMs), maxTtl);
     const pollIntervalMs = config.defaultPollIntervalMs ?? TASK_DEFAULTS.defaultPollIntervalMs;
 
     const now = Date.now();
     const nowIso = new Date(now).toISOString();
     const taskId = generateTaskId();
-    const expiresAt = now + ttlMs;
 
     // Strip the `task` field before re-dispatching — the background flow must
     // execute the tool normally, not loop back into task creation.
@@ -853,7 +856,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       lastUpdatedAt: nowIso,
       ttlMs,
       pollIntervalMs,
-      expiresAt,
+      // Until the run says that it goes on, however short the ttl is
+      expiresAt: keptWhileRunning({ createdAt: nowIso, ttlMs }),
       request: { method: 'tools/call', params: cleanedParams },
       scopeId: this.scope.id,
     };
@@ -1073,7 +1077,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const isAppAuthorized =
       (claimAuthorizedApps?.has(appId) ?? false) ||
       (legacyAuthorization?.authorizedAppIds?.includes(appId) ?? false) ||
-      appId in (legacyAuthorization?.authorizedApps || {});
+      Object.hasOwn(legacyAuthorization?.authorizedApps ?? {}, appId);
 
     if (!isAppAuthorized) {
       // Get incremental auth configuration from scope's auth options

@@ -193,8 +193,9 @@ export default class ManageContentTool extends ToolContext { ... }
 
 ### not (Negation)
 
-Inverts a nested policy. A nested check whose `{ fromInput }` / `{ fromClaims }` value is missing
-stays a denial: `not` never turns it into a grant.
+Inverts a nested policy. A nested condition that can't be checked, because a value is missing or of a
+type its operator doesn't compare, on either side, stays a denial, and so does a rule on roles or permissions whose claim is
+not a list of strings or a string: `not` never turns it into a grant.
 
 ```typescript
 @Tool({
@@ -205,6 +206,10 @@ stays a denial: `not` never turns it into a grant.
 })
 export default class PublicReadOnlyTool extends ToolContext { ... }
 ```
+
+A rule is true, false or undecided (it can't be checked): false wins in `allOf`, true wins in `anyOf`, both are undecided otherwise, `not` keeps an undecided rule undecided, and only a rule that is true grants.
+
+A caller whose token has no roles claim has no role, so the rule above admits them.
 
 ### operator Field
 
@@ -264,7 +269,9 @@ This filtering happens automatically. No additional configuration is needed. Ent
 arguments exist, input-dependent policies — ABAC conditions using `{ fromInput: '…' }`
 or ReBAC `resourceId: { fromInput: '…' }` — cannot be evaluated when filtering and
 will exclude the entry from the list (it is still enforced correctly at execution/load
-time, where input is available). For entries (especially **skills**) that must remain
+time, where input is available). A condition whose `path` reads `input.*` is compared
+without a value there, so `input.region neq 'eu'` keeps the entry in the list and `eq` leaves
+it out; a call is decided on its arguments. For entries (especially **skills**) that must remain
 discoverable, gate them with role/permission/claims-based authorities such as
 `authorities: 'admin'` or `{ roles: { any: ['admin'] } }`.
 

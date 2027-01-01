@@ -1,17 +1,26 @@
 import {
   LoadError,
   normalizeSsrfOptions,
-  OpenAPIToolGenerator,
   type DiagnosticCode,
   type GenerateOptions,
   type McpOpenAPITool,
+  type OpenAPIToolGenerator,
 } from 'mcp-from-openapi';
 import { STANDARD_METHODS, toStandardMethod, type StandardMethod } from 'openapi-spec';
 
 import { Adapter, DynamicAdapter, type FrontMcpAdapterResponse, type FrontMcpLogger } from '@frontmcp/sdk';
 import { escapeControlCharacters, withShownAddress } from '@frontmcp/utils';
 
+import {
+  externalRefs,
+  loadDocument,
+  loadDocumentFromFile,
+  loadDocumentFromUrl,
+  withLoadDefaults,
+} from './document-loader';
 import { OpenApiSpecPoller } from './openapi-spec-poller';
+import { assertServersNamed } from './openapi.document-servers';
+import { withoutReservedInputs } from './openapi.header-names';
 import {
   linesOfPlaces,
   placesOf,
@@ -24,6 +33,7 @@ import {
 import type { ToolInputTransform } from './openapi.injected-places';
 import { outputSchemaOf } from './openapi.output-schema';
 import { baseUrlProblem, withoutUserInfo } from './openapi.request-url';
+import { InputSchemaChecks } from './openapi.schema-parts';
 import {
   cookieKeysOf,
   formatMissingSecurityMappingsError,
@@ -32,7 +42,7 @@ import {
   validateSecurityConfiguration,
 } from './openapi.security';
 import { linesOfSharedNames } from './openapi.shared-names';
-import { createOpenApiTool } from './openapi.tool';
+import { createOpenApiTool, readInputChecks } from './openapi.tool';
 import {
   type ExtendedMcpOpenAPITool,
   type ExtendedToolMetadata,
@@ -60,20 +70,11 @@ export function specFilePath(url: string): string | undefined {
   return /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(url) ? undefined : url;
 }
 
-/** The distinct `$ref`s of `document` that point outside it (not `#...`). */
-function externalRefs(document: unknown): string[] {
-  const refs = new Set<string>();
-  const seen = new Set<object>();
-  const stack: unknown[] = [document];
-  while (stack.length > 0) {
-    const node = stack.pop();
-    if (!node || typeof node !== 'object' || seen.has(node)) continue;
-    seen.add(node);
-    const ref = (node as { $ref?: unknown }).$ref;
-    if (typeof ref === 'string' && !ref.startsWith('#')) refs.add(ref);
-    for (const value of Object.values(node)) stack.push(value);
-  }
-  return [...refs];
+/** Whether a server that decodes a path, or merges its slashes, reads another path than the text has. */
+function isUnclearPath(key: string): boolean {
+  // The query and the fragment of a path key are no part of its path, and the name in braces is not sent
+  const path = key.replace(/\{[^{}]*\}/g, '{}').split(/[?#]/, 1)[0];
+  return /\/\/|\\|%2f|%5c/i.test(path);
 }
 
 /** The findings for an operation that makes no tool, beside a `$ref` that is not resolved. */
@@ -228,10 +229,12 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
     // only the defaults below differ from mcp-from-openapi's, and the security-input choice is the
     // adapter's own (the per-scheme list is applied by filterSecuritySchemes below).
     const generateOptions = this.options.generateOptions;
+    const chosen = new Map<string, Set<string>>();
+    const unclearPaths = new Set<string>();
     let openapiTools = await this.generator.generateTools({
       ...generateOptions,
       ...this.methodFilters,
-      filterFn: this.operationFilter(),
+      filterFn: this.operationFilter(chosen, unclearPaths),
       preferredStatusCodes: generateOptions?.preferredStatusCodes ?? [200, 201, 202, 204],
       includeDeprecated: generateOptions?.includeDeprecated ?? false,
       includeAllResponses: generateOptions?.includeAllResponses ?? true,
@@ -239,6 +242,8 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
     });
     this.warnedNow = new Set();
     this.warnOfSpecMistakes(this.generator);
+    this.warnOfUnclearPaths(unclearPaths);
+    openapiTools = this.withoutRepeatedIds(openapiTools, chosen).map(withoutReservedInputs);
     this.warnOfUndefinedSchemes(openapiTools, this.generator.getDocument?.());
     openapiTools = openapiTools.map((tool) => ({ ...tool, outputSchema: outputSchemaOf(tool) }));
 
@@ -272,6 +277,8 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
     if (!validation.valid) {
       throw new Error(formatMissingSecurityMappingsError(this.options.name, openapiTools, validation.missingMappings));
     }
+
+    assertServersNamed(openapiTools, this.options);
 
     // Apply all transforms to tools
     let transformedTools = openapiTools;
@@ -335,58 +342,72 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
 
     // Convert OpenAPI tools to FrontMCP tools
     const documentCookies = cookieKeysOf(this.generator.getDocument?.());
-    const tools = transformedTools.map((openapiTool) =>
-      createOpenApiTool(openapiTool, this.options, this.logger, documentCookies),
+    // All input schemas are read before the first one is compiled: what they have in common is compiled once
+    const schemaChecks = new InputSchemaChecks(generateOptions?.maxTotalSchemaNodes);
+    const inputChecks = transformedTools.map((tool) => readInputChecks(tool, this.options, schemaChecks));
+    const tools = transformedTools.map((openapiTool, index) =>
+      createOpenApiTool(openapiTool, this.options, this.logger, documentCookies, inputChecks[index]),
     );
 
     return { tools };
   }
 
   /**
-   * Initialize the OpenAPI tool generator from URL or spec
-   * @private
-   */
-  /**
-   * Resolve the `$ref` resolution policy with FrontMCP's secure defaults.
-   *
-   * SECURITY (GHSA-65h7-9wrw-629c): external `$ref` resolution is **disabled by
-   * default** — an untrusted spec can otherwise smuggle SSRF via external refs.
-   * Internal-only (`#/...`) refs and inline `spec:` are unaffected. Developers
-   * who genuinely need external refs opt back in by setting
-   * `loadOptions.refResolution` explicitly (and then own its allow/deny lists;
-   * `mcp-from-openapi` ≥ 2.5.0 DNS-resolves and re-validates redirects).
-   * @private
-   */
-  private resolveRefResolution(): NonNullable<OpenApiAdapterOptions['loadOptions']>['refResolution'] {
-    return this.options.loadOptions?.refResolution ?? { allowedProtocols: [] };
-  }
-
-  /**
    * `generateOptions.filterFn`, and with `includeOperations` set, only the operations it names: the
-   * generator lets an operation with no `operationId` through that list.
+   * generator lets an operation with no `operationId` through that list. With `includePaths` or `excludePaths` set,
+   * only operations whose path every server reads as it is written.
+   *
+   * @param chosen - Gets the operations each id of `includeOperations` stands for, after every other filter
+   * @param unclearPaths - Gets the paths that are left out because a server can read another one in them
    */
-  private operationFilter(): GenerateOptions['filterFn'] {
-    const { includeOperations, filterFn } = this.options.generateOptions ?? {};
-    if (!includeOperations) return filterFn;
-    return (operation) =>
-      operation.operationId !== undefined &&
-      includeOperations.includes(operation.operationId) &&
-      (filterFn?.(operation) ?? true);
+  private operationFilter(chosen: Map<string, Set<string>>, unclearPaths: Set<string>): GenerateOptions['filterFn'] {
+    const { includeOperations, includePaths, excludePaths, filterFn } = this.options.generateOptions ?? {};
+    if (!includeOperations && !includePaths && !excludePaths) return filterFn;
+    return (operation) => {
+      const { operationId, method, path } = operation;
+      if ((includePaths || excludePaths) && isUnclearPath(path)) {
+        unclearPaths.add(path);
+        return false;
+      }
+      if (!includeOperations) return filterFn?.(operation) ?? true;
+      if (operationId === undefined || !includeOperations.includes(operationId)) return false;
+      if (filterFn?.(operation) === false) return false;
+      chosen.set(operationId, (chosen.get(operationId) ?? new Set()).add(`${method.toUpperCase()} ${path}`));
+      return true;
+    };
   }
 
+  private warnOfUnclearPaths(paths: ReadonlySet<string>): void {
+    if (paths.size === 0) return;
+    const shown = firstOf([...paths].map(shortened));
+    this.warnOnce(
+      'includePaths and excludePaths make no tool of a path with an encoded slash, a backslash or an empty segment, ' +
+        `which a server can read as another path (${shown}): choose the operation with includeOperations, excludeTags or ` +
+        'filterFn instead, or write the path another way with an overlay',
+    );
+  }
+
+  /** The tools without those of an id in `includeOperations` that several operations have: it names none of them. */
+  private withoutRepeatedIds(tools: McpOpenAPITool[], chosen: ReadonlyMap<string, Set<string>>): McpOpenAPITool[] {
+    const repeated = new Map([...chosen].filter(([, operations]) => operations.size > 1));
+    if (repeated.size === 0) return tools;
+    for (const [operationId, operations] of [...repeated].slice(0, 10)) {
+      this.warnOnce(
+        `The spec gives the operationId '${escapeControlCharacters(shortened(operationId))}' of includeOperations to ` +
+          `${operations.size} operations, so none of them makes a tool (${firstOf([...operations])}): choose one of them ` +
+          'with includePaths, includeMethods or filterFn, or give each an operationId of its own with an overlay',
+      );
+    }
+    if (repeated.size > 10) {
+      this.warnOnce(`The spec repeats ${repeated.size - 10} more ids of includeOperations, which make no tool`);
+    }
+    return tools.filter(({ metadata }) => metadata.operationId === undefined || !repeated.has(metadata.operationId));
+  }
+
+  /** Load the document of the `url` or `spec` option. */
   private async initializeGenerator(): Promise<OpenAPIToolGenerator> {
-    // Every load option reaches the generator (overlays, secureDefaults, …); only the defaults below differ.
-    const loadOptions = {
-      ...this.options.loadOptions,
-      baseUrl: this.options.baseUrl,
-      validate: this.options.loadOptions?.validate ?? true,
-      dereference: this.options.loadOptions?.dereference ?? true,
-      // SECURITY: do not follow spec-URL redirects by default — a 3xx to an
-      // internal target would otherwise be fetched. With mcp-from-openapi
-      // ≥ 2.5.0 each hop is re-validated; opt in with loadOptions.followRedirects.
-      followRedirects: this.options.loadOptions?.followRedirects ?? false,
-      refResolution: this.resolveRefResolution(),
-    };
+    // Every load option reaches the generator (overlays, secureDefaults, …), with the defaults of the document loader
+    const loadOptions = { ...this.options.loadOptions, baseUrl: this.options.baseUrl };
 
     let generator: OpenAPIToolGenerator;
     if ('url' in this.options) {
@@ -394,12 +415,12 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
       const filePath = specFilePath(url);
       generator =
         filePath !== undefined
-          ? await OpenAPIToolGenerator.fromFile(filePath, loadOptions)
-          : await OpenAPIToolGenerator.fromURL(url, loadOptions).catch((error: unknown) => {
+          ? await loadDocumentFromFile(filePath, loadOptions)
+          : await loadDocumentFromUrl(url, loadOptions).catch((error: unknown) => {
               throw withoutSpecAddress(error, url);
             });
     } else if ('spec' in this.options) {
-      generator = await OpenAPIToolGenerator.fromJSON(this.options.spec, loadOptions);
+      generator = await loadDocument(this.options.spec, loadOptions);
     } else {
       throw new Error('Either url or spec must be provided in OpenApiAdapterOptions');
     }
@@ -408,11 +429,11 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
   }
 
   /**
-   * External `$ref`s stay as they are under the default `refResolution` (no protocol allowed), and a tool
+   * External `$ref`s stay as they are unless `refResolution.allowedProtocols` names a protocol for them, and a tool
    * whose schema holds one describes nothing of it. Say so once, naming them and the option that resolves them.
    */
   private warnOfUnresolvedRefs(generator: OpenAPIToolGenerator): void {
-    if (this.warnedUnresolvedRefs || this.options.loadOptions?.refResolution !== undefined) return;
+    if (this.warnedUnresolvedRefs || this.options.loadOptions?.refResolution?.allowedProtocols) return;
     const refs = externalRefs(generator.getDocument?.());
     if (refs.length === 0) return;
     this.warnedUnresolvedRefs = true;
@@ -1155,10 +1176,11 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
     if (!polling?.enabled || !('url' in this.options)) return;
 
     // SECURITY (GHSA-65h7-9wrw-629c): poller re-fetches the same URL, so carry fromURL()'s SSRF policy.
+    const { refResolution, followRedirects } = withLoadDefaults(this.options.loadOptions);
     const pollingOptions: typeof polling = {
       ...polling,
-      ssrf: normalizeSsrfOptions(this.resolveRefResolution()),
-      followRedirects: this.options.loadOptions?.followRedirects ?? false,
+      ssrf: normalizeSsrfOptions(refResolution),
+      followRedirects,
     };
 
     this.poller = new OpenApiSpecPoller(this.options.url, pollingOptions, {

@@ -8,12 +8,30 @@ export interface DevTunnel {
 /** Opens tunnels for one service. ngrok today; others implement the same two calls. */
 export interface TunnelProvider {
   readonly name: string;
+  /** The environment variables that hold the provider's credentials: an error shows their names, never their values. */
+  readonly secretEnv: readonly string[];
   open(options: { port: number; domain?: string }): Promise<DevTunnel>;
 }
 
-/** A tunnel that cannot open, with what to do about it; printed as is, never with a token. */
+/** A tunnel that cannot open or close, with what to do about it; `openDevTunnel()` keeps credentials out of its message. */
 export class TunnelSetupError extends Error {
   override readonly name = 'TunnelSetupError';
+}
+
+/**
+ * `text` with the value of each variable of `names` replaced by the variable's name, as in `<NGROK_AUTHTOKEN>`. A value of
+ * one or two characters is no credential, and stands in every text.
+ */
+export function withSecretsNamed(text: string, names: readonly string[], env: NodeJS.ProcessEnv): string {
+  const spellings = names.flatMap((name) => {
+    const value = env[name]?.trim();
+    if (!value || value.length < 3) return [];
+    const forms = new Set([value, JSON.stringify(value).slice(1, -1), encodeURIComponent(value)]);
+    return [...forms].map((form) => ({ form, name }));
+  });
+  // The longest first, so a value that is part of another one does not leave the rest of it
+  spellings.sort((a, b) => b.form.length - a.form.length);
+  return spellings.reduce((shown, { form, name }) => shown.split(form).join(`<${name}>`), text);
 }
 
 /**

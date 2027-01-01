@@ -52,7 +52,7 @@ interface PluginMetadata {
   skills?: SkillType[];
   scope?: 'app' | 'server'; // where hooks run; default: 'app'
   contextExtensions?: ContextExtension[];
-  enforcesMetadata?: string[];
+  enforcesMetadata?: string[]; // entry fields its hooks enforce, on every flow that serves such an entry
   dynamicSkills?: boolean;
   oncePerServer?: string; // why a second install in one server fails startup
 }
@@ -63,6 +63,21 @@ interface ContextExtension {
   errorMessage?: string;
 }
 ```
+
+### Enforcing a field of an entry
+
+`enforcesMetadata: ['embargo']` says that the plugin's hooks enforce the `embargo` field of the entries that declare it. A server where an entry declares the field and the plugin does not cover it refuses to start (`UnenforcedMetadataError`), so the field never silently does nothing. Since 2.0 the plugin covers an entry when it has a hook on each flow that serves it, and the error names the flows left out:
+
+| Entry                                 | Flows                                                                   |
+| ------------------------------------- | ----------------------------------------------------------------------- |
+| Tool, agent                           | `tools:call-tool`                                                       |
+| Resource, resource template           | `resources:read-resource`, `resources:subscribe`, `completion:complete` |
+| Prompt                                | `prompts:get-prompt`, `completion:complete`                             |
+| Resource or prompt inside an `@Agent` | `resources:read-resource` or `prompts:get-prompt`                       |
+| Skill                                 | `skills:filter`                                                         |
+| Job                                   | `jobs:execute-job`                                                      |
+
+`resources:subscribe` runs for each update's check too, so a refusal there also pauses the updates of a subscription. Lists are not in the table: leave entries out of them with hooks on the list flows, and tools also with one on `tools:filter`. No plugin covers a workflow: use its `permissions`. A `skills:filter` hook of an app's plugin covers that app's skills, unless it sets `appliesTo`. A skill that an external provider serves, or that is registered at run time, is not there at startup: while no plugin covers a field it declares, it is served to nobody and the server logs why.
 
 ## DynamicPlugin Base Class
 

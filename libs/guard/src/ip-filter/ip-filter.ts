@@ -5,7 +5,7 @@
  * Pure computation — no storage or external dependencies.
  */
 
-import type { IpFilterConfig, IpFilterResult } from './types';
+import type { IpFilterConfig, IpFilterPeer, IpFilterResult } from './types';
 
 /**
  * Parsed CIDR rule for fast matching.
@@ -30,11 +30,14 @@ export class IpFilter {
   }
 
   /**
-   * Check if a client IP is allowed. A missing or unparseable IP gets `defaultAction` (GHSA-hwfp-xv2f-fr8g).
+   * Check if a client IP is allowed. A missing or unparseable IP is refused while there is a deny list, whose rules
+   * cannot be applied to it, and gets `defaultAction` otherwise. So does a peer that has no address by nature.
    */
-  check(clientIp: string | undefined): IpFilterResult {
+  check(clientIp: string | undefined, peer: IpFilterPeer = {}): IpFilterResult {
     const parsed = clientIp === undefined ? null : parseIp(clientIp);
     if (parsed === null) {
+      const hasNoAddress = clientIp === undefined && peer.unixSocket === true;
+      if (this.denyRules.length > 0 && !hasNoAddress) return { allowed: false, reason: 'unknown-address' };
       return { allowed: this.defaultAction === 'allow', reason: 'default' };
     }
 

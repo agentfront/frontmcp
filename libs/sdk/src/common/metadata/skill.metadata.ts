@@ -324,10 +324,10 @@ export interface SkillMetadata extends ExtendFrontMcpSkillMetadata {
   toolValidation?: 'strict' | 'warn' | 'ignore';
 
   /**
-   * Where this skill is visible for discovery.
-   * Controls which discovery mechanisms can find this skill.
+   * Where this skill is served: in lists and searches, and by name, path or URI. Elsewhere it is answered as an unknown
+   * skill.
    *
-   * - 'mcp': Only via MCP (`skills/list` and skill://{skillPath}/SKILL.md)
+   * - 'mcp': Only via MCP (`skills/list`, `frontmcp/skills/load`, skill://{skillPath}/SKILL.md)
    * - 'http': Only via HTTP API endpoints (/llm.txt, /skills)
    * - 'both': Visible in both MCP and HTTP (default)
    *

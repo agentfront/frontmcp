@@ -12,6 +12,7 @@ import { signIncrementalAuthTicket } from '@frontmcp/auth';
 import { expect, MockOAuthServer, test, TestTokenFactory, type ServerFixture } from '@frontmcp/testing';
 
 import { browserFetch } from './browser-fetch';
+import { ticketAudienceOf } from './ticket-audience';
 
 let githubServer: MockOAuthServer;
 let slackServer: MockOAuthServer;
@@ -120,31 +121,41 @@ test.describe('Step-by-step provider picker E2E', () => {
     expect(toProvider.headers.get('location')).toContain(githubServer.info.issuer);
   });
 
-  /** The page an incremental authorization for the GitHub app shows, with a ticket naming its user as given. */
+  /** The page an incremental authorization for the GitHub app shows, with a ticket naming its user and server as given. */
   async function incrementalPage(
     baseUrl: string,
-    provenance: { subjectOrigin?: 'server' },
+    named: { subjectOrigin?: 'server'; audience?: string },
     codeChallenge?: string,
   ): Promise<string> {
     const { generatePkcePair } = await import('@frontmcp/utils');
     codeChallenge ??= (await generatePkcePair()).codeChallenge;
-    const ticket = signIncrementalAuthTicket({ sub: 'user-1', appId: 'github', ...provenance }, JWT_SECRET);
+    const ticket = signIncrementalAuthTicket({ sub: 'user-1', appId: 'github', ...named }, JWT_SECRET);
     const page = await openAuthorize(baseUrl, codeChallenge, { mode: 'incremental', app: 'github', ticket });
     expect(page.status).toBe(200);
     return page.text();
   }
 
   test('starts a full sign-in for a ticket that does not name who named its user', async ({ server }) => {
-    const html = await incrementalPage(server.info.baseUrl, {});
+    const html = await incrementalPage(server.info.baseUrl, { audience: ticketAudienceOf(server.info.baseUrl) });
 
     expect(html).toContain('Step 1 of 2');
     expect(html).not.toContain('Authorization Required');
   });
 
   test('keeps an incremental authorization for a ticket of a user this server named', async ({ server }) => {
-    const html = await incrementalPage(server.info.baseUrl, { subjectOrigin: 'server' });
+    const audience = ticketAudienceOf(server.info.baseUrl);
+    const html = await incrementalPage(server.info.baseUrl, { subjectOrigin: 'server', audience });
 
     expect(html).toContain('Authorization Required');
+  });
+
+  test('starts a full sign-in for a ticket that does not name this server', async ({ server }) => {
+    for (const audience of [undefined, ticketAudienceOf('https://other.example.com')]) {
+      const html = await incrementalPage(server.info.baseUrl, { subjectOrigin: 'server', audience });
+
+      expect(html).toContain('Step 1 of 2');
+      expect(html).not.toContain('Authorization Required');
+    }
   });
 
   /** Walks from `start` to the client as the browser does, answering the consent screen with `consent`; its tokens and the cookies set. */
@@ -210,7 +221,8 @@ test.describe('Step-by-step provider picker E2E', () => {
   }) => {
     const { generatePkcePair } = await import('@frontmcp/utils');
     const { codeVerifier, codeChallenge } = await generatePkcePair();
-    const html = await incrementalPage(server.info.baseUrl, { subjectOrigin: 'server' }, codeChallenge);
+    const audience = ticketAudienceOf(server.info.baseUrl);
+    const html = await incrementalPage(server.info.baseUrl, { subjectOrigin: 'server', audience }, codeChallenge);
     const baseUrl = server.info.baseUrl;
     const start = `${baseUrl}/oauth/callback?${new URLSearchParams({
       pending_auth_id: field(html, 'pending_auth_id'),

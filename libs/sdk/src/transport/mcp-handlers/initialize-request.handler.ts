@@ -9,6 +9,7 @@ import {
 import { authExtensionCapabilities } from '../../auth/auth-extensions';
 import { updateSessionPayload } from '../../auth/session/utils/session-id.utils';
 import { UnsupportedClientVersionError } from '../../errors';
+import { requestTextForLog } from '../../logger/request-text';
 import {
   detectPlatformFromCapabilities,
   resolvePlatformType,
@@ -64,9 +65,9 @@ export default function initializeRequestHandler({
     requestSchema: InitializeRequestSchema,
     handler: async (request, ctx): Promise<InitializeResult> => {
       logger.info('initialize: received request', {
-        clientName: request.params.clientInfo?.name,
-        clientVersion: request.params.clientInfo?.version,
-        protocolVersion: request.params.protocolVersion,
+        clientName: requestTextForLog(request.params.clientInfo?.name),
+        clientVersion: requestTextForLog(request.params.clientInfo?.version),
+        protocolVersion: requestTextForLog(request.params.protocolVersion),
         hasCapabilities: !!request.params.capabilities,
         sessionId: ctx.authInfo?.sessionId?.slice(0, 20),
       });

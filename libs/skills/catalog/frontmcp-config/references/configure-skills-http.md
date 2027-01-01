@@ -231,6 +231,12 @@ skillsConfig: {
 }
 ```
 
+With `auth: 'bearer'`, set `jwt.audience` to the audience your identity provider puts in the
+tokens for this server. Without it, a token must name the server's own address: `FRONTMCP_PUBLIC_URL`,
+the one host in the allowed hosts, or, in development and tests, `http://localhost:<port>`. A server
+whose allowed hosts name several hosts then does not start, and one that knows no address refuses
+every token and logs a warning at startup.
+
 When `auth` is omitted it defaults to `'inherit'`, which means the Skills HTTP
 surface adopts whatever authentication policy the parent server enforces
 (typically the same `auth` block on `@FrontMcp(...)`). Use `'public'`

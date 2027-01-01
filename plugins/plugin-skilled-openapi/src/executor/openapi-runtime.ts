@@ -18,6 +18,7 @@
 import {
   buildRequest,
   encodeBody,
+  isReservedHeader,
   parseResponse,
   type HTTPMethod,
   type McpOpenAPITool,
@@ -125,6 +126,11 @@ async function buildSecurityContext(args: {
  */
 function toMcpOpenAPITool(entry: HiddenOpEntry): McpOpenAPITool {
   const { op, service, authBinding } = entry;
+  // The schema of a bundle refuses such an entry too
+  const reserved = (op.mapper as ParameterMapper[]).find(
+    ({ type, key, security }) => type === 'header' && !security && isReservedHeader(key),
+  );
+  if (reserved) throw new Error(`the header "${reserved.key}" takes no argument`);
   // Mapper for the security parameter, if any. The shape mirrors what
   // mcp-from-openapi's parser would produce so the SecurityResolver routes
   // the credential to the right slot.

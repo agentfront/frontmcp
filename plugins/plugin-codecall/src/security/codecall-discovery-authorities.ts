@@ -1,37 +1,50 @@
 // file: plugins/plugin-codecall/src/security/codecall-discovery-authorities.ts
 
-import { authoritiesHiding, isToolRefusedTo, type ToolContext, type ToolEntry } from '@frontmcp/sdk';
+import {
+  authoritiesHiding,
+  isListedByAuthorities,
+  isToolRefusedTo,
+  type ToolContext,
+  type ToolEntry,
+} from '@frontmcp/sdk';
 
 import { callNamesOf } from './codecall-tool-policy';
 
 /**
- * The caller's `authorities` applied to what CodeCall's discovery returns (search, describe, a script's `getTool`,
- * the skill searches), as `tools/list` and the skill listings apply them: without request input, and an entry whose
- * policy fails to answer is withheld. Without an authorities engine nothing is withheld.
+ * The caller's `authorities` applied to the tools CodeCall's discovery returns (search, describe, a script's `getTool`),
+ * by the check `tools/list` makes: a list has no arguments yet, so a rule that leaves a value of them out withholds
+ * nothing until the call, and a tool whose policy fails to answer is withheld. Without an authorities engine nothing is
+ * withheld.
  */
+
+type ListedCheck = Parameters<typeof isListedByAuthorities>;
 
 /** The part of a scope that evaluates `authorities`, and lists its tools. */
 interface AuthoritiesScope {
-  authoritiesEngine?: { evaluate(authorities: unknown, context: unknown): Promise<{ granted: boolean }> };
-  authoritiesContextBuilder?: { build(authInfo: Record<string, unknown>): unknown };
+  authoritiesEngine?: ListedCheck[0];
+  authoritiesContextBuilder?: ListedCheck[1];
+  logger?: ListedCheck[5];
   tools?: { getTools?(includeHidden?: boolean): ReadonlyArray<{ name: string; fullName: string; metadata?: unknown }> };
+}
+
+interface DiscoveredEntry {
+  name: string;
+  fullName?: string;
+  metadata?: unknown;
 }
 
 /** Whether an entry's `authorities` let the caller discover it; true when it declares none. */
 async function isDiscoverable(
   scope: AuthoritiesScope,
-  metadata: unknown,
+  entry: DiscoveredEntry,
   authInfo: Record<string, unknown>,
 ): Promise<boolean> {
-  const authorities = (metadata as { authorities?: unknown } | undefined)?.authorities;
+  const authorities = (entry.metadata as { authorities?: ListedCheck[2] } | undefined)?.authorities;
   const engine = scope.authoritiesEngine;
   const contextBuilder = scope.authoritiesContextBuilder;
   if (!authorities || !engine || !contextBuilder) return true;
-  try {
-    return (await engine.evaluate(authorities, contextBuilder.build(authInfo))).granted;
-  } catch {
-    return false;
-  }
+  const name = entry.fullName || entry.name;
+  return isListedByAuthorities(engine, contextBuilder, authorities, authInfo, name, scope.logger);
 }
 
 /** The names CodeCall calls the tools by whose `authorities` withhold them from this caller, and their full names. */
@@ -42,7 +55,7 @@ export async function toolsWithheldByAuthorities(scope: unknown, authInfo: unkno
   const callerAuthInfo = (authInfo ?? {}) as Record<string, unknown>;
   const callNameOf = callNamesOf(scope);
   for (const tool of authoritiesScope.tools?.getTools?.(true) ?? []) {
-    if (await isDiscoverable(authoritiesScope, tool.metadata, callerAuthInfo)) continue;
+    if (await isDiscoverable(authoritiesScope, tool, callerAuthInfo)) continue;
     withheld.add(callNameOf(tool));
     withheld.add(tool.fullName);
   }
@@ -116,19 +129,4 @@ export function hidingFromCaller(
 ): Promise<string | undefined> {
   type Gate = Parameters<typeof authoritiesHiding>;
   return authoritiesHiding(caller.scope as Gate[0], tool, (caller.authInfo ?? {}) as Gate[2], args ?? {});
-}
-
-/** The skills whose `authorities` let this caller discover them, read with `extra.user` as `user`, as skill listings do. */
-export async function skillsDiscoverableByAuthorities<T extends { metadata: unknown }>(
-  scope: unknown,
-  skills: readonly T[],
-  authInfo: unknown,
-): Promise<T[]> {
-  const callerAuthInfo = (authInfo ?? {}) as Record<string, unknown>;
-  const extraUser = (callerAuthInfo['extra'] as Record<string, unknown> | undefined)?.['user'];
-  const normalized = callerAuthInfo['user'] || !extraUser ? callerAuthInfo : { ...callerAuthInfo, user: extraUser };
-  const grants = await Promise.all(
-    skills.map((skill) => isDiscoverable((scope ?? {}) as AuthoritiesScope, skill.metadata, normalized)),
-  );
-  return skills.filter((_skill, index) => grants[index]);
 }

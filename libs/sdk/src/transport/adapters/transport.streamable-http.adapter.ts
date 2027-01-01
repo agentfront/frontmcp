@@ -5,6 +5,7 @@ import { type ServerResponse } from '../../common';
 import { type ElicitOptions, type ElicitResult } from '../../elicitation';
 import { cleanUpElicitation } from '../../elicitation/helpers/clean-up-elicitation';
 import { InternalMcpError } from '../../errors';
+import { requestTextForLog } from '../../logger/request-text';
 import { sessionIdHash } from '../../logger/session-id-hash';
 import { onConnection, requestConnectionOf } from '../../notification/request-connection';
 import { type AuthenticatedServerRequest } from '../../server/server.types';
@@ -87,11 +88,12 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
     this.logger.verbose('[StreamableHttpAdapter] initialize() called', {
       method: req.method,
       sessionIdHash: sessionIdHash(this.key.sessionId),
-      bodyMethod: (req.body as { method?: string })?.method,
-      bodyJsonrpc: (req.body as { jsonrpc?: string })?.jsonrpc,
-      bodyId: (req.body as { id?: number })?.id,
+      bodyMethod: requestTextForLog((req.body as { method?: string })?.method),
+      bodyJsonrpc: requestTextForLog((req.body as { jsonrpc?: string })?.jsonrpc),
+      bodyId: requestTextForLog((req.body as { id?: number })?.id),
       bodyType: typeof req.body,
-      bodyKeys: req.body && typeof req.body === 'object' ? Object.keys(req.body) : [],
+      bodyKeys:
+        req.body && typeof req.body === 'object' ? Object.keys(req.body).slice(0, 10).map(requestTextForLog) : [],
     });
 
     // Wait for server connection to complete before handling request

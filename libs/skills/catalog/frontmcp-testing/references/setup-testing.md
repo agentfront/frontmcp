@@ -353,7 +353,7 @@ describe('Advanced E2E', () => {
 
 ### Testing with Authentication
 
-`test.use()` takes no issuer or audience: its `auth` only says what the server's auth is. A server that verifies tokens with `JWT_SECRET` gets it through `env`, and the `auth` fixture then signs its tokens with the same secret, for that server.
+`test.use()` takes no issuer or audience: its `auth` only says what the server's auth is. A server that verifies tokens with `JWT_SECRET` gets it through `env`, and the `auth` fixture then signs its tokens with the same secret, for that server. The tokens name the server (`frontmcp_server`, its `info.name`), which the fixture reads from `GET /health`; for a server with `health: { enabled: false }`, set `serverName` in `test.use()`. A `TestTokenFactory` of your own with `hmacSecret` takes `serverName` too.
 
 ```typescript
 import { expect, test } from '@frontmcp/testing';

@@ -152,6 +152,26 @@ describe('isListedByAuthorities', () => {
     );
   });
 
+  it('asks a rule on input.* without a value for a list, and with the arguments for a call', async () => {
+    const otherRegions = { attributes: { conditions: [{ path: 'input.region', op: 'neq' as const, value: 'eu' }] } };
+    const isListed = (input?: Record<string, unknown>) =>
+      isListedByAuthorities(engine, contextBuilder, otherRegions, {}, 'report', undefined, input);
+
+    expect(await isListed()).toBe(true);
+    expect(await isListed({ region: 'us' })).toBe(true);
+    expect(await isListed({ region: 'eu' })).toBe(false);
+    expect(await isListed({})).toBe(false);
+  });
+
+  it('leaves out an entry whose rule compares a claim the caller lacks', async () => {
+    const active = { attributes: { conditions: [{ path: 'claims.status', op: 'neq' as const, value: 'suspended' }] } };
+    const isListed = (user: { sub: string; status?: string }) =>
+      isListedByAuthorities(engine, contextBuilder, active, { user }, 'report');
+
+    expect(await isListed({ sub: 'ada', status: 'active' })).toBe(true);
+    expect(await isListed({ sub: 'ada' })).toBe(false);
+  });
+
   it('leaves out an entry whose policy throws, and says which', async () => {
     const warn = jest.fn();
 

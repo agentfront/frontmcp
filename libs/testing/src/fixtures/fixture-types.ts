@@ -88,6 +88,11 @@ export interface TestConfig {
    * 404 body, so this is only needed when that report is unavailable.
    */
   entryPath?: string;
+  /**
+   * The server's `info.name`, which the tokens `auth.createToken` signs with `env.JWT_SECRET` carry (`frontmcp_server`).
+   * Read from the server's `GET /health` by default, so only a server with `health: { enabled: false }` needs it.
+   */
+  serverName?: string;
 }
 
 // ═══════════════════════════════════════════════════════════════════

@@ -14,6 +14,7 @@ import {
   loadSkillDescription,
   loadSkillInputSchema,
   loadSkillOutputSchema,
+  MAX_ANSWER_LENGTH,
   type LoadSkillInput,
   type LoadSkillOutput,
   type LoadSkillResult,
@@ -99,8 +100,21 @@ export default class LoadSkillTool extends ToolContext {
       for (const { skill } of results) audit?.load(input, skill.id, skill.bundleVersion);
     };
 
+    let charactersLeft = MAX_ANSWER_LENGTH;
+    /** Counts a skill of the answer, before the next one is loaded. */
+    const counted = (result: LoadSkillResult): LoadSkillResult => {
+      charactersLeft -= JSON.stringify(result).length;
+      if (charactersLeft >= 0) return result;
+      const advice = input.skillId === undefined ? ' Load fewer skills in one call.' : '';
+      throw new PublicMcpError(
+        `The answer has more than ${MAX_ANSWER_LENGTH} characters with skill "${result.skill.id}".${advice}`,
+        'SKILL_TOO_LARGE',
+        413,
+      );
+    };
+
     if (input.skillId !== undefined) {
-      const result = await load(input.skillId);
+      const result = counted(await load(input.skillId));
       audited([result]);
       return result;
     }
@@ -112,7 +126,7 @@ export default class LoadSkillTool extends ToolContext {
       const result = await load(skillId);
       if (loaded.has(result.skill.id)) continue;
       loaded.add(result.skill.id);
-      skills.push(result);
+      skills.push(counted(result));
     }
     audited(skills);
     return { skills };

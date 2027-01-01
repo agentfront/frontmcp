@@ -243,7 +243,8 @@ export interface TransportSseOptions {
 // ============================================
 
 /**
- * How long the Streamable HTTP sessions of a server live in its memory, and how many it holds.
+ * How long the sessions of a server live in its memory, and how many it holds. A legacy SSE session is one too: it lives
+ * as long as its stream.
  *
  * A session the client neither uses nor listens on for `idleTimeoutMs` is released; its next request gets 404, which
  * tells an MCP client to initialize a new one. A session with a request or a `GET` stream open is never idle.
@@ -262,8 +263,9 @@ export interface TransportSessionsOptions {
    */
   idleTimeoutMs?: number | false;
   /**
-   * The most sessions one server holds. A new session past it releases the session unused the longest of the caller
-   * who holds the most, and is answered 503 when none of them can end. `0` or `false` sets no limit.
+   * The most sessions one server holds, Streamable HTTP and legacy SSE together. A new session past it, opened by an
+   * `initialize` or by `GET /sse`, releases the session unused the longest of the caller who holds the most, and
+   * is answered 503 when none of them can end. A stream is in use until it closes. `0` or `false` sets no limit.
    * It has no effect on a Cloudflare Worker, whose sessions each have a Durable Object.
    * @default 10000
    */

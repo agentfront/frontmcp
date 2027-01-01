@@ -4,6 +4,7 @@ import {
   SkillBundleNotLoadedError,
   type FrontMcpLogger,
   type ListChangeBatch,
+  type ProviderRegistry,
   type ScopeEntry,
   type SkillContent,
   type SkillRegistryInterface,
@@ -72,6 +73,8 @@ export interface BundleSyncOptions {
    * changed instead of one per skill, tool and resource. Wired to the scope's `batchListChanges` by the plugin.
    */
   batchListChanges?: ScopeEntry['batchListChanges'];
+  /** The plugin's own providers, which name the app it is installed on: the bundle's skills belong to that app. */
+  providers?: ProviderRegistry;
 }
 
 export interface BundleApplyResult {
@@ -600,6 +603,7 @@ export class BundleSyncService {
         const handle = await this.skillRegistry.registerSkillContent(content, {
           source: `skilled-openapi:${bundle.bundleId}`,
           supersedes: [...pendingPriorIds],
+          providers: this.options.providers,
         });
         pendingPriorIds.delete(content.id);
         for (const removedId of handle.removed ?? []) {
@@ -728,6 +732,7 @@ export class BundleSyncService {
         try {
           const handle = await this.skillRegistry.registerSkillContent(content, {
             source: `skilled-openapi:${bundle.bundleId}:rollback`,
+            providers: this.options.providers,
           });
           this.skillUnregisterByBundleId.set(id, handle.unregister);
         } catch (restoreErr) {

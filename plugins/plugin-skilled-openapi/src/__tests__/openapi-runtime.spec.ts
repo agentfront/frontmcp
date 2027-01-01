@@ -254,7 +254,7 @@ describe('executeOperation', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it('labels a JSON body application/json, and keeps a content-type the request already carries', async () => {
+  it('labels a JSON body application/json, or with the media type of its entry', async () => {
     const sentTypes: Array<string | null | undefined> = [];
     const capture = (c: { headers?: Headers }) => sentTypes.push(c.headers?.get('content-type'));
     await executeOperation({
@@ -263,17 +263,21 @@ describe('executeOperation', () => {
       input: { id: '1', amount: 5 },
       deps: buildDeps({ fetchImpl: makeFetch({ body: {}, capture }) as never }),
     });
-    const withHeader = buildEntry({
+    const withMediaType = buildEntry({
       mapper: [
         { inputKey: 'id', type: 'path', key: 'id', required: true },
-        { inputKey: 'amount', type: 'body', key: 'amount' },
-        { inputKey: 'ct', type: 'header', key: 'Content-Type' },
+        {
+          inputKey: 'amount',
+          type: 'body',
+          key: 'amount',
+          serialization: { contentType: 'application/merge-patch+json' },
+        },
       ],
     });
     await executeOperation({
-      entry: withHeader,
+      entry: withMediaType,
       bundleId: 'acme',
-      input: { id: '1', amount: 5, ct: 'application/merge-patch+json' },
+      input: { id: '1', amount: 5 },
       deps: buildDeps({ fetchImpl: makeFetch({ body: {}, capture }) as never }),
     });
     // No body, no content-type.
@@ -285,6 +289,23 @@ describe('executeOperation', () => {
     });
 
     expect(sentTypes).toEqual(['application/json', 'application/merge-patch+json', null]);
+  });
+
+  it('sends nothing for an entry that fills a header a proxy or a credential sets', async () => {
+    const fetchImpl = jest.fn();
+    for (const key of ['X-Forwarded-Host', 'authorization']) {
+      const result = await executeOperation({
+        entry: buildEntry({ mapper: [{ inputKey: 'id', type: 'header', key }] }),
+        bundleId: 'acme',
+        input: { id: '1' },
+        deps: buildDeps({ fetchImpl: fetchImpl as never }),
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        error: `tool projection failed: the header "${key}" takes no argument`,
+      });
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('returns a failure, sending nothing, when the body cannot be serialized', async () => {

@@ -52,9 +52,11 @@ export function prepareParameter(
   { names, credentials, ...options }: ParameterOptions,
 ): PreparedParameter {
   const contentType = mapper.serialization?.contentType;
-  // Its texts come first: they limit how deep the names nest
+  const object = isRecord(input) && sendsPropertyNames(value) ? input : undefined;
+  // The lengths of its names come first, and then its texts, which limit how deep the names nest
+  if (object) names?.assertLengths(value, object);
   const texts = contentType === undefined ? textsOf(tool, value, input, options) : undefined;
-  if (isRecord(input) && sendsPropertyNames(value)) names?.assertOwn(value, input);
+  if (object) names?.assertOwn(value, object);
   if (contentType === undefined) return { mapper, value: texts };
 
   switch (mediaTypeKindOf(contentType)) {

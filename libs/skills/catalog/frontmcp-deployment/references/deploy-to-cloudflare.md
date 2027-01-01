@@ -435,6 +435,8 @@ Cloudflare evicts an idle DO after a minute or two and restarts it on every depl
 
 A request is known by its session, as on Node: `this.context.verifiedSessionId` is its id, and session memory, session approvals, session-scoped credentials, `CONTEXT` providers and limits with `partitionBy: 'session'` belong to that one session. `throttle.global` is counted before the session is known, so there `'session'` counts per signed-in user. `DELETE` runs the providers' `onSessionEnd()`, which erases the session's memory in Remember; a session that expires runs it only if its DO is still in memory, so give what you keep per session a TTL (`retention` in Remember). **Since 2.0** (BC2-361).
 
+**Limits.** The Worker verifies the caller of every session request and counts it in `throttle.global` before it reaches the session's DO, so a caller has one limit over all its sessions (since 2.0; by default 600 requests a minute in production). A request past it is answered `429` and starts no work in the DO. Each isolate of the Worker counts on its own, and each DO counts the requests of its session, a tool's limits and `globalConcurrency` on its own, unless `throttle.storage` names one store for them all: a Durable Object or D1. A `partitionBy` of `'session'` or a function is counted in the DO only. The hooks of the `http:request` flow run in the Worker and in the DO for each session request, except those of the stages after `checkPersistentSessionOwner`, such as `handleWebFetch`: these run in the DO only.
+
 OAuth sign-in works on the worker too, including `/oauth/provider/:providerId/callback` (a federated provider's redirect and the federated consent submission): path parameters are matched like Express.
 
 ### What clients hear of other places (`notifications`)

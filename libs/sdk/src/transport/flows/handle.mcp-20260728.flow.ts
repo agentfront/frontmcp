@@ -47,6 +47,7 @@ import {
 import { lookupTool } from '../../common/utils/tool-lookup.utils';
 import { entryPushCheck } from '../../common/utils/workload-owner.utils';
 import { HttpMethodNotAllowedError, QuotaExceededError } from '../../errors';
+import { errorMessageForLog } from '../../logger/request-text';
 import { resolvePlatformType, supportsChannels, type ClientCapabilities, type ClientInfo } from '../../notification';
 import { hasExpiredCaller, MAX_RESOURCE_SUBSCRIPTIONS, sessionCallerOf } from '../../notification/notification.service';
 import { type Scope } from '../../scope';
@@ -346,7 +347,10 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
 
     const answerAsUnknown = !result.ok && result.tellsOfEntry ? await this.answerAsUnknown(body) : undefined;
     if (!result.ok && !answerAsUnknown) {
-      this.log.info('validate: rejected', { code: result.error.code, message: result.error.message });
+      this.log.info('validate: rejected', {
+        code: result.error.code,
+        message: errorMessageForLog(result.error.message),
+      });
       this.respond(errorResponse(result.status, result.error, body['id']));
       return;
     }

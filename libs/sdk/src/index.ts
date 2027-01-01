@@ -821,6 +821,15 @@ export { isAppOnlyTool } from './tool/ui/app-only-tools';
 // For FrontMCP's own plugins, as the tools/call gate judges it: why a tool's `authorities` hide it from a caller, and
 // whether they refuse the caller, for one call or whatever its arguments are
 export { authoritiesHiding, isToolRefusedTo } from './tool/tool-call-gate';
+// For FrontMCP's own plugins, as every list judges it: whether an entry's `authorities` let the caller see it
+export { isListedByAuthorities } from './surface/entry-authorized';
+// For FrontMCP's own plugins, as `skills/list` and `skills/load` judge it: which skills the server serves a caller, by the
+// apps their token was granted and the skills' `authorities`
+export { skillsServedTo } from './skill';
+// For FrontMCP's own plugins: the apps the caller's token was granted; undefined when nothing limits them
+export { appGrantOf } from './auth/authorized-apps.utils';
+// For own code that signs an "authorize this app" ticket with `signIncrementalAuthTicket()` of `@frontmcp/auth`
+export { incrementalTicketAudience } from './auth/authorized-apps.utils';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Built-in Plugins
@@ -1067,7 +1076,7 @@ export { PROTOCOL_2026_07_28 } from '@frontmcp/protocol';
 // Web-standard MCP transport helpers — stateless runner + persistent (Durable
 // Object) session builder, for the Cloudflare DO session host.
 export { runWebStandardMcp, buildPersistentWebStandardMcp } from './transport/web-standard-mcp';
-export { isHostedSessionId, openHostedSession } from './transport/hosted-session';
+export { forwardToHostedSession, isHostedSessionId, openHostedSession } from './transport/hosted-session';
 // Background runs handed over to a place of their own, for the Cloudflare Durable Object that runs them.
 export { handedOverWork, isSealedRun } from './subsystems';
 export type { HandedOverRunServer, HandedOverWork } from './background-run/handed-over-run';

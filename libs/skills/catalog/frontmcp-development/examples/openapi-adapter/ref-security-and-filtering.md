@@ -58,7 +58,8 @@ import { App, FrontMcp } from '@frontmcp/sdk';
     }),
 
     // Internal API: allow internal targets (trusted environment only).
-    // allowInternalIPs re-allows BOTH the spec-URL fetch to 10.0.0.5 AND $refs.
+    // allowInternalIPs re-allows the spec-URL fetch to 10.0.0.5; $refs stay off without
+    // allowedProtocols. baseUrl names the API itself.
     OpenapiAdapter.init({
       name: 'internal-api',
       url: 'http://10.0.0.5:8080/openapi.json',

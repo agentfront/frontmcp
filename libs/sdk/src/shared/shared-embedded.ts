@@ -56,6 +56,11 @@ function endpointOf(listener: EmbeddedListener): SharedEndpoint {
   return listener.port === undefined ? unixEndpoint(listener.socketPath) : httpEndpoint(listener.port);
 }
 
+/** The config's `http` for a server that only this process calls: no request names a host, so none is checked. */
+function inProcessHttpOptions(http: FrontMcpConfigInput['http']): FrontMcpConfigInput['http'] {
+  return { ...http, security: { ...http?.security, dnsRebindingProtection: { enabled: false } } };
+}
+
 /**
  * Boot `config` in this process as the key's shared server would run it: static auth for a fresh token, the routes and
  * people auth the config's `http` keeps, and a listener of its own (see {@link embeddedListener}), so its session gets
@@ -71,7 +76,7 @@ export async function bootEmbeddedServer(
   const parsed = parseSetConfigKeys({
     ...config,
     serve: listener !== undefined,
-    ...(listener ? { http: sharedHttpOptions(listener, config.http) } : {}),
+    http: listener ? sharedHttpOptions(listener, config.http) : inProcessHttpOptions(config.http),
     auth: { mode: 'static', tokens: [token] },
   });
   // A detached job's runner runs this entry again, which hands it over to its run (see `FrontMcpInstance.runShared`)

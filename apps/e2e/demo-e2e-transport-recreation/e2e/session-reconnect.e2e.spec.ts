@@ -255,6 +255,34 @@ test.describe('Session Management E2E', () => {
       expect((await sendToolsList(server.info.baseUrl, oldSessionId)).status).toBe(404);
     });
 
+    test('should give a new session ID to an initialize that names a session from before a restart', async ({
+      server,
+    }) => {
+      const before = await sendInitialize(server.info.baseUrl);
+      await server.restart();
+
+      const after = await sendInitialize(server.info.baseUrl, before.sessionId ?? '');
+
+      // The server keeps its sessions in memory, so none is open after a restart
+      expect(after.status).toBe(200);
+      expect(after.sessionId).toBeTruthy();
+      expect(after.sessionId).not.toBe(before.sessionId);
+      expect((await sendToolsList(server.info.baseUrl, after.sessionId ?? '')).status).toBe(200);
+    });
+
+    test('should answer 404 to a legacy SSE stream that names an ended session', async ({ mcp, server }) => {
+      await mcp.tools.call('get-session-info', {});
+      const oldSessionId = mcp.sessionId;
+      await sendDelete(server.info.baseUrl, oldSessionId);
+
+      const stream = await fetch(`${server.info.baseUrl}/sse?sessionId=${encodeURIComponent(oldSessionId)}`, {
+        headers: { Accept: 'text/event-stream' },
+      });
+      await stream.body?.cancel();
+
+      expect(stream.status).toBe(404);
+    });
+
     test('should allow subsequent requests after re-initialize with same session ID', async ({ mcp, server }) => {
       await mcp.tools.call('get-session-info', {});
       const sessionId = mcp.sessionId;

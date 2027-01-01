@@ -1,3 +1,4 @@
+import { requestTextForLog } from '../../logger/request-text';
 import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
@@ -18,7 +19,7 @@ export default function skillsListRequestHandler({
     requestSchema: SkillsListRequestSchema,
     responseSchema: SkillsListResultSchema,
     handler: async (request: SkillsListRequest, ctx) => {
-      logger.verbose(`skills/list: cursor=${request.params?.cursor}`);
+      logger.verbose(`skills/list: cursor=${requestTextForLog(request.params?.cursor)}`);
       try {
         return await scope.runFlowForOutput('skills:list', { request, ctx: withMcpSurface(scope, ctx ?? {}) });
       } catch (error) {

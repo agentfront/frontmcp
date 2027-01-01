@@ -4,6 +4,7 @@ import { CallToolResultSchema, frameworkMcpError, type CallToolResult } from '@f
 
 import { FlowControl, type FrontMcpLogger } from '../../common';
 import { InternalMcpError, toMcpAnswer, type AnswerClient, type McpAnswer } from '../../errors';
+import { dataForLog, requestTextForLog } from '../../logger/request-text';
 
 export interface ToolCallErrorOptions {
   toolName: string;
@@ -26,8 +27,8 @@ export function respondedResultOf(error: unknown, options: ToolCallErrorOptions)
   const parsed = CallToolResultSchema.safeParse(error.output);
   if (parsed.success) return parsed.data;
   options.logger?.error('FlowControl.respond has invalid output', {
-    tool: options.toolName,
-    validationErrors: parsed.error.issues,
+    tool: requestTextForLog(options.toolName),
+    validationErrors: dataForLog(parsed.error.issues),
   });
   const answer = toolCallAnswer(new InternalMcpError('FlowControl output is not a valid CallToolResult'), options);
   return answer.outcome === 'result' ? answer.result : undefined;
@@ -37,7 +38,7 @@ export function respondedResultOf(error: unknown, options: ToolCallErrorOptions)
 export function toolCallAnswer(error: unknown, options: ToolCallErrorOptions): McpAnswer {
   const { toolName, logger, protocolVersion, client } = options;
   if (error instanceof FlowControl && error.type !== 'fail') {
-    logger?.warn(`FlowControl ended with type: ${error.type}`, { tool: toolName, type: error.type });
+    logger?.warn(`FlowControl ended with type: ${error.type}`, { tool: requestTextForLog(toolName), type: error.type });
   }
   return toMcpAnswer(error, {
     method: 'tools/call',

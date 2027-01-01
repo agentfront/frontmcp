@@ -27,7 +27,7 @@ export interface CacheKeyOptions {
   keyBy?: CacheKeyBy;
 
   /**
-   * `'grants'` keys entries by the caller and a hash of their granted scopes, roles and permissions, so a result
+   * `'grants'` keys entries by the caller and a hash of their granted scopes, roles, permissions and apps, so a result
    * computed under broader access is not served under narrower access. `'caller'` keys them by the caller alone, as
    * in 1.x. `'token'` keys them by a hash of the caller's bearer token instead: the strictest isolation, and a call
    * without a token is not cached. A tool's `partition` wins over the plugin's.

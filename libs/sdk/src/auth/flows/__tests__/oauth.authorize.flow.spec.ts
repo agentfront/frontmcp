@@ -1089,7 +1089,7 @@ describe('OAuth Authorize Flow', () => {
     it('should detect incremental auth mode from query params', async () => {
       const scope = incrementalScope();
       const metadata = createFlowMetadata();
-      const params = createIncrementalAuthRequest('slack', 'slack:send_message', 'session-123');
+      const params = createIncrementalAuthRequest(scope, 'slack', 'slack:send_message', 'session-123');
       const input = createOAuthInput(params);
 
       const flow = new OauthAuthorizeFlow(metadata, input, scope, jest.fn(), new Map());
@@ -1106,7 +1106,7 @@ describe('OAuth Authorize Flow', () => {
     it('should render incremental auth page for single app', async () => {
       const scope = incrementalScope();
       const metadata = createFlowMetadata();
-      const params = createIncrementalAuthRequest('slack', 'slack:send_message');
+      const params = createIncrementalAuthRequest(scope, 'slack', 'slack:send_message');
       const input = createOAuthInput(params);
 
       const flow = new OauthAuthorizeFlow(metadata, input, scope, jest.fn(), new Map());

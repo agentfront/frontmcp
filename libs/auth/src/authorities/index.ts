@@ -55,6 +55,8 @@ export { AuthoritiesEngine } from './authorities.engine';
 
 // Rule validation
 export { findAuthoritiesRuleProblems, findAuthoritiesProfileProblems } from './authorities.validation';
+export { findConditionsNeedingValue } from './authorities.missing-values';
+export type { ConditionNeedingValue } from './authorities.missing-values';
 
 // Context builder
 export {

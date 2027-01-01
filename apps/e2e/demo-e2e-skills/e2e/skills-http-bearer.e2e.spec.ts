@@ -1,6 +1,6 @@
 /**
- * Skills HTTP `auth: 'bearer'` over a real socket: the issuer's key set is fetched once for many requests, a token for
- * another audience is refused when `jwt.audience` is set, and a startup warning names a configuration without it.
+ * Skills HTTP `auth: 'bearer'` over a real socket: the issuer's key set is fetched once for many requests, and a token
+ * names `jwt.audience`, or without it the server's own address.
  */
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -9,7 +9,6 @@ import { expect, TestServer, TestTokenFactory } from '@frontmcp/testing';
 
 const ISSUER = 'https://idp.example.com';
 const AUDIENCE = 'skills-api';
-const NOTE = "skillsConfig.auth is 'bearer' with no jwt.audience";
 
 describe('skills HTTP bearer', () => {
   const tokens = new TestTokenFactory({ issuer: ISSUER, audience: AUDIENCE });
@@ -72,10 +71,6 @@ describe('skills HTTP bearer', () => {
 
       expect((await llmTxt(server, token)).status).toBe(401);
     });
-
-    it('logs no startup warning', () => {
-      expect(server.getLogs().filter((line) => line.includes(NOTE))).toEqual([]);
-    });
   });
 
   describe('without jwt.audience', () => {
@@ -89,8 +84,16 @@ describe('skills HTTP bearer', () => {
       await server?.stop();
     });
 
-    it('names the missing audience at startup', () => {
-      expect(server.getLogs().filter((line) => line.includes(NOTE))).toHaveLength(1);
+    it("serves a token for the server's own address", async () => {
+      const token = await tokens.createTestToken({ sub: 'ada', aud: `http://localhost:${server.info.port}` });
+
+      expect((await llmTxt(server, token)).status).toBe(200);
+    });
+
+    it('refuses a token for another audience', async () => {
+      const token = await tokens.createTestToken({ sub: 'ada' });
+
+      expect((await llmTxt(server, token)).status).toBe(401);
     });
   });
 });

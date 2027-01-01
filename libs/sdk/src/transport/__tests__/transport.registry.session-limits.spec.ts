@@ -1,6 +1,6 @@
 /**
- * TransportService releases Streamable HTTP sessions past their end of life, and keeps at most
- * `transport.sessions.maxSessions` of them.
+ * TransportService releases sessions past their end of life, and keeps at most `transport.sessions.maxSessions` of
+ * them, Streamable HTTP and legacy SSE together.
  */
 import { createRequestStore } from '@frontmcp/utils';
 
@@ -80,15 +80,23 @@ describe('TransportService session limits', () => {
     expect(DEFAULT_MAX_SESSIONS).toBe(10_000);
   });
 
-  it('says once that SSE sessions take the server over the limit, and opens them', async () => {
-    logger.warn.mockClear();
-    service = serviceWith({ maxSessions: 1 });
+  it('counts legacy SSE sessions with the Streamable HTTP ones', async () => {
+    service = serviceWith({ maxSessions: 2 });
+    openStreams.set('sse-1', true).set('sse-2', true);
+    await service.createTransporter('sse', 'token', 'sse-1', response);
     await service.createTransporter('streamable-http', 'token', 'http', response);
-    for (const id of ['sse-1', 'sse-2']) await service.createTransporter('sse', 'token', id, response);
+    expect(service.sessionCount).toBe(2);
 
-    expect(service.hasLocalTransporter('sse', 'token', 'sse-2')).toBe(true);
-    const told = logger.warn.mock.calls.filter(([line]) => String(line).includes('more than 1 sessions'));
-    expect(told).toHaveLength(1);
+    await service.createTransporter('sse', 'token', 'sse-2', response);
+    expect(service.sessionCount).toBe(2);
+    expect(service.hasLocalTransporter('streamable-http', 'token', 'http')).toBe(false);
+
+    await expect(service.createTransporter('sse', 'token', 'sse-3', response)).rejects.toThrow(
+      SessionLimitReachedError,
+    );
+    await expect(service.createTransporter('streamable-http', 'token', 'http-2', response)).rejects.toThrow(
+      SessionLimitReachedError,
+    );
   });
 
   it('releases a session whose id expired', async () => {

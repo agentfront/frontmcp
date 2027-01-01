@@ -6,8 +6,8 @@
 //      AND the host is a declared service base URL host.
 //   2. Hostname allowlist: hostname must equal a declared service host.
 //   3. ALWAYS-ON metadata/link-local denylist (independent of
-//      `allowPrivateNetworks`): cloud metadata hostnames (with or without a
-//      trailing dot), the 169.254.0.0/16 link-local range (incl.
+//      `allowPrivateNetworks`): cloud metadata hostnames (with any number of
+//      trailing dots), the 169.254.0.0/16 link-local range (incl.
 //      169.254.169.254 IMDS), IPv6 link-local (fe80::/10), the AWS IMDSv6
 //      literal fd00:ec2::254, the Alibaba Cloud (100.100.100.200) and Oracle
 //      Cloud (192.0.0.192) metadata addresses, the Azure platform address
@@ -46,7 +46,13 @@
 
 import type * as Dns from 'node:dns';
 
-import { classifyIpAddress, parseIpv4, type IpAddressClassification, type IpAddressRange } from '@frontmcp/utils';
+import {
+  classifyIpAddress,
+  comparableHostname,
+  parseIpv4,
+  type IpAddressClassification,
+  type IpAddressRange,
+} from '@frontmcp/utils';
 
 import type { OutboundOptions } from '../skilled-openapi.types';
 import { isBrowserRuntime } from './browser-runtime';
@@ -166,7 +172,7 @@ export async function checkOutboundUrl(
   }
 
   const hostname = url.hostname.toLowerCase();
-  if (FORBIDDEN_METADATA_HOSTS.has(hostname.endsWith('.') ? hostname.slice(0, -1) : hostname)) {
+  if (FORBIDDEN_METADATA_HOSTS.has(comparableHostname(hostname))) {
     return { ok: false, reason: `cloud metadata hostname "${hostname}" is blocked` };
   }
   if (!allowedHosts.has(hostname)) {

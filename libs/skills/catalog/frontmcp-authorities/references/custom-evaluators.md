@@ -208,6 +208,10 @@ the entry it protects, with a warning in the log; the rest of the list is served
 1.11.2 it failed the whole list with `-32603` for every caller. On a call, the error fails
 that call.
 
+Guards and custom evaluators get the caller's `ctx.user.roles` and `ctx.user.permissions` as lists of names. While either
+can't be read as one (a claim of another shape, or a text from a `claimsResolver`), they are not called and the rule denies,
+under `not` too. The same goes for a relationship resolver. An empty list is a caller who has none.
+
 ## Using Custom Evaluators in Policies
 
 Reference custom evaluators via the `custom` field on any `AuthoritiesPolicyMetadata`. The key under `custom` must match the registered evaluator name.

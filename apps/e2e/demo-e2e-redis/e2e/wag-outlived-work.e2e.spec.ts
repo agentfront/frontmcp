@@ -136,7 +136,8 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
     redisClient = new Redis(redis.url);
     first = await startWorkServer(redis.url);
     second = await startWorkServer(redis.url);
-    rootToken = await personToken('root', { roles: ['registry-admin'] });
+    // A token names the server it is for, and this server has a name of its own
+    rootToken = await personToken('root', { roles: ['registry-admin'], frontmcp_server: 'Demo E2E WAG Work' });
     const added = await registry(first, rootToken, {
       op: 'add',
       entry: { id: 'platform', issuer: WIP, jwks: { keys: [key.jwk] }, scopes: ['chat.read'], tenant: 'acme' },

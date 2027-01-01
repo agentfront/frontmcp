@@ -88,7 +88,11 @@ async function signIn(server: TestFetchServer, host: string): Promise<string> {
 /** A token signed with the server's own secret and issuer, for `audience`. */
 function gatewayToken(server: TestFetchServer, audience: string): Promise<string> {
   const auth = server.instance.getScopes()[0].auth as unknown as LocalPrimaryAuth;
-  return new SignJWT({ sub: 'user-1', scope: 'openid' })
+  return new SignJWT({
+    sub: 'user-1',
+    scope: 'openid',
+    frontmcp_server: server.instance.getScopes()[0].metadata.info.name,
+  })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
     .setIssuer(auth.issuer)
     .setAudience(audience)

@@ -12,6 +12,7 @@
  */
 import 'reflect-metadata';
 
+import { z } from '@frontmcp/lazy-zod';
 import { type ReadResourceResult } from '@frontmcp/protocol';
 
 import {
@@ -19,6 +20,8 @@ import {
   AgentContext,
   App,
   FlowHooksOf,
+  Job,
+  JobContext,
   LogLevel,
   Plugin,
   Prompt,
@@ -29,6 +32,7 @@ import {
   Skill,
   Tool,
   ToolContext,
+  Workflow,
   type FrontMcpConfigInput,
   type PromptMetadata,
 } from '../../common';
@@ -138,6 +142,62 @@ async function start(config: FrontMcpConfigInput): Promise<void> {
   await direct.dispose();
 }
 
+/** A plugin that enforces `featureFlag` on what is read and got by name, and on nothing else. */
+@Plugin({ name: 'read-flags', enforcesMetadata: ['featureFlag'] })
+class ReadFlagsPlugin {
+  @(FlowHooksOf('resources:read-resource').Will('execute'))
+  gateRead() {
+    // enforcement itself is not under test here
+  }
+
+  @(FlowHooksOf('prompts:get-prompt').Will('execute'))
+  gateGet() {
+    // enforcement itself is not under test here
+  }
+}
+
+/** The same with a hook on every flow that serves a resource, a prompt or a job. */
+@Plugin({ name: 'all-flags', enforcesMetadata: ['featureFlag'], plugins: [ReadFlagsPlugin] })
+class AllFlagsPlugin {
+  @(FlowHooksOf('resources:subscribe').Will('subscribe'))
+  gateSubscribe() {
+    // enforcement itself is not under test here
+  }
+
+  @(FlowHooksOf('completion:complete').Will('complete'))
+  gateComplete() {
+    // enforcement itself is not under test here
+  }
+
+  @(FlowHooksOf('jobs:execute-job').Will('execute'))
+  gateJob() {
+    // enforcement itself is not under test here
+  }
+}
+
+function job(extra: Record<string, unknown> = {}) {
+  @Job({
+    name: 'nightly-export',
+    description: 'Exports',
+    inputSchema: {},
+    outputSchema: { done: z.boolean() },
+    ...extra,
+  })
+  class ExportJob extends JobContext {
+    async execute() {
+      return { done: true };
+    }
+  }
+  return ExportJob;
+}
+
+function workflow(extra: Record<string, unknown> = {}) {
+  const steps = [{ id: 'export', jobName: 'nightly-export' }];
+  @Workflow({ name: 'nightly', description: 'Nightly work', steps, ...extra })
+  class NightlyWorkflow {}
+  return NightlyWorkflow;
+}
+
 describe('startup check for metadata that only a plugin enforces', () => {
   it.each([
     ['a tool with approval', { tools: [tool('wipe_disk', APPROVAL)] }, /Tool "wipe_disk".*'approval'/],
@@ -168,6 +228,26 @@ describe('startup check for metadata that only a plugin enforces', () => {
 
     await expect(startup).rejects.toBeInstanceOf(UnenforcedMetadataError);
     await expect(startup).rejects.toThrow(/Tool "wipe_disk".*'approval'/);
+  });
+
+  it.each([
+    ['refuses to start', undefined],
+    ['starts', 'all-apps' as const],
+  ])('%s when the skill filter of another app covers a skill with `appliesTo: %s`', async (outcome, appliesTo) => {
+    @Plugin({ name: 'skill-flags', enforcesMetadata: ['featureFlag'] })
+    class SkillFlagsPlugin {
+      @(FlowHooksOf('skills:filter').Did('filterSkills', { appliesTo }))
+      filter() {}
+    }
+    @App({ id: 'ops', name: 'Ops', plugins: [SkillFlagsPlugin] })
+    class OpsApp {}
+    @App({ id: 'desk', name: 'Desk', skills: [BetaRunbookSkill] })
+    class DeskApp {}
+
+    const startup = start({ ...server({}), apps: [OpsApp, DeskApp] });
+
+    if (outcome === 'starts') await startup;
+    else await expect(startup).rejects.toThrow(/Skill "beta-runbook".*'featureFlag'/);
   });
 
   it("refuses to start when an agent's own tool asks for approval that only the server enforces", async () => {
@@ -216,6 +296,31 @@ describe('startup check for metadata that only a plugin enforces', () => {
     await expect(startup).rejects.toThrow(/Tool "outer_triage\.triage\.close_ticket".*'approval'/);
   });
 
+  it.each([
+    [
+      'resource',
+      { resources: [BetaFeedResource] },
+      /Resource "beta-feed".*no hook on resources:subscribe and completion/,
+    ],
+    ['template', { resources: [BetaReportTemplate] }, /"beta-report".*no hook on resources:subscribe and completion/],
+    ['prompt', { prompts: [HiddenBetaPrompt] }, /Prompt "beta-brief".*no hook on completion:complete/],
+  ])('names the flows a plugin leaves out when it covers a %s on some of its flows', async (_label, app, entry) => {
+    const startup = start(server({ ...app, plugins: [ReadFlagsPlugin] }));
+
+    await expect(startup).rejects.toBeInstanceOf(UnenforcedMetadataError);
+    await expect(startup).rejects.toThrow(entry);
+  });
+
+  it.each([
+    ['job', { jobs: [job(APPROVAL)] }, /Job "nightly-export".*'approval'/],
+    ['workflow', { jobs: [job()], workflows: [workflow(BETA_FLAG)] }, /Workflow "nightly".*'featureFlag'/],
+  ])('refuses to start with a %s that asks for a field no plugin enforces on it', async (_label, app, entry) => {
+    const startup = start(server({ ...app, plugins: [AllFlagsPlugin, AnyAppApprovalPlugin] }));
+
+    await expect(startup).rejects.toBeInstanceOf(UnenforcedMetadataError);
+    await expect(startup).rejects.toThrow(entry);
+  });
+
   it('names every entry, the first five in the message', async () => {
     const tools = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((name) => tool(`tool_${name}`, APPROVAL));
 
@@ -230,6 +335,22 @@ describe('servers the check lets start', () => {
     await expect(
       start(server({ tools: [tool('wipe_disk', APPROVAL)] }, { plugins: [OwnAppApprovalPlugin] })),
     ).resolves.toBeUndefined();
+  });
+
+  it('starts when a plugin covers a resource, a prompt and a job on every flow that serves them', async () => {
+    const entries = { resources: [BetaFeedResource, BetaReportTemplate], prompts: [HiddenBetaPrompt] };
+
+    await expect(
+      start(server({ ...entries, jobs: [job(BETA_FLAG)], plugins: [AllFlagsPlugin] })),
+    ).resolves.toBeUndefined();
+  });
+
+  it("starts when an agent's plugin covers its own resource and prompt where its model reads them", async () => {
+    const lists = { resources: [BetaFeedResource], prompts: [HiddenBetaPrompt], plugins: [ReadFlagsPlugin] };
+    @Agent({ name: 'beta_reader', inputSchema: {}, llm, ...lists })
+    class BetaReaderAgent extends AgentContext {}
+
+    await expect(start(server({ agents: [BetaReaderAgent] }))).resolves.toBeUndefined();
   });
 
   it("starts when the entry's own app installs the enforcing plugin", async () => {

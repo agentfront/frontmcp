@@ -905,6 +905,7 @@ describe('TransportService', () => {
       service = createServiceWithEnabledFlag(mockScope, { enabled: true, redis: { host: 'localhost' } });
       await service.ready;
       mockRedisSessionStore.delete.mockRejectedValueOnce(new Error('Redis down'));
+      mockRedisSessionStore.update.mockRejectedValueOnce(new Error('Redis down'));
 
       await expect(service.deleteStoredSession('failing-session')).rejects.toThrow('Redis down');
     });

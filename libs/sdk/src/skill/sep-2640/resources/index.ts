@@ -13,6 +13,7 @@
  */
 
 import type { ResourceEntry, ScopeEntry } from '../../../common';
+import type { CallSurface } from '../../../common/availability';
 import { SkillResourceNotFoundError } from '../../errors/skill-resource-not-found.error';
 import { assertSkillCatalogLoaded } from '../../skill-catalog-source';
 import { isSkillServable } from '../../skill-filter.helper';
@@ -45,13 +46,13 @@ export function getSep2640Resources(): Sep2640ResourceCtor[] {
 
 /**
  * Refuse a `skill://` URI one of these templates matches when no skill the caller may use is at its path, with the
- * error a read of it gives. Any other template passes.
+ * error a read of it gives. Any other template passes. The caller is the one of `authInfo`, on `surface`.
  */
 export async function assertTemplateServesSkill(
   scope: ScopeEntry,
   { instance, params }: { instance: ResourceEntry; params: Record<string, string> },
   uri: string,
-  authInfo: Record<string, unknown>,
+  { authInfo, surface }: { authInfo: Record<string, unknown>; surface: CallSurface | undefined },
 ): Promise<void> {
   const templates: unknown[] = getSep2640Resources();
   if (!templates.includes(instance.record.provide)) return;
@@ -63,6 +64,6 @@ export async function assertTemplateServesSkill(
     await assertSkillCatalogLoaded(scope);
     skill = registeredSkill();
   }
-  if (!skill || !(await isSkillServable(scope, skill))) throw new SkillResourceNotFoundError(uri);
+  if (!skill || !(await isSkillServable(scope, skill, undefined, surface))) throw new SkillResourceNotFoundError(uri);
   await assertSkillReadable(scope, skill, authInfo, uri);
 }

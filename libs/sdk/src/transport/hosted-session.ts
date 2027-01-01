@@ -16,6 +16,14 @@ export function isHostedSessionId(sessionId: string): boolean {
 }
 
 /**
+ * The transport of a request that names a hosted session, for the `http:request` flow: once it verified the caller and
+ * counted the request in `throttle.global`, `forward` hands the request to the session's host.
+ */
+export function forwardToHostedSession(forward: (request: Request) => Promise<Response>): WebStandardMcpPair {
+  return { mcpServer: { close: async () => undefined }, transport: { handleRequest: forward }, forward };
+}
+
+/**
  * The transport of a request whose `mcp-session-id` is not a hosted session's, for the `http:request` flow, which
  * reaches it once it admitted the caller. An `initialize` goes to `open` with a new session id, and the host there runs
  * the flow with `isAdmitted`; any other request is answered as one for an unknown session, or with none.

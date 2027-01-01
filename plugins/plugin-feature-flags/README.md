@@ -81,7 +81,8 @@ Here `bulk_export` is left out of `tools/list`, and a call to it is refused with
 
 Registered on `@FrontMcp`, the plugin gates every app's entries. Registered on an `@App`, it gates that app's entries,
 and those of any app without a feature-flag plugin of its own. If an entry declares `featureFlag` and no feature-flag
-plugin reaches it, the server doesn't start.
+plugin reaches it, the server doesn't start. Jobs and workflows have no flag: a server where one declares `featureFlag`
+doesn't start either.
 
 ## The `featureFlag` option
 
@@ -238,8 +239,11 @@ Up to 1.11.2 a list failed with the adapter's error (`-32603`), and no default a
 ## Security
 
 - **A gate checks the call, not only the list.** An entry whose flag is off is refused in `tools/call`,
-  `resources/read`, `prompts/get` and `completion/complete`, and a skill isn't found, also for a client that knows the
-  name from before.
+  `resources/read`, `resources/subscribe`, `prompts/get` and `completion/complete`, and a skill isn't found, also for a
+  client that knows the name from before. The server asks again before each update of a resource, so a subscription
+  pauses while the flag is off. The page of a tool with a `ui` isn't found while the tool's flag is off. A page that a
+  frame opens from the server's route (`servingMode: 'direct-url'`) has no caller: its flag is evaluated without a user
+  id.
 - **Gates are closed by default.** Without an answer from the adapter the entry is off. `gateDefaultValue: true`, or
   `defaultValue: true` on an entry, opens it while the flag service is down.
 - **A flag is no permission.** Whoever can change your flags can turn an entry on. Decide who may use an entry with

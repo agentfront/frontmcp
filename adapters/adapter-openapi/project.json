@@ -12,7 +12,10 @@
       "options": {
         "outputPath": "adapters/adapter-openapi/dist",
         "main": "adapters/adapter-openapi/src/index.ts",
-        "additionalEntryPoints": ["adapters/adapter-openapi/src/output-schema.ts"],
+        "additionalEntryPoints": [
+          "adapters/adapter-openapi/src/document-loader.ts",
+          "adapters/adapter-openapi/src/output-schema.ts"
+        ],
         "tsConfig": "adapters/adapter-openapi/tsconfig.lib.json",
         "format": ["cjs"],
         "declaration": true,
@@ -45,7 +48,10 @@
       "options": {
         "outputPath": "adapters/adapter-openapi/dist/esm",
         "main": "adapters/adapter-openapi/src/index.ts",
-        "additionalEntryPoints": ["adapters/adapter-openapi/src/output-schema.ts"],
+        "additionalEntryPoints": [
+          "adapters/adapter-openapi/src/document-loader.ts",
+          "adapters/adapter-openapi/src/output-schema.ts"
+        ],
         "tsConfig": "adapters/adapter-openapi/tsconfig.lib.json",
         "format": ["esm"],
         "declaration": false,

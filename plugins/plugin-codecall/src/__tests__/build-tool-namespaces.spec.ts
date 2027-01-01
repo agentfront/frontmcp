@@ -1,5 +1,7 @@
 // file: libs/plugins/src/codecall/__tests__/build-tool-namespaces.spec.ts
 
+import { normalizeToolNamespaces } from '@enclave-vm/ast';
+
 import { buildToolNamespaces, toSandboxToolNamespaces } from '../utils/build-tool-namespaces';
 
 describe('buildToolNamespaces', () => {
@@ -181,12 +183,12 @@ describe('buildToolNamespaces', () => {
     });
 
     it('uses Object.prototype.hasOwnProperty (not inherited prototype keys) for duplicate detection', () => {
-      // `toString` is inherited on every plain object — make sure it is NOT treated as
+      // `hasOwnProperty` is inherited on every plain object — make sure it is NOT treated as
       // already present when used as a method name.
-      const { namespaces, skipped } = buildToolNamespaces([{ name: 'acme.toString' }]);
+      const { namespaces, skipped } = buildToolNamespaces([{ name: 'acme.hasOwnProperty' }]);
 
       expect(skipped).toEqual([]);
-      expect(namespaces['acme']['toString']).toBe('acme.toString');
+      expect(namespaces['acme']['hasOwnProperty']).toBe('acme.hasOwnProperty');
     });
   });
 });
@@ -277,6 +279,41 @@ describe('buildToolNamespaces — names the sandbox cannot bind', () => {
       { name: 'mail.$raw', reason: 'unsupported-name' },
       { name: '_internal.sync', reason: 'unsupported-name' },
     ]);
+  });
+});
+
+describe('buildToolNamespaces — the names the sandbox takes', () => {
+  it('skips a namespace named like a property every object has, a name the language calls by itself, and keeps the others', () => {
+    const names = [
+      'toString.sync',
+      'hasOwnProperty.sync',
+      'then.sync',
+      'mail.toString',
+      'mail.then',
+      'mail.toJSON',
+      'mail.defineProperty',
+    ];
+
+    const { namespaces, skipped } = buildToolNamespaces([...names, 'mail.list'].map((name) => ({ name })));
+
+    expect(JSON.parse(JSON.stringify(namespaces))).toEqual({ mail: { list: 'mail.list' } });
+    expect(skipped).toEqual([
+      { name: 'toString.sync', reason: 'reserved-namespace' },
+      { name: 'hasOwnProperty.sync', reason: 'reserved-namespace' },
+      { name: 'then.sync', reason: 'reserved-namespace' },
+      ...names.slice(3).map((name) => ({ name, reason: 'unsupported-name' })),
+    ]);
+  });
+
+  it('hands the sandbox a set that it takes as a whole', () => {
+    const inherited = Reflect.ownKeys(Object.prototype).filter((key) => typeof key === 'string');
+    const names = inherited.flatMap((key) => [`${key}.sync`, `mail.${key}`]);
+    const { namespaces } = buildToolNamespaces([...names, 'mail.list'].map((name) => ({ name })));
+
+    const taken = normalizeToolNamespaces(toSandboxToolNamespaces(namespaces));
+
+    const mail = taken.find(({ name }) => name === 'mail');
+    expect(mail?.methods).toContainEqual({ name: 'list', toolName: 'mail.list' });
   });
 });
 

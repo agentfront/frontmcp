@@ -38,7 +38,6 @@ describe('isRegistryAddonSpec', () => {
     'addon@beta.1',
     'addon@canary_2024-12',
     'addon@v.next',
-    'addon@x.1',
     'addon@~1',
     'addon@ ^1',
     '@scope/addon@beta.1',
@@ -116,13 +115,84 @@ describe('isRegistryAddonSpec: the part after @ is a registry range or tag', () 
     expect(isRegistryAddonSpec(spec)).toBe(false);
   });
 
-  it.each(['v1-lts', '1-lts', '1.2.3.4', '01.2.3', '1.2.3-', 'v1.x.y', '~', '--global'])(
+  it.each([
+    'addon.tar-gz',
+    'addon@1.0.0-a.tgz',
+    'addon@1.0.0-a.tar-gz',
+    'addon@^1.0.0-rc.tar',
+    'addon@next.tar_gz',
+    '@scope/addon@1.0.0-a.tar+gz',
+    'addon@^2 || 1.0.0-a.tgz',
+    'addon@1.2.3+build.tar.gz',
+  ])('rejects %p, which ends like an archive file', (spec) => {
+    expect(isRegistryAddonSpec(spec)).toBe(false);
+  });
+
+  it.each([
+    'addon@1.2.3-build.tar.1',
+    '@scope/addon@1.0.0-a.tar.1',
+    'addon@^1.0.0-a.tgz.2',
+    'addon@1.0.0-a.tgz || ^2',
+    'addon@next.tar.1',
+    'addon.tar.1',
+  ])('accepts %p, which npm looks up in the registry', (spec) => {
+    expect(isRegistryAddonSpec(spec)).toBe(true);
+  });
+
+  it.each(['addon.target', 'addon@next.target', 'addon@1.0.0-tar.1', 'addon@^2.0.0-beta.targz1', 'tar', 'tar-fs@^3'])(
+    'accepts %p, where none does',
+    (spec) => {
+      expect(isRegistryAddonSpec(spec)).toBe(true);
+    },
+  );
+
+  it.each(["addon@it's", 'addon@next!', 'addon@(next)', 'addon@a*b', 'addon@é'])(
+    'rejects %p: a tag has letters, digits, "_", "-", "~" and dots',
+    (spec) => {
+      expect(isRegistryAddonSpec(spec)).toBe(false);
+    },
+  );
+
+  it.each(['v1-lts', '1-lts', '1.2.3.4', '01.2.3', '1.2.3-', 'v1.x.y', 'x.beta', '~', '--global'])(
     'accepts %p, which npm looks up in the registry as a tag or a loose version',
     (tag) => {
       expect(isRegistryAddonSpec(`addon@${tag}`)).toBe(true);
       expect(isRegistryAddonSpec(`@scope/addon@${tag}`)).toBe(true);
     },
   );
+
+  it.each(['node_modules', 'favicon.ico', 'Node_Modules@1', 'addon@>x.0', 'addon@1.2 >=1.x.3'])(
+    'refuses %s, which names no package or range of the registry',
+    (spec) => {
+      expect(isRegistryAddonSpec(spec)).toBe(false);
+    },
+  );
+
+  it.each(['1.x.5', 'v1.x.5', '1.X.5', 'x.1', 'x.1.2', '1.x.5-rc.1', 'x.x.1'])(
+    'refuses addon@%s, a version with a number after a wildcard',
+    (range) => {
+      expect(isRegistryAddonSpec(`addon@${range}`)).toBe(false);
+      expect(isRegistryAddonSpec(`@scope/addon@${range}`)).toBe(false);
+    },
+  );
+
+  it.each(['@acme.tar/native@1.2.3', '@acme.tgz/native', '@acme.tar.gz/native@next'])(
+    'accepts %s: a scope names no archive file',
+    (spec) => {
+      expect(isRegistryAddonSpec(spec)).toBe(true);
+    },
+  );
+
+  it.each(['@acme/native.tgz', '@acme.tar/native.tar@1.2.3', '@acme.tar/native@1.2.3-a.tgz'])(
+    'rejects %s, where the name or the version does',
+    (spec) => {
+      expect(isRegistryAddonSpec(spec)).toBe(false);
+    },
+  );
+
+  it.each(['>1.x', '^1.x.x', 'x.x.x', '1.2.x', '>=1.2.3-x.1', '1.2.3-x.1 || *'])('accepts the range %s', (range) => {
+    expect(isRegistryAddonSpec(`addon@${range}`)).toBe(true);
+  });
 
   it.each(['latest', 'next', 'beta.1', 'beta', 'rc-1', 'canary_2024-12', 'v.next', 'x', 'X'])(
     'accepts the tag %p',

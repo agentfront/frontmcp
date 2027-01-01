@@ -3058,6 +3058,7 @@ __metadata:
     "@frontmcp/sdk": "npm:2.0.0-rc.5"
     "@frontmcp/skill-bundles": "npm:2.0.0-rc.5"
     "@frontmcp/utils": "npm:2.0.0-rc.5"
+    mcp-from-openapi: "npm:2.13.1"
     reflect-metadata: "npm:^0.2.2"
   peerDependencies:
     "@enclave-vm/ast": ^2.21.10

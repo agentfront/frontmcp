@@ -8,6 +8,7 @@ import SearchTool from '../tools/search.tool';
 
 // Mock the SDK
 jest.mock('@frontmcp/sdk', () => ({
+  isListedByAuthorities: jest.requireActual('@frontmcp/sdk').isListedByAuthorities,
   // Names are found, and tools for the app page only told apart, as the SDK does it
   lookupTool: jest.requireActual('@frontmcp/sdk').lookupTool,
   isAppOnlyTool: jest.requireActual('@frontmcp/sdk').isAppOnlyTool,

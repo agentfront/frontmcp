@@ -46,18 +46,41 @@ export function baseUrlProblem(baseUrl: string): string | undefined {
     : undefined;
 }
 
+/** The most characters of a server URL with the defaults of its variables, which is the limit of the library. */
+const MAX_SERVER_URL_LENGTH = 65_536;
+
+/**
+ * A server URL with the default of each variable, or undefined when they are too long. A default is a text: what is in
+ * braces in it is no variable.
+ */
+function withDefaults(url: string, variables: Record<string, { default?: unknown } | undefined>): string | undefined {
+  let left = MAX_SERVER_URL_LENGTH;
+  const filled = url.replace(/\{([^{}]*)\}/g, (expression, name: string) => {
+    const value = Object.hasOwn(variables, name) ? variables[name]?.default : undefined;
+    if (typeof value !== 'string') return expression;
+    left -= value.length;
+    // Nothing more is filled in, and the URL is refused
+    return left < 0 ? expression : value;
+  });
+  return left < 0 || (filled !== url && filled.length > MAX_SERVER_URL_LENGTH) ? undefined : filled;
+}
+
 /**
  * The URL the operation's path is added to: its server's, with the default of each variable, or `baseUrl` when it has
  * none.
  *
- * @throws Error when it is no `http(s)` URL, has a fragment, or is the document's and has a query
+ * @throws Error when it is no `http(s)` URL, has a fragment, a variable without a default or defaults that are too long,
+ * or is the document's and has a query
  */
 export function serverUrlOf(tool: McpOpenAPITool, baseUrl: string): string {
   const server = tool.metadata.servers?.[0];
   // A space around a URL from the environment is no part of it
-  let url = server?.url?.trim() || baseUrl.trim();
-  for (const [name, variable] of Object.entries(server?.variables ?? {})) {
-    if (typeof variable?.default === 'string') url = url.replaceAll(`{${name}}`, () => variable.default);
+  const given = server?.url?.trim() || baseUrl.trim();
+  const url = withDefaults(given, server?.variables ?? {});
+  if (url === undefined) {
+    throw new Error(
+      `The defaults of its variables make the server URL of operation '${tool.name}' longer than ${MAX_SERVER_URL_LENGTH} characters`,
+    );
   }
   if (url.includes('{')) {
     // The URL can hold a user name and a password, before its last `@`

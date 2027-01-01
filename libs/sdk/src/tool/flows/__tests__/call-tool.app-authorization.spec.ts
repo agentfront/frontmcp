@@ -69,6 +69,21 @@ describe('call-tool app-level authorization (progressive/incremental)', () => {
     await expect(flow.checkToolAuthorization()).resolves.toBeUndefined();
   });
 
+  it("goes by the apps a host's authorization holds, for an app of any id", async () => {
+    const callFor = (granted: string[]) => {
+      const authorizedApps = Object.fromEntries(granted.map((id) => [id, { id, toolIds: [] }]));
+      return makeFlow({
+        tool: { name: 'sync', fullName: 'constructor:sync', owner: { id: 'constructor', kind: 'app' } },
+        apps: [...APPS, { id: 'constructor', name: 'Constructor' }],
+        incrementalAuth: { enabled: true, skippedAppBehavior: 'require-auth' },
+        authInfo: { extra: { authorization: { authorizedApps } } },
+      }).checkToolAuthorization();
+    };
+
+    await expect(callFor(['notes', 'constructor'])).resolves.toBeUndefined();
+    await expect(callFor(['notes'])).rejects.toBeInstanceOf(AuthorizationRequiredError);
+  });
+
   it('rejects a tool whose owner app is NOT in the authorized_apps claim (the gate)', async () => {
     const flow = makeFlow({
       tool: TASKS_TOOL,

@@ -64,7 +64,7 @@ afterAll(async () => {
 /** A token this server issued for `subject`. */
 function tokenFor(scope: { auth: unknown }, subject: string): Promise<string> {
   const auth = scope.auth as LocalPrimaryAuth;
-  return new SignJWT({ sub: subject, scope: 'openid' })
+  return new SignJWT({ sub: subject, scope: 'openid', frontmcp_server: config.info.name })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
     .setIssuer(auth.issuer)
     .setAudience(AUDIENCE)

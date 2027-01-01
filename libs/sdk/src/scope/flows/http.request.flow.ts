@@ -53,6 +53,7 @@ import {
 } from '../../errors';
 import { applyMachineIdHeader } from '../../ha/ha-headers';
 import { isLandingPageRequest, landingPageOptionsOf } from '../../landing-page/landing-page.request';
+import { dataForLog, errorMessageForLog, errorStackForLog, requestTextForLog } from '../../logger/request-text';
 import {
   corsPreflightAnswer,
   corsPreflightOptions,
@@ -205,23 +206,22 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     const headers = request.headers ?? {};
     const body = request.body as Record<string, unknown> | undefined;
     const userAgent = headers['user-agent'] as string | undefined;
-    const contentType = headers['content-type'] as string | undefined;
-    const accept = headers['accept'] as string | undefined;
+    const path = requestTextForLog(request.path);
     // Use sessionId from context (which generates unique anon IDs) or header
     // 'no-session' is a logging fallback only, not used for SESSION providers
     const sessionId = ctx?.sessionId ?? (headers['mcp-session-id'] as string) ?? 'no-session';
 
-    this.logger.info(`[${this.requestId}] ▶ ${request.method} ${request.path}`, {
+    this.logger.info(`[${this.requestId}] ▶ ${request.method} ${path}`, {
       requestId: this.requestId,
       traceId: ctx?.traceContext.traceId?.slice(0, 16),
       method: request.method,
-      path: request.path,
+      path,
       userAgent: userAgent?.slice(0, 50),
       sessionId: sessionId?.slice(0, 20),
-      contentType,
-      accept,
+      contentType: requestTextForLog(headers['content-type']),
+      accept: requestTextForLog(headers['accept']),
       hasBody: !!request.body,
-      bodyMethod: body?.['method'],
+      bodyMethod: requestTextForLog(body?.['method']),
     });
 
     // Log sanitized headers for debugging connection issues: credentials redacted, session ids truncated
@@ -231,13 +231,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
   /** The request headers as the debug log shows them; the static-auth credential header is redacted whatever its name. */
   private loggableHeaders(headers: Record<string, unknown>): Record<string, unknown> {
     const authOptions = this.scope.auth?.options;
-    const credentialHeader = authOptions && isStaticMode(authOptions) ? authOptions.header.toLowerCase() : undefined;
-    return Object.fromEntries(
-      Object.entries(headersForLog(headers)).map(([headerName, value]) => [
-        headerName,
-        headerName.toLowerCase() === credentialHeader ? '[REDACTED]' : value,
-      ]),
-    );
+    return headersForLog(headers, authOptions && isStaticMode(authOptions) ? authOptions.header : undefined);
   }
 
   @Stage('checkIpFilter')
@@ -317,11 +311,22 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
 
   private async enforceGlobalRateLimit(manager: GuardManager): Promise<void> {
     const context = this.tryGetContext();
-    // The host that handed the request on counted it
-    if (this.rawInput.request[ServerRequestTokens.admitted] === true) {
+    const { request } = this.rawInput;
+    // The host that handed the request on counted it, and the session it opens has no other yet
+    if (request[ServerRequestTokens.counted] === true) {
       context?.set(GLOBAL_RATE_LIMIT_CHECKED, true);
       return;
     }
+    // A limit per session, or by a function that may read the session, is counted where the session is verified. A request
+    // that is refused before it goes there, such as one with a wrong token, counts here
+    const { partitionBy } = manager.config.global ?? {};
+    const isForwarded =
+      request[ServerRequestTokens.webTransport]?.forward !== undefined &&
+      this.state.verifyResult?.kind === 'authorized';
+    if (isForwarded && (partitionBy === 'session' || typeof partitionBy === 'function')) return;
+    // A session's host counts apart from the host in front of it: they may share a store, and then each request
+    // counts once in both. Without one, this keeps the session within the limit whichever instance is in front.
+    const counting = request[ServerRequestTokens.admitted] === true ? { counter: 'session' } : undefined;
     let result: Awaited<ReturnType<GuardManager['checkGlobalRateLimit']>>;
     try {
       const partition = buildPartitionContext(context);
@@ -330,8 +335,8 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
         countsUnauthenticatedByIp(manager.config.global) &&
         (this.state.verifyResult?.kind !== 'authorized' || partition?.userId === undefined);
       result = unverified
-        ? await manager.checkUnauthenticatedRateLimit(partition?.clientIp)
-        : await manager.checkGlobalRateLimit(partition);
+        ? await manager.checkUnauthenticatedRateLimit(partition?.clientIp, counting)
+        : await manager.checkGlobalRateLimit(partition, counting);
     } catch (error) {
       // The limit store went away while the server runs. Rate limits fail closed, but the
       // refusal is the public 503 the guard documents, not an unhandled flow error (a bare 500).
@@ -358,7 +363,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
       logger: this.logger,
       logContext: {
         requestId: this.requestId,
-        ...(typeof body?.method === 'string' ? { requestMethod: body.method } : {}),
+        ...(typeof body?.method === 'string' ? { requestMethod: requestTextForLog(body.method) } : {}),
       },
       ...options,
     });
@@ -478,8 +483,8 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
         protocol: transportConfig.protocol,
         enableLegacySSE: legacyFlags.enableLegacySSE,
         enableStreamableHttp: legacyFlags.enableStreamableHttp,
-        path: request.path,
-        accept: request.headers?.['accept'],
+        path: requestTextForLog(request.path),
+        accept: requestTextForLog(request.headers?.['accept']),
       });
       const decision = decideIntent(request, { ...legacyFlags, tolerateMissingAccept: true });
 
@@ -765,7 +770,17 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
   async checkPersistentSessionOwner() {
     const req = this.rawInput.request as unknown as Record<PropertyKey, unknown>;
     const persistent = req[ServerRequestTokens.webTransport] as WebStandardMcpPair | undefined;
-    if (!req[ServerRequestTokens.webRequest] || !persistent || typeof persistent !== 'object') return;
+    const webRequest = req[ServerRequestTokens.webRequest] as Request | undefined;
+    if (!webRequest || !persistent || typeof persistent !== 'object') return;
+
+    // Another host holds the session, and decides there whose it is
+    if (persistent.forward) {
+      const { signal } = (req[ServerRequestTokens.sentWebRequest] as Request | undefined) ?? webRequest;
+      this.respond(
+        httpRespond.webResponse(await persistent.forward(new Request(webRequest, signal ? { signal } : {}))),
+      );
+      return;
+    }
 
     const { claimPersistentSession, persistentSessionCallerKey } =
       await import('../../transport/persistent-session-owner.js');
@@ -1134,10 +1149,11 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     const duration = Date.now() - this.requestStartTime;
     const intent = this.state.get('intent') ?? 'unknown';
 
-    this.logger.info(`[${this.requestId}] ◀ ${request.method} ${request.path} completed in ${duration}ms`, {
+    const path = requestTextForLog(request.path);
+    this.logger.info(`[${this.requestId}] ◀ ${request.method} ${path} completed in ${duration}ms`, {
       requestId: this.requestId,
       method: request.method,
-      path: request.path,
+      path,
       duration,
       intent,
     });
@@ -1152,9 +1168,10 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     const duration = Date.now() - this.requestStartTime;
 
     // Extract error details - handle various error shapes
-    const errorMessage = error instanceof Error ? error.message : String(error);
+    const errorMessage = errorMessageForLog(error);
+    const path = requestTextForLog(request.path);
     const errorName = error instanceof Error ? error.name : 'UnknownError';
-    const errorStack = error instanceof Error ? error.stack : undefined;
+    const errorStack = errorStackForLog(error);
     const body = request.body as Record<string, unknown> | undefined;
 
     // For errors with empty messages, try to extract more info
@@ -1163,28 +1180,28 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
 
     // Log comprehensive error info including stack trace
     this.logger.error(
-      `[${this.requestId}] ✖ ${request.method} ${request.path} failed${
+      `[${this.requestId}] ✖ ${request.method} ${path} failed${
         context ? ` in ${context}` : ''
       } after ${duration}ms: ${errorMessage || '(no message)'}`,
       {
         requestId: this.requestId,
         method: request.method,
-        path: request.path,
+        path,
         duration,
         context,
         error: {
           name: errorName,
           message: errorMessage || '(no message)',
           code: errorCode,
-          cause: errorCause instanceof Error ? errorCause.message : errorCause,
+          cause: errorCause instanceof Error ? errorMessageForLog(errorCause) : dataForLog(errorCause),
           stack: errorStack,
         },
         request: {
           userAgent: (request.headers?.['user-agent'] as string)?.slice(0, 50),
           sessionId: (request.headers?.['mcp-session-id'] as string)?.slice(0, 20),
-          contentType: request.headers?.['content-type'],
-          bodyMethod: body?.['method'],
-          bodyId: body?.['id'],
+          contentType: requestTextForLog(request.headers?.['content-type']),
+          bodyMethod: requestTextForLog(body?.['method']),
+          bodyId: requestTextForLog(body?.['id']),
         },
         state: {
           intent: this.state.get('intent'),

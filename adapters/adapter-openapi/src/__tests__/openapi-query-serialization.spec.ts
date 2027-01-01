@@ -86,6 +86,42 @@ describe('buildRequest query serialization', () => {
       expect(() => queryOf({}, filter)).toThrow("query parameter 'ids' cannot be an object");
       expect(queryOf({ style: 'deepObject' }, filter)).toBe('?ids%5Bamount%5D%5Bgte%5D=1');
     });
+
+    it('compares the names in each nested object with the others of that object', () => {
+      const deep = { style: 'deepObject' };
+
+      expect(queryOf(deep, { min: { size: 1 }, max: { size: 2 } })).toBe(
+        '?ids%5Bmin%5D%5Bsize%5D=1&ids%5Bmax%5D%5Bsize%5D=2',
+      );
+      expect(() => queryOf(deep, { min: { size: 1, Size: 2 } })).toThrow(
+        "cannot have a property 'Size', which some APIs read as its property 'size'",
+      );
+      expect(() => queryOf(deep, { min: { 7: 1, '07': 2 } })).toThrow(
+        "cannot have a property '07', which some APIs read as its property '7'",
+      );
+    });
+
+    it('takes a name in brackets of up to 8,192 characters', () => {
+      const search = (length: number) =>
+        queryOf({ style: 'deepObject' }, { a: { ['b'.repeat(length - 'ids[a][]'.length)]: 1 } });
+
+      expect([...new URLSearchParams(search(8_192)).keys()][0]).toHaveLength(8_192);
+      expect(() => search(8_193)).toThrow(
+        "query parameter 'ids' is too long: a name in it has more than 8192 characters (operation 'listInvoices')",
+      );
+    });
+
+    it('takes names in brackets that come to about four million characters', () => {
+      const search = (count: number) => {
+        const values = Object.fromEntries(Array.from({ length: count }, (_, i) => [`n${1_000 + i}`, 1]));
+        return queryOf({ style: 'deepObject' }, { ['a'.repeat(4_000)]: values });
+      };
+
+      expect(search(1_000).split('&')).toHaveLength(1_000);
+      expect(() => search(1_100)).toThrow(
+        "query parameter 'ids' is too long: its names come to more than 4194304 characters (operation 'listInvoices')",
+      );
+    });
   });
 
   it('sends a primitive as one pair, whatever the style', () => {

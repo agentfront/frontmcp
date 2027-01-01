@@ -2,8 +2,9 @@ import { type McpOpenAPITool, type ResolvedSecurity } from 'mcp-from-openapi';
 
 import { z, type JSONSchema } from '@frontmcp/lazy-zod';
 import { answerDataOf, InvalidInputError, tool, type FrontMcpLogger } from '@frontmcp/sdk';
-import { escapeControlCharacters, isRedirectResponse, slowPatternsIn } from '@frontmcp/utils';
+import { escapeControlCharacters, isRedirectResponse } from '@frontmcp/utils';
 
+import { fetchOfServer } from './openapi.document-servers';
 import { OpenApiRedirectNotFollowedError, OpenApiUpstreamError } from './openapi.errors';
 import { validateFrontMcpExtension, type ValidatedFrontMcpExtension } from './openapi.frontmcp-schema';
 import {
@@ -20,7 +21,8 @@ import { placesOfTransform } from './openapi.injected-places';
 import { buildRequestHead } from './openapi.request';
 import { encodeBody, withBody } from './openapi.request-body';
 import { requestErrorOf, urlForLogs } from './openapi.request-url';
-import { checkValue, compileSchemaCheck } from './openapi.schema-check';
+import { checkValue, type SchemaProblem } from './openapi.schema-check';
+import { InputSchemaChecks, type SharedSchemaCheck } from './openapi.schema-parts';
 import { firstCompleteRequest, placeCredentials } from './openapi.security';
 import type {
   ExtendedToolMetadata,
@@ -34,12 +36,42 @@ import { applyAdditionalHeaders, parseResponse } from './openapi.utils';
 /** JSON Schema type from Zod v4 */
 type JsonSchema = JSONSchema.JSONSchema;
 
+/** The checks of a tool's input schema, which are compiled when the first one of the document is taken. */
+export interface ToolInputChecks {
+  /** The input schema as the tool lists it. */
+  listed: () => SharedSchemaCheck;
+  /** The schema that the arguments of a call are checked against. */
+  ofArguments: () => SharedSchemaCheck;
+}
+
+/**
+ * Reads the input schema of a tool.
+ *
+ * @param checks - Shared by all tools of a document
+ * @throws SchemaPartsError when the schemas of the document have too many parts
+ */
+export function readInputChecks(
+  openapiTool: McpOpenAPITool,
+  options: OpenApiAdapterOptions,
+  checks: InputSchemaChecks,
+): ToolInputChecks {
+  const { adapter } = openapiTool.metadata as ExtendedToolMetadata;
+  // With the references of the document kept, its `#` is not the input schema of the tool, unless an option gives that
+  const isWhole = options.loadOptions?.dereference !== false || adapter?.isInputSchemaGiven === true;
+  return {
+    listed: checks.read(openapiTool.inputSchema),
+    ofArguments: checks.read(withoutRequiredCredentials(openapiTool), { isWhole, change: relaxSchema }),
+  };
+}
+
 /**
  * Create a FrontMCP tool from an OpenAPI tool definition
  *
  * @param openapiTool - OpenAPI tool with mapper
  * @param options - Adapter options
  * @param logger - Logger instance
+ * @param documentCookies - The cookie names of the API key schemes in the document
+ * @param inputChecks - The checks of its input schema, read with those of the other tools of the document
  * @returns FrontMCP tool
  */
 export function createOpenApiTool(
@@ -47,6 +79,7 @@ export function createOpenApiTool(
   options: OpenApiAdapterOptions,
   logger: FrontMcpLogger,
   documentCookies?: ReadonlySet<string>,
+  inputChecks: ToolInputChecks = readInputChecks(openapiTool, options, new InputSchemaChecks()),
 ) {
   // Cast metadata to extended type (includes adapter-added fields)
   const metadata = openapiTool.metadata as ExtendedToolMetadata;
@@ -62,10 +95,8 @@ export function createOpenApiTool(
   const frontmcpExt: ValidatedFrontMcpExtension | null = frontmcpValidation.data;
 
   // Convert JSON Schema to Zod schema for input validation
-  const schemaResult = getZodSchemaFromJsonSchema(openapiTool.inputSchema, openapiTool.name, logger);
-  // With the references of the document kept, its `#` is not the input schema of the tool, unless an option gives that
-  const isWhole = options.loadOptions?.dereference !== false || metadata.adapter?.isInputSchemaGiven === true;
-  const argumentCheck = schemaResult.conversionFailed ? undefined : getArgumentCheck(openapiTool, logger, isWhole);
+  const schemaResult = getZodSchemaFromJsonSchema(openapiTool, inputChecks, logger);
+  const argumentCheck = schemaResult.conversionFailed ? undefined : getArgumentCheck(openapiTool, inputChecks, logger);
 
   // Build output schema from OpenAPI response definitions
   // mcp-from-openapi generates outputSchema from response definitions
@@ -169,8 +200,7 @@ export function createOpenApiTool(
       const hiddenPlaces = injectedPlaces.filter(({ isListed }) => !isListed);
       const checked = checkValue(argumentCheck, withoutInjected(input, hiddenPlaces, taken));
       if (!checked.ok) {
-        const problems = checked.problems.map(({ path, message }) => `${path.join('.') || 'input'}: ${message}`);
-        throw new InvalidInputError(`Invalid arguments for tool '${openapiTool.name}': ${problems.join('; ')}`);
+        throw new InvalidInputError(`Invalid arguments for tool '${openapiTool.name}': ${textOf(checked.problems)}`);
       }
     }
 
@@ -242,7 +272,8 @@ export function createOpenApiTool(
     const timeoutId = setTimeout(() => controller.abort(), requestTimeout);
 
     try {
-      const response = await fetch(url, {
+      const fetchUrl = await fetchOfServer(url, options, controller.signal);
+      const response = await fetchUrl(url, {
         method,
         headers,
         body,
@@ -339,7 +370,8 @@ export function createOpenApiTool(
         data: transformedData,
       };
     } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') {
+      // The signal says it: a body that is still arriving can end with an error of the connection
+      if (controller.signal.aborted || (err as { name?: unknown } | null)?.name === 'AbortError') {
         const timeoutError = new Error(`Request timeout after ${requestTimeout}ms for tool '${openapiTool.name}'`);
         logger.error(`[${openapiTool.name}] API request timeout`, {
           timeout: requestTimeout,
@@ -362,6 +394,21 @@ export function createOpenApiTool(
       controller.abort();
     }
   });
+}
+
+/** The most problems an error names, and the most characters of the place and of the text of each. */
+const MAX_PROBLEMS_SHOWN = 20;
+const MAX_PROBLEM_LENGTH = 500;
+
+/** What the schema refuses in the arguments: the first problems, each with its place. */
+function textOf(problems: readonly SchemaProblem[]): string {
+  const cut = (text: string): string =>
+    text.length > MAX_PROBLEM_LENGTH ? `${text.slice(0, MAX_PROBLEM_LENGTH)}...` : text;
+  const shown = problems
+    .slice(0, MAX_PROBLEMS_SHOWN)
+    .map(({ path, message }) => `${cut(path.join('.')) || 'input'}: ${cut(message)}`);
+  const more = problems.length - shown.length;
+  return [...shown, ...(more > 0 ? [`and ${more} more`] : [])].join('; ');
 }
 
 /** Default timeout for transform injection: 5 seconds */
@@ -468,24 +515,19 @@ const SUBSCHEMA_LIST_KEYWORDS = ['allOf', 'anyOf', 'prefixItems'];
 const SUBSCHEMA_MAP_KEYWORDS = ['properties', 'patternProperties', 'dependentSchemas', '$defs', 'definitions'];
 
 /**
- * The schema a call's arguments are checked against. It is the input schema, relaxed where a
- * strict check would refuse calls the API takes: `format` is an annotation in draft 2020-12, an
- * open `oneOf` matches more than one branch for most objects, a credential argument
- * (`securitySchemesInInput`) may be left to the server, which `firstCompleteRequest` checks
- * on the built request.
+ * The input schema for the check of a call's arguments: a credential argument (`securitySchemesInInput`) may be left to
+ * the server, which `firstCompleteRequest` checks on the built request.
  */
-function toArgumentJsonSchema(openapiTool: McpOpenAPITool): JsonSchema {
-  const argumentSchema = relaxSchema(openapiTool.inputSchema) as Record<string, unknown>;
-  const credentialKeys = new Set(
-    openapiTool.mapper.filter((mapper) => mapper.security).map((mapper) => mapper.inputKey),
-  );
-  const required = argumentSchema['required'];
-  if (Array.isArray(required)) {
-    argumentSchema['required'] = required.filter((key) => !credentialKeys.has(key));
-  }
-  return argumentSchema as JsonSchema;
+function withoutRequiredCredentials({ inputSchema, mapper }: McpOpenAPITool): unknown {
+  if (!Array.isArray(inputSchema?.required)) return inputSchema;
+  const credentialKeys = new Set(mapper.filter(({ security }) => security).map(({ inputKey }) => inputKey));
+  return { ...inputSchema, required: inputSchema.required.filter((key) => !credentialKeys.has(key)) };
 }
 
+/**
+ * A schema relaxed where a strict check would refuse calls the API takes: `format` is an annotation in draft 2020-12, and
+ * an open `oneOf` matches more than one branch for most objects.
+ */
 function relaxSchema(schema: unknown): unknown {
   if (Array.isArray(schema)) return schema.map(relaxSchema);
   if (typeof schema !== 'object' || schema === null) return schema;
@@ -526,9 +568,12 @@ function relaxSchema(schema: unknown): unknown {
  * The check of a call's arguments, and warnings that name the keywords it leaves out and the patterns that can take too
  * long to match.
  */
-function getArgumentCheck(openapiTool: McpOpenAPITool, logger: FrontMcpLogger, isWhole: boolean): z.ZodTypeAny {
-  const argumentSchema = toArgumentJsonSchema(openapiTool);
-  const { schema, unchecked } = compileSchemaCheck(argumentSchema, isWhole);
+function getArgumentCheck(
+  openapiTool: McpOpenAPITool,
+  { ofArguments }: ToolInputChecks,
+  logger: FrontMcpLogger,
+): z.ZodTypeAny {
+  const { schema, unchecked, slowPatterns } = ofArguments();
   if (unchecked.length > 0) {
     const more = unchecked.length > 10 ? `, and ${unchecked.length - 10} more` : '';
     const names = escapeControlCharacters(unchecked.slice(0, 10).map(shortened).join(', '));
@@ -536,7 +581,7 @@ function getArgumentCheck(openapiTool: McpOpenAPITool, logger: FrontMcpLogger, i
       `[${openapiTool.name}] Arguments are not checked against ${names}${more} of the input schema, only by the API`,
     );
   }
-  for (const { pattern, path } of slowPatternsIn(argumentSchema)) {
+  for (const { pattern, path } of slowPatterns()) {
     logger.warn(
       escapeControlCharacters(
         `[${openapiTool.name}] The pattern ${pattern} at ${path || '/'} of the input schema can take too long for a ` +
@@ -559,14 +604,14 @@ interface SchemaConversionResult {
 /**
  * Converts a JSON Schema to a Zod schema for runtime validation
  *
- * @param jsonSchema - JSON Schema
- * @param toolName - Tool name for error reporting
+ * @param openapiTool - The tool, whose name an error reports
+ * @param inputChecks - The checks of its input schema
  * @param logger - Logger instance
  * @returns Schema conversion result with success indicator
  */
 function getZodSchemaFromJsonSchema(
-  jsonSchema: JsonSchema,
-  toolName: string,
+  { inputSchema: jsonSchema, name: toolName }: McpOpenAPITool,
+  { listed }: ToolInputChecks,
   logger: FrontMcpLogger,
 ): SchemaConversionResult {
   if (typeof jsonSchema !== 'object' || jsonSchema === null) {
@@ -575,7 +620,7 @@ function getZodSchemaFromJsonSchema(
   }
 
   try {
-    return { schema: compileSchemaCheck(jsonSchema).schema as z.ZodObject, conversionFailed: false };
+    return { schema: listed().schema as z.ZodObject, conversionFailed: false };
   } catch (err: unknown) {
     const errorMessage = err instanceof Error ? err.message : String(err);
     logger.warn(

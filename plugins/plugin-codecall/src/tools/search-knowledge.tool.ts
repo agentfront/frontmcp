@@ -1,8 +1,7 @@
 // file: libs/plugins/src/codecall/tools/search-knowledge.tool.ts
 
-import { filterServableSkills, Tool, ToolContext } from '@frontmcp/sdk';
+import { filterServableSkills, skillsServedTo, Tool, ToolContext } from '@frontmcp/sdk';
 
-import { skillsDiscoverableByAuthorities } from '../security/codecall-discovery-authorities';
 import {
   searchKnowledgeToolDescription,
   searchKnowledgeToolInputSchema,
@@ -44,18 +43,25 @@ export default class SearchKnowledgeTool extends ToolContext {
 
     const skillRegistry = this.scope.skills;
 
-    // The skills' authorities and the `skills:filter` flow (feature flags, for one) drop what the caller may not see,
-    // like every skill surface.
+    // The apps the caller's token was granted, the skills' authorities and the `skills:filter` flow (feature flags, for
+    // one) drop what the caller may not see, like every skill surface. MCP does not serve a skill for HTTP only.
     const knowledgeSkills = await filterServableSkills(
       this.scope,
-      await skillsDiscoverableByAuthorities(this.scope, skillRegistry.getKnowledgeOnlySkills(), this.authInfo),
+      await skillsServedTo(
+        this.scope,
+        skillRegistry.getKnowledgeOnlySkills({ visibility: 'mcp' }),
+        this.authInfo,
+        'list',
+      ),
     );
+    // The `name` of an entry is the skill's id, where it has one of its own
     const knowledgeSet = new Set(knowledgeSkills.map((s) => s.name));
+    const knownNames = new Set(knowledgeSkills.flatMap((s) => [s.name, s.metadata.name]));
     const totalKnowledgeSkills = knowledgeSkills.length;
 
     const warnings: SearchKnowledgeToolOutput['warnings'] = [];
 
-    const nonExistentExcluded = excludeSkillNames.filter((n) => !knowledgeSet.has(n));
+    const nonExistentExcluded = excludeSkillNames.filter((n) => !knownNames.has(n));
     if (nonExistentExcluded.length > 0) {
       warnings.push({
         type: 'excluded_skill_not_found',
@@ -81,8 +87,9 @@ export default class SearchKnowledgeTool extends ToolContext {
     for (const { query, results } of perQueryResults) {
       for (const result of results) {
         const name = result.metadata.name;
-        if (!knowledgeSet.has(name)) continue; // skip executable skills
-        if (excludedSet.has(name)) continue;
+        const id = result.metadata.id ?? name;
+        if (!knowledgeSet.has(id)) continue; // skip executable skills
+        if (excludedSet.has(name) || excludedSet.has(id)) continue;
         if (result.score < minRelevanceScore) {
           lowRelevanceCount++;
           continue;

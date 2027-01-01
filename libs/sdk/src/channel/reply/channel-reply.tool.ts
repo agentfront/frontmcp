@@ -16,6 +16,7 @@ import type { CallToolResult } from '@frontmcp/protocol';
 import { appIdOfEntry, isAppGranted } from '../../auth/app-grant';
 import { Tool, ToolContext } from '../../common';
 import type { ChannelsConfigOptions } from '../../common/metadata/channel.metadata';
+import { requestTextForLog } from '../../logger/request-text';
 import { requestConnectionOf } from '../../notification/request-connection';
 import type { ChannelInstance } from '../channel.instance';
 import { channelReplyInputSchema, type ChannelReplyInput } from './reply.types';
@@ -55,7 +56,9 @@ export class ChannelReplyTool extends ToolContext {
     const isGranted = channel && isAppGranted(this.scope, appIdOfEntry(this.scope, channel), this.authInfo);
     const reply = isGranted && this.replyOf(channel, input);
     if (!channel || !reply) {
-      this.logger.warn(`channel-reply: channel "${channel_name}" not found among the session's channels`);
+      this.logger.warn(
+        `channel-reply: channel "${requestTextForLog(channel_name)}" not found among the session's channels`,
+      );
       return {
         content: [
           {
@@ -68,7 +71,7 @@ export class ChannelReplyTool extends ToolContext {
     }
 
     if (!channel.twoWay) {
-      this.logger.warn(`channel-reply: channel "${channel_name}" is not two-way`);
+      this.logger.warn(`channel-reply: channel "${requestTextForLog(channel_name)}" is not two-way`);
       return {
         content: [{ type: 'text', text: `Error: Channel "${channel_name}" does not support replies (one-way only).` }],
         isError: true,
@@ -76,7 +79,7 @@ export class ChannelReplyTool extends ToolContext {
     }
 
     if (reply === 'no message') {
-      this.logger.warn(`channel-reply: no message of channel "${channel_name}" for the reply_token`);
+      this.logger.warn(`channel-reply: no message of channel "${requestTextForLog(channel_name)}" for the reply_token`);
       return {
         content: [
           {
@@ -97,7 +100,7 @@ export class ChannelReplyTool extends ToolContext {
       reply.giveBack?.();
       throw error;
     }
-    this.logger.info(`channel-reply: reply sent to channel "${channel_name}"`);
+    this.logger.info(`channel-reply: reply sent to channel "${requestTextForLog(channel_name)}"`);
     return {
       content: [{ type: 'text', text: `Reply sent to channel "${channel_name}" successfully.` }],
     };

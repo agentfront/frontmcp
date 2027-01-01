@@ -4,13 +4,14 @@
 
 import type { ExecutionContext, ExecutionResult, SandboxAdapter } from '@enclave-vm/core';
 
+import { SANDBOX_DEFAULTS } from '../../sandbox-defaults';
 import type { CodeCallRapidEnumerationPolicy } from './runtime.types';
 
 /** How far back the rapid-enumeration check looks for calls to the same tool. */
 export const RAPID_ENUMERATION_WINDOW_MS = 5_000;
 
-/** Enclave's threshold when CodeCall sets none. */
-export const DEFAULT_RAPID_ENUMERATION_THRESHOLD = 30;
+/** The threshold when the policy sets none. */
+export const DEFAULT_RAPID_ENUMERATION_THRESHOLD = SANDBOX_DEFAULTS.rapidEnumerationThreshold;
 
 export const RAPID_ENUMERATION_MESSAGE =
   'Suspicious pattern detected: Rapid enumeration of resources [RAPID_ENUMERATION]';

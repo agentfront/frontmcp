@@ -313,7 +313,9 @@ unfinished (`working` or `input_required`) at once: counted per authenticated
 subject (`sub`) under this revision, and per session under earlier ones. A task
 over the cap is refused with an `isError`
 result whose `_meta.code` is `TASK_CONCURRENCY_LIMIT`; the count drops as tasks
-complete, fail, are cancelled or expire. The count is atomic across instances
+complete, fail or are cancelled, and when one in `input_required` expires. A `ttl` doesn't stop a task: since 2.0 one
+that runs longer is kept and counted until it ends, so the client still finds it in `tasks/get` and can cancel it, and
+reads how it ended for a minute more. Give a tool that may hang a `timeout`. The count is atomic across instances
 sharing a Redis, Upstash or SQLite task store. The option accepts at most 1000:
 with a Redis or Upstash store, each capped task creation reads one slot key per
 allowed task in a single `MGET`.

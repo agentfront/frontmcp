@@ -172,7 +172,7 @@ const response = await withTimeout(
 
 `IpFilter` checks a client IP against allow and deny lists of addresses and CIDR ranges, IPv4 and IPv6. An IPv4-mapped IPv6 address (`::ffff:192.168.1.1`, which a dual-stack socket reports for an IPv4 client) matches as the IPv4 address it maps. Matching uses bigint arithmetic, so it's exact across the whole IPv6 address space.
 
-The deny list is checked first: an IP on it is refused, whatever the allow list says. Then the allow list, then `defaultAction`. An allow list on its own refuses nothing: add `defaultAction: 'deny'` to refuse every other address. A missing or unparseable IP matches no rule and gets `defaultAction`, so `check(undefined)` refuses under `defaultAction: 'deny'`.
+The deny list is checked first: an IP on it is refused, whatever the allow list says. Then the allow list, then `defaultAction`. An allow list on its own refuses nothing: add `defaultAction: 'deny'` to refuse every other address. A missing or unparseable IP is refused while there is a deny list (`reason: 'unknown-address'`), because its rules can't be applied; without one it gets `defaultAction`. A client on a Unix socket has no address, so no rule names it: `check(undefined, { unixSocket: true })` gets `defaultAction`.
 
 ```typescript
 import { IpFilter } from '@frontmcp/guard';
@@ -264,7 +264,7 @@ await guard.destroy();
 
 | Method                                    | Returns                                                                          |
 | ----------------------------------------- | -------------------------------------------------------------------------------- |
-| `checkIpFilter(ip)`                       | An `IpFilterResult`, or `undefined` when there's no `ipFilter`                   |
+| `checkIpFilter(ip, { unixSocket }?)`      | An `IpFilterResult`, or `undefined` when there's no `ipFilter`                   |
 | `isIpAllowListed(ip)`                     | Whether the IP is on the allow list                                              |
 | `checkRateLimit(name, config, context)`   | A `RateLimitResult`. With no `config` and no `defaultRateLimit`, always allowed  |
 | `checkGlobalRateLimit(context)`           | A `RateLimitResult` against `global`                                             |
@@ -322,7 +322,7 @@ request without a verified caller counts under its client IP (`'ip'`, the defaul
 | ------------------- | ------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `allowList`         | `string[]`          | none      | IP addresses or CIDR ranges to allow                                                                                                       |
 | `denyList`          | `string[]`          | none      | IP addresses or CIDR ranges to refuse                                                                                                      |
-| `defaultAction`     | `'allow' \| 'deny'` | `'allow'` | What happens to an IP on neither list, or when the client IP isn't known                                                                   |
+| `defaultAction`     | `'allow' \| 'deny'` | `'allow'` | What happens to an IP on neither list, or, without a deny list, when the client IP isn't known                                             |
 | `trustProxy`        | `boolean`           | `false`   | Read by `@frontmcp/sdk`, not by `IpFilter`: `true` takes the client IP from `X-Forwarded-For`; `false` leaves it to `FRONTMCP_TRUST_PROXY` |
 | `trustedProxyDepth` | `number`            | `1`       | Read by `@frontmcp/sdk` when `trustProxy` is `true`: how many proxies in front of the server append to `X-Forwarded-For`                   |
 
@@ -376,15 +376,15 @@ try {
 
 Everything is exported from the package root.
 
-| Kind            | Exports                                                                                                                                                                                                          |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Classes         | `GuardManager`, `SlidingWindowRateLimiter`, `DistributedSemaphore`, `IpFilter`                                                                                                                                   |
-| Functions       | `createGuardManager`, `withTimeout`, `resolvePartitionKey(partitionBy, context)`, `buildStorageKey(entity, partition, suffix?)`                                                                                  |
-| Errors          | `GuardError`, `ExecutionTimeoutError`, `ConcurrencyLimitError`, `QueueTimeoutError`, `IpBlockedError`, `IpNotAllowedError`, `GuardStorageUnavailableError`                                                       |
-| Zod schemas     | `guardConfigSchema`, `rateLimitConfigSchema`, `concurrencyConfigSchema`, `timeoutConfigSchema`, `ipFilterConfigSchema`, `partitionKeySchema`                                                                     |
-| Types           | `GuardConfig`, `GuardLogger`, `GuardManagerOptions`, `CreateGuardManagerArgs`, `RateLimitConfig`, `RateLimitResult`, `ConcurrencyConfig`, `SemaphoreTicket`, `TimeoutConfig`, `IpFilterConfig`, `IpFilterResult` |
-| Partition types | `PartitionKey`, `PartitionKeyStrategy`, `CustomPartitionKeyFn`, `PartitionKeyContext`                                                                                                                            |
-| Schema inputs   | `GuardConfigInput`, `RateLimitConfigInput`, `ConcurrencyConfigInput`, `TimeoutConfigInput`, `IpFilterConfigInput`                                                                                                |
+| Kind            | Exports                                                                                                                                                                                                                          |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Classes         | `GuardManager`, `SlidingWindowRateLimiter`, `DistributedSemaphore`, `IpFilter`                                                                                                                                                   |
+| Functions       | `createGuardManager`, `withTimeout`, `resolvePartitionKey(partitionBy, context)`, `buildStorageKey(entity, partition, suffix?)`                                                                                                  |
+| Errors          | `GuardError`, `ExecutionTimeoutError`, `ConcurrencyLimitError`, `QueueTimeoutError`, `IpBlockedError`, `IpNotAllowedError`, `GuardStorageUnavailableError`                                                                       |
+| Zod schemas     | `guardConfigSchema`, `rateLimitConfigSchema`, `concurrencyConfigSchema`, `timeoutConfigSchema`, `ipFilterConfigSchema`, `partitionKeySchema`                                                                                     |
+| Types           | `GuardConfig`, `GuardLogger`, `GuardManagerOptions`, `CreateGuardManagerArgs`, `RateLimitConfig`, `RateLimitResult`, `ConcurrencyConfig`, `SemaphoreTicket`, `TimeoutConfig`, `IpFilterConfig`, `IpFilterPeer`, `IpFilterResult` |
+| Partition types | `PartitionKey`, `PartitionKeyStrategy`, `CustomPartitionKeyFn`, `PartitionKeyContext`                                                                                                                                            |
+| Schema inputs   | `GuardConfigInput`, `RateLimitConfigInput`, `ConcurrencyConfigInput`, `TimeoutConfigInput`, `IpFilterConfigInput`                                                                                                                |
 
 ## Docs
 

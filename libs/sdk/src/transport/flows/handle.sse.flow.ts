@@ -1,6 +1,7 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { sha256Hex } from '@frontmcp/utils';
 
+import { publicSessionExpiresAt } from '../../auth/flows/session.verify.flow';
 import { createSessionId } from '../../auth/session/utils/session-id.utils';
 import {
   Flow,
@@ -16,10 +17,18 @@ import {
   type FlowPlan,
   type FlowRunOptions,
 } from '../../common';
-import { SessionNotFoundError, TransportServiceNotAvailableError } from '../../errors';
+import { sessionIdPresentedBy } from '../../common/utils/auth-info.utils';
+import {
+  HttpMethodNotAllowedError,
+  InvalidMcpRequestError,
+  SessionNotFoundError,
+  TransportServiceNotAvailableError,
+} from '../../errors';
 import { applyNodeAffinity } from '../../ha/ha-headers';
+import { requestTextForLog } from '../../logger/request-text';
 import { detectSkillsOnlyMode } from '../../skill/skill-mode.utils';
 import { mcpRefusal, requestIdOf } from '../mcp-refusal';
+import { sessionHolderOf } from '../persistent-session-owner';
 
 export const plan = {
   pre: ['parseInput', 'router'],
@@ -198,11 +207,28 @@ export default class HandleSseFlow extends FlowBase<typeof name> {
     const scopePath = normalizeScopeBase(this.scope.routeBase);
     const basePath = `${prefix}${scopePath}`;
 
+    // The transport has two endpoints, each with one method. A signed-in caller's session id brings its requests here
+    // from every path, and the session is served at these two alone.
     if (requestPath === `${basePath}/sse`) {
+      this.allowOnly('GET');
       this.state.set('requestType', 'initialize');
     } else if (requestPath === `${basePath}/message`) {
+      this.allowOnly('POST');
       this.state.set('requestType', 'message');
+    } else {
+      this.respond(mcpRefusal(new SessionNotFoundError(), { id: requestIdOf(request.body) }));
     }
+  }
+
+  /** Answer 405 to a request with another method than its endpoint has. */
+  private allowOnly(method: 'GET' | 'POST'): void {
+    const { request } = this.rawInput;
+    if (request.method.toUpperCase() === method) return;
+    const refusal = mcpRefusal(new HttpMethodNotAllowedError(), {
+      id: requestIdOf(request.body),
+      headers: { allow: method },
+    });
+    this.respond(refusal);
   }
 
   @Stage('onInitialize', {
@@ -216,10 +242,30 @@ export default class HandleSseFlow extends FlowBase<typeof name> {
 
     const { request, response } = this.rawInput;
     const { token, session } = this.state.required;
+    // A stream goes on with the session a client names only while that session is open; else the client starts a new one
+    if (sessionIdPresentedBy(request) !== undefined && !(await transportService.isSessionOpen(token, session.id))) {
+      this.respond(mcpRefusal(new SessionNotFoundError(), { id: requestIdOf(request.body) }));
+      return;
+    }
+    // The session has one stream: the one its client opened it with, or the one another request is opening now
+    if (transportService.hasOrMakesTransporter('sse', token, session.id)) {
+      const error = new InvalidMcpRequestError('The session has its stream open already', 'SESSION_STREAM_OPEN', 409);
+      this.respond(mcpRefusal(error, { id: requestIdOf(request.body) }));
+      return;
+    }
     // A verified token (an anonymous grant included) arrives with no session: the transport reads the one minted here
     const authorization = request[ServerRequestTokens.auth] as Authorization;
     authorization.session ??= session;
-    const transport = await transportService.createTransporter('sse', token, session.id, response);
+    const holder = sessionHolderOf(authorization);
+    const transport = await transportService.createTransporter('sse', token, session.id, response, holder);
+    const expiresAt = publicSessionExpiresAt(this.scope.auth?.options, session.payload);
+    if (expiresAt !== undefined) transportService.setSessionExpiry('sse', token, session.id, expiresAt);
+    // The session ends with its stream. A client that left before the stream opened closes it no more, so it ends here
+    if (response.destroyed) {
+      await transport.destroy();
+      this.handled();
+      return;
+    }
 
     // Set LB affinity headers in distributed mode
     applyNodeAffinity(response, request);
@@ -269,8 +315,8 @@ export default class HandleSseFlow extends FlowBase<typeof name> {
         logger.info('Session expired - client should re-initialize', {
           sessionId: session.id?.slice(0, 20),
           tokenHash: sha256Hex(token).slice(0, 12),
-          method: body?.['method'],
-          requestId: body?.['id'],
+          method: requestTextForLog(body?.['method']),
+          requestId: requestTextForLog(body?.['id']),
         });
         this.respond(mcpRefusal(new SessionNotFoundError(), { id: requestIdOf(this.rawInput.request.body) }));
       } else {
@@ -278,8 +324,8 @@ export default class HandleSseFlow extends FlowBase<typeof name> {
         logger.warn('Session not initialized - client attempted request without initializing', {
           sessionId: session.id?.slice(0, 20),
           tokenHash: sha256Hex(token).slice(0, 12),
-          method: body?.['method'],
-          requestId: body?.['id'],
+          method: requestTextForLog(body?.['method']),
+          requestId: requestTextForLog(body?.['id']),
           userAgent: (request.headers?.['user-agent'] as string | undefined)?.slice(0, 50),
         });
         this.respond(mcpRefusal(new SessionNotFoundError(), { id: requestIdOf(this.rawInput.request.body) }));

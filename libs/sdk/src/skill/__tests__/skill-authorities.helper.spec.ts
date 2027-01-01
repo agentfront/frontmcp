@@ -23,7 +23,12 @@ import {
 
 import { createProviderRegistryWithScope } from '../../__test-utils__/fixtures/scope.fixtures';
 import { Skill, SkillContext, type ScopeEntry, type SkillContent } from '../../common';
-import { assertSkillAuthorized, filterSkillsByAuthorities, getSkillAuthorities } from '../skill-authorities.helper';
+import {
+  assertSkillAuthorized,
+  filterSkillsByAuthorities,
+  getSkillAuthorities,
+  skillsServedTo,
+} from '../skill-authorities.helper';
 import SkillRegistry from '../skill.registry';
 
 class MockSkillContext extends SkillContext {
@@ -74,7 +79,7 @@ const NO_ENGINE_SCOPE = {
   authoritiesScopeMapping: undefined,
 };
 
-async function buildRegistry() {
+async function buildRegistry(...more: Array<typeof MockSkillContext>) {
   @Skill({
     name: 'admin-skill',
     description: 'Restricted to admins',
@@ -92,7 +97,7 @@ async function buildRegistry() {
 
   const providers = await createProviderRegistryWithScope();
   const owner = { kind: 'app' as const, id: 'test-app', ref: Symbol('test') };
-  const registry = new SkillRegistry(providers, [AdminSkill, PublicSkill], owner);
+  const registry = new SkillRegistry(providers, [AdminSkill, PublicSkill, ...more], owner);
   await registry.ready;
   return registry;
 }
@@ -209,5 +214,34 @@ describe('skill authorities enforcement', () => {
       const visible = await filterSkillsByAuthorities(NO_ENGINE_SCOPE, all, VIEWER_AUTH);
       expect(visible.map((s) => s.name)).toEqual(['public-skill']);
     });
+  });
+
+  describe('skillsServedTo', () => {
+    const byArgument = { attributes: { conditions: [{ path: 'input.env', op: 'neq' as const, value: 'prod' }] } };
+    const namesFor = async (authInfo: unknown, shownFor: 'list' | 'load') => {
+      @Skill({ name: 'not-prod', description: 'By argument', instructions: 'Steps', authorities: byArgument })
+      class ByArgumentSkill extends MockSkillContext {}
+      const registry = await buildRegistry(ByArgumentSkill);
+      const scope = { ...buildAuthoritiesScope(), skills: registry } as never;
+      const served = await skillsServedTo(scope, registry.getSkills(true), authInfo, shownFor);
+      return served.map(({ name }) => name);
+    };
+
+    it('lists what a call may still reach, and loads only the skills whose rule holds', async () => {
+      expect(await namesFor(VIEWER_AUTH, 'list')).toEqual(['public-skill', 'not-prod']);
+      expect(await namesFor(VIEWER_AUTH, 'load')).toEqual(['public-skill']);
+      expect(await namesFor({ extra: ADMIN_AUTH }, 'load')).toEqual(['admin-skill', 'public-skill']);
+      expect(await namesFor(undefined, 'load')).toEqual(['public-skill']);
+    });
+
+    it.each(['list', 'load'] as const)(
+      'leaves out the skills of an app the token does not name (%s)',
+      async (shownFor) => {
+        const tokenFor = (authorized_apps: string[]) => ({ user: { sub: 'ada', authorized_apps } });
+
+        expect(await namesFor(tokenFor(['test-app']), shownFor)).toContain('public-skill');
+        expect(await namesFor(tokenFor(['other-app']), shownFor)).toEqual([]);
+      },
+    );
   });
 });

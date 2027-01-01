@@ -17,6 +17,7 @@
 import {
   buildPersistentWebStandardMcp,
   createDeferredServerBuild,
+  forwardToHostedSession,
   isHostedSessionId,
   openHostedSession,
   runHttpRequestFlowWeb,
@@ -43,8 +44,11 @@ export interface DurableObjectNamespaceLike {
 /** Header the worker stamps so the DO binds its transport to the routed session id. */
 const SESSION_ID_HEADER = 'x-frontmcp-session-id';
 
-/** Header the worker stamps on the request that opens a session: its own flow admitted it. */
+/** Header the worker stamps on the request that opens a session. */
 const SESSION_OPENED_HEADER = 'x-frontmcp-session-opened';
+
+/** Header the worker stamps on every request it hands on: its own flow verified the caller and counted the request. */
+const SESSION_ADMITTED_HEADER = 'x-frontmcp-session-admitted';
 
 /** The Durable Objects of the sessions; undefined when `env` has none under this name, and no session is kept. */
 export function sessionObjectsIn(env: unknown, bindingName: string): DurableObjectNamespaceLike | undefined {
@@ -64,9 +68,10 @@ export function warningWithoutSessionObjects(env: unknown, bindingName: string |
 
 /**
  * Build the {@link WebFetchSessionRouter} that forwards an MCP request to its
- * per-session Durable Object — addressed by `Mcp-Session-Id`. An object starts for
- * an `initialize` alone, under a fresh id, once the Worker's own `http:request`
- * flow admitted the caller. Returns `undefined` (→ stateless fallback) when the
+ * per-session Durable Object — addressed by `Mcp-Session-Id`, once the Worker's own
+ * `http:request` flow verified the caller and counted the request in `throttle.global`,
+ * so the limit is the caller's over all its sessions. An object starts for an
+ * `initialize` alone, under a fresh id. Returns `undefined` (→ stateless fallback) when the
  * DO binding isn't present or for CORS preflight (handled by the adapter).
  */
 export function createEdgeSessionRouter(bindingName: string): WebFetchSessionRouter {
@@ -81,12 +86,13 @@ export function createEdgeSessionRouter(bindingName: string): WebFetchSessionRou
       const headers = new Headers(routed.headers);
       headers.set(SESSION_ID_HEADER, sessionId);
       headers.set(SESSION_OPENED_HEADER, String(opensSession));
+      headers.set(SESSION_ADMITTED_HEADER, 'true');
       headers.delete(SESSION_MESSAGES_HEADER);
       return ns.get(ns.idFromName(sessionId)).fetch(new Request(routed, { headers }));
     };
     const sessionId = request.headers.get('mcp-session-id');
     return sessionId && isHostedSessionId(sessionId)
-      ? forward(request, sessionId, false)
+      ? forwardToHostedSession((admitted) => forward(admitted, sessionId, false))
       : openHostedSession((opening, newId) => forward(opening, newId, true));
   };
 }
@@ -220,7 +226,8 @@ export function createEdgeSessionDurableObject(
       const response = await runHttpRequestFlowWeb(scope, request, {
         env: this.#doEnv,
         persistent: pair,
-        isAdmitted: opensSession,
+        isAdmitted: request.headers.get(SESSION_ADMITTED_HEADER) === 'true',
+        isCounted: opensSession,
       });
       if (response) return request.method === 'GET' ? followingChanges(scope, sessionId, response) : response;
       return new Response(JSON.stringify({ error: 'Not Found' }), {

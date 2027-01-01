@@ -2,6 +2,7 @@ import { ListToolsRequestSchema, McpServer, StreamableHTTPServerTransport } from
 
 import type { ServerRequest } from '../../../common';
 import { ServerRequestTokens } from '../../../common/tokens/server.tokens';
+import { cameOverUnixSocket } from '../../../context/unix-socket-peer';
 import type { RelayedHttpRequest } from '../../../ha/relay-messages';
 import {
   createRelayedServerRequest,
@@ -79,6 +80,16 @@ describe('relay-http', () => {
         encrypted: true,
         peerAddress: '203.0.113.9',
       });
+    });
+
+    it('keeps that the client is on a Unix socket, for the owner to see it', () => {
+      const socket = { server: { address: () => '/run/mcp.sock' } };
+      const sent = serializeRelayRequest({ url: '/mcp', socket } as unknown as ServerRequest);
+
+      expect(sent).toMatchObject({ unixSocket: true });
+      expect(sent).not.toHaveProperty('peerAddress');
+      expect(cameOverUnixSocket(createRelayedServerRequest(sent, 'node-a'))).toBe(true);
+      expect(cameOverUnixSocket(createRelayedServerRequest(relayed(), 'node-a'))).toBe(false);
     });
 
     it('falls back to url, derives the path, and leaves out what is missing', () => {

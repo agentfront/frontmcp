@@ -186,6 +186,19 @@ test.describe('SEP-2640 Skills Resources E2E', () => {
       const result = await mcp.resources.read('skill://http-only-workflow/SKILL.md');
       expect(result).toBeError();
     });
+
+    test('should take a subscription to a skill MCP serves, and none to an http-only one', async ({ mcp }) => {
+      const subscribe = (name: string) =>
+        mcp.raw.request({
+          jsonrpc: '2.0' as const,
+          id: nextRequestId++,
+          method: 'resources/subscribe',
+          params: { uri: `skill://${name}/SKILL.md` },
+        });
+
+      expect((await subscribe('mcp-only-workflow')).error).toBeUndefined();
+      expect((await subscribe('http-only-workflow')).error?.code).toBe(-32602);
+    });
   });
 
   test.describe('skill://{skillPath}/{filePath} — sub-files', () => {

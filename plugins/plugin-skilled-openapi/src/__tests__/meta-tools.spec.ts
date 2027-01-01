@@ -208,6 +208,24 @@ describe('load_skill', () => {
     expect(result.isComplete).toBe(true);
   });
 
+  it('answers with 4,000,000 characters at most, and loads no further skill after them', async () => {
+    const loadSkill = jest.fn(async (id: string) => ({
+      skill: { id, name: id, description: 'd', instructions: 'x'.repeat(1_900_000), tools: [] },
+      availableTools: [],
+      missingTools: [],
+      isComplete: true,
+    }));
+    const ctx = makeToolThis({ scopeSkills: { loadSkill, hasAny: jest.fn(() => true) } });
+    const load = (skillIds: string[]) => LoadSkillTool.prototype.execute.call(ctx, { skillIds });
+
+    expect((await load(['s1', 's2'])).skills).toHaveLength(2);
+    loadSkill.mockClear();
+    await expect(load(['s1', 's2', 's3', 's4'])).rejects.toThrow(
+      'The answer has more than 4000000 characters with skill "s3". Load fewer skills in one call.',
+    );
+    expect(loadSkill).toHaveBeenCalledTimes(3);
+  });
+
   it('loads several skills at once with skillIds, each once, in the order asked for (#1068)', async () => {
     const content = (id: string, name: string): SkillContent => ({
       id,

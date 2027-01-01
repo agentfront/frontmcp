@@ -676,6 +676,42 @@ describe('FrontMcpContext', () => {
       expect((options.signal as AbortSignal).aborted).toBe(true);
     });
 
+    it("should take the Request's own signal away with signal: null, and keep the request timeout", async () => {
+      global.fetch = jest.fn(
+        (_input: RequestInfo | URL, options?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            options?.signal?.throwIfAborted();
+            options?.signal?.addEventListener('abort', () => reject(options.signal?.reason));
+          }),
+      );
+      const ctx = new FrontMcpContext({ ...validArgs, config: { requestTimeout: 20 } });
+      const aborted = new Request('https://api.example.com/data', { signal: AbortSignal.abort(new Error('left')) });
+
+      await expect(ctx.fetch(aborted, { signal: null })).rejects.toMatchObject({ name: 'TimeoutError' });
+      await expect(ctx.fetch(aborted)).rejects.toThrow('left');
+    });
+
+    it('should send a Request whose credential goes in the query with all it asks for', async () => {
+      const ctx = new FrontMcpContext(validArgs);
+      ctx.setCredentialMiddleware({
+        applyCredentials: async (url: string) => ({ init: {}, url: `${url}?key=k` }),
+      } as never);
+      const sent: Request[] = [];
+      global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+        sent.push(input as Request);
+        return new Response('{}');
+      });
+      const asked = { method: 'POST', body: 'one', redirect: 'error', integrity: 'sha256-abc' } as const;
+
+      await ctx.fetch(new Request('https://api.example.com/data', asked), { credentials: { provider: 'maps' } });
+
+      const [{ url, method, redirect, integrity }] = sent;
+      expect({ url, method, redirect, integrity, body: await sent[0].text() }).toEqual({
+        ...asked,
+        url: 'https://api.example.com/data?key=k',
+      });
+    });
+
     it('should use timeout from config', async () => {
       const ctx = new FrontMcpContext({
         ...validArgs,

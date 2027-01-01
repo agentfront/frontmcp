@@ -40,6 +40,11 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
     return super.destroy(reason);
   }
 
+  /** A session has its stream open until it ends. */
+  override get hasOpenStreams(): boolean {
+    return !this.ended;
+  }
+
   /**
    * Configures common error and close handlers for SSE transports.
    */

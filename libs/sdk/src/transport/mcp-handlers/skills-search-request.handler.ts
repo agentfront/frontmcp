@@ -1,5 +1,6 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
+import { requestTextForLog } from '../../logger/request-text';
 import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
@@ -28,7 +29,7 @@ export default function skillsSearchRequestHandler(
     responseSchema: SkillsSearchResultSchema,
     handler: async (request: SkillsSearchRequest, ctx) => {
       if (method !== SKILLS_SEARCH_METHOD) warnOldSkillMethod(logger, method);
-      logger.verbose(`frontmcp/skills/search: "${request.params.query}"`);
+      logger.verbose(`frontmcp/skills/search: "${requestTextForLog(request.params.query)}"`);
       try {
         return await scope.runFlowForOutput('skills:search', { request, ctx: withMcpSurface(scope, ctx) });
       } catch (error) {

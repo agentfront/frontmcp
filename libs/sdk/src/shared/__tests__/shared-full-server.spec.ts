@@ -265,12 +265,16 @@ posixOnly('a shared local server that hosts more than MCP', () => {
       const long = path.join(home, 'x'.repeat(60));
       fs.mkdirSync(long, { mode: 0o700 });
       process.env['FRONTMCP_HOME'] = long;
+      process.env['FRONTMCP_ALLOWED_HOSTS'] = 'desk.example.com';
       const booted = await bootEmbeddedServer(plainConfig, options('unix'), create);
       try {
         expect(created[0].serve).toBe(false);
         const served = await booted.start();
         expect(served.url).toBe('http://localhost/');
+        // No request comes from outside this process, so the host names of the deployment are not asked for
+        expect((await served.fetch('http://localhost/healthz')).status).toBe(200);
       } finally {
+        delete process.env['FRONTMCP_ALLOWED_HOSTS'];
         await booted.close();
       }
     });

@@ -55,9 +55,9 @@ async function foreignJwt(): Promise<string> {
     .sign(privateKey);
 }
 
-/** A JWT this server signed itself (its `JWT_SECRET`, its own issuer), issued for the resource `audience`. */
+/** A JWT this server signed itself (its `JWT_SECRET`, issuer and name), issued for the resource `audience`. */
 function ownJwt(baseUrl: string, audience: string): Promise<string> {
-  return new SignJWT({ scope: 'notes:write' })
+  return new SignJWT({ scope: 'notes:write', frontmcp_server: 'Demo E2E Public' })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
     .setIssuer(new URL(baseUrl).origin)
     .setAudience(audience)

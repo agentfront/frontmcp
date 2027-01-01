@@ -56,6 +56,91 @@ async function toolNames(generateOptions: OpenApiAdapterOptions['generateOptions
     .sort();
 }
 
+describe('an operationId that several operations of the spec have', () => {
+  const get = { operationId: 'listUsers', responses: ok };
+  const repeated = {
+    ...spec,
+    paths: { '/people': { get }, '/users': { get }, '/orders': { get: { operationId: 'listOrders', responses: ok } } },
+  };
+  const load = async (generateOptions: OpenApiAdapterOptions['generateOptions']) => {
+    const logger = createMockLogger();
+    const adapter = new OpenapiAdapter({
+      name: 'shop',
+      baseUrl: 'https://api.example.com',
+      spec: repeated,
+      logger,
+      generateOptions,
+    });
+    const { tools = [] } = await adapter.fetch();
+    return { count: tools.length, warnings: logger.warn.mock.calls.map(([line]) => String(line)) };
+  };
+
+  it('chooses none of them in includeOperations, with a warning that names them', async () => {
+    const { count, warnings } = await load({ includeOperations: ['listUsers', 'listOrders'] });
+
+    expect(count).toBe(1);
+    expect(warnings).toEqual([
+      "[OpenAPI Adapter: shop] The spec gives the operationId 'listUsers' of includeOperations to 2 operations, so none " +
+        'of them makes a tool (GET /people, GET /users): choose one of them with includePaths, includeMethods or ' +
+        'filterFn, or give each an operationId of its own with an overlay',
+    ]);
+  });
+
+  it('chooses the one that another filter leaves', async () => {
+    const generateOptions = { includeOperations: ['listUsers'], includePaths: ['/users'] };
+
+    expect(await load(generateOptions)).toEqual({ count: 1, warnings: [] });
+  });
+
+  it('makes a tool of each without includeOperations', async () => {
+    expect((await load(undefined)).count).toBe(3);
+  });
+});
+
+describe('a path that a server can read as another one', () => {
+  const paths = Object.fromEntries(
+    ['/users', '/%2Forders', '/users%5corders', '/users//orders', '/users/{a//b}', '/users?next=%2Forders'].map(
+      (path, at) => [path, { get: { operationId: `operation${at}`, responses: ok } }],
+    ),
+  );
+  const load = async (generateOptions: OpenApiAdapterOptions['generateOptions']) => {
+    const logger = createMockLogger();
+    const adapter = new OpenapiAdapter({
+      name: 'shop',
+      baseUrl: 'https://api.example.com',
+      spec: { ...spec, paths },
+      loadOptions: { validate: false },
+      logger,
+      generateOptions,
+    });
+    const { tools = [] } = await adapter.fetch();
+    const names = tools.map(
+      (tool) => (tool as unknown as Record<symbol, { name: string }>)[FrontMcpToolTokens.metadata].name,
+    );
+    return { names: names.sort(), warnings: logger.warn.mock.calls.map(([line]) => String(line)) };
+  };
+
+  it.each([{ excludePaths: ['/orders'] }, { includePaths: ['/**'] }])(
+    'makes no tool with a filter by path, and a warning names it: %j',
+    async (generateOptions) => {
+      const { names, warnings } = await load(generateOptions);
+
+      expect(names).toEqual(expect.arrayContaining(['operation0', 'operation5']));
+      expect(names).not.toEqual(expect.arrayContaining([expect.stringMatching(/^operation[123]$/)]));
+      const [line] = warnings.filter((warning) => warning.includes('includePaths and excludePaths'));
+      expect(line).toContain('/%2Forders, /users%5corders, /users//orders');
+      expect(line).not.toContain('next=');
+    },
+  );
+
+  it('makes a tool without such a filter', async () => {
+    const { names, warnings } = await load({ includeOperations: ['operation1'] });
+
+    expect(names).toEqual(['operation1']);
+    expect(warnings.filter((warning) => warning.includes('includePaths'))).toEqual([]);
+  });
+});
+
 describe('OpenapiAdapter generateOptions filters', () => {
   it('generates every operation when no filter is set', async () => {
     expect(await toolNames(undefined)).toEqual(

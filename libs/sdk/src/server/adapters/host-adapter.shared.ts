@@ -33,6 +33,7 @@ import {
   listenOwnerOnly,
 } from '../security/unix-socket-guard';
 import { writeHttpResponse } from '../server.validation';
+import { keepPeerAddresses } from './connection-peers';
 
 export const SERVER_DRAIN_MS = 5_000;
 
@@ -507,9 +508,10 @@ const NO_SUCH_ADDRESS: ReadonlySet<string> = new Set(['EADDRNOTAVAIL', 'EAFNOSUP
 /** The open connections of each server a listener made: Node has no public list of them. */
 const openConnections = new WeakMap<http.Server, Set<Socket>>();
 
-/** Keeps a list of the open connections of `server`, for `drainAndClose()`. */
+/** Keeps a list of the open connections of `server`, for `drainAndClose()`, and the address of the peer of each. */
 function withConnections(server: http.Server): http.Server {
   if (openConnections.has(server)) return server;
+  keepPeerAddresses(server);
   const open = new Set<Socket>();
   const keep = (socket: Socket): void => {
     open.add(socket);

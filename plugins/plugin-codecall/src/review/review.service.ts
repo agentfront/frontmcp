@@ -4,6 +4,7 @@ import { Provider, ProviderScope } from '@frontmcp/sdk';
 import { canonicalJson, sha256Hex } from '@frontmcp/utils';
 
 import type { CodeCallReviewOptions } from '../codecall.types';
+import { SANDBOX_DEFAULTS } from '../sandbox-defaults';
 import { loadWorkerEntry } from '../services/runtime/interpreter.runtime';
 import type { CodeCallPreReviewer } from './run-review';
 
@@ -74,8 +75,20 @@ export default class CodeCallReviewService {
     const { provider, reviewer, policy = '' } = this.options;
     const { functionReviewer, providerReviewer } = await this.loadFactories();
     const reviewers: CodeCallPreReviewer[] = [];
-    if (reviewer) reviewers.push(functionReviewer(reviewer, { policy, tools }));
-    if (provider) reviewers.push(providerReviewer({ ...provider, policy, tools }));
+    const { reviewerTimeoutMs: timeoutMs, reviewerCache: cache, reviewProviderBaseUrl } = SANDBOX_DEFAULTS;
+    if (reviewer) reviewers.push(functionReviewer(reviewer, { policy, tools, timeoutMs, cache }));
+    if (provider) {
+      reviewers.push(
+        providerReviewer({
+          ...provider,
+          baseUrl: provider.baseUrl ?? reviewProviderBaseUrl,
+          timeoutMs: provider.timeoutMs ?? timeoutMs,
+          cache,
+          policy,
+          tools,
+        }),
+      );
+    }
     return reviewers;
   }
 }

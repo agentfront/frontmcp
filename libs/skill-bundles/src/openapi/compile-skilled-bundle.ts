@@ -15,9 +15,12 @@
 // This is the in-repo (first-party) compiler; the SaaS control plane will reuse
 // it to produce signed manifests.
 
-import { OpenAPIToolGenerator, type McpOpenAPITool } from 'mcp-from-openapi';
+import type { McpOpenAPITool } from 'mcp-from-openapi';
 
-import { outputSchemaOf } from '@frontmcp/adapter-openapi/output-schema';
+import { loadDocument, type LoadOptions } from '@frontmcp/adapter-openapi/document-loader';
+import { outputSchemaOf, withoutReservedInputs } from '@frontmcp/adapter-openapi/output-schema';
+
+import { assertNoExternalRefs } from './external-refs';
 
 /** A hand-authored skill that declares which OpenAPI operations it serves. */
 export interface SkillOpenApiRef {
@@ -54,6 +57,12 @@ export interface CompileSkilledBundleOptions {
   authBinding?: Record<string, unknown>;
   /** Digest of the source inputs (provenance). Defaults to a zero digest. */
   sourceDigest?: string;
+  /**
+   * Which other documents a `$ref` of the OpenAPI document may be read from, such as
+   * `{ allowedProtocols: ['https'], allowedHosts: ['schemas.example.com'] }`. By default none is read, and an
+   * operation of a skill whose input or answer needs one throws.
+   */
+  refResolution?: LoadOptions['refResolution'];
 }
 
 /** Minimal structural view of the parts of an OpenAPI doc we read directly. */
@@ -97,7 +106,8 @@ export interface CompiledSkilledBundle {
 
 /**
  * Compile `(openapi, skills)` → a skilled-OpenAPI bundle. Throws if a skill
- * references an `operationId` the OpenAPI doesn't define (fail-fast on drift).
+ * references an `operationId` the OpenAPI doesn't define (fail-fast on drift), one that several operations have, or an
+ * operation with a `$ref` to another document that `options.refResolution` does not let it read.
  */
 export async function compileSkilledBundleFromOpenApi(
   openapi: object,
@@ -117,18 +127,37 @@ export async function compileSkilledBundleFromOpenApi(
   for (const skill of skills) for (const opId of skill.operationIds) referenced.add(opId);
 
   // Parse the OpenAPI → tools (operations) with live input/output JSON schemas.
-  const generator = await OpenAPIToolGenerator.fromJSON(openapi);
-  const tools = await generator.generateTools({ includeOperations: [...referenced] });
+  const generator = await loadDocument(openapi, { refResolution: options.refResolution });
+  // Every operation of an id that can make a tool counts, also one whose tool is not made in the end. A deprecated one, or
+  // one that an extension of the document turns off, is left out before
+  const operationsById = new Map<string, string[]>();
+  const tools = await generator.generateTools({
+    includeOperations: [...referenced],
+    filterFn: ({ operationId = '', method, path }) => {
+      const found = operationsById.get(operationId) ?? [];
+      found.push(`${method.toUpperCase()} ${path}`);
+      operationsById.set(operationId, found);
+      return true;
+    },
+  });
+  assertNoExternalRefs(tools, generator.getDocument());
 
   // Index by operationId — the link between a skill's markdown refs and the spec.
   const byOperationId = new Map<string, McpOpenAPITool>();
   for (const tool of tools) {
     const opId = tool.metadata.operationId;
-    if (opId) byOperationId.set(opId, tool);
+    if (opId) byOperationId.set(opId, withoutReservedInputs(tool));
   }
 
   const operations: CompiledSkilledBundle['operations'] = {};
   for (const opId of referenced) {
+    const found = operationsById.get(opId) ?? [];
+    if (found.length > 1) {
+      throw new Error(
+        `compileSkilledBundleFromOpenApi: operationId "${opId}" is referenced by a skill, and ${found.length} operations of ` +
+          `the OpenAPI document have it (${found.slice(0, 5).join(', ')}). Give each operation an operationId of its own.`,
+      );
+    }
     const tool = byOperationId.get(opId);
     if (!tool) {
       throw new Error(

@@ -49,6 +49,17 @@ describe('Remember session memory when a session ends', () => {
     await expect(other.get('draft')).resolves.toBe('kept by b');
   });
 
+  it("keeps the tool memory of the session that ended until its TTL, and eraseOwner() erases it with the session's id", async () => {
+    const ended = new RememberAccessor(store, contextOf('session-a'), config());
+    await ended.set('cursor', 'page-3', { scope: 'tool' });
+
+    await eraser.onSessionEnd('session-a');
+    await expect(ended.get('cursor', { scope: 'tool' })).resolves.toBe('page-3');
+
+    await expect(eraser.eraseOwner({ sessionId: 'session-a' })).resolves.toBe(1);
+    await expect(ended.get('cursor', { scope: 'tool' })).resolves.toBeUndefined();
+  });
+
   it('keeps the user memory of a signed-in caller whose session ended', async () => {
     const alice = new RememberAccessor(store, contextOf('session-a', 'alice'), config());
     await alice.set('draft', 'session value');

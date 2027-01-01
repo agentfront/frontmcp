@@ -748,7 +748,8 @@ the events of that app. The endpoint answers `POST` only.
   signatures they accepted, so a signed request publishes at most once whichever of them gets it. They keep them in the
   store webhook workflows use (see `create-workflow` for the order): the server's `redis` or `sqlite`, else
   `events.store`, whose Redis comes before the server's `sqlite`. Without a store, each process remembers its own, and
-  a serverless or edge server logs a warning at startup. On Workers, the D1 database or Durable Object of `jobs.store`,
+  a serverless or edge server logs a warning at startup; in the deployment mode `distributed` the server does not start
+  (since 2.0), unless `idempotency: { allowPerInstanceReplay: true }` is set. On Workers, the D1 database or Durable Object of `jobs.store`,
   `events.store` or `idempotency.store` keeps them. A request counts as used once its signature is right, whatever it is
   then answered.
 - **Without `secret`**: the caller presents the bearer credentials of the MCP endpoint in the `Authorization` header,

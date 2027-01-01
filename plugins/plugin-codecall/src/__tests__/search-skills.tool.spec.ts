@@ -7,6 +7,8 @@ import SearchSkillsTool from '../tools/search-skills.tool';
 
 // Mock the SDK — mirrors the pattern in search.tool.spec.ts.
 jest.mock('@frontmcp/sdk', () => ({
+  isListedByAuthorities: jest.requireActual('@frontmcp/sdk').isListedByAuthorities,
+  skillsServedTo: jest.requireActual('@frontmcp/sdk').skillsServedTo,
   // Every skill is servable here; the real `skills:filter` flow is covered by codecall-skill-filter.flow.spec.ts.
   filterServableSkills: async (_scope: unknown, skills: unknown[]) => skills,
   // Names are found, and tools for the app page only told apart, as the SDK does it
@@ -36,6 +38,7 @@ jest.mock('@frontmcp/sdk', () => ({
 
 interface MockSkillEntry {
   name: string;
+  metadata: object;
   isExecutable: () => boolean;
   isKnowledgeOnly: () => boolean;
 }
@@ -57,6 +60,7 @@ interface MockSearchResult {
 function entry(name: string, executable: boolean): MockSkillEntry {
   return {
     name,
+    metadata: {},
     isExecutable: () => executable,
     isKnowledgeOnly: () => !executable,
   };
@@ -123,6 +127,23 @@ describe('SearchSkillsTool', () => {
 
       expect(result.skills).toEqual([]);
       expect(result.totalExecutableSkills).toBe(1);
+    });
+
+    it("leaves out a skill of an app the caller's token does not name", async () => {
+      const skill = { ...entry('refund', true), owner: { kind: 'app', id: 'billing', ref: Symbol('billing') } };
+      Object.assign(mockRegistry, { getSkills: () => [skill] });
+      Object.assign(tool.scope, { apps: { getApps: () => [{ id: 'billing', metadata: {} }] } });
+      mockRegistry.getExecutableSkills.mockReturnValue([skill]);
+      mockRegistry.search.mockResolvedValue([
+        { metadata: describeExecutable(), score: 0.85, availableTools: [], missingTools: [], source: 'local' as const },
+      ]);
+      const totalFor = async (apps: string[]) => {
+        Object.assign(tool, { authInfo: { user: { sub: 'ada', authorized_apps: apps } } });
+        return (await tool.execute({ queries: ['refund an order'] })).totalExecutableSkills;
+      };
+
+      expect(await totalFor(['billing'])).toBe(1);
+      expect(await totalFor(['desk'])).toBe(0);
     });
   });
 

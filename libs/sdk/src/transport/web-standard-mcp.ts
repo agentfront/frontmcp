@@ -48,6 +48,11 @@ export interface WebStandardMcpPair {
   owner?: PersistentSessionOwnerStore;
   /** Whether a persistent pair's session still answers, and how it goes on in a new instance. */
   session?: PersistentSession;
+  /**
+   * Set when another host holds the session: hands it a request the flow here admitted and counted, and resolves with
+   * its answer. That host checks whose session it is, and serves every protocol revision.
+   */
+  forward?(request: Request): Promise<Response>;
 }
 
 export interface RunWebStandardMcpOptions {

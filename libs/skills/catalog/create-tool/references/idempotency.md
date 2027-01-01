@@ -150,7 +150,9 @@ refused: it has no compare-and-set, so two isolates could run one call twice. Wh
 running call, a repeat gets `IDEMPOTENCY_KEY_IN_PROGRESS` until the lease ends, then `IDEMPOTENCY_OUTCOME_UNKNOWN`.
 
 A server with no other store its instances share keeps the signed requests and the DPoP proofs (`auth.dpop`) it accepted
-in `idempotency.store` too, so each counts once at every isolate. That needs no idempotent tool.
+in `idempotency.store` too, so each counts once at every isolate. That needs no idempotent tool. In the deployment mode
+`distributed` a server that takes any of them, or uploads, and has no such store does not start (since 2.0):
+`idempotency: { allowPerInstanceReplay: true }` accepts that each instance remembers its own.
 
 D1 takes a value of up to 2 MB, and a Durable Object one of up to 8 MB. The first caller gets a larger result too, but a
 repeat does not: it gets an error, and the tool does not run again until the TTL ends. Keep a large result elsewhere,

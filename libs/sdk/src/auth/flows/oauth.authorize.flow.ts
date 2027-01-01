@@ -73,6 +73,7 @@ import {
   type ServerRequest,
 } from '../../common';
 import { oauthBasePath } from '../../flows/flow.http-path';
+import { errorMessageForLog, requestTextForLog } from '../../logger/request-text';
 import { signInIdHash } from '../../logger/session-id-hash';
 import {
   authUiExtraPath,
@@ -454,7 +455,9 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     });
 
     if (isIncrementalAuth) {
-      this.logger.info(`Incremental authorization requested for app: ${targetAppId}, tool: ${targetToolId}`);
+      this.logger.info(
+        `Incremental authorization requested for app: ${requestTextForLog(targetAppId)}, tool: ${requestTextForLog(targetToolId)}`,
+      );
     }
 
     if (requiresFederatedLogin) {
@@ -480,7 +483,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
 
       if (!result.success) {
         const errors = this.formatZodErrors(result.error);
-        this.logger.warn(`Anonymous authorization request validation failed: ${errors.join(', ')}`);
+        this.logger.warn(`Anonymous authorization request validation failed: ${errorMessageForLog(errors.join(', '))}`);
         this.respond(this.htmlPage(this.renderErrorPage('invalid_request', errors.join('; ')), 400));
         return;
       }
@@ -551,7 +554,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
 
     if (!result.success) {
       const errors = this.formatZodErrors(result.error);
-      this.logger.warn(`Authorization request validation failed: ${errors.join(', ')}`);
+      this.logger.warn(`Authorization request validation failed: ${errorMessageForLog(errors.join(', '))}`);
       // SECURITY: the request failed schema validation, so `redirect_uri` has
       // NOT been validated against any client — do NOT 302 the OAuth error to it
       // (that is an open redirect with `state` reflection). Show an error page.
@@ -602,7 +605,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     const isCimdClientId = !!cimdService?.enabled && cimdService.isCimdClientId(client_id);
     const redirectError = this.checkDcrRedirectAllowlist(redirect_uri);
     if (redirectError) {
-      this.logger.warn(`OAuth authorize: DCR allowlist rejection — ${redirectError}`);
+      this.logger.warn(`OAuth authorize: DCR allowlist rejection — ${errorMessageForLog(redirectError)}`);
       this.respondWithError([redirectError], undefined, rawState);
       return;
     }
@@ -616,14 +619,14 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     // registration either: refuse it (CimdDisabledError) rather than treat the URL as a plain id.
     if (cimdService && !cimdService.enabled && cimdService.isCimdClientId(client_id) && !loaded) {
       const disabled = new CimdDisabledError();
-      this.logger.warn(`OAuth authorize: CIMD client_id refused, CIMD is disabled: ${client_id}`);
+      this.logger.warn(`OAuth authorize: CIMD client_id refused, CIMD is disabled: ${requestTextForLog(client_id)}`);
       this.respondWithError([disabled.message], undefined, rawState);
       return;
     }
 
     if (isCimdClientId) {
       try {
-        this.logger.debug(`Processing CIMD client_id: ${client_id}`);
+        this.logger.debug(`Processing CIMD client_id: ${requestTextForLog(client_id)}`);
         const resolution = await cimdService.resolveClientMetadata(client_id);
 
         if (resolution.isCimdClient && resolution.metadata) {
@@ -638,7 +641,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
           this.state.set('cimdMetadata', resolution.metadata);
 
           this.logger.info(
-            `CIMD client validated: ${resolution.metadata.client_name} (${client_id})`,
+            `CIMD client validated: ${resolution.metadata.client_name} (${requestTextForLog(client_id)})`,
             resolution.fromCache ? ' [from cache]' : '',
           );
         }
@@ -647,7 +650,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
         // Per OAuth 2.1 spec, do NOT redirect to unvalidated redirect_uri - show error page instead
         // This prevents open-redirect attacks when CIMD validation fails
         const detail = error instanceof Error ? error.message : String(error);
-        this.logger.warn(`CIMD validation failed for ${client_id}: ${detail}`);
+        this.logger.warn(`CIMD validation failed for ${requestTextForLog(client_id)}: ${errorMessageForLog(detail)}`);
         const publicMessage = error instanceof CimdError ? error.getPublicMessage() : 'CIMD validation failed';
         this.respondWithError([publicMessage], undefined, rawState);
         return;
@@ -665,7 +668,9 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     const registered = loaded;
     if (registered) {
       if (!registered.redirect_uris.includes(redirect_uri)) {
-        this.logger.warn(`OAuth authorize: redirect_uri "${redirect_uri}" not registered for client "${client_id}"`);
+        this.logger.warn(
+          `OAuth authorize: redirect_uri "${requestTextForLog(redirect_uri)}" not registered for client "${requestTextForLog(client_id)}"`,
+        );
         this.respondWithError(['redirect_uri is not registered for this client'], undefined, rawState);
         return;
       }
@@ -689,7 +694,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     // layer and exempt.
     const clientIdError = isCimdClientId ? undefined : this.checkDcrClientIdAllowlist(client_id);
     if (clientIdError) {
-      this.logger.warn(`OAuth authorize: DCR allowlist rejection — ${clientIdError}`);
+      this.logger.warn(`OAuth authorize: DCR allowlist rejection — ${errorMessageForLog(clientIdError)}`);
       this.respondWithError(
         [clientIdError],
         redirectVerified ? redirect_uri : undefined,
@@ -707,7 +712,9 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       // `requireRegisteredClients: false` (the default is true). A
       // `dcr.allowedRedirectUris` match does NOT register a client. Show an
       // error PAGE — never redirect an unvalidated redirect_uri.
-      this.logger.warn(`OAuth authorize: rejecting unregistered client_id "${client_id}" (requireRegisteredClients)`);
+      this.logger.warn(
+        `OAuth authorize: rejecting unregistered client_id "${requestTextForLog(client_id)}" (requireRegisteredClients)`,
+      );
       this.respondWithError(
         ['Unknown client_id: register the client (DCR / pre-registered) or use a CIMD client-id URL'],
         undefined,
@@ -752,10 +759,10 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
    * Verify a client-supplied incremental-authorization ticket.
    *
    * Returns the verified payload, or `undefined` when the parameter is absent,
-   * malformed, expired, not signed by this server, minted for another endpoint,
-   * names an app this endpoint does not authorize incrementally (incremental
-   * authorization off, or not one of its apps), or names its user in a way the
-   * code exchange would refuse (see `acceptsGrantSubject`). Verification is
+   * malformed, expired, not signed by this server, does not name this server
+   * and endpoint as its audience, names an app this endpoint does not authorize
+   * incrementally (incremental authorization off, or not one of its apps), or
+   * names its user in a way the code exchange would refuse (see `acceptsGrantSubject`). Verification is
    * side-effect free — the ticket is CLAIMED (single use) later, in
    * {@link prepareAuthorizationRequest}, so a request that fails OAuth
    * validation does not burn the user's ticket.
@@ -773,9 +780,9 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       this.logger.warn('Incremental auth ticket failed verification — treating as an ordinary login');
       return undefined;
     }
-    if (payload.aud !== undefined && payload.aud !== incrementalTicketAudience(this.scope)) {
+    if (payload.aud !== incrementalTicketAudience(this.scope)) {
       this.logger.warn(
-        'Incremental auth ticket was minted for another server or endpoint — treating as an ordinary login',
+        'Incremental auth ticket does not name this server and endpoint — treating as an ordinary login',
       );
       return undefined;
     }
@@ -1038,7 +1045,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     await localAuth.authorizationStore.storePendingAuthorization(pendingRecord);
     this.logger.info(
       `Pending authorization created: ${signInIdHash(pendingRecord.id)}${
-        effectiveIncremental ? ` (incremental for app: ${targetAppId})` : ''
+        effectiveIncremental ? ` (incremental for app: ${requestTextForLog(targetAppId)})` : ''
       }${requiresFederatedLogin ? ' (federated)' : ''}${requiresConsent ? ' (consent enabled)' : ''}`,
     );
 

@@ -59,6 +59,7 @@ export const abacOperatorSchema: z.ZodType<AbacOperator> = z.enum([
   'startsWith',
   'endsWith',
   'exists',
+  'empty',
   'matches',
 ]);
 

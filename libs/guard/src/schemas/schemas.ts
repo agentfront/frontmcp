@@ -71,7 +71,7 @@ export const ipFilterConfigSchema = z.object({
     .enum(['allow', 'deny'])
     .optional()
     .default('allow')
-    .describe('Default action when IP matches neither list, or no client IP could be established.'),
+    .describe('Default action when IP matches neither list, or no client IP is known and there is no deny list.'),
   trustProxy: z
     .boolean()
     .optional()

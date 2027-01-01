@@ -619,9 +619,10 @@ export interface ClientAssertionsConfig {
    */
   tokenEndpointAudienceClients?: string[];
   /**
-   * Accept a token storage that records the used assertions of `dcr.clients` in this instance only (no conditional
-   * write, or memory in a distributed or serverless deployment), so each instance accepts an assertion once. Such a
-   * storage fails startup otherwise. `assertionGrants.allowPerInstanceReplay` counts for them too.
+   * Accept that each instance records on its own what works once, so each accepts it once: with a persistent token
+   * storage without a conditional write (Cloudflare KV), the use of connect links, "authorize this app" links and client
+   * assertions; in memory in a distributed or serverless deployment, the used assertions of `dcr.clients`. The server
+   * does not start otherwise. `assertionGrants.allowPerInstanceReplay` counts for them too.
    * @default false
    */
   allowPerInstanceReplay?: boolean;
@@ -1304,8 +1305,8 @@ export interface LocalAuthOptionsInterface {
    * checked in place of the URL the request arrived at. List every resource
    * URL clients use (the `resource` their tokens are issued for).
    *
-   * @default this server's resource URL, taken from the request (`FRONTMCP_PUBLIC_URL` when set); a token issued by
-   * another server (its `frontmcp_server` claim) is refused too, unless the servers share `local.issuer`
+   * @default this server's resource URL, taken from the request (`FRONTMCP_PUBLIC_URL` when set); a token that
+   * does not name this server (its `frontmcp_server` claim) is refused too, unless the servers share `local.issuer`
    */
   expectedAudience?: string | string[];
   /**

@@ -1,5 +1,6 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
+import { requestTextForLog } from '../../logger/request-text';
 import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
@@ -28,7 +29,7 @@ export default function skillsLoadRequestHandler(
     responseSchema: SkillsLoadResultSchema,
     handler: async (request: SkillsLoadRequest, ctx) => {
       if (method !== SKILLS_LOAD_METHOD) warnOldSkillMethod(logger, method);
-      logger.verbose(`frontmcp/skills/load: [${request.params.skillIds.join(', ')}]`);
+      logger.verbose(`frontmcp/skills/load: [${requestTextForLog(request.params.skillIds.join(', '))}]`);
       try {
         // A denied skill keeps its MCP code (AuthorityDeniedError: -32003), as a denied tools/call does
         return await scope.runFlowForOutput('skills:load', { request, ctx: withMcpSurface(scope, ctx) });

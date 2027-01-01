@@ -144,4 +144,45 @@ describe('JwksService — weak-RSA (<2048-bit) fallback hardening', () => {
       clock.mockRestore();
     }
   });
+
+  describe('a token under a short key', () => {
+    const verify = (header: Record<string, unknown>, claims: Record<string, unknown> = {}, provider = {}) =>
+      new JwksService().verifyTransparentToken(
+        signRs256(header, { sub: 'u', iss: ISSUER, exp: now + 3600, ...claims }, privateKey),
+        [{ id: 'p', issuerUrl: ISSUER, jwks: { keys: [weakJwk] }, ...provider }],
+      );
+
+    it('accepts an iss of issuerUrl or additionalIssuers, with or without a trailing slash', async () => {
+      const additionalIssuers = ['https://second.example.com'];
+
+      for (const iss of [ISSUER, `${ISSUER}/`, 'https://second.example.com']) {
+        expect((await verify({ kid: 'weak' }, { iss }, { additionalIssuers })).ok).toBe(true);
+      }
+      for (const iss of [undefined, 'https://third.example.com']) {
+        expect(await verify({ kid: 'weak' }, { iss }, { additionalIssuers })).toMatchObject({
+          ok: false,
+          failure: 'wrong_issuer',
+        });
+      }
+    });
+
+    it('accepts any iss when the provider opts out (verifyIssuer: false)', async () => {
+      const answer = await verify({ kid: 'weak' }, { iss: 'https://third.example.com' }, { verifyIssuer: false });
+      expect(answer.ok).toBe(true);
+    });
+
+    it('understands no header extension (RFC 7515 §4.1.11)', async () => {
+      expect((await verify({ kid: 'weak', crit: ['b64'], b64: false })).ok).toBe(false);
+    });
+
+    it('verifies a token without kid when the key set has other keys too', async () => {
+      const other = generateKeyPairSync('rsa', { modulusLength: 1024 }).publicKey.export({ format: 'jwk' });
+      const others = [
+        { ...other, kid: 'pss', alg: 'PS256' },
+        { ...other, kid: 'enc', use: 'enc' },
+        { ...other, kid: 'ops', key_ops: ['encrypt'] },
+      ];
+      expect((await verify({}, {}, { jwks: { keys: [...others, weakJwk] } })).ok).toBe(true);
+    });
+  });
 });

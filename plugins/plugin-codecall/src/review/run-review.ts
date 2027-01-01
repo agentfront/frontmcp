@@ -7,6 +7,7 @@ import type {
 } from '@enclave-vm/core/worker';
 
 import { isKeptValueCall } from '../kept-values/kept-value-script';
+import { SANDBOX_DEFAULTS } from '../sandbox-defaults';
 import { parallelFailuresOf } from '../utils/parallel-failure';
 import type { JournaledCall } from './create-run-review';
 import { whatRan, type EffectsOfRun } from './effects-of-run';
@@ -71,8 +72,6 @@ export interface RunReviewOptions {
 }
 
 const ALLOW: ReviewDecision = { decision: 'allow' };
-/** Enclave's own limit on one review hook when `review.timeoutMs` is unset. */
-const DEFAULT_REVIEW_TIMEOUT_MS = 30_000;
 const REVIEW_ERROR_NAME = 'ReviewError';
 /** The finding for a call that needs approval after tools with effects ran, in a run that cannot pause. */
 export const APPROVAL_AFTER_EFFECTS_RULE = 'approval-after-effects';
@@ -184,7 +183,7 @@ export class RunReview {
 
   /** How long one review hook may take, in ms. */
   get timeoutMs(): number {
-    return this.options.timeoutMs ?? DEFAULT_REVIEW_TIMEOUT_MS;
+    return this.options.timeoutMs ?? SANDBOX_DEFAULTS.reviewTimeoutMs;
   }
 
   /** Whether the run goes on from an earlier one, whose calls ran. */
@@ -212,8 +211,7 @@ export class RunReview {
 
   /** Enclave's `review` option for the run. */
   get hooks(): ReviewOptions {
-    const { timeoutMs } = this.options;
-    return { pre: this.pre, ...(timeoutMs !== undefined && { timeoutMs }) };
+    return { pre: this.pre, timeoutMs: this.timeoutMs };
   }
 
   readonly pre = async (input: PreReviewInput): Promise<ReviewDecision> => {

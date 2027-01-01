@@ -1,11 +1,15 @@
 import type { AuthoritiesEngine } from '@frontmcp/auth';
 
+import type { FrontMcpLogger } from '../common/interfaces/logger.interface';
 import { AuthConfigurationError } from '../errors';
+import { warnAboutRulesNeedingValue } from './authorities-missing-values.check';
 
 /** An entry that declares `authorities`, labelled for startup errors. */
 export interface EntryAuthorities {
   label: string;
   authorities: unknown;
+  /** Whether a call the entry accepts can leave out this argument, or member of one (`filter.region`); without it, it can. */
+  mayOmit?: (argument: string) => boolean;
 }
 
 /**
@@ -34,16 +38,19 @@ export function assertAuthoritiesRules(engine: AuthoritiesEngine, entries: reado
 /**
  * Fail-fast at startup, so an entry never looks protected while anyone can use it: throw `AuthConfigurationError`
  * when entries declare `authorities` that no engine enforces, when a rule is malformed (`assertAuthoritiesRules`),
- * or when a rule checks relationships and no relationship resolver is configured.
+ * or when a rule checks relationships and no relationship resolver is configured. With a `logger`, the rules that a missing
+ * value makes deny are named once (`warnAboutRulesNeedingValue`).
  */
 export function assertEntryAuthorities(
   engine: AuthoritiesEngine | undefined,
   contextBuilder: unknown,
   entries: readonly EntryAuthorities[],
+  logger?: Pick<FrontMcpLogger, 'warn'>,
 ): void {
   if (engine && contextBuilder) {
     assertAuthoritiesRules(engine, entries);
     assertRelationshipResolver(engine, contextBuilder, entries);
+    if (logger) warnAboutRulesNeedingValue(engine, entries, logger);
     return;
   }
   if (entries.length === 0) return;

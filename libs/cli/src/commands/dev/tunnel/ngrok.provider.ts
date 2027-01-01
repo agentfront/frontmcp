@@ -40,6 +40,7 @@ async function loadNgrok(projectRoot: string): Promise<NgrokModule> {
 export function ngrokProvider(env: NodeJS.ProcessEnv = process.env, projectRoot = process.cwd()): TunnelProvider {
   return {
     name: 'ngrok',
+    secretEnv: ['NGROK_AUTHTOKEN', 'NGROK_API_KEY'],
     async open({ port, domain }): Promise<DevTunnel> {
       if (!env['NGROK_AUTHTOKEN']) {
         throw new TunnelSetupError(
@@ -48,13 +49,11 @@ export function ngrokProvider(env: NodeJS.ProcessEnv = process.env, projectRoot 
         );
       }
       const ngrok = await loadNgrok(projectRoot);
-      let listener: NgrokListener;
-      try {
-        listener = await ngrok.forward({ addr: port, authtoken_from_env: true, domain: domain ?? env['NGROK_DOMAIN'] });
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        throw new TunnelSetupError(`ngrok could not open the tunnel: ${reason}`);
-      }
+      const listener = await ngrok.forward({
+        addr: port,
+        authtoken_from_env: true,
+        domain: domain ?? env['NGROK_DOMAIN'],
+      });
       const url = listener.url();
       if (!url) {
         await listener.close();

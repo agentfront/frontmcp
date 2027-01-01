@@ -16,29 +16,31 @@ describe('acceptsIssuingServer', () => {
   const unconfigured = { serverName: 'desk', addressConfigured: false };
   const configured = { serverName: 'desk', addressConfigured: true };
 
-  it('accepts a token that names this server, with or without a configured address', () => {
+  it('accepts a token that names this server, with or without a shared address', () => {
     expect(acceptsIssuingServer({ frontmcp_server: 'desk' }, unconfigured)).toBe(true);
     expect(acceptsIssuingServer({ frontmcp_server: 'desk' }, configured)).toBe(true);
   });
 
-  it('accepts a token that names no server, with or without a configured address', () => {
-    expect(acceptsIssuingServer({ sub: 'user-1' }, unconfigured)).toBe(true);
+  it('accepts a token that names no server, or another one, only with a shared address', () => {
+    expect(acceptsIssuingServer({ sub: 'user-1' }, unconfigured)).toBe(false);
     expect(acceptsIssuingServer({ sub: 'user-1' }, configured)).toBe(true);
-  });
 
-  it('accepts a token that names another server only with a configured address', () => {
     expect(acceptsIssuingServer({ frontmcp_server: 'billing' }, unconfigured)).toBe(false);
     expect(acceptsIssuingServer({ frontmcp_server: 'billing' }, configured)).toBe(true);
   });
 
-  it('without a configured address, compares the value exactly, and a server with no name accepts none named', () => {
+  it('without a shared address, compares the value exactly', () => {
     expect(acceptsIssuingServer({ frontmcp_server: 'Desk' }, unconfigured)).toBe(false);
     expect(acceptsIssuingServer({ frontmcp_server: ['desk'] }, unconfigured)).toBe(false);
     expect(acceptsIssuingServer({ frontmcp_server: null }, unconfigured)).toBe(false);
     expect(acceptsIssuingServer({ frontmcp_server: '' }, unconfigured)).toBe(false);
+  });
+
+  it('a server without a name, whose tokens name none, accepts only those', () => {
     expect(acceptsIssuingServer({ frontmcp_server: 'desk' }, { serverName: undefined, addressConfigured: false })).toBe(
       false,
     );
     expect(acceptsIssuingServer({}, { serverName: undefined, addressConfigured: false })).toBe(true);
+    expect(acceptsIssuingServer({}, { serverName: '', addressConfigured: false })).toBe(true);
   });
 });

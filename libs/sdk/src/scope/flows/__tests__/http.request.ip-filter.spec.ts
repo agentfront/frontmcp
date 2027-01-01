@@ -76,7 +76,7 @@ describe('http:request checkIpFilter — ipFilter enforcement (GHSA-hwfp-xv2f-fr
 
     await runStage(() => (stage as any).checkIpFilter(), responded);
 
-    expect(checkIpFilter).toHaveBeenCalledWith('127.0.0.1');
+    expect(checkIpFilter).toHaveBeenCalledWith('127.0.0.1', { unixSocket: false });
     expect(responded).toHaveLength(0);
   });
 

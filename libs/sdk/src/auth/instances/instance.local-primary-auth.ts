@@ -6,6 +6,7 @@ import {
   AssertionGrantStartupError,
   AuthoritiesContextBuilder,
   CimdClientAssertionError,
+  claimWagKey,
   CLIENT_PROOF_CLAIM,
   clientAssertionIssuers,
   clientAuthMethodToRecord,
@@ -57,6 +58,7 @@ import {
   mayNameTokenEndpoint,
   meetsRecordedClientAuth,
   prepareAssertionReplayStore,
+  prepareSingleUseStore,
   PROVIDER_RENEWAL_TIMEOUT_MS,
   providerAddressProblem,
   providerNamesOtherIssuers,
@@ -126,7 +128,12 @@ import {
   type VerifyResult,
   type WagStore,
 } from '@frontmcp/auth';
-import { acceptsIssuingServer, issuingServerClaim, TokenNotAvailableError } from '@frontmcp/auth/schemas';
+import {
+  acceptsIssuingServer,
+  ISSUING_SERVER_CLAIM,
+  issuingServerClaim,
+  TokenNotAvailableError,
+} from '@frontmcp/auth/schemas';
 import { createGuardManager, type GuardManager, type RateLimitResult } from '@frontmcp/guard';
 import {
   createNamespacedStorage,
@@ -140,7 +147,6 @@ import {
   readTextWithLimit,
   secretFromEnv,
   shownAddress,
-  StorageNotSupportedError,
   trimTrailing,
   type StorageAdapter,
 } from '@frontmcp/utils';
@@ -180,6 +186,7 @@ import { AuthConfigurationError, JwtSecretRequiredError, JwtSecretWeakError } fr
 import { addressPathEndsWith, oauthBasePath } from '../../flows/flow.http-path';
 import { FrontMcpConfig } from '../../front-mcp/front-mcp.tokens';
 import { isManifestMode } from '../../front-mcp/manifest-mode.flag';
+import { requestTextForLog } from '../../logger/request-text';
 import { signInIdHash } from '../../logger/session-id-hash';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { normalizeHost } from '../../server/security/host-validation';
@@ -504,15 +511,6 @@ function audienceMatchesResource(aud: unknown, expected: string | readonly strin
   return audiences.some(
     (value) => typeof value === 'string' && resources.some((resource) => resourceUriMatches(value, resource)),
   );
-}
-
-/**
- * Whether a storage error means "this backend cannot do that", as opposed to a
- * transient failure. Only the former justifies falling back to another guard;
- * a transient error must fail closed.
- */
-function isUnsupportedOperation(error: unknown): boolean {
-  return error instanceof StorageNotSupportedError;
 }
 
 /** The origin of an absolute URL, or `undefined` for anything that isn't one. */
@@ -1386,43 +1384,15 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /**
-   * Claim `key` for `ttlMs`, exactly once: the replay guard of incremental-authorization tickets and of
-   * `private_key_jwt` client assertions. See {@link claimIncrementalTicket}.
+   * Claim `key` for `ttlMs`, exactly once for every instance on the token storage: the replay guard of connect links and
+   * their attempts, incremental-authorization tickets, `private_key_jwt` client assertions and the DPoP proofs of token
+   * requests. See {@link claimIncrementalTicket}, and {@link initializeSingleUseRecords} for a storage that can't.
    *
    * @returns true when this caller claimed the key, false when it was already claimed or the guard is unavailable.
    */
   async claimOnce(key: string, ttlMs: number): Promise<boolean> {
-    const nonce = randomUUID();
-    const ttlSeconds = Math.max(1, Math.ceil(ttlMs / 1000));
-
-    let storage = await this.getTicketReplayStorage();
     try {
-      await storage.set(key, nonce, { ifNotExists: true, ttlSeconds });
-    } catch (error) {
-      // A backend without compare-and-set (Cloudflare KV raises
-      // StorageNotSupportedError) cannot host this guard at all. Rejecting
-      // every claim would disable what it guards silently, so fall
-      // back to the in-memory guard once and keep single use within this
-      // instance. Any other error is transient and fails CLOSED.
-      if (!isUnsupportedOperation(error)) {
-        this.logger.warn(`Replay guard unavailable: ${String(error)}`);
-        return false;
-      }
-      this.logger.warn(
-        'Replay guard: the configured storage has no conditional write; ' +
-          'falling back to an in-memory guard (single use holds within this instance only).',
-      );
-      storage = await this.useInMemoryTicketReplayStorage();
-      try {
-        await storage.set(key, nonce, { ifNotExists: true, ttlSeconds });
-      } catch (fallbackError) {
-        this.logger.warn(`Replay guard unavailable: ${String(fallbackError)}`);
-        return false;
-      }
-    }
-
-    try {
-      return (await storage.get(key)) === nonce;
+      return await claimWagKey(await this.getTicketReplayStorage(), key, Math.max(1, Math.ceil(ttlMs / 1000)));
     } catch (error) {
       this.logger.warn(`Replay guard unavailable: ${String(error)}`);
       return false;
@@ -1439,35 +1409,47 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     }
   }
 
-  private getTicketReplayStorage(): Promise<StorageAdapter> {
-    if (!this.ticketReplayStorage) {
-      if (this.storageAdapter) {
-        this.ticketReplayStorage = Promise.resolve(this.storageAdapter);
-      } else {
-        // No persistent token storage configured. The guard is then per-process
-        // — but so are the pending authorizations and codes this flow depends
-        // on, so such a deployment is single-instance by construction. Clients
-        // that need no code are held to a shared store: initializeClientAssertions.
-        this.logger.debug(
-          'Replay guard is in-memory (no persistent tokenStorage configured); ' +
-            'single use holds within this instance only.',
-        );
-        this.ticketReplayStorage = this.useInMemoryTicketReplayStorage();
-      }
+  /**
+   * Choose where the use of what works once is recorded ({@link claimOnce}): in the token storage, for all instances.
+   * The server does not start on a storage without a conditional write, unless each instance may keep a record of its
+   * own. A storage that does not answer yet is asked again on the first claim.
+   */
+  private async initializeSingleUseRecords(): Promise<void> {
+    if (!this.storageAdapter) return;
+    try {
+      await this.getTicketReplayStorage();
+    } catch (error) {
+      if (error instanceof AssertionGrantStartupError) throw error;
+      this.logger.warn(`The token storage did not say whether it can record what works once: ${String(error)}`);
     }
-    return this.ticketReplayStorage;
   }
 
-  /** Replace the replay guard with a fresh in-memory adapter, memoized. */
-  private useInMemoryTicketReplayStorage(): Promise<StorageAdapter> {
-    const pending = (async () => {
-      const memory = new MemoryStorageAdapter();
-      await memory.connect();
-      this.storageClosers.push(() => memory.disconnect());
-      return memory;
-    })();
-    this.ticketReplayStorage = pending;
-    return pending;
+  private getTicketReplayStorage(): Promise<StorageAdapter> {
+    if (this.ticketReplayStorage) return this.ticketReplayStorage;
+    const persistent = this.storageAdapter;
+    if (!persistent) {
+      // No persistent token storage configured. The guard is then per-process
+      // — but so are the pending authorizations and codes this flow depends
+      // on, so such a deployment is single-instance by construction. Clients
+      // that need no code are held to a shared store: initializeClientAssertions.
+      this.logger.debug(
+        'Replay guard is in-memory (no persistent tokenStorage configured); ' +
+          'single use holds within this instance only.',
+      );
+    }
+    const chosen = persistent
+      ? prepareSingleUseStore({
+          persistent,
+          allowPerInstanceReplay: this.allowsPerInstanceReplay(),
+          logger: this.logger,
+          createMemory: () => this.createAssertionMemoryStore(),
+        })
+      : this.createAssertionMemoryStore();
+    this.ticketReplayStorage = chosen;
+    chosen.catch(() => {
+      if (this.ticketReplayStorage === chosen) this.ticketReplayStorage = undefined;
+    });
+    return chosen;
   }
 
   /**
@@ -1710,8 +1692,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    *   or one of those resources (`aud`, compared as RFC 8707 resource URIs).
    *   `session:verify` passes the request's resource URL, or the configured
    *   `auth.expectedAudience` when there is one.
-   * - while nothing configures this server's address ({@link addressFollowsRequest}), not name another server as the
-   *   one that issued it (`frontmcp_server`, its `info.name`).
+   * - unless the configured issuer (`local.issuer`, `issuer` in public mode) says servers share tokens, name this
+   *   server as the one that issued it (`frontmcp_server`, its `info.name`).
    *
    * Lifetime: `exp` is required (#272) and checked with `nbf` by `jose`. The
    * algorithms are pinned to the ones the keys sign with, to block `alg` confusion.
@@ -1731,8 +1713,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       if (expectedAudience !== undefined && !audienceMatchesResource(payload.aud, expectedAudience)) {
         return { ok: false, error: 'Token audience does not match this resource', failure: 'wrong_audience' };
       }
-      // Only `local.issuer` says servers share an issuer on purpose. Any other configured address (FRONTMCP_PUBLIC_URL,
-      // expectedAudience, allowed hosts) still refuses a token another server named itself on: a sibling with the same
+      // Only `local.issuer` says servers share an issuer on purpose. With any other configured address
+      // (FRONTMCP_PUBLIC_URL, expectedAudience, allowed hosts) a token still names this server: a sibling with the same
       // key whose address follows the Host issues tokens for this server's address when asked under its Host.
       if (
         !acceptsIssuingServer(payload, {
@@ -1740,7 +1722,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
           addressConfigured: this.configuredIssuer(this.options) !== undefined,
         })
       ) {
-        return { ok: false, error: 'Token was issued by another server' };
+        const named = payload[ISSUING_SERVER_CLAIM] !== undefined;
+        return {
+          ok: false,
+          error: named ? 'Token was issued by another server' : 'Token does not name the server that issued it',
+        };
       }
       return {
         ok: true,
@@ -1925,7 +1911,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
     // Verify client_id matches
     if (codeRecord.clientId !== clientId) {
-      this.logger.warn(`Client ID mismatch: expected ${codeRecord.clientId}, got ${clientId}`);
+      this.logger.warn(`Client ID mismatch: expected ${codeRecord.clientId}, got ${requestTextForLog(clientId)}`);
       return {
         error: 'invalid_grant',
         error_description: 'Client ID does not match',
@@ -2659,11 +2645,17 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     if (!this.isClientCredentialsEnabled() && !this.assertionGrantsOptions) return;
     const clients = this.getDcrConfig()?.clients ?? [];
     if (!clients.some(({ tokenEndpointAuthMethod }) => tokenEndpointAuthMethod === 'private_key_jwt')) return;
-    const { clientAssertions } = this.options as { clientAssertions?: ClientAssertionsConfig };
-    const isAllowed =
-      clientAssertions?.allowPerInstanceReplay ?? this.assertionGrantsOptions?.allowPerInstanceReplay ?? false;
-    const store = await this.chooseAssertionStore(isAllowed, 'auth.clientAssertions.allowPerInstanceReplay');
+    const store = await this.chooseAssertionStore(
+      this.allowsPerInstanceReplay(),
+      'auth.clientAssertions.allowPerInstanceReplay',
+    );
     this.ticketReplayStorage = Promise.resolve(store);
+  }
+
+  /** Whether each instance may record on its own what works once (`auth.clientAssertions.allowPerInstanceReplay`). */
+  private allowsPerInstanceReplay(): boolean {
+    const { clientAssertions } = this.options as { clientAssertions?: ClientAssertionsConfig };
+    return clientAssertions?.allowPerInstanceReplay ?? this.assertionGrantsOptions?.allowPerInstanceReplay ?? false;
   }
 
   private prepareAssertionStore(grants: AssertionGrantsOptions): Promise<StorageAdapter> {
@@ -3155,7 +3147,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     if (audiences.includes(audience) || noted.has(clientId) || noted.size >= MAX_NOTED_CLIENTS) return;
     noted.add(clientId);
     this.logger.info(
-      `Client ${clientId} signs its client assertions for the token endpoint instead of the issuer (RFC 10070). ` +
+      `Client ${requestTextForLog(clientId)} signs its client assertions for the token endpoint instead of the issuer (RFC 10070). ` +
         'auth.clientAssertions.tokenEndpointAudienceClients allows it.',
     );
   }
@@ -3259,6 +3251,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     await this.initializeStores();
     await this.initializeAssertionGrants();
     await this.initializeClientAssertions();
+    await this.initializeSingleUseRecords();
 
     // Bridge declarative `auth.providers` (local-mode multi-provider
     // orchestration) into the upstream-provider registry so the federated

@@ -22,7 +22,7 @@ export interface RegisterWidgetRoutesArgs {
   /** The `'direct-url'` widgets: each tool and the path its page is served on. */
   widgets: ReadonlyArray<{ toolName: string; path: string }>;
   registry: ToolUIRegistry;
-  /** Whether the tool is switched on, asked for each request. A route has no caller to ask an `enabled` source about. */
+  /** Whether the tool is on, asked for each request. A route has no caller to ask an `enabled` source or a flag about. */
   isToolOn: (toolName: string) => Promise<boolean>;
   server: HttpRouteRegistrar;
   /** Runs `http:ip-filter` before every widget route, as for `http.routes`. */

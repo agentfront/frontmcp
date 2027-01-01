@@ -8,13 +8,14 @@ import {
   MemoryStorageAdapter,
   resetRuntimeContext,
   setWorkerBindings,
+  StorageNotSupportedError,
   type StorageAdapter,
 } from '@frontmcp/utils';
 
 import { createTestD1Database } from '../../__test-utils__/helpers/cloudflare-stores.helpers';
 import { type ScopeEntry } from '../../common';
 import { CLAIM_TIMEOUT_MS, SharedClaims, type ClaimStorage } from '../../storage/shared-claims';
-import { DpopProofClaims, dpopProofClaimsOf } from '../dpop-claims';
+import { DpopProofClaims, dpopProofClaimsOf, DpopProofNotCheckedError } from '../dpop-claims';
 
 const proof = { key: 'dpop:proof-1', issuer: 'https://idp.example.com', ttlMs: 361_000 };
 
@@ -194,6 +195,32 @@ describe('the store of a server', () => {
     const [[warning]] = logger.warn.mock.calls;
     expect(warning).toContain('DPoP proofs: the server has no store its instances share');
     expect(warning).toContain("idempotency: { store: { type: 'cloudflare-d1' } }, which needs no idempotent tool");
+  });
+
+  it('stops the start of a distributed server without one, unless each instance may remember its own', async () => {
+    process.env['FRONTMCP_DEPLOYMENT_MODE'] = 'distributed';
+    resetRuntimeContext();
+    expect(() => dpopProofClaimsOf(scopeOf().scope)).toThrow(
+      'DPoP proofs: the server has no store its instances share',
+    );
+
+    const { scope, logger } = scopeOf({ idempotency: { allowPerInstanceReplay: true } });
+    expect(await dpopProofClaimsOf(scope).take(proof)).toBe(true);
+    expect(await dpopProofClaimsOf(scope).take(proof)).toBe(false);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes no proof of a distributed server when it cannot claim one', async () => {
+    process.env['FRONTMCP_DEPLOYMENT_MODE'] = 'distributed';
+    resetRuntimeContext();
+    const store = await memoryStore();
+    const unsupported = new StorageNotSupportedError('ifNotExists', 'this storage');
+    jest.spyOn(store, 'set').mockRejectedValue(unsupported);
+    jest.spyOn(store, 'setIfAbsent').mockRejectedValue(unsupported);
+    const { scope, logger } = scopeOf({}, tokensIn(store));
+
+    await expect(dpopProofClaimsOf(scope).take(proof)).rejects.toBeInstanceOf(DpopProofNotCheckedError);
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('allowPerInstanceReplay'));
   });
 
   it('is closed with the scope', async () => {

@@ -47,35 +47,37 @@ Parsing the spec, generating the tools and building the requests is done by [`mc
 
 `@frontmcp/adapter-openapi/output-schema` exports one function, `outputSchemaOf(tool)`, without the adapter: `@frontmcp/skill-bundles` uses it.
 
+`@frontmcp/adapter-openapi/document-loader` loads an OpenAPI document as the adapter does, without the adapter: `loadDocument(document, options)`, `loadDocumentFromUrl()` and `loadDocumentFromFile()` give the generator of `mcp-from-openapi`. By default they follow no redirect and read no other document that a `$ref` names; `followRedirects` and `refResolution` change that.
+
 ## Options
 
-| Option                   | Default         | Description                                                                                                         |
-| ------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `name`                   | Required        | Names the adapter. It must be unique in the process, and prefixes a tool whose name clashes with another tool's.    |
-| `baseUrl`                | Required        | Where the API is, without a `#`. Every request goes there: the `servers` of the document are not used.              |
-| `spec` or `url`          | Required        | The document as an object, or where to read it when the server starts: an `http:` or `https:` URL, or a local file. |
-| `loadOptions`            | See below       | How the document is loaded: validation, `$ref`s, headers, timeout, redirects and which hosts are allowed.           |
-| `generateOptions`        | See below       | Which operations become tools, their names and how large a schema can be.                                           |
-| `polling`                | Off             | `{ enabled: true }` reads the `url` again every `intervalMs` and rebuilds the tools when it changed.                |
-| `staticAuth`             | None            | One credential for every caller.                                                                                    |
-| `authProviderMapper`     | None            | A function per security scheme that returns the credential of the call.                                             |
-| `securityResolver`       | None            | A function that returns the credentials of a call to a tool.                                                        |
-| `securitySchemesInInput` | None            | The security schemes whose credential is an argument of the tool.                                                   |
-| `passthroughCallerToken` | `false`         | Sends the MCP client's own token to operations with an HTTP bearer scheme.                                          |
-| `additionalHeaders`      | None            | Headers sent with every request.                                                                                    |
-| `headersMapper`          | None            | Changes the headers of a request from the context of its call.                                                      |
-| `bodyMapper`             | None            | Changes the body of a request from the context of its call.                                                         |
-| `inputTransforms`        | None            | Takes arguments away from the model and fills them in on the server.                                                |
-| `toolTransforms`         | None            | Changes names, descriptions, annotations, tags and visibility of tools.                                             |
-| `schemaTransforms`       | None            | Changes input and output schemas.                                                                                   |
-| `descriptionMode`        | `'summaryOnly'` | Which texts of an operation make the tool's description.                                                            |
-| `outputSchema`           | `'definition'`  | `mode` puts the output schema in the tool's definition, in its description, or in both.                             |
-| `dataTransforms`         | None            | Changes the answer of the API before the tool returns it, and output schemas and descriptions.                      |
-| `requestTimeoutMs`       | `30000`         | How long one request to the API can take.                                                                           |
-| `maxRequestSize`         | 10 MB           | The largest request body, in bytes. A larger one is not sent.                                                       |
-| `maxResponseSize`        | 10 MB           | The largest answer, in bytes. Reading stops there and the call fails.                                               |
-| `allowPathSlashes`       | `false`         | Accepts a `/` in a path parameter and sends it as `%2F`.                                                            |
-| `logger`                 | The SDK's       | Where the adapter writes its log lines.                                                                             |
+| Option                   | Default         | Description                                                                                                                                           |
+| ------------------------ | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                   | Required        | Names the adapter. It must be unique in the process, and prefixes a tool whose name clashes with another tool's.                                      |
+| `baseUrl`                | Required        | Where the API is, without a `#`. Every request goes there: the `servers` of the document are not used. [An empty text](#without-a-baseurl) uses them. |
+| `spec` or `url`          | Required        | The document as an object, or where to read it when the server starts: an `http:` or `https:` URL, or a local file.                                   |
+| `loadOptions`            | See below       | How the document is loaded: validation, `$ref`s, headers, timeout, redirects and which hosts are allowed.                                             |
+| `generateOptions`        | See below       | Which operations become tools, their names and how large a schema can be.                                                                             |
+| `polling`                | Off             | `{ enabled: true }` reads the `url` again every `intervalMs` and rebuilds the tools when it changed.                                                  |
+| `staticAuth`             | None            | One credential for every caller.                                                                                                                      |
+| `authProviderMapper`     | None            | A function per security scheme that returns the credential of the call.                                                                               |
+| `securityResolver`       | None            | A function that returns the credentials of a call to a tool.                                                                                          |
+| `securitySchemesInInput` | None            | The security schemes whose credential is an argument of the tool.                                                                                     |
+| `passthroughCallerToken` | `false`         | Sends the MCP client's own token to operations with an HTTP bearer scheme.                                                                            |
+| `additionalHeaders`      | None            | Headers sent with every request.                                                                                                                      |
+| `headersMapper`          | None            | Changes the headers of a request from the context of its call.                                                                                        |
+| `bodyMapper`             | None            | Changes the body of a request from the context of its call.                                                                                           |
+| `inputTransforms`        | None            | Takes arguments away from the model and fills them in on the server.                                                                                  |
+| `toolTransforms`         | None            | Changes names, descriptions, annotations, tags and visibility of tools.                                                                               |
+| `schemaTransforms`       | None            | Changes input and output schemas.                                                                                                                     |
+| `descriptionMode`        | `'summaryOnly'` | Which texts of an operation make the tool's description.                                                                                              |
+| `outputSchema`           | `'definition'`  | `mode` puts the output schema in the tool's definition, in its description, or in both.                                                               |
+| `dataTransforms`         | None            | Changes the answer of the API before the tool returns it, and output schemas and descriptions.                                                        |
+| `requestTimeoutMs`       | `30000`         | How long one request to the API can take.                                                                                                             |
+| `maxRequestSize`         | 10 MB           | The largest request body, in bytes. A larger one is not sent.                                                                                         |
+| `maxResponseSize`        | 10 MB           | The largest answer, in bytes. Reading stops there and the call fails.                                                                                 |
+| `allowPathSlashes`       | `false`         | Accepts a `/` in a path parameter and sends it as `%2F`.                                                                                              |
+| `logger`                 | The SDK's       | Where the adapter writes its log lines.                                                                                                               |
 
 ### Basic Options
 
@@ -97,6 +99,14 @@ const adapter = new OpenapiAdapter({
   },
 });
 ```
+
+### Without a `baseUrl`
+
+With `baseUrl: ''` each request goes to the server that the document names for its operation. The author of the document chooses it, so:
+
+- It has to be at a public address. For an API inside your network, name it in `baseUrl`. `loadOptions.refResolution` is for the documents that are read, not for the servers: `allowInternalIPs` and `allowedHosts` change nothing here, and a host in `blockedHosts` gets no request either.
+- An adapter that adds something to a request (`staticAuth`, `authProviderMapper`, `securityResolver`, `passthroughCallerToken`, `additionalHeaders`, `headersMapper`, `inputTransforms`, `bodyMapper`, or credentials in the tool input) sends requests only to the origin of the document's own `url`. For a document with another server it does not start: set `baseUrl`.
+- The default of a server variable is a text. A `{name}` in it is no variable.
 
 ### Load Options
 
@@ -132,7 +142,12 @@ for a path parameter without `required: true`.
 
 ### Generate Options
 
-Control which tools are generated:
+Control which tools are generated. With `includePaths` or `excludePaths`, a path that a server can read as another one
+(`/users%2Fadmin`, `/users//admin`, a backslash) makes no tool, and a warning at startup names it: choose such an
+operation with `includeOperations`, `includeTags` or `filterFn` instead. Every other path is compared as the document
+writes it, with its percent-escapes decoded and without its query and fragment, so `/admin/`, `/admin;v=1` and `/Admin`
+are other paths than `/admin`: for a document that is not your own, name what you want (`includePaths`,
+`includeOperations`) rather than what you don't (`excludePaths`).
 
 ```typescript
 const adapter = new OpenapiAdapter({
@@ -142,7 +157,7 @@ const adapter = new OpenapiAdapter({
 
   generateOptions: {
     // Filter operations (an operation must pass every filter set)
-    includeOperations: ['getUser', 'createUser'], // Only these operations
+    includeOperations: ['getUser', 'createUser'], // Only these operations (an id that several have stands for none)
     excludeOperations: ['deleteUser'], // Exclude these operations
     includeTags: ['users'], // Only operations carrying one of these tags (excludeTags: the opposite)
     excludeMethods: ['delete'], // Drop these lower-case HTTP methods (includeMethods: keep only these)
@@ -701,7 +716,7 @@ overlay (`loadOptions.overlays`), and use the name the tool gets from it as the 
 
 A value injected for any other key is not sent. The adapter warns at startup, once per tool and key, for a `perTool` or
 `generator` transform whose key its tool doesn't have, and for a `global` transform whose key no tool has. The headers
-the HTTP client sets (`Authorization`, `Accept`, `Content-Type`, `Host`, `X-Forwarded-*`) are not inputs (up to 1.12.2 a
+the HTTP client or a proxy sets (`Authorization`, `Accept`, `Content-Type`, `Host`, `X-Forwarded-*`, `X-Real-IP`, ...) are not inputs (up to 1.12.2 a
 transform could fill them): send such a header with `additionalHeaders` or `headersMapper`.
 
 ### Basic Usage
@@ -1466,7 +1481,8 @@ The adapter automatically builds requests using the parameter mapper:
   `pipeDelimited`. `deepObject` sends `?filter[status]=open`, with its brackets as `%5B` and `%5D`. A name or a value the API could read as another one is not
   sent (see below). Up to 1.11.0 every array was sent comma-joined and an object was refused.
 - **Header parameters** → HTTP headers. A header the HTTP client, a credential or a proxy sets (`Accept`,
-  `Content-Type`, `Authorization`, `Host`, `X-Forwarded-*`, ...) is not an input; send it with `additionalHeaders`,
+  `Content-Type`, `Authorization`, `Host`, `X-Forwarded-*`, `X-Real-IP`, `X-HTTP-Method-Override`, ...;
+  `isReservedHeader(name)` knows them all) is not an input; send it with `additionalHeaders`,
   `headersMapper` or a security scheme.
 - **Body parameters** → Request body (JSON). Each property of an object body is an input, except `readOnly` ones. A
   body that takes properties it doesn't name (`additionalProperties` or `unevaluatedProperties` other than `false`),
@@ -1521,7 +1537,7 @@ fetch(url, {
 
 ## Security
 
-- **Addresses come from the options.** Requests go to `baseUrl`, which must be `http:` or `https:` and can be an internal address. Neither an argument nor the document's `servers` can change it, and a redirect of the API is not followed.
+- **Addresses come from the options.** Requests go to `baseUrl`, which must be `http:` or `https:` and can be an internal address. Neither an argument nor the document's `servers` can change it, and a redirect of the API is not followed. With [an empty `baseUrl`](#without-a-baseurl), a server of the document gets no credential unless it is at the origin of the document's own URL.
 - **The document is trusted.** Its names, descriptions and `x-frontmcp` extension become the tools a model reads. Use a document from someone you trust, or keep a copy as `spec`.
 - **Logged URLs hold no credential.** A request's URL is logged without its user name, password, query and fragment.
 - **Answers are data.** What the API returns reaches the model as it is, errors included. Use `dataTransforms` to leave out what a model should not read.
@@ -1547,7 +1563,8 @@ requires `mcp-from-openapi` >= 2.5.0, which DNS-resolves hosts and validates the
 re-validates every redirect hop. FrontMCP's secure defaults:
 
 - **External `$ref` resolution is OFF by default** — only internal `#/...` refs
-  resolve; set `loadOptions.refResolution` to opt in. A spec with external refs
+  resolve; list a protocol in `loadOptions.refResolution.allowedProtocols` to opt in
+  (the other options say only from where). A spec with external refs
   left unresolved logs one warning naming them. A `url` naming a local file
   (`./openapi.yaml`, an absolute path or a `file:` URL) is read from disk; a
   `$ref` to a file next to it needs `allowedProtocols: ['file']`.
@@ -1563,7 +1580,8 @@ however it is written (IPv4-mapped, NAT64 or 6to4 IPv6, decimal, a Unicode
 name), and `allowedHosts` admits exactly the hosts it lists: an IPv6 address
 that embeds a listed IPv4 address is not admitted. For local/internal specs (e.g.
 `http://localhost:3000/openapi.json`) set `refResolution.allowInternalIPs: true`
-(trusted environments only). See the
+(trusted environments only); it opens no `$ref`. The API that the tools call is named in
+`baseUrl`, whatever these options say. See the
 [OpenAPI adapter docs](https://frontmcp.dev/reference/adapters/openapi)
 for the full reference.
 
@@ -1745,9 +1763,11 @@ const adapter = new OpenapiAdapter({
 | Time for an `inputTransforms` function | 5 seconds                                  | None                                              |
 | Size of a tool's schema                | 25,000 nodes, then it is cut shallower     | `generateOptions.maxSchemaNodes`                  |
 | Size of all generated tools            | 10,000,000 nodes, then the start fails     | `generateOptions.maxTotalSchemaNodes`             |
+| Inputs of all tools, each once         | 500,000 parts, then the start fails        | `generateOptions.maxTotalSchemaNodes`             |
 | Polling                                | Every 60 seconds, 10 seconds for a request | `polling.intervalMs` and `polling.fetchTimeoutMs` |
 | A poll that fails                      | 3 more tries, after 1, 2 and 4 seconds     | `polling.retry`                                   |
 
+- In the inputs of all tools, a closed object (`additionalProperties: false`) counts again for each `$ref` to it that has other properties beside it, and so does each name it takes from the schemas beside it.
 - There is no limit on the number of tools. Choose operations with `generateOptions`, or use [`@frontmcp/plugin-skilled-openapi`](https://www.npmjs.com/package/@frontmcp/plugin-skilled-openapi) for an API too large to list as tools.
 - A failed request is not sent again.
 - An answer is read to its end before the tool returns it. JSON (`application/json`) is parsed, and everything else is returned as text, binary data too.

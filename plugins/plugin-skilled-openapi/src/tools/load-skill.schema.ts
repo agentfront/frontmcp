@@ -3,6 +3,9 @@ import { z } from '@frontmcp/lazy-zod';
 /** The most skills one \`load_skill\` call loads. */
 export const MAX_SKILLS_PER_LOAD = 10;
 
+/** The most characters of one answer, as JSON. */
+export const MAX_ANSWER_LENGTH = 4_000_000;
+
 export const loadSkillDescription = `Load the full instructions and executable actions of one or more skills.
 
 Pass the name the \`search_skill\` catalog shows, or a \`skillId\` from a search

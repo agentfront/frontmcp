@@ -20,7 +20,7 @@ import type FlowRegistry from '../flows/flow.registry';
 import { normalizePlugin } from '../plugin/plugin.utils';
 import type ProviderRegistry from '../provider/provider.registry';
 import type ResourceRegistry from '../resource/resource.registry';
-import { assertBearerKeysAddress, describeBearerWithoutAudience } from './auth/skill-http-auth';
+import { assertBearerKeysAddress, checkBearerAudience } from './auth/skill-http-auth';
 import FilterSkillsFlow from './flows/filter-skills.flow';
 import { registerSkillAuditWriter } from './skill-audit.helper';
 import type SkillRegistry from './skill.registry';
@@ -180,10 +180,10 @@ export async function serveSkillMethods(options: Omit<SkillScopeRegistrationOpti
   // Register HTTP flows if skillsConfig is enabled
   if (skillsConfig?.enabled) {
     assertBearerKeysAddress(skillsConfig);
+    const audienceWarning = checkBearerAudience(skillsConfig, providers.getActiveScope());
     await flowRegistry.registryFlows([LlmTxtFlow, LlmFullTxtFlow, SkillsApiFlow]);
     logger.verbose('Registered skills HTTP flows (llm.txt, llm_full.txt, /skills API)');
-    const unscoped = describeBearerWithoutAudience(skillsConfig);
-    if (unscoped) logger.warn(unscoped);
+    if (audienceWarning) logger.warn(audienceWarning);
   }
 }
 

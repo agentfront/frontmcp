@@ -2,6 +2,7 @@ import type { PostReviewAction, ReviewDecision, ReviewOptions } from '@enclave-v
 
 import type { CodeCallVmEnvironment } from '../codecall.symbol';
 import { currentKeptValueCallName } from '../kept-values/kept-value-script';
+import { SANDBOX_DEFAULTS } from '../sandbox-defaults';
 import type { CodeCallReplayedCall } from '../services/runtime/runtime.types';
 import type { ScriptToolCall } from './call-idempotency-key';
 import { isRefusedBeforeTool, markToolReached } from './call-stage';
@@ -62,10 +63,6 @@ export interface RunReplayToolLimits {
   overrides?: Record<string, number>;
 }
 
-const ENCLAVE_RAPID_ENUMERATION_THRESHOLD = 30;
-
-/** How long Enclave waits for one review hook when `review.timeoutMs` is unset. */
-const ENCLAVE_REVIEW_TIMEOUT_MS = 30_000;
 /** The longest a held answer leaves before its review hook's timeout, so Enclave never takes it for a hook that hung. */
 const MAX_HOLD_MARGIN_MS = 1000;
 
@@ -111,7 +108,7 @@ export class RunReplay {
 
   constructor(
     private readonly source?: RunReplaySource,
-    private readonly toolLimits: RunReplayToolLimits = { threshold: ENCLAVE_RAPID_ENUMERATION_THRESHOLD },
+    private readonly toolLimits: RunReplayToolLimits = { threshold: SANDBOX_DEFAULTS.rapidEnumerationThreshold },
   ) {
     for (const entry of source?.journal ?? []) this.recorded.set(entry.position - 1, entry);
   }
@@ -566,7 +563,7 @@ export async function callOrReplay(
 }
 
 /** When a held answer must go out at the latest: before Enclave's review hook, which started at `startedAt`, times out. */
-function holdDeadlineOf(startedAt: number, timeoutMs = ENCLAVE_REVIEW_TIMEOUT_MS): number {
+function holdDeadlineOf(startedAt: number, timeoutMs: number = SANDBOX_DEFAULTS.reviewTimeoutMs): number {
   return startedAt + timeoutMs - Math.min(MAX_HOLD_MARGIN_MS, Math.ceil(timeoutMs / 10));
 }
 

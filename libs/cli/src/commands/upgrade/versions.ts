@@ -1,4 +1,5 @@
 import { packageManagerCommand, spawnTool } from '../../shared/tool-command';
+import { registryRangeOf } from '../package/install-manifest';
 
 /** A failure the user can act on: the command prints the message without a stack trace and exits 1. */
 export class UpgradeError extends Error {
@@ -75,10 +76,13 @@ function compareIdentifier(left: string, right: string): number {
 
 /**
  * The version to move to: `requested` itself when it is a version, else what the npm
- * registry's dist-tag or range of that name points at (`latest` when nothing is requested).
+ * registry's dist-tag or range of that name points at (`latest` when nothing is requested). Anything else is refused.
  */
 export async function resolveTargetVersion(requested: string | undefined, lookup: VersionLookup): Promise<string> {
-  const wanted = requested?.trim() || 'latest';
+  const wanted = registryRangeOf(requested?.trim() || 'latest');
+  if (wanted === undefined) {
+    throw new UpgradeError(`"${requested}" is not a version, a version range or a dist-tag of frontmcp.`);
+  }
   if (parseVersion(wanted)) return wanted;
   const version = await lookup('frontmcp', wanted);
   if (!parseVersion(version)) {

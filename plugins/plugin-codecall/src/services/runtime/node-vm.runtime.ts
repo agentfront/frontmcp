@@ -26,10 +26,12 @@ import { getRuntimeContext } from '@frontmcp/utils';
 
 import { nodeVmEnclave } from '#node-vm-enclave';
 
+import { SANDBOX_DEFAULTS } from '../../sandbox-defaults';
 import type { NodeVmEnclaveEntry, NodeVmModule } from './node-vm-enclave.types';
 import { CodeCallRuntimeError } from './runtime.errors';
 import {
-  CODECALL_ENCLAVE_SECURITY_LEVEL,
+  FIXED_ENCLAVE_OPTIONS,
+  maxHostFunctionCallsOf,
   runOptionsOf,
   type CodeCallScriptRunner,
   type CodeCallScriptRunSpec,
@@ -52,23 +54,30 @@ export type { NodeVmEnclaveEntry, NodeVmModule } from './node-vm-enclave.types';
 /** How the runtime loads its Enclave entry point; replaced in tests. */
 export type NodeVmModuleLoader = () => Promise<NodeVmModule>;
 
-/** The Enclave options for a run spec: the CodeCall configuration this runtime has always used. */
+/**
+ * The Enclave options for a run spec. Every limit and protection is named here, so none of them is left to Enclave's
+ * own default.
+ */
 export function toEnclaveOptions(spec: CodeCallScriptRunSpec): CreateEnclaveOptions {
   const { threshold, overrides } = spec.rapidEnumeration;
   return {
-    securityLevel: CODECALL_ENCLAVE_SECURITY_LEVEL,
+    ...FIXED_ENCLAVE_OPTIONS,
+    adapter: 'vm',
+    allowBuiltins: false,
+    // The script's realm has only the globals AgentScript has.
+    realmGlobals: 'allowlist',
+    secureProxyConfig: SANDBOX_DEFAULTS.secureProxy,
     timeout: spec.timeoutMs,
-    ...(spec.memoryLimitBytes !== undefined && { memoryLimit: spec.memoryLimitBytes }),
+    // A tool call still running when the time is up has as long again to answer.
+    toolCallGraceMs: spec.timeoutMs,
+    memoryLimit: spec.memoryLimitBytes ?? SANDBOX_DEFAULTS.memoryLimitBytes,
+    maxGlobalFunctionCalls: maxHostFunctionCallsOf(spec.maxToolCalls),
     maxToolCalls: spec.maxToolCalls,
     maxIterations: spec.maxIterations,
     maxSanitizeDepth: spec.maxSanitizeDepth,
     maxSanitizeProperties: spec.maxSanitizeProperties,
     toolHandler: spec.toolHandler,
-    validate: true,
-    transform: true,
     sidecar: spec.sidecar,
-    // Error stacks name no host file, whatever stage raised them.
-    sanitizeStackTraces: true,
     // getTool, mcpLog and mcpNotify are host functions: every call goes through the enclave's
     // global-function gate (abort state, call budget, sanitized results).
     allowFunctionsInGlobals: true,
@@ -82,9 +91,15 @@ export function toEnclaveOptions(spec: CodeCallScriptRunSpec): CreateEnclaveOpti
     clock: spec.clock,
     random: spec.random,
     doubleVm: {
+      enabled: true,
+      parentTimeoutBuffer: SANDBOX_DEFAULTS.parentTimeoutBufferMs,
       parentValidation: {
-        ...(threshold !== undefined && { rapidEnumerationThreshold: threshold }),
-        ...(overrides !== undefined && { rapidEnumerationOverrides: overrides }),
+        validateOperationNames: true,
+        maxOperationsPerSecond: SANDBOX_DEFAULTS.maxOperationsPerSecond,
+        blockSuspiciousSequences: true,
+        suspiciousPatterns: [],
+        rapidEnumerationThreshold: threshold ?? SANDBOX_DEFAULTS.rapidEnumerationThreshold,
+        rapidEnumerationOverrides: overrides ?? {},
       },
     },
   };
@@ -125,7 +140,12 @@ function interpreterSandboxOf(module: NodeVmModule, specifier: string, spec: Cod
       `CodeCall vm.runtime 'node-vm' could not load ${specifier}: it exports no InterpreterAdapter here.`,
     );
   }
-  return withSequenceChecks(new module.InterpreterAdapter(), spec.rapidEnumeration);
+  return withSequenceChecks(new module.InterpreterAdapter(SANDBOX_DEFAULTS.pageInterpreter), spec.rapidEnumeration);
+}
+
+/** The options that differ in a browser build: there is no parent realm, whose checks {@link withSequenceChecks} makes. */
+function pageOptionsOf(sandboxAdapter: SandboxAdapter): Partial<CreateEnclaveOptions> {
+  return { sandboxAdapter, doubleVm: { parentValidation: {} } };
 }
 
 /**
@@ -209,7 +229,10 @@ export function createNodeVmRuntime(
         entry.sandbox === 'interpreter' ? interpreterSandboxOf(module, specifier, spec) : undefined;
       let enclave: Pick<Enclave, 'run' | 'dispose'>;
       try {
-        enclave = createEnclave(module, { ...toEnclaveOptions(spec), ...(sandboxAdapter && { sandboxAdapter }) });
+        enclave = createEnclave(module, {
+          ...toEnclaveOptions(spec),
+          ...(sandboxAdapter && pageOptionsOf(sandboxAdapter)),
+        });
       } catch (error: unknown) {
         sandboxAdapter?.dispose();
         throw error;

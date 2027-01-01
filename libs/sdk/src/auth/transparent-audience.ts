@@ -62,6 +62,21 @@ export function assertTransparentAudienceConfigured(options: TransparentAudience
   if (hosts.length) throw new TransparentAudienceRequiredError(hosts);
 }
 
+/** The allowed hosts that each could be this server's address, when they are several and no public URL is pinned. */
+export function ambiguousServerHosts(scope: ScopeEntry): string[] {
+  return ambiguousAudienceHosts(audienceConfig({}, scope));
+}
+
+/** Whether the server's configuration tells the address that {@link transparentTokenAudiences} takes without an option. */
+export function knowsServerAddress(scope: ScopeEntry): boolean {
+  return (
+    isPublicUrlPinned() ||
+    !!checkedAllowedHosts(scope)?.length ||
+    vercelAudienceUrl(scope) !== undefined ||
+    acceptsLoopbackAudience()
+  );
+}
+
 /**
  * The audiences a transparent-mode token must name: `expectedAudience`; else the server's address and the resource of
  * the endpoint it is sent to, from the pinned `FRONTMCP_PUBLIC_URL`, a request host listed in the allowed hosts when

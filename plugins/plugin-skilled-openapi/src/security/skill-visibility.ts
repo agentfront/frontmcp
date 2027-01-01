@@ -11,9 +11,9 @@
 // plugin goes through here instead, and so does every action call, so a skill
 // discovery hides can't be run by naming its actions.
 
-import type { AuthoritiesMetadata } from '@frontmcp/auth';
 import {
   filterServableSkills,
+  skillsServedTo,
   type ScopeEntry,
   type SkillAction,
   type SkillEntry,
@@ -28,6 +28,12 @@ type CallerAuthInfo = Parameters<AuthorityGuard['check']>[0]['authInfo'];
 
 /** The part of a scope that decides which skills the current caller may see. */
 export type SkillFilterScope = Pick<ScopeEntry, 'skills' | 'runFlowForOutput'>;
+
+/**
+ * What a skill is shown for. A list asks before there are arguments, so a rule that leaves out a value of them hides
+ * nothing there, as in `skills/list`. `load_skill` needs the rule to hold as it is, as `skills/load` does.
+ */
+type ShownFor = Parameters<typeof skillsServedTo>[3];
 
 /** The listings of an operation that count for the caller: those whose skill the `skills:filter` flow shows them. */
 export type VisibleListings = (listings: readonly HiddenOpEntry[]) => Promise<HiddenOpEntry[]>;
@@ -119,16 +125,31 @@ export class SkillVisibility {
   }
 
   /**
-   * Keep the items whose skill the caller may see: the bundle skill's rule, the
-   * `skills:filter` flow and the server's `@Skill({ authorities })` rule. An item
-   * whose id names no registered skill (an external skill) is judged by the bundle
-   * rule alone, as the SDK's own surfaces keep such results.
+   * Keep the items whose skill a list may show the caller: the bundle skill's rule, the
+   * `skills:filter` flow, the server's `@Skill({ authorities })` rule and the apps
+   * the caller's token was granted. An item whose id names no registered skill (an
+   * external skill) is judged by the bundle rule alone, as the SDK's own surfaces
+   * keep such results.
    */
   async filterVisible<T>(items: readonly T[], idOf: (item: T) => string): Promise<T[]> {
+    return this.itemsShownFor('list', items, idOf);
+  }
+
+  /** The registered skills a list may show the caller, in their order (see {@link filterVisible}). */
+  async filterVisibleEntries<T extends SkillEntry>(entries: readonly T[]): Promise<T[]> {
+    return this.entriesShownFor('list', entries);
+  }
+
+  /** Whether the caller may load the skill named by `skillId`: as {@link filterVisible}, with a rule that holds as it is. */
+  async isVisible(skillId: string): Promise<boolean> {
+    return (await this.itemsShownFor('load', [skillId], (id) => id)).length === 1;
+  }
+
+  private async itemsShownFor<T>(shownFor: ShownFor, items: readonly T[], idOf: (item: T) => string): Promise<T[]> {
     if (items.length === 0) return [];
     const entries = items.map((item) => this.resolveEntry(idOf(item)));
     const registered = [...new Set(entries.filter((entry): entry is SkillEntry => entry !== undefined))];
-    const visibleEntries = new Set<SkillEntry>(await this.filterVisibleEntries(registered));
+    const visibleEntries = new Set<SkillEntry>(await this.entriesShownFor(shownFor, registered));
 
     const visible: T[] = [];
     for (const [index, item] of items.entries()) {
@@ -139,22 +160,16 @@ export class SkillVisibility {
     return visible;
   }
 
-  /** The registered skills the caller may see, in their order (see {@link filterVisible}). */
-  async filterVisibleEntries<T extends SkillEntry>(entries: readonly T[]): Promise<T[]> {
+  private async entriesShownFor<T extends SkillEntry>(shownFor: ShownFor, entries: readonly T[]): Promise<T[]> {
     if (entries.length === 0) return [];
-    const servable = new Set<SkillEntry>(await filterServableSkills(this.deps.scope, entries));
+    const { scope } = this.deps;
+    const servable = await filterServableSkills(scope, entries);
     const visible: T[] = [];
-    for (const entry of entries) {
-      if (!servable.has(entry) || !(await this.passesSkillAuthorities(entry))) continue;
+    for (const entry of await skillsServedTo(scope, servable, this.authInfo, shownFor)) {
       if (!(await this.passesBundleSkillRule(entry.metadata.id ?? entry.name))) continue;
       visible.push(entry);
     }
     return visible;
-  }
-
-  /** Whether the caller may see the skill named by `skillId` (see {@link filterVisible}). */
-  async isVisible(skillId: string): Promise<boolean> {
-    return (await this.filterVisible([skillId], (id) => id)).length === 1;
   }
 
   /**
@@ -178,23 +193,6 @@ export class SkillVisibility {
       if (allowed) visible.push(action);
     }
     return visible;
-  }
-
-  /** The server's `@Skill({ authorities })` rule, evaluated as the SDK's skill surfaces do: a rule that nothing can check admits no one. */
-  private async passesSkillAuthorities(entry: SkillEntry): Promise<boolean> {
-    const { authoritiesEngine: engine, authoritiesContextBuilder: contextBuilder } = this.deps.scope;
-    const authorities = (entry.metadata as unknown as Record<string, unknown>)['authorities'];
-    if (!authorities) return true;
-    if (!engine || !contextBuilder) return false;
-    try {
-      const result = await engine.evaluate(
-        authorities as AuthoritiesMetadata,
-        contextBuilder.build(this.authInfo as Record<string, unknown>),
-      );
-      return result.granted;
-    } catch {
-      return false;
-    }
   }
 
   private resolveEntry(id: string): SkillEntry | undefined {

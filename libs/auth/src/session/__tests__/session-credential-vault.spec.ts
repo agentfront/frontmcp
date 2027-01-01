@@ -10,15 +10,17 @@
  *   - stage → commit flushes accumulated credentials; commit refuses on a
  *     subject mismatch
  *   - the key SET behavior (list / remove / de-dup)
+ *   - a record carries the storage key it was written for, also one of an earlier version once it is read
  *
  * No PII — synthetic subjects and secrets only.
  */
 
-import { MemoryStorageAdapter } from '@frontmcp/utils';
+import { MemoryStorageAdapter, StorageNotSupportedError } from '@frontmcp/utils';
 
 import { CredentialStorageError } from '../../errors/auth-internal.errors';
 import { SessionCredentialVault } from '../session-credential-vault';
 import { createSessionCredentialVault } from '../session-credential-vault.factory';
+import { VaultEncryption } from '../vault-encryption';
 
 const PEPPER = 'test-vault-pepper-fixed-32-bytes-min';
 
@@ -119,6 +121,81 @@ describe('SessionCredentialVault', () => {
       await adapter.set(`mcp:cred:idx:${sub}`, 'some-other-vault-id');
       // The data key for the new vaultId doesn't exist → undefined (not a throw).
       expect(await vault.get(sub, 'acme')).toBeUndefined();
+    });
+  });
+
+  describe('the storage key of a record', () => {
+    const sub = 'user-alpha';
+    const encryption = new VaultEncryption({ pepper: PEPPER, hkdfInfo: 'frontmcp-session-credential-vault-v1' });
+    const aesKeyOf = (vaultId: string) => encryption.deriveKey({ jti: vaultId, vaultKey: vaultId, sub, iat: 0 });
+
+    /** What the record at `storageKey` encrypts. */
+    async function contentOf(vaultId: string, storageKey: string): Promise<Record<string, unknown>> {
+      const { enc } = JSON.parse((await adapter.get(storageKey)) ?? '');
+      return encryption.decryptObject(enc, await aesKeyOf(vaultId));
+    }
+
+    /** Write a record without its storage key, as an earlier version does. */
+    async function writeEarlierRecord(vaultId: string, storageKey: string, ttlSeconds?: number): Promise<string> {
+      const enc = await encryption.encryptObject({ secret: 'sk-1' }, await aesKeyOf(vaultId));
+      const raw = JSON.stringify({ enc, fromSignIn: true });
+      await adapter.set(storageKey, raw, ttlSeconds === undefined ? undefined : { ttlSeconds });
+      return raw;
+    }
+
+    it('is encrypted in the record, and not part of the credential', async () => {
+      const vaultId = await vault.rotateVault(sub);
+      await vault.store(sub, vaultId, 'crm', { secret: 'sk-1' });
+
+      const storageKey = `mcp:cred:data:${sub}:${vaultId}:crm`;
+      expect(await contentOf(vaultId, storageKey)).toEqual({ storageKey, secret: 'sk-1' });
+      expect(await vault.get(sub, 'crm')).toEqual({ secret: 'sk-1' });
+    });
+
+    it('is the key the credential has after the sign-in, for a staged one', async () => {
+      const vaultId = await vault.stage('pending-1', sub, [{ key: 'crm', secret: 'sk-1' }]);
+      await vault.commit('pending-1', sub);
+
+      const storageKey = `mcp:cred:data:${sub}:${vaultId}:crm`;
+      expect(await contentOf(vaultId, storageKey)).toEqual({ storageKey, secret: 'sk-1' });
+    });
+
+    it('is the only one the record is read under', async () => {
+      const vaultId = await vault.rotateVault(sub);
+      await vault.store(sub, vaultId, 'crm', { secret: 'sk-1' });
+      const prefix = `mcp:cred:data:${sub}:${vaultId}`;
+      await adapter.set(`${prefix}:mail`, (await adapter.get(`${prefix}:crm`)) ?? '');
+
+      expect(await vault.get(sub, 'mail')).toBeUndefined();
+      expect(await vault.get(sub, 'crm')).toEqual({ secret: 'sk-1' });
+    });
+
+    it('is added to a record of an earlier version when it is read, for the time it has left', async () => {
+      const vaultId = await vault.rotateVault(sub);
+      const storageKey = `mcp:cred:data:${sub}:${vaultId}:crm`;
+      await writeEarlierRecord(vaultId, storageKey, 600);
+
+      expect(await vault.get(sub, 'crm')).toEqual({ secret: 'sk-1' });
+
+      expect(await contentOf(vaultId, storageKey)).toEqual({ storageKey, secret: 'sk-1' });
+      expect(JSON.parse((await adapter.get(storageKey)) ?? '')).toMatchObject({ fromSignIn: true });
+      const ttlSeconds = await adapter.ttl(storageKey);
+      expect(ttlSeconds).toBeGreaterThan(0);
+      expect(ttlSeconds).toBeLessThanOrEqual(600);
+      expect(await vault.get(sub, 'crm')).toEqual({ secret: 'sk-1' });
+    });
+
+    it.each([
+      ['has no compare-and-set', new StorageNotSupportedError('setIfEquals', 'this storage adapter')],
+      ['fails to write', new Error('storage down')],
+    ])('leaves a record of an earlier version readable on a store that %s', async (_name, error) => {
+      const vaultId = await vault.rotateVault(sub);
+      const storageKey = `mcp:cred:data:${sub}:${vaultId}:crm`;
+      const raw = await writeEarlierRecord(vaultId, storageKey);
+      jest.spyOn(adapter, 'setIfEquals').mockRejectedValue(error);
+
+      expect(await vault.get(sub, 'crm')).toEqual({ secret: 'sk-1' });
+      expect(await adapter.get(storageKey)).toBe(raw);
     });
   });
 

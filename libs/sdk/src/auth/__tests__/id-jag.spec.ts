@@ -920,13 +920,13 @@ describe('the issuer an assertion names', () => {
     });
   });
 
-  it('with only allowed hosts, takes an ID-JAG sent on a listed Host and refuses one on another', async () => {
+  it('with only allowed hosts, takes an ID-JAG sent on a listed Host and does not answer on another', async () => {
     process.env['FRONTMCP_ALLOWED_HOSTS'] = HOST;
     const server = await serverWith({ local: undefined });
 
     expect((await redeem(server, await idJag())).status).toBe(200);
     const unlisted = await redeem(server, await idJag({ aud: 'http://other.example' }), {}, {}, 'other.example');
-    expect(unlisted.body['error']).toBe('invalid_grant');
+    expect(unlisted).toEqual({ status: 403, body: { error: 'Forbidden', message: 'Invalid Host header' } });
   });
 
   it('with only allowed hosts, matches a Host an IP address is listed as, spelled out in full or in short', async () => {
@@ -942,20 +942,16 @@ describe('the issuer an assertion names', () => {
     expect(issued.status).toBe(200);
   });
 
-  it('with only allowed hosts, advertises the ID-JAG profile on a listed Host and not on another', async () => {
+  it('with only allowed hosts, advertises the ID-JAG profile on a listed Host and does not answer on another', async () => {
     process.env['FRONTMCP_ALLOWED_HOSTS'] = HOST;
     const server = await serverWith({ local: undefined });
     const discovery = '/.well-known/oauth-authorization-server';
 
     const listed = (await (await httpGet(server.handler, discovery, HOST)).json()) as Record<string, unknown>;
-    const unlisted = (await (await httpGet(server.handler, discovery, 'other.example')).json()) as Record<
-      string,
-      unknown
-    >;
+    const unlisted = await httpGet(server.handler, discovery, 'other.example');
 
     expect(listed['grant_types_supported']).toContain(JWT_BEARER_GRANT_TYPE);
     expect(listed['authorization_grant_profiles_supported']).toEqual([ID_JAG_GRANT_PROFILE]);
-    expect(unlisted['grant_types_supported']).not.toContain(JWT_BEARER_GRANT_TYPE);
-    expect(unlisted).not.toHaveProperty('authorization_grant_profiles_supported');
+    expect(unlisted.status).toBe(403);
   });
 });

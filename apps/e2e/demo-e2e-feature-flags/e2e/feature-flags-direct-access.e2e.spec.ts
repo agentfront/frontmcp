@@ -76,5 +76,54 @@ test.describe('Feature Flags Direct Access E2E (GHSA-gf7p-j3hr-h5h4)', () => {
       expect(content).toBeSuccessful();
       expect(content).toHaveTextContent('accessible');
     });
+
+    test('is subscribed to', async ({ mcp }) => {
+      const answer = await mcp.raw.request({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'resources/subscribe',
+        params: { uri: 'flags://status' },
+      });
+
+      expect(answer.error).toBeUndefined();
+    });
+  });
+
+  test.describe('Subscription to a disabled resource', () => {
+    for (const uri of ['flags://hidden-report', 'flags://hidden-report/42']) {
+      test(`answers FEATURE_FLAG_DISABLED for ${uri}`, async ({ mcp }) => {
+        const answer = await mcp.raw.request({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'resources/subscribe',
+          params: { uri },
+        });
+
+        expect(answer.error?.data).toMatchObject({ code: 'FEATURE_FLAG_DISABLED' });
+      });
+    }
+  });
+
+  test.describe('The page of a tool', () => {
+    test('is read while the flag of its tool is on', async ({ mcp }) => {
+      const content = await mcp.resources.read('ui://widget/usage-chart.html');
+
+      expect(content).toBeSuccessful();
+      expect(JSON.stringify(content.raw)).toContain('usage-chart');
+    });
+
+    test('is not found while the flag is off, as the page of an unknown tool', async ({ mcp }) => {
+      const flagged = await mcp.resources.read('ui://widget/forecast-chart.html');
+      const unknown = await mcp.resources.read('ui://widget/unknown-chart.html');
+
+      expect(flagged.error?.data).toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
+      expect(unknown.error?.data).toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
+    });
+
+    test('has no route while the flag is off', async ({ server }) => {
+      const response = await fetch(`${server.info.baseUrl}/widgets/forecast-chart`);
+
+      expect(response.status).toBe(404);
+    });
   });
 });

@@ -10,7 +10,7 @@ import { parseTraceContext, type TraceContext } from './trace-context';
 
 /** Where the client IP may legitimately come from, beyond the headers. */
 export interface ClientIpOptions {
-  /** Socket peer address, e.g. `req.socket.remoteAddress`. The only unforgeable source. */
+  /** The address of the socket's peer (`peerAddressOf()`). The only unforgeable source. */
   peerAddress?: string;
   /** Overrides the `FRONTMCP_TRUST_PROXY` environment default. */
   trustProxy?: boolean;

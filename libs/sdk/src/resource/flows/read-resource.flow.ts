@@ -43,6 +43,7 @@ import { shortenZodMessage } from '../../errors/validation-issues';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
 import { hooksBoundTo } from '../../hooks/hooks.utils';
+import { errorMessageForLog, requestTextForLog } from '../../logger/request-text';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
 import type { Scope } from '../../scope';
 import { assertEntryEnabled, switchesOf } from '../../surface';
@@ -257,7 +258,7 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
 
     const { uri } = this.state.required.input;
     // The caller's URI, kept on one line wherever it is logged
-    const loggedUri = escapeControlCharacters(uri);
+    const loggedUri = escapeControlCharacters(requestTextForLog(uri));
     this.logger.verbose(`findResource: looking for resource with URI "${loggedUri}"`);
 
     if (isUIResourceUri(uri) && (await this.resolveToolWidget(uri))) {
@@ -298,7 +299,7 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
   /** Settle the resource this read gets, as `findResource` does: its `availableWhen` checked, the hook owner set. */
   private settleResource(resource: ResourceEntry, params: Record<string, string> = {}): void {
     const { uri } = this;
-    const loggedUri = escapeControlCharacters(uri);
+    const loggedUri = escapeControlCharacters(requestTextForLog(uri));
     // `availableWhen` gates reads by URI, not only the listings: a surface the resource isn't offered
     // on answers like an unknown URI, and a process-wide axis answers EntryUnavailableError.
     const { availableWhen } = resource.metadata;
@@ -348,7 +349,9 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
     const serverUrl = this.tryGetContext()?.metadata.serverUrl ?? getPinnedPublicUrl();
     const uiResult = handleUIResourceRead(uri, toolUI, platformType, serverUrl);
     if (uiResult.error || !uiResult.result) {
-      this.logger.warn(`findResource: UI resource error - ${escapeControlCharacters(uiResult.error ?? 'no result')}`);
+      this.logger.warn(
+        `findResource: UI resource error - ${escapeControlCharacters(errorMessageForLog(uiResult.error ?? 'no result'))}`,
+      );
       throw new ResourceNotFoundError(uri);
     }
 

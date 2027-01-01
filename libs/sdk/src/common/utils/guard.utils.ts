@@ -10,6 +10,8 @@ import {
   type SemaphoreTicket,
 } from '@frontmcp/guard';
 
+import { runningHttpRequest } from '../../context/frontmcp-context-storage';
+import { cameOverUnixSocket } from '../../context/unix-socket-peer';
 import type { ScopeEntry } from '../entries/scope.entry';
 import { FlowControl } from '../interfaces/flow.interface';
 import { httpRespond, type HttpOutput } from '../schemas/http-output.schema';
@@ -25,7 +27,9 @@ export function enforceIpFilter(
   clientIp: string | undefined,
   buildRejection: () => HttpOutput = () => httpRespond.forbidden({ body: { ...IP_FILTER_REJECTION_BODY } }),
 ): void {
-  const result = scope.rateLimitManager?.checkIpFilter(clientIp);
+  const result = scope.rateLimitManager?.checkIpFilter(clientIp, {
+    unixSocket: cameOverUnixSocket(runningHttpRequest()),
+  });
   if (!result || result.allowed) return;
 
   scope.logger.warn('request rejected by ipFilter', { reason: result.reason, hasClientIp: clientIp !== undefined });

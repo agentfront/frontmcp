@@ -21,6 +21,7 @@ jest.mock('@frontmcp/plugin-result-handles', () => ({ resultOwnerOf: () => ({}),
 
 jest.mock('@frontmcp/sdk', () => ({
   authoritiesHiding: jest.requireActual('@frontmcp/sdk').authoritiesHiding,
+  isListedByAuthorities: jest.requireActual('@frontmcp/sdk').isListedByAuthorities,
   // Names are found, and tools for the app page only told apart, as the SDK does it
   lookupTool: jest.requireActual('@frontmcp/sdk').lookupTool,
   isAppOnlyTool: jest.requireActual('@frontmcp/sdk').isAppOnlyTool,

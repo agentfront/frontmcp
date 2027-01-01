@@ -43,7 +43,7 @@ Create a class extending `SkillContext` and decorate it with `@Skill`. The decor
 | `parameters`        | `SkillParameter[]`                              | No       | Customization parameters for the skill                         |
 | `examples`          | `SkillExample[]`                                | No       | Usage scenarios and expected outcomes                          |
 | `tags`              | `string[]`                                      | No       | Categorization tags for discovery                              |
-| `visibility`        | `'mcp' \| 'http' \| 'both'`                     | No       | Where the skill is discoverable (default: `'both'`)            |
+| `visibility`        | `'mcp' \| 'http' \| 'both'`                     | No       | Where the skill is served, by name too (default: `'both'`)     |
 | `hideFromDiscovery` | `boolean`                                       | No       | Register but hide from listing endpoints (default: `false`)    |
 | `priority`          | `number`                                        | No       | Search ranking weight; higher = earlier (default: `0`)         |
 | `toolValidation`    | `'strict' \| 'warn' \| 'ignore'`                | No       | Behavior when referenced tools are missing (default: `'warn'`) |
@@ -480,7 +480,7 @@ nothing about the decorator changes.
 
 ## HTTP Discovery
 
-When skills have `visibility` set to `'http'` or `'both'`, they are discoverable via HTTP endpoints.
+When skills have `visibility` set to `'http'` or `'both'`, they are discoverable via HTTP endpoints. A skill with `'http'` is not served over MCP, not by its name or `skill://` URI either, and one with `'mcp'` is a 404 on the HTTP endpoints. A skill of an external provider follows its `visibility` and `availableWhen` the same way.
 
 ### /llm.txt
 

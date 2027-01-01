@@ -1,3 +1,4 @@
+import { requestTextForLog } from '../../logger/request-text';
 import { answerContextOf, protocolErrorOf } from './mcp-error.utils';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { withMcpSurface } from './mcp-surface';
@@ -18,7 +19,7 @@ export default function resourcesDirectoryReadRequestHandler({
     requestSchema: ResourcesDirectoryReadRequestSchema,
     responseSchema: ResourcesDirectoryReadResultSchema,
     handler: async (request: ResourcesDirectoryReadRequest, ctx) => {
-      logger.verbose(`resources/directory/read: ${request.params.uri}`);
+      logger.verbose(`resources/directory/read: ${requestTextForLog(request.params.uri)}`);
       try {
         return await scope.runFlowForOutput('resources:read-directory', {
           request,

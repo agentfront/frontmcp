@@ -92,6 +92,24 @@ describe('Unix Socket Transport E2E', () => {
     await waitForSocket(socketPath);
   }
 
+  // ─── IP filter ─────────────────────────────────────────────────────────────
+
+  describe('IP filter', () => {
+    const discovery = { path: '/.well-known/oauth-protected-resource' };
+
+    it('serves the processes on the socket whatever addresses the deny list names', async () => {
+      await startServer({ throttle: { enabled: true, ipFilter: { denyList: ['0.0.0.0/0', '::/0'] } } });
+
+      expect((await httpOverSocket(socketPath, discovery)).statusCode).toBe(200);
+    });
+
+    it('refuses them with defaultAction deny', async () => {
+      await startServer({ throttle: { enabled: true, ipFilter: { defaultAction: 'deny' } } });
+
+      expect((await httpOverSocket(socketPath, discovery)).statusCode).toBe(403);
+    });
+  });
+
   // ─── Socket Lifecycle ──────────────────────────────────────────────────────
 
   describe('Socket Lifecycle', () => {

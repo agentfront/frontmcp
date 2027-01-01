@@ -1,4 +1,5 @@
 // file: libs/plugins/src/codecall/utils/build-tool-namespaces.ts
+import { normalizeToolNamespaces } from '@enclave-vm/ast';
 
 /**
  * Identifier pattern matching valid JavaScript identifiers. Used to guard
@@ -43,6 +44,9 @@ const RESERVED_NAMESPACES: ReadonlySet<string> = new Set([
   'Date',
   'Error',
   'RegExp',
+  'BigInt',
+  'ArrayBuffer',
+  'DataView',
   'globalThis',
   'global',
   'window',
@@ -78,7 +82,7 @@ export type ToolNamespaces = Record<string, ToolNamespace>;
 export type NamespaceSkipReason =
   | 'no-namespace-prefix' // tool name has no `.`
   | 'invalid-identifier' // prefix or suffix is not a JS identifier
-  | 'reserved-namespace' // prefix shadows a global / intrinsic, or is a word AgentScript refuses
+  | 'reserved-namespace' // prefix shadows a global / intrinsic, or is a name the sandbox refuses
   | 'prototype-key' // prefix or suffix would reach a JavaScript prototype
   | 'unsupported-name' // the sandbox cannot bind it: a method AgentScript refuses, or a tool name it can't carry
   | 'duplicate-method'; // another tool already mapped to the same {ns}.{method}
@@ -91,82 +95,30 @@ export interface BuildToolNamespacesResult {
 }
 
 /**
- * Words a namespace cannot be bound to inside the sandbox: JavaScript reserved words (a
- * `const` of one is a syntax error), AgentScript's own globals (a binding would shadow
- * them for the script), and identifiers the AgentScript validator refuses anywhere (a
- * binding would make every script that uses the namespace fail validation).
+ * Whether the sandbox binds `ns.method` to `toolName`. It is asked about each binding by its own rule, since it refuses
+ * the whole `toolNamespaces` of a script over one it doesn't take: a reserved word, a name AgentScript refuses, one the
+ * language calls by itself (`then`, `toString`), or a tool name it can't carry.
  */
-const UNBINDABLE_NAMESPACES: ReadonlySet<string> = new Set(
-  [
-    // Reserved words and strict-mode restricted bindings
-    'break case catch class const continue debugger default delete do else enum export extends finally for',
-    'function if import in instanceof new return super switch this throw try typeof var void while with yield',
-    'let static implements interface package private protected public await eval arguments NaN Infinity',
-    // AgentScript globals
-    'parallel isNaN isFinite parseInt parseFloat encodeURI encodeURIComponent decodeURI decodeURIComponent',
-    // Identifiers the AgentScript validator refuses
-    'process require module exports Buffer Function AsyncFunction GeneratorFunction Reflect Proxy TypeError',
-    'ReferenceError SyntaxError RangeError URIError EvalError AggregateError fetch XMLHttpRequest WebSocket',
-    'localStorage sessionStorage indexedDB crypto performance structuredClone AbortController AbortSignal',
-    'MessageChannel MessagePort BroadcastChannel TextEncoder TextDecoder Intl setTimeout setInterval',
-    'setImmediate clearTimeout clearInterval clearImmediate queueMicrotask WebAssembly Worker SharedWorker',
-    'ServiceWorker WeakRef FinalizationRegistry BigInt Atomics SharedArrayBuffer ArrayBuffer DataView',
-    'importScripts ShadowRealm Iterator AsyncIterator',
-  ]
-    .join(' ')
-    .split(' '),
-);
+function isTakenBySandbox(ns: string, method: string, toolName: string): boolean {
+  try {
+    normalizeToolNamespaces({ [ns]: { [method]: toolName } });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
-/**
- * Property names the AgentScript validator refuses (`mail.fetch` fails validation as
- * `DISALLOWED_IDENTIFIER`), so a method with one could never be called, and the sandbox refuses to
- * bind it. `callTool('mail.fetch', …)` still reaches the tool.
- */
-const UNCALLABLE_METHODS: ReadonlySet<string> = new Set(
-  [
-    'process require module exports Buffer eval Function AsyncFunction GeneratorFunction arguments RegExp',
-    'Promise Symbol Proxy Reflect Error TypeError ReferenceError SyntaxError RangeError URIError EvalError',
-    'AggregateError fetch XMLHttpRequest WebSocket localStorage sessionStorage indexedDB crypto performance',
-    'structuredClone AbortController AbortSignal MessageChannel MessagePort BroadcastChannel TextEncoder',
-    'TextDecoder Intl setTimeout setInterval setImmediate clearTimeout clearInterval clearImmediate',
-    'queueMicrotask WebAssembly Worker SharedWorker ServiceWorker WeakMap WeakSet WeakRef FinalizationRegistry',
-    'Map Set Atomics SharedArrayBuffer importScripts ShadowRealm Iterator AsyncIterator',
-  ]
-    .join(' ')
-    .split(' '),
-);
-
-/**
- * Tool names the sandbox can bind to a namespace method: letters, digits, `:`, `.`, `_` and `-`,
- * starting with a letter, at most 256 characters (`@enclave-vm/core` refuses the whole
- * `toolNamespaces` configuration otherwise, which would fail every script).
- */
-const SANDBOX_TOOL_NAME_RE = /^[a-zA-Z][a-zA-Z0-9:._-]*$/;
-const MAX_SANDBOX_TOOL_NAME_LENGTH = 256;
+/** Whether a script may have a namespace of this name: the sandbox binds it, and no object has a property of the name. */
+const isNamespaceName = (ns: string) => !(ns in Object.prototype) && isTakenBySandbox(ns, 'run', 'tool');
 
 /** Whether a namespace name can be bound in the sandbox, next to globals named `reservedGlobals`. */
 function isBindableNamespace(ns: string, reservedGlobals: ReadonlySet<string>): boolean {
-  return (
-    IDENT_RE.test(ns) &&
-    !PROTOTYPE_KEYS.has(ns) &&
-    !ns.startsWith('__') &&
-    !RESERVED_NAMESPACES.has(ns) &&
-    !UNBINDABLE_NAMESPACES.has(ns) &&
-    !reservedGlobals.has(ns)
-  );
+  return !PROTOTYPE_KEYS.has(ns) && !RESERVED_NAMESPACES.has(ns) && !reservedGlobals.has(ns) && isNamespaceName(ns);
 }
 
 /** Whether `ns.method` can be bound to `toolName` in the sandbox. */
 function isBindableMethod(ns: string, method: string, toolName: string): boolean {
-  return (
-    IDENT_RE.test(method) &&
-    !PROTOTYPE_KEYS.has(method) &&
-    !method.startsWith('__') &&
-    !UNCALLABLE_METHODS.has(method) &&
-    toolName === `${ns}.${method}` &&
-    toolName.length <= MAX_SANDBOX_TOOL_NAME_LENGTH &&
-    SANDBOX_TOOL_NAME_RE.test(toolName)
-  );
+  return !PROTOTYPE_KEYS.has(method) && toolName === `${ns}.${method}` && isTakenBySandbox(ns, method, toolName);
 }
 
 /**
@@ -175,12 +127,13 @@ function isBindableMethod(ns: string, method: string, toolName: string): boolean
  *
  * - Tools whose name has no `.` are skipped (still callable via `callTool`).
  * - Tools whose prefix or suffix is not a valid JS identifier are skipped.
- * - Tools whose prefix collides with a reserved global or word are skipped.
+ * - Tools whose prefix collides with a reserved global or word, or with a property every object has
+ *   (`hasOwnProperty`), are skipped.
  * - Tools whose prefix or suffix is a prototype key (`__proto__`, `constructor`,
  *   `prototype`) are skipped.
- * - Methods AgentScript refuses as property names (`fetch`, `Map`, `__x`), and tool names the
- *   sandbox can't carry (outside letters, digits, `:`, `.`, `_` and `-`, or not starting with a
- *   letter), are skipped.
+ * - Methods the sandbox doesn't bind (`fetch`, `Map`, `__x`, `then`, `toString`), and tool names it
+ *   can't carry (outside letters, digits, `:`, `.`, `_` and `-`, or not starting with a letter),
+ *   are skipped.
  * - First registration wins on duplicate `{ns}.{method}` (subsequent are reported as skipped).
  *
  * The result is plain data (method → tool name), handed to the sandbox as its `toolNamespaces`
@@ -222,7 +175,7 @@ export function buildToolNamespaces(tools: ReadonlyArray<NamespaceableTool>): Bu
       continue;
     }
 
-    if (RESERVED_NAMESPACES.has(ns) || UNBINDABLE_NAMESPACES.has(ns) || ns.startsWith('__')) {
+    if (RESERVED_NAMESPACES.has(ns) || !isNamespaceName(ns)) {
       skipped.push({ name, reason: 'reserved-namespace' });
       continue;
     }

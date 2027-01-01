@@ -70,6 +70,8 @@ export interface RelayedHttpRequest {
   encrypted?: boolean;
   /** Socket peer address of the client on the receiving node. */
   peerAddress?: string;
+  /** Whether the client is a process on the receiving node's Unix socket, which has no address. */
+  unixSocket?: boolean;
 }
 
 /** An HTTP request for a session the receiving node owns. */

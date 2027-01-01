@@ -148,7 +148,8 @@ export default class LoadSkillFlow extends FlowBase<typeof name> {
       const entry =
         resolveEntry(skillId, result.skill.id) ??
         (await import('../skill-external-entry.js')).externalSkillEntry(this.scope, result.skill);
-      if (!(await isSkillServable(this.scope, entry, ctx))) {
+      // One for the HTTP endpoints only is no skill here, as in `skills/list` and `skills/get`
+      if (entry.metadata.visibility === 'http' || !(await isSkillServable(this.scope, entry, ctx))) {
         warnings.push(`Skill "${skillId}" not found`);
         continue;
       }

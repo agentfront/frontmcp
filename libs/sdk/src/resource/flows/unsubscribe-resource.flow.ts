@@ -5,6 +5,7 @@ import { EmptyResultSchema, UnsubscribeRequestSchema } from '@frontmcp/protocol'
 
 import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
 import { InvalidInputError, InvalidMethodError } from '../../errors';
+import { requestTextForLog } from '../../logger/request-text';
 import { mcpRequestConnection, mcpRequestSessionId } from '../../transport/mcp-handlers/mcp-surface';
 
 const inputSchema = z.object({
@@ -96,9 +97,9 @@ export default class UnsubscribeResourceFlow extends FlowBase<typeof name> {
     const wasSubscribed = this.scope.notifications.unsubscribeResource(sessionId, uri, connection);
 
     if (wasSubscribed) {
-      this.logger.info(`unsubscribe: session unsubscribed from resource ${uri}`);
+      this.logger.info(`unsubscribe: session unsubscribed from resource ${requestTextForLog(uri)}`);
     } else {
-      this.logger.verbose(`unsubscribe: session was not subscribed to resource ${uri}`);
+      this.logger.verbose(`unsubscribe: session was not subscribed to resource ${requestTextForLog(uri)}`);
     }
 
     this.logger.verbose('unsubscribe:done');

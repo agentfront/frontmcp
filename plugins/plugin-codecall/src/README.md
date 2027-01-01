@@ -406,27 +406,27 @@ export interface CodeCallOptions {
     enabled: boolean;
 
     /**
-     * Maximum total size of all stored references (bytes).
-     * @default 10MB
+     * Maximum total size of all stored references (bytes). Tool calls receive at most twice this for references.
+     * @default 16777216 (16 MiB)
      */
     maxTotalSize?: number;
 
     /**
-     * Maximum size of a single reference (bytes).
-     * @default 1MB
+     * Maximum size of a single reference (bytes), at most maxTotalSize.
+     * @default 4194304 (4 MiB)
      */
     maxReferenceSize?: number;
 
     /**
-     * Minimum string size to extract to sidecar (bytes).
-     * Strings smaller than this stay inline.
-     * @default 1024
+     * Minimum string size to extract to sidecar (bytes), at most maxReferenceSize.
+     * Strings smaller than this stay inline, where the script reads them.
+     * @default 1048576 (1 MiB)
      */
     extractionThreshold?: number;
 
     /**
-     * Maximum size when resolving references (bytes).
-     * @default 5MB
+     * Maximum size when resolving the references of one tool call (bytes).
+     * @default 8388608 (8 MiB)
      */
     maxResolvedSize?: number;
 
@@ -439,7 +439,7 @@ export interface CodeCallOptions {
     allowComposites?: boolean;
 
     /**
-     * Maximum script length when sidecar is disabled (bytes).
+     * Maximum script length when sidecar is disabled (characters).
      * If the script exceeds this length and sidecar is disabled,
      * execution fails with ScriptTooLargeError.
      * Set to null to disable the length check.
@@ -491,25 +491,25 @@ The **sidecar** feature enables CodeCall to handle large tool responses without 
 ```
 ┌────────────────────────────────────────────────────────────────┐
 │  Tool returns large data                                       │
-│  { data: "...1MB of text..." }                                 │
+│  "...1MB of text..."                                           │
 └────────────────────────────────────────────────────────────────┘
                               │
                               ▼
 ┌────────────────────────────────────────────────────────────────┐
-│  Sidecar extracts large strings                                │
+│  Sidecar extracts it: a result that is one large string        │
 │  "__ref_abc123" ← stored separately                            │
 └────────────────────────────────────────────────────────────────┘
                               │
                               ▼
 ┌────────────────────────────────────────────────────────────────┐
 │  Script receives reference token                               │
-│  const response = { data: "__ref_abc123" }                     │
+│  const doc = "__ref_abc123"                                    │
 └────────────────────────────────────────────────────────────────┘
                               │
                               ▼
 ┌────────────────────────────────────────────────────────────────┐
-│  On property access, reference is resolved                     │
-│  response.data.length → resolves to actual data                │
+│  Passed to a tool, the reference is resolved                   │
+│  callTool('docs.save', { doc }) → the tool gets the text       │
 └────────────────────────────────────────────────────────────────┘
 ```
 
@@ -548,16 +548,16 @@ If a script exceeds this limit, execution fails with `ScriptTooLargeError`:
 
 Set `maxScriptLengthWhenDisabled: null` to disable the length check entirely (not recommended for untrusted code).
 
-### Security: allowComposites
+### allowComposites
 
 The `allowComposites` option controls whether reference tokens can be concatenated with strings:
 
 ```ts
-// When allowComposites: false (default, secure)
-const result = ref + '_suffix'; // BLOCKED - prevents prototype pollution attacks
+// When allowComposites: false (default)
+const result = ref + '_suffix'; // fails: a reference can't be joined
 
-// When allowComposites: true (less secure)
-const result = ref + '_suffix'; // ALLOWED - use with caution
+// When allowComposites: true
+const result = ref + '_suffix'; // a tool that gets `result` receives the joined text
 ```
 
 Keep `allowComposites: false` unless you specifically need string concatenation with large data.

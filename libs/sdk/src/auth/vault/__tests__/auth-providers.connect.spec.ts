@@ -190,7 +190,7 @@ function remoteMode(extra: Partial<AuthConfig> = {}): AuthConfig {
 function remoteTokenFor(server: TestFetchServer): (sub: string) => Promise<string> {
   const auth = server.instance.getScopes()[0].auth as unknown as LocalPrimaryAuth;
   return (sub) =>
-    new SignJWT({ sub, scope: 'openid' })
+    new SignJWT({ sub, scope: 'openid', frontmcp_server: SERVER_NAME })
       .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
       .setIssuer(auth.issuer)
       .setAudience(RESOURCE)
@@ -478,7 +478,7 @@ describe('the connect page of a user in a tenant, bound to the signed-in browser
   });
 
   const tokenIn = (sub: string, org: string) =>
-    new SignJWT({ sub, scope: 'openid', org })
+    new SignJWT({ sub, scope: 'openid', org, frontmcp_server: SERVER_NAME })
       .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
       .setIssuer(auth.issuer)
       .setAudience(RESOURCE)
@@ -525,7 +525,12 @@ describe('the connect page of a user of another issuer, bound to the signed-in b
   });
 
   const partnerTokenFor = (sub: string) =>
-    new SignJWT({ sub, scope: 'openid', sub_id: { format: 'iss_sub', iss: PARTNER_ISSUER, sub } })
+    new SignJWT({
+      sub,
+      scope: 'openid',
+      sub_id: { format: 'iss_sub', iss: PARTNER_ISSUER, sub },
+      frontmcp_server: SERVER_NAME,
+    })
       .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
       .setIssuer(auth.issuer)
       .setAudience(RESOURCE)
