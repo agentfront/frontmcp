@@ -64,6 +64,7 @@ import {
   saysOfCalls,
   unpausedResultOf,
   withCallsNow,
+  withNextStep,
   withNote,
   withUnfinishedCalls,
   type CodeCallReviewResult,
@@ -536,7 +537,12 @@ export abstract class CodeCallScriptTool extends ToolContext {
           this.call.withdrawQuestions();
           return resumeInsteadOf(attempt, this.scriptRunId, resumed.pause);
         }
-        return { ...attempt.result, runId: this.scriptRunId, paused: pausedAnswerOf(resumed.pause) };
+        const paused = pausedAnswerOf(resumed.pause);
+        return {
+          ...withNextStep(attempt.result, { runId: this.scriptRunId, paused }),
+          runId: this.scriptRunId,
+          paused,
+        };
       }
       const runOf = (answer: CodeCallExecuteResult): CodeCallRunInput => ({
         scriptHash,
@@ -608,11 +614,11 @@ export abstract class CodeCallScriptTool extends ToolContext {
       // A retry of the request, sent because another part of it asked the client for something, repeats no call
       if (effects.any()) this.call.next = { runId: this.scriptRunId, ended: true };
       const kept = keptNamesOf(journal.entriesOfRun);
-      const pausedAnswer = runId && run.pause && { paused: pausedAnswerOf(run.pause) };
+      const pausedAnswer = runId && run.pause ? pausedAnswerOf(run.pause) : undefined;
       return {
-        ...result,
+        ...withNextStep(result, { runId, paused: pausedAnswer, madeNoCall: !resumed && madeNoCall }),
         ...(runId && { runId }),
-        ...pausedAnswer,
+        ...(pausedAnswer && { paused: pausedAnswer }),
         ...(kept.length > 0 && { kept }),
         ...(traceLines && { trace: traceLines }),
       };

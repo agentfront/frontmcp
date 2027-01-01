@@ -83,10 +83,15 @@ the options when your module is imported, and throws a `ZodError` naming a wrong
 | `codecall.status`          | Reads a run's status: how it ended, or that it is paused.     |
 | `codecall.cancel`          | Cancels a paused run.                                         |
 
-Together they take about 18.8 KB of `tools/list` (the JSON of its `tools` array), and 13 KB on a server without skills,
+Together they take about 17.8 KB of `tools/list` (the JSON of its `tools` array), and 12.3 KB on a server without skills,
 whatever the number of tools CodeCall searches. Their output schemas list each result's fields and keep nested objects (errors, findings,
 approvals, `paused`) loose, so the list stays small; `codecall.resume` lists its answer as an object with a `status`,
 since it answers as `codecall.execute` does.
+
+The description of `codecall.execute` holds what a model needs for its first script: how to call a tool, an example, the
+syntax a script may use, what it may not use with what to use instead, and the two limits a first script can reach. The
+result of a script explains the rest where it matters: the limit that was reached, the construct that was refused, and
+which call a paused run did not make, with the `codecall.resume` call that goes on.
 
 They're listed in every mode, and neither `codecall.invoke` nor a script can call them. The last three come with
 `runs.resume` (see [Pause and resume](#pause-and-resume)). `codecall.searchSkills` and `codecall.searchKnowledge` are
@@ -214,8 +219,8 @@ For another caller, a run or a kept value doesn't exist: the answer is the same 
   when the plugin starts; `frontmcp upgrade` renames it. `vm.maxToolCalls` must be an integer from 1 to 100,000.
 - **Calls to one tool.** More than `vm.rapidEnumerationThreshold` calls (default 30) to one tool within about 2
   seconds stop the script with `[RAPID_ENUMERATION]`; calls made through `parallel()` count. Set per-tool values with
-  `vm.rapidEnumerationOverrides` (`{ 'users.get': 100 }`). The sandbox's message says "in 5s", but it keeps only the
-  last 2 seconds of calls.
+  `vm.rapidEnumerationOverrides` (`{ 'users.get': 100 }`). The error names the tool, the limit and the option that sets
+  it. The sandbox's part of it says "in 5s", but it keeps only the last 2 seconds of calls.
 - **Embedding model.** With `embedding.strategy: 'ml'`, CodeCall loads a local model (`Xenova/all-MiniLM-L6-v2` by
   default), downloading it into `embedding.cacheDir` if it isn't there. When the model can't be loaded or used
   (offline with nothing cached, `@huggingface/transformers` missing, a bundle for a browser or Cloudflare Workers, or
@@ -290,7 +295,8 @@ With `runs.resume` (on by default), a run that stops **before** a call ran is ke
 call it stopped before, instead of failing: a call-phase decision refused that call (the review's `needs_approval`, or
 an uncaught `needs_changes` or `denied`, and a budget's decision of the same shape), or the call flow refused it,
 uncaught, before its tool ran: its input, or a [budget](#budgets) as the tool started. The answer keeps its status
-(`needs_approval`, `tool_error`, ...) and adds `paused`:
+(`needs_approval`, `tool_error`, ...), says which call did not run and how to resume the run (in `reason`,
+`error.message` or the first finding), and adds `paused`:
 
 ```json
 {
@@ -703,8 +709,8 @@ the review's.
 | `review.storage`               | `{ type: 'auto' }`     | Where the calls each grant let through, and each answer used, are counted, through `createStorage()`. Share it across instances. |
 | `review.namespace`             | `'codecall-approvals'` | The key prefix of those counts in the storage.                                                                                   |
 
-With `review` on, `codecall.execute` has four more statuses, and its description lists them (with only
-[`budgets`](#budgets) on, it has `needs_approval` and `denied`, and its description says what a budget stop means):
+With `review` on, `codecall.execute` has four more statuses (with only [`budgets`](#budgets) on, `needs_approval` and
+`denied`). Each result says what to do next, so its description doesn't list them:
 
 | `status`         | Payload                                                                         | What the agent does                                                                                                                                                                                                                                                              |
 | ---------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

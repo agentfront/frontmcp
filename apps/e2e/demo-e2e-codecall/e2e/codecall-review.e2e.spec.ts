@@ -32,7 +32,9 @@ test.describe('CodeCall review E2E', () => {
       findings: [
         {
           rule: 'input-schema',
-          message: 'users-get: "id" must be a string, not a number',
+          message:
+            'users-get: "id" must be a string, not a number. ' +
+            'Nothing ran: fix each finding and send the whole script again',
           suggestion: 'id: "42"',
           location: { line: 1, column: 19 },
         },

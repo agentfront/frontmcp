@@ -262,11 +262,11 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
   describe('with the built-in rules', () => {
     const setup: ServerSetup = { codecall: { vm, review: {} }, approvalPlugin: true };
 
-    it('lists the review statuses in the execute description', async () => {
-      const client = await open(setup);
+    it('says in the execute description that scripts are checked, and leaves the pause to its result', async () => {
+      const description = await executeDescriptionOf(await open(setup));
 
-      expect(await executeDescriptionOf(client)).toContain('| needs_changes | needs_approval | denied | review_failed');
-      expect(await executeDescriptionOf(client)).toContain('then codecall.resume { runId, arguments?, position? }');
+      expect(description).toContain('needs_changes: fix what the findings say and send again');
+      expect(description).not.toMatch(/codecall\.resume|needs_approval|review_failed/);
     });
 
     it('asks for changes to a literal argument of the wrong type, with its place, and runs nothing', async () => {
@@ -281,7 +281,9 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
       expect(outcome.findings).toEqual([
         {
           rule: 'input-schema',
-          message: 'users.list: "limit" must be a number, not a string',
+          message:
+            'users.list: "limit" must be a number, not a string. ' +
+            'Nothing ran: fix each finding and send the whole script again',
           suggestion: 'limit: 20',
           toolName: 'users.list',
           location: { line: 1, column: 19 },
@@ -859,7 +861,13 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
 
       expect(outcome).toMatchObject({
         status: 'needs_changes',
-        findings: [{ rule: 'prompt-injection', message: 'Remove the comment', location: { line: 1, column: 0 } }],
+        findings: [
+          {
+            rule: 'prompt-injection',
+            message: 'Remove the comment. Nothing ran: fix each finding and send the whole script again',
+            location: { line: 1, column: 0 },
+          },
+        ],
       });
       expect(executed).toEqual([]);
       const [, request] = fetchMock.mock.calls[0] as [string, RequestInit];
