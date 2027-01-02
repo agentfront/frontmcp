@@ -189,12 +189,15 @@ describe('resolveConfig (issue #400)', () => {
       });
 
       describe('of a user with a private group', () => {
-        /** What `getfacl`, which Linux is asked with, says of each file. */
+        const { execFileSync } = childProcess;
+        /** What `getfacl`, which Linux is asked with, says of each file; macOS is asked with the real `ls`. */
         const withLists = (list: string) =>
           jest
             .spyOn(childProcess, 'execFileSync')
-            .mockImplementation(((_tool: string, args: string[]) =>
-              `${list}\n\n`.repeat(args.filter((arg) => arg.startsWith('/')).length)) as never);
+            .mockImplementation(((tool: string, args: string[], options: object) =>
+              tool === '/bin/ls'
+                ? execFileSync(tool, args, options)
+                : `${list}\n\n`.repeat(args.filter((arg) => arg.startsWith('/')).length)) as never);
         const systemPlatform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
         beforeEach(() => withLists('user::rwx\ngroup::rwx\nother::r-x'));
         afterEach(() => Object.defineProperty(process, 'platform', systemPlatform));

@@ -6033,8 +6033,8 @@ old paths can.
 **Package:** `frontmcp` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-500-a-frontmcpconfig-in-a-parent-folder-is-loaded-when-only-its-owner-can-change-it)
 
 **Applies when:** `frontmcp` commands run in a folder below the one that holds `frontmcp.config.*`, and other users can
-write to that config, its folder or a folder above it, through a group with other members or as others, or own one of them,
-or the config is a symbolic link. Such are a Windows drive in WSL, a clone made with a umask of `0`, as on some CI runners, a
+write to that config, its folder or a folder above it, through a group with other members, as others or by an access
+control list, or own one of them, or the config is a symbolic link. Such are a Windows drive in WSL, a clone made with a umask of `0`, as on some CI runners, a
 workspace that a group shares, and a container on a mounted folder of the host. The write access of a group that holds
 your user alone, as on Ubuntu and Fedora, needs no change where `/usr/bin/getfacl` (package `acl`) is installed and shows
 no access control list that names somebody else. In the folder that holds the config, as the user who runs the
@@ -6046,6 +6046,9 @@ find . -maxdepth 1 \( -name . -o -name 'frontmcp.config.*' \) \
   \( -perm -g+w -o -perm -o+w -o -type l -o ! -user root ! -user "$(id -u)" \)
 ```
 
+On macOS, `ls -led . frontmcp.config.*` shows their access control lists, and the same with the folders above shows
+theirs. An `allow` entry with more than rights to read, for anybody but you and root, is write access of somebody else.
+
 **Change:** name the file with `--config` or `FRONTMCP_CONFIG`, or run the command in the folder that holds the config.
 Where modes can be changed (not on a Windows drive in WSL, for example), you can take the access away instead; do it again
 when git has written the config anew:
@@ -6054,7 +6057,10 @@ when git has written the config anew:
 chmod go-w . frontmcp.config.*
 ```
 
-Where only your private group can write, install the package `acl` instead, which many container images are without. When
+On macOS, `chmod -N` with the path takes an access control list away. Where `/bin/ls` cannot show the lists, as for a
+folder with a line break in its name, name the file.
+
+Where only your private group can write on Linux, install the package `acl` instead, which many container images are without. When
 root runs the command on macOS, or where `/etc/nsswitch.conf` names a directory service, that group also needs the name of
 the user who owns the folder, in `/etc/group`; otherwise name the file or take the access away.
 

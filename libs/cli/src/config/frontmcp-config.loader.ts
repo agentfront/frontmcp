@@ -23,7 +23,16 @@ import {
 
 import { frontmcpConfigSchema, type FrontMcpConfigParsed } from './frontmcp-config.schema';
 import type { DeploymentTarget, FrontMcpConfig } from './frontmcp-config.types';
-import { ACL_READER, hasOtherAccounts, isPrivateGroup, pathsWithoutNamedEntries, readAccounts } from './private-group';
+import {
+  ACL_READER,
+  groupNumbers,
+  hasOtherAccounts,
+  isPrivateGroup,
+  MAC_ACL_READER,
+  pathsWithoutNamedEntries,
+  pathsWithoutOtherWriters,
+  readAccounts,
+} from './private-group';
 
 export const CONFIG_FILENAMES = [
   'frontmcp.config.ts',
@@ -37,6 +46,8 @@ export const CONFIG_FILENAMES = [
 interface ConfigOwners extends Required<TrustedOwnersSync> {
   /** Whether access control lists were asked for, and could not be read. */
   areListsUnread(): boolean;
+  /** Whether {@link TrustedOwnersSync.isTrustedGroup} holds for the group of this name, by its number in the files. */
+  isTrustedGroupName(name: string): boolean;
 }
 
 const GROUP_WRITE = 0o020;
@@ -113,9 +124,12 @@ export async function findConfigDir(startDir: string, maxLevels = 10): Promise<s
 async function assertOwnConfigFile(configPath: string, startDir: string): Promise<void> {
   if (process.getuid === undefined) return;
   const folder = dirname(configPath);
-  const paths = new Set([configPath, ...foldersUpFrom(folder), ...foldersUpFrom(await realpath(folder))]);
-  const owners = await ownersFor(startDir, process.getuid(), [...paths]);
-  const reason = (await sharedFileReason(configPath, owners)) ?? (await sharedFolderReason(folder, owners));
+  const paths = [...new Set([configPath, ...foldersUpFrom(folder), ...foldersUpFrom(await realpath(folder))])];
+  const owners = await ownersFor(startDir, process.getuid(), paths);
+  const reason =
+    (await sharedFileReason(configPath, owners)) ??
+    (await sharedFolderReason(folder, owners)) ??
+    sharedListReason(configPath, paths, owners);
   if (!reason) return;
   throw new Error(
     `Found ${configPath} in a parent folder of ${startDir}, but ${reason}, so it was not loaded. ` +
@@ -145,6 +159,10 @@ async function ownersFor(startDir: string, uid: number, paths: string[]): Promis
     isTrustedUser: (other) => other === owner,
     isTrustedGroup: (gid, path) => isOfOwner(gid) && (ofGroupAlone ??= readLists()).has(path),
     areListsUnread: () => areListsUnread,
+    isTrustedGroupName: (name) => {
+      const numbers = groupNumbers(name, accounts);
+      return numbers.length > 0 && numbers.every(isOfOwner);
+    },
   };
 }
 
@@ -182,6 +200,20 @@ async function sharedFolderReason(folder: string, owners: ConfigOwners): Promise
   // The sticky bit keeps others from replacing a file of the folder, not from adding one
   const configFolder = await lstat(real);
   return isOpen(real, configFolder, owners) ? openReason(`the folder ${real}`, configFolder.mode, owners) : undefined;
+}
+
+/** Why somebody else can change one of `paths` by an access control list of macOS, which its mode does not show. */
+function sharedListReason(configPath: string, paths: string[], owners: ConfigOwners): string | undefined {
+  if (process.platform !== 'darwin') return undefined;
+  let areListsUnread = false;
+  const closed = pathsWithoutOtherWriters(paths, owners.isTrustedGroupName, () => void (areListsUnread = true));
+  if (areListsUnread) {
+    return `${MAC_ACL_READER} gave no clear answer on who else can write to it by an access control list`;
+  }
+  const open = paths.find((path) => !closed.has(path));
+  if (open === undefined) return undefined;
+  const what = open === configPath ? 'it' : `the folder ${open}`;
+  return `an access control list lets somebody else change ${what} (ls -led shows it, chmod -N takes it away)`;
 }
 
 function openReason(what: string, mode: number, owners: ConfigOwners): string {
