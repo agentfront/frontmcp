@@ -20,7 +20,12 @@ test('--find needs the id of a spec, and says how it is called without one', () 
 
 test('--except takes projects of the script only', () => {
   const script = fileURLToPath(new URL('security-tests.mjs', import.meta.url));
-  for (const args of [['--except'], ['--except', 'sdk,no-such-project'], ['--except', '--summary']]) {
+  for (const args of [
+    ['--except'],
+    ['--except', 'sdk,no-such-project'],
+    ['--except', '--summary'],
+    ['--except', 'constructor'],
+  ]) {
     const { status, stderr } = spawnSync(process.execPath, [script, '--specs', ...args], { encoding: 'utf8' });
     assert.equal(status, 1, args.join(' '));
     assert.match(stderr, /--except names no project of this script/);

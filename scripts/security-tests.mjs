@@ -224,7 +224,7 @@ if (has('--find') && !/^[0-9a-f]{12}$/.test(wanted ?? '')) {
 }
 
 const excepted = has('--except') ? (own[own.indexOf('--except') + 1] ?? '').split(',') : [];
-const unknown = excepted.filter((project) => !(project in PROJECTS));
+const unknown = excepted.filter((project) => !Object.hasOwn(PROJECTS, project));
 if (unknown.length > 0) {
   console.error(`--except names no project of this script: ${unknown.join(', ')}`);
   process.exit(1);
