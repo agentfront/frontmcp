@@ -357,19 +357,20 @@ when it is stored.
 
 In this order. The first check that fails answers the request:
 
-| Check                                                                                  | Error                   | `data`                                              |
-| -------------------------------------------------------------------------------------- | ----------------------- | --------------------------------------------------- |
-| The event exists and is offered on the caller's surface                                | `NotFound`              | `{ kind: 'event', name }`                           |
-| The mode is `webhook` and the event is offered by webhook                              | `Unsupported`           | `{ feature: 'deliveryMode', value, supported }`     |
-| The caller is signed in (not anonymous)                                                | `Forbidden`             | `{ reason }`                                        |
-| The event's `authorities` allow the caller, with the arguments as the rule's input     | `Forbidden`             | `{ reason }`                                        |
-| The arguments match `inputSchema`                                                      | Invalid params          | `-32602`                                            |
-| The event's `authorize(args, subscriber)` does not throw                               | `Forbidden`             | `{ reason }`                                        |
-| The URL is `https`, has no credentials, and its host is not local, private or metadata | Invalid params          | `-32602`                                            |
-| The secret is `whsec_` and base64 that decodes to 24 to 64 bytes                       | Invalid params          | `-32602`                                            |
-| A new subscription keeps the caller within `subscriptions.maxPerPrincipal`             | `ResourceExhausted`     | `{ limit: 'subscriptions', max }`                   |
-| The callback host got fewer than 10 verification attempts in the last minute           | `ResourceExhausted`     | `{ limit: 'verifications', max: 10 }`               |
-| The callback proves it accepts deliveries (see below)                                  | `CallbackEndpointError` | `{ reason }`, a category such as `challenge_failed` |
+| Check                                                                                                          | Error                   | `data`                                              |
+| -------------------------------------------------------------------------------------------------------------- | ----------------------- | --------------------------------------------------- |
+| The event exists and is offered on the caller's surface                                                        | `NotFound`              | `{ kind: 'event', name }`                           |
+| The mode is `webhook` and the event is offered by webhook                                                      | `Unsupported`           | `{ feature: 'deliveryMode', value, supported }`     |
+| The caller is signed in (not anonymous)                                                                        | `Forbidden`             | `{ reason }`                                        |
+| The event's `authorities` allow the caller, with the arguments as the rule's input                             | `Forbidden`             | `{ reason }`                                        |
+| The arguments match `inputSchema`                                                                              | Invalid params          | `-32602`                                            |
+| The event's `authorize(args, subscriber)` does not throw                                                       | `Forbidden`             | `{ reason }`                                        |
+| The URL is `https`, has no credentials, and its host is not local, private or metadata                         | Invalid params          | `-32602`                                            |
+| The secret is `whsec_` and base64 that decodes to 24 to 64 bytes                                               | Invalid params          | `-32602`                                            |
+| A new subscription keeps the caller within `subscriptions.maxPerPrincipal`                                     | `ResourceExhausted`     | `{ limit: 'subscriptions', max }`                   |
+| The URLs, arguments and cursors of the caller's subscriptions stay within `subscriptions.maxBytesPerPrincipal` | `ResourceExhausted`     | `{ limit: 'subscriptionBytes', max }`               |
+| The callback host got fewer than 10 verification attempts in the last minute                                   | `ResourceExhausted`     | `{ limit: 'verifications', max: 10 }`               |
+| The callback proves it accepts deliveries (see below)                                                          | `CallbackEndpointError` | `{ reason }`, a category such as `challenge_failed` |
 
 When `authorize()` throws a `PublicMcpError`, its message is the `reason` the client reads. Any other error is
 answered as `the event refused it`.
@@ -393,10 +394,11 @@ The classes are exported from `@frontmcp/sdk`: `EventNotFoundError`, `EventForbi
 Before a subscription is stored, its callback must prove it accepts MCP deliveries. The first of these that holds is
 enough:
 
-1. The URL starts with one of `events.webhook.allowedCallbacks`.
+1. The URL is one of `events.webhook.allowedCallbacks`, or continues one at a `/`.
 2. The same caller verified the same URL less than `events.webhook.verification.cacheTtlMs` (1 hour) ago.
 3. The callback's origin serves `/.well-known/mcp-webhook-receiver.json` with `{ "receivers": ["/hooks/"] }`, and the
-   callback's path starts with one of those prefixes. The document is read once per origin every 5 minutes.
+   callback's path is one of those, or continues one at a `/`: `/hooks` covers `/hooks/orders`, not `/hooks-archive`
+   (BC2-548). The document is read once per origin every 5 minutes.
 4. The callback answers a challenge: the server POSTs `{ "type": "verification", "challenge": "<nonce>" }`, signed
    with the subscription's secret (`webhook-id: msg_verification_…`, `webhook-timestamp`, `webhook-signature`,
    `X-MCP-Subscription-Id`), and the callback must answer `2xx` with `{ "challenge": "<nonce>" }`.
@@ -1470,6 +1472,11 @@ The buffer is in the memory of one process. Its cursor is `<bootId>.<sequence>`:
   `truncated: true`.
 - A cursor older than what the buffer still holds is answered with what is left and `truncated: true`.
 
+An event published more often than `maxEvents` drops the oldest occurrence of whoever has the most in its buffer: the
+publisher's tenant, or the publisher without one, counted once for all the audiences it publishes for, and of its
+occurrences those for the `audience` tenant with the most. So one that publishes a lot drops its own
+occurrences first, and `truncated` tells only the readers they could have been for.
+
 Behind a load balancer, each process has its own buffer. Use a `check()` event, or the webhook mode, when that matters.
 
 ### Events with `check()`
@@ -1511,6 +1518,11 @@ export const ticketUpdated = event({
   whose `check()` returned more, with `InvalidEventPublishError` (`check() returned <n> events, more than
 limits.maxEvents (<max>)`), rather than drop events past the cursor. It also leaves out items whose `timestamp` is
   older than `maxAgeMs`. A stream has `maxAgeMs` for the replay from its cursor only, not for the reads after it.
+- `check()` may be asked again from the same cursor, on a stream also before its answer was sent, so it must answer the
+  same events for the same cursor. One that empties a queue as it reads loses what it gave, and no gap is told.
+- A stream keeps one answer whole until its client took it. `limits.maxEvents` bounds the number of events and not their
+  bytes: where events are large, answer fewer, with `hasMore: true`, and keep one answer well below
+  `transport.sse.maxUnsentBytesTotal`.
 - The answer may set `truncated`, `hasMore` and `nextPollMs`; they go to the client as they are.
 - `match()`, `transform()` and `audience` do not apply: `check()` gets the arguments and the subscription, and filters
   itself.
@@ -1622,7 +1634,11 @@ request. When the server closes the stream, the request is answered with an empt
   none has the one before it, until the last of them.
 - An event with `check()` is read by calling it when the stream opens and then at its `nextPollMs`
   (`events.poll.nextPollMs` when it names none), at once while it answers `hasMore`.
-  While 500 notifications wait for a client that does not read, `check()` is not called: your upstream keeps the rest.
+  While 500 notifications, or half of `transport.sse.maxUnsentBytes` (2 MiB by default), wait for a client that does not
+  read, `check()` is not called: your upstream keeps the rest. A client that reads gets every answer whole, also one
+  larger than `maxUnsentBytes`; an answer that has no room behind those that wait is asked for again once it has. For a
+  client that does not read, the stream keeps up to `maxUnsentBytes`, or one answer where that is larger, and asks for
+  no other; what is published meanwhile has `maxUnsentBytes` of its own.
 - A reader the event's `authorities` or `authorize()` no longer allow is ended with `terminated` and
   `{ "code": -32024, "message": "Forbidden", "data": { "reason": "Access revoked" } }`. Access is checked again
   every `subscriptions.reauthorizeEveryMs` (see [Over a subscription's life](#over-a-subscriptions-life)).
@@ -1632,8 +1648,9 @@ request. When the server closes the stream, the request is answered with an empt
   token it sends then. A `connect()` client keeps the one `authToken` or `session.user` it was given: once that has
   expired, `events/stream` is refused with `Forbidden`, its push subscription ends with an
   `EventSubscriptionTerminatedError`, and you connect again with a new one.
-- A client that reads too slowly gets a gap, not memory growth: past 1000 waiting notifications, they are replaced by
-  one `active` with `truncated: true` and the last cursor it was sent, from which a new stream replays what it missed.
+- A client that reads too slowly gets a gap, not memory growth: past 1000 waiting notifications, `maxUnsentBytes` of
+  published events, or `maxUnsentBytesTotal` for all streams, they are replaced by one `active` with `truncated: true`
+  and the last cursor it was sent, from which a new stream replays what it missed.
 
 `onSubscribe(args, subscription)` runs when the stream opens, with `subscription.mode` `'push'`; when it throws, the
 request fails. `onUnsubscribe(args, subscription, 'closed')` runs when the stream ends, in a request of its reader
@@ -1875,16 +1892,18 @@ unknown keys.
 
 `events.subscriptions`:
 
-| Field                 | Type      | Default               | Notes                                                                       |
-| --------------------- | --------- | --------------------- | --------------------------------------------------------------------------- |
-| `defaultTtlMs?`       | `number`  | `3600000` (1 hour)    | The lifetime of a subscription that asks for none                           |
-| `maxTtlMs?`           | `number`  | `86400000` (24 hours) | The longest lifetime granted                                                |
-| `minTtlMs?`           | `number`  | `60000` (1 minute)    | The shortest lifetime granted                                               |
-| `allowNoExpiry?`      | `boolean` | `false`               | Grants `ttlMs: null`. Needs an `events.store` that is not in memory         |
-| `maxPerPrincipal?`    | `number`  | `100`                 | One caller's limit of webhook subscriptions, of poll leases and of streams  |
-| `reauthorizeEveryMs?` | `number`  | `300000` (5 minutes)  | How often a publish checks an owner against `authorities` and `authorize()` |
-| `suspendedTtlMs?`     | `number`  | `604800000` (7 days)  | How long a suspended subscription without expiry is kept                    |
-| `setupLeaseMs?`       | `number`  | `60000` (1 minute)    | Longer than the slowest `onSubscribe`; past it, a subscribe sets it up anew |
+| Field                   | Type      | Default               | Notes                                                                                                                                                                                                                    |
+| ----------------------- | --------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `defaultTtlMs?`         | `number`  | `3600000` (1 hour)    | The lifetime of a subscription that asks for none                                                                                                                                                                        |
+| `maxTtlMs?`             | `number`  | `86400000` (24 hours) | The longest lifetime granted                                                                                                                                                                                             |
+| `minTtlMs?`             | `number`  | `60000` (1 minute)    | The shortest lifetime granted                                                                                                                                                                                            |
+| `allowNoExpiry?`        | `boolean` | `false`               | Grants `ttlMs: null`. Needs an `events.store` that is not in memory                                                                                                                                                      |
+| `maxPerPrincipal?`      | `number`  | `100`                 | One caller's limit of webhook subscriptions, of poll leases and of streams                                                                                                                                               |
+| `maxBytesPerPrincipal?` | `number`  | `1_048_576` (1 MiB)   | The bytes the callback URLs, arguments and cursors of one caller's webhook subscriptions take together                                                                                                                   |
+| `maxCursorLength?`      | `number`  | `4096`                | The longest cursor, in characters, a subscribe, a poll or a stream may name. Raise it when your `check()` answers longer ones. Arguments take at most 16 KiB as JSON and a callback URL 2048 characters, whatever is set |
+| `reauthorizeEveryMs?`   | `number`  | `300000` (5 minutes)  | How often a publish checks an owner against `authorities` and `authorize()`                                                                                                                                              |
+| `suspendedTtlMs?`       | `number`  | `604800000` (7 days)  | How long a suspended subscription without expiry is kept                                                                                                                                                                 |
+| `setupLeaseMs?`         | `number`  | `60000` (1 minute)    | Longer than the slowest `onSubscribe`; past it, a subscribe sets it up anew                                                                                                                                              |
 
 The three lifetimes must satisfy `minTtlMs <= defaultTtlMs <= maxTtlMs` after defaults: a server that lowers
 `maxTtlMs` below one hour sets `defaultTtlMs` too.

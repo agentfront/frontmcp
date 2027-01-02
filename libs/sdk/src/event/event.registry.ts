@@ -7,14 +7,7 @@ import {
 } from '@frontmcp/protocol';
 import { getRuntimeContext, isEntryAvailable, type RootStorage } from '@frontmcp/utils';
 
-import {
-  FrontMcpLogger,
-  type EntryOwnerRef,
-  type EventEntry,
-  type EventPublisher,
-  type EventRecord,
-  type EventType,
-} from '../common';
+import { FrontMcpLogger, type EntryOwnerRef, type EventEntry, type EventRecord, type EventType } from '../common';
 import { type EventsConfig } from '../common/metadata/event.metadata';
 import { EventNameConflictError } from '../errors';
 import type ProviderRegistry from '../provider/provider.registry';
@@ -22,6 +15,7 @@ import { RegistryAbstract, type RegistryBuildMapResult } from '../regsitry';
 import { type EventMetrics } from './delivery/event-metrics';
 import { type EventOutbox } from './delivery/event-outbox';
 import { type EventWebhookIds } from './delivery/event-webhook-id';
+import { type ScopeEventPublisher } from './event-publisher';
 import { namedSubscriber } from './event-reauthorization';
 import { webhookSubscriptionInfoOf, type EventSubscriptionInfo } from './event-subscription-info';
 import { answerOfUnusableEvent, type NamedEventRequest } from './event-visibility';
@@ -65,7 +59,7 @@ export default class EventRegistry
   subscriptions?: EventSubscriptions;
 
   /** Publishes the server's events; set once the registry is ready. */
-  publisher?: EventPublisher;
+  publisher?: ScopeEventPublisher;
 
   /** Counts what happens to published events; set once the registry is ready. */
   metrics?: EventMetrics;

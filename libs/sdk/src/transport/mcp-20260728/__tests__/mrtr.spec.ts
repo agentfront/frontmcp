@@ -55,6 +55,15 @@ describe('MrtrExchange — elicitation', () => {
     expect(ex.resolveElicitation(PENDING)).toEqual({ status: 'accept', content: { confirmed: true } });
   });
 
+  it('asks under a key of any name, and takes the answer given to it', () => {
+    const clientCapabilities = ELICITATION_CAPABLE;
+    const signal = capture(() => exchange({ clientCapabilities }).resolveElicitation(PENDING, 'constructor'));
+    expect(Object.keys(signal.inputRequests)).toEqual(['constructor']);
+
+    const ex = exchange({ clientCapabilities, inputResponses: { constructor: { action: 'decline' } } as never });
+    expect(ex.resolveElicitation(PENDING, 'constructor')).toMatchObject({ status: 'decline' });
+  });
+
   describe('an answer to the question of this place', () => {
     /** An answer to each question of `signal`. */
     const answersTo = ({ inputRequests }: InputRequiredSignal) =>

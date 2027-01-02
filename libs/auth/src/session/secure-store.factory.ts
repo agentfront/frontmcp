@@ -21,7 +21,12 @@ import { MemoryStorageAdapter, type StorageAdapter } from '@frontmcp/utils';
 
 import { type AuthLogger } from '../common/auth-logger.interface';
 import { SecureStoreConfigError } from '../errors/auth-internal.errors';
-import { type SecureStoreConfig, type TokenStorageConfig, type TokenStorageSqliteConfig } from '../options/interfaces';
+import {
+  type SecureStoreConfig,
+  type SecureStoreEncryptionConfig,
+  type TokenStorageConfig,
+  type TokenStorageSqliteConfig,
+} from '../options/interfaces';
 import { secureStoreConfigSchema } from '../options/shared.schemas';
 import { type SecureStoreBackend, type SecureStoreScope } from './secure-store';
 import {
@@ -116,12 +121,9 @@ function keysOf({ config, defaultKeys }: CreateSecureStoreOptions): CreateSecure
   return defaultKeys;
 }
 
-/** Read the pepper override off a config's `encryption` block (object forms only). */
-function readPepper(config: SecureStoreConfig | undefined): string | undefined {
-  if (typeof config === 'object' && config !== null && 'encryption' in config && config.encryption) {
-    return config.encryption.pepper;
-  }
-  return undefined;
+/** Read a config's `encryption` block (object forms only). */
+function readEncryption(config: SecureStoreConfig | undefined): SecureStoreEncryptionConfig {
+  return typeof config === 'object' && config !== null && 'encryption' in config ? (config.encryption ?? {}) : {};
 }
 
 /**
@@ -165,7 +167,7 @@ export async function createSecureStore(options: CreateSecureStoreOptions): Prom
 
   // Built-in encrypted backing over a StorageAdapter (memory / sqlite / redis).
   const kind: SecureStoreBackendKind = isSqliteConfig(config) ? 'sqlite' : isRedisConfig(config) ? 'redis' : 'memory';
-  const effectivePepper = readPepper(config) ?? pepper;
+  const effectivePepper = readEncryption(config).pepper ?? pepper;
   if (kind !== 'memory' && !effectivePepper?.trim()) {
     throw new SecureStoreConfigError(
       `the ${kind} backing encrypts the secrets with a pepper, and none was given. Set VAULT_SECRET or JWT_SECRET ` +
@@ -186,6 +188,7 @@ export async function createSecureStore(options: CreateSecureStoreOptions): Prom
   const backend = new EncryptedStorageSecureStoreBackend({
     storage: adapter,
     pepper: effectivePepper,
+    earlierValues: readEncryption(config).earlierValues,
     ...keysOf(options),
     logger,
   });

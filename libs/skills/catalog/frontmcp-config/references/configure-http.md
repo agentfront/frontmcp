@@ -855,7 +855,7 @@ lists `express`, `cors`, `raw-body` or `content-type` as peers. What it does dif
 
 - A form body and a query string are parsed as flat fields: `a[b]=1` stays the key `"a[b]"`. A repeated field is an
   array.
-- JSON in a charset other than UTF-8 gets `415`. A gzip, deflate or br body is decoded with `bodyLimit` on its decoded
+- JSON or a form in a charset other than UTF-8 gets `415`, on `expressHost()` and `createFetchHandler()` too. A gzip, deflate or br body is decoded with `bodyLimit` on its decoded
   size.
 - `getHandler()` and `FrontMcpInstance.createHandler()` return a Node request listener `(req, res)`, the same as
   `getRequestListener()` and `createRequestListener()`. `@codegenie/serverless-express` (the Lambda build) and Vercel

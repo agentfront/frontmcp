@@ -9,7 +9,12 @@
 
 import { createNamespacedStorage, MemoryStorageAdapter } from '@frontmcp/utils';
 
-import type { AuthorizationCodeRecord, PendingAuthorizationRecord, RefreshTokenRecord } from '../authorization.store';
+import {
+  buildRefreshTokenRecord,
+  type AuthorizationCodeRecord,
+  type PendingAuthorizationRecord,
+  type RefreshTokenRecord,
+} from '../authorization.store';
 import { StorageAuthorizationStore } from '../storage-authorization.store';
 
 describe('StorageAuthorizationStore', () => {
@@ -232,6 +237,25 @@ describe('StorageAuthorizationStore', () => {
       expect(await store.getPendingAuthorization(record.id)).toBeNull();
     });
 
+    it('tells the call that deleted a pending record from the ones that came later', async () => {
+      const record = makePendingRecord();
+      await store.storePendingAuthorization(record);
+
+      const deleted = await Promise.all([record.id, record.id].map((id) => store.deletePendingAuthorization(id)));
+      expect(deleted.sort()).toEqual([false, true]);
+    });
+
+    it('updates a pending record while it is there, and brings none back', async () => {
+      const record = makePendingRecord();
+      await store.storePendingAuthorization(record);
+      await store.updatePendingAuthorization({ ...record, authUiCsrf: 'token' });
+      expect((await store.getPendingAuthorization(record.id))?.authUiCsrf).toBe('token');
+
+      await store.deletePendingAuthorization(record.id);
+      await store.updatePendingAuthorization(record);
+      expect(await store.getPendingAuthorization(record.id)).toBeNull();
+    });
+
     it('expires a pending record lazily on read', async () => {
       const record = makePendingRecord();
       record.expiresAt = Date.now() - 1000;
@@ -300,7 +324,7 @@ describe('StorageAuthorizationStore', () => {
       const newRecord = makeRefreshRecord();
       await store.rotateRefreshToken(oldRecord.token, newRecord);
 
-      await store.revokeReusedRefreshToken(oldRecord.token);
+      await store.revokeReusedRefreshToken(oldRecord.token, oldRecord.clientId);
 
       expect(await store.getRefreshToken(newRecord.token)).toBeNull();
     });
@@ -313,17 +337,33 @@ describe('StorageAuthorizationStore', () => {
       await adapter.delete((await adapter.keys('oauth:refresh:*')).find((key) => !key.includes('family')) as string);
 
       expect(oldRecord.token.startsWith(`${oldRecord.familyId}.`)).toBe(true);
-      await store.revokeReusedRefreshToken(oldRecord.token);
+      await store.revokeReusedRefreshToken(oldRecord.token, oldRecord.clientId);
 
       expect(await store.getRefreshToken(newRecord.token)).toBeNull();
+    });
+
+    it('keeps the record of a replaced token without a proof until its grant ends', async () => {
+      const day = 24 * 60 * 60 * 1000;
+      const earlier = buildRefreshTokenRecord({ clientId: 'client-1', userSub: 'user-1', scopes: ['openid'] });
+      await store.storeRefreshToken(earlier);
+      const successor = makeRefreshRecord();
+      const write = jest.spyOn(adapter, 'set');
+      await store.rotateRefreshToken(earlier.token, successor);
+      await store.rotateRefreshToken(successor.token, makeRefreshRecord());
+
+      const keptDays = write.mock.calls
+        .filter(([, row]) => row.includes('"revoked":true'))
+        .map(([, , options]) => Math.round(((options?.ttlSeconds ?? 0) * 1000) / day));
+      expect(keptDays).toEqual([90, 30]);
     });
 
     it('leaves the family of a live or unknown token alone', async () => {
       const live = makeRefreshRecord();
       await store.storeRefreshToken(live);
 
-      await store.revokeReusedRefreshToken(live.token);
-      await store.revokeReusedRefreshToken('unknown-token');
+      await store.revokeReusedRefreshToken(live.token, live.clientId);
+      await store.revokeReusedRefreshToken('unknown-token', live.clientId);
+      await store.revokeReusedRefreshToken(`${live.familyId}.unknown`, live.clientId);
 
       expect(await store.getRefreshToken(live.token)).not.toBeNull();
     });

@@ -89,15 +89,20 @@ The package also exports `openDatabase` and `withBusyRetry` (helpers for opening
 
 Every store takes these options, and so do `@FrontMcp`'s `sqlite`, `transport.persistence.sqlite` and `tasks.sqlite`:
 
-| Option                 | Default  | Notes                                                                                                           |
-| ---------------------- | -------- | --------------------------------------------------------------------------------------------------------------- |
-| `path`                 | required | The database file. Its folder is created if it's missing. Optional in `@FrontMcp({ sqlite })`, as above         |
-| `encryption`           | none     | `{ secret }`: encrypt every stored value with AES-256-GCM, with a key derived from `secret`. Keys stay readable |
-| `walMode`              | `true`   | SQLite's write-ahead log, for readers that don't wait for writers                                               |
-| `ttlCleanupIntervalMs` | `60000`  | How often expired entries are deleted                                                                           |
-| `busyTimeoutMs`        | `5000`   | How long a write waits for a lock another process holds before it fails with `SQLITE_BUSY`                      |
+| Option                 | Default  | Notes                                                                                                                          |
+| ---------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `path`                 | required | The database file. Its folder is created if it's missing. Optional in `@FrontMcp({ sqlite })`, as above                        |
+| `encryption`           | none     | `{ secret, earlierValues }`: encrypt every stored value with AES-256-GCM, with a key derived from `secret`. Keys stay readable |
+| `walMode`              | `true`   | SQLite's write-ahead log, for readers that don't wait for writers                                                              |
+| `ttlCleanupIntervalMs` | `60000`  | How often expired entries are deleted                                                                                          |
+| `busyTimeoutMs`        | `5000`   | How long a write waits for a lock another process holds before it fails with `SQLITE_BUSY`                                     |
 
 A lost `encryption.secret` loses the data, and a changed one makes stored values unreadable (`SqliteDecryptionError`).
+
+An encrypted value opens only in the row it was written to. A version before 2.0.0 did not bind values to their rows, so
+a value it wrote does not open (`SqliteEarlierValueError`). To keep such values, start once with
+`encryption: { secret, earlierValues: 'rewrite' }`: each store binds its values when it opens the file and logs how many.
+Then remove the option, since it accepts a value of the earlier form in whatever row it finds it.
 
 ## Operational notes
 

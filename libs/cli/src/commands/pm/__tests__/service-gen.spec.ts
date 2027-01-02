@@ -76,4 +76,27 @@ describe('pm.service generated units keep the start flags (#642)', () => {
   it('launchd plist escapes XML characters in arguments', () => {
     expect(generateLaunchdPlist({ name: 'a', entry: '/x/a&b<c>.ts' })).toContain('/x/a&amp;b&lt;c&gt;.ts');
   });
+
+  it('systemd unit keeps a dollar sign, a quote and a backslash as text', () => {
+    expect(generateSystemdUnit({ name: 'a', entry: '/x/$HOME/a"b\\c.ts' })).toContain('"/x/$$HOME/a\\"b\\\\c.ts"');
+  });
+
+  it('launchd plist escapes XML characters in the name', () => {
+    const plist = generateLaunchdPlist({ name: 'notes & tasks', entry: 'e.ts' });
+    expect(plist).toContain('<string>dev.agentfront.frontmcp.notes &amp; tasks</string>');
+    expect(plist).toContain('/notes &amp; tasks.launchd.log</string>');
+  });
+
+  it.each([generateSystemdUnit, generateLaunchdPlist])('%p refuses a path with a control character', (generate) => {
+    expect(() => generate({ name: 'a', entry: '/x/a\nb.ts' })).toThrow(
+      'A service file cannot hold a name or path with a control character: "/x/a\\nb.ts"',
+    );
+  });
+
+  it('a systemd unit has a name systemd takes', () => {
+    expect(generateSystemdUnit({ name: 'my-app_2.0', entry: 'e.ts' })).toContain(
+      'SyslogIdentifier=frontmcp-my-app_2.0\n',
+    );
+    expect(() => generateSystemdUnit({ name: 'my app', entry: 'e.ts' })).toThrow("cannot be a systemd unit's");
+  });
 });

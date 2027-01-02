@@ -1,4 +1,4 @@
-import { advertisedScopes, DEFAULT_ALLOWED_SCOPES, grantScopes } from '../scope-grant.utils';
+import { advertisedScopes, DEFAULT_ALLOWED_SCOPES, grantScopes, scopesStillGranted } from '../scope-grant.utils';
 
 describe('grantScopes', () => {
   it('grants only the standard OpenID scopes when nothing is configured', () => {
@@ -22,6 +22,21 @@ describe('grantScopes', () => {
 
   it('does not let a glob cross into a longer name it was not written for', () => {
     expect(grantScopes(['tickets', 'ticketsadmin'], ['tickets'])).toEqual(['tickets']);
+  });
+});
+
+describe('scopesStillGranted', () => {
+  it('keeps the scopes that the allowlist and the client both still have', () => {
+    const granted = ['openid', 'tickets:read', 'tickets:write'];
+    expect(scopesStillGranted(granted, ['openid', 'tickets:*'], undefined)).toEqual(granted);
+    expect(scopesStillGranted(granted, ['openid', 'tickets:*'], 'tickets:read email')).toEqual(['tickets:read']);
+    expect(scopesStillGranted(granted, undefined, 'openid tickets:read')).toEqual(['openid']);
+  });
+
+  it('is undefined once nothing is left, and empty for a grant without a scope', () => {
+    expect(scopesStillGranted(['tickets:read'], [], undefined)).toBeUndefined();
+    expect(scopesStillGranted(['tickets:read'], ['tickets:*'], 'openid')).toBeUndefined();
+    expect(scopesStillGranted([], [], 'openid')).toEqual([]);
   });
 });
 

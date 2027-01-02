@@ -38,7 +38,7 @@ A production server (`NODE_ENV=production`) that serves HTTP gets a server-wide 
 | `global`            | `{ maxRequests: 600, windowMs: 60_000, partitionBy: 'caller' }`   |
 | `globalConcurrency` | `{ maxConcurrent: 20, queueTimeoutMs: 0, partitionBy: 'caller' }` |
 
-A `throttle` with `enabled: true` keeps its own limits and gets the default `global` and `globalConcurrency` it leaves out. `throttle: { enabled: false }` turns every limit off. Development, tests, stdio, `createDirect()` and the CLI get no default. Counts live in memory unless `throttle.storage` (or `REDIS_URL`) names a shared store, so each instance counts on its own. A Cloudflare Worker with `sessions` counts a caller's requests over all its sessions, in each isolate on its own; tool limits and `globalConcurrency` are counted in the Durable Object of each session, so set `throttle.storage` there for one count (see `frontmcp-deployment`). Behind a load balancer, set `FRONTMCP_TRUST_PROXY=1`, or every anonymous caller shares the proxy's budget.
+A `throttle` with `enabled: true` keeps its own limits and gets the default `global` and `globalConcurrency` it leaves out. `throttle: { enabled: false }` turns every limit off. A server on a Unix socket (`runUnixSocket()`, `FRONTMCP_DAEMON_SOCKET`) gets the default too; its callers have no address, so those without a user share one count. Development, tests, stdio, `createDirect()` and the CLI get no default. Counts live in memory unless `throttle.storage` (or `REDIS_URL`) names a shared store, so each instance counts on its own. A Cloudflare Worker with `sessions` counts a caller's requests over all its sessions, in each isolate on its own; tool limits and `globalConcurrency` are counted in the Durable Object of each session, so set `throttle.storage` there for one count (see `frontmcp-deployment`). Behind a load balancer, set `FRONTMCP_TRUST_PROXY=1`, or every anonymous caller shares the proxy's budget.
 
 ## Server-Level Throttle (GuardConfig)
 
@@ -80,8 +80,8 @@ A `throttle` with `enabled: true` keeps its own limits and gets the default `glo
     // IP filtering
     ipFilter: {
       allowList: ['10.0.0.0/8', '172.16.0.0/12'], // CIDR ranges
-      denyList: ['192.168.1.100'],
-      defaultAction: 'allow', // 'allow' | 'deny'
+      denyList: ['10.1.2.3'], // checked before the allow list
+      defaultAction: 'deny', // required for an allow list: with 'allow' (the default) it refuses nothing
       // trustProxy: true reads the client IP from X-Forwarded-For (trustedProxyDepth hops),
       // like FRONTMCP_TRUST_PROXY; false leaves it to that environment variable.
     },
@@ -242,20 +242,20 @@ is what takes callers out of it.
 
 ### IpFilterConfig
 
-| Field               | Type                | Default   | Description                                                                              |
-| ------------------- | ------------------- | --------- | ---------------------------------------------------------------------------------------- |
-| `allowList`         | `string[]`          | —         | Allowed IPs or CIDR ranges; startup refuses any other entry                              |
-| `denyList`          | `string[]`          | —         | Blocked IPs or CIDR ranges; startup refuses any other entry                              |
-| `defaultAction`     | `'allow' \| 'deny'` | `'allow'` | Action when IP matches neither list, or no client IP is known and there is no `denyList` |
-| `trustProxy`        | `boolean`           | `false`   | `true` reads `X-Forwarded-For` like `FRONTMCP_TRUST_PROXY`; `false` defers to it         |
-| `trustedProxyDepth` | `number`            | `1`       | Proxies appending to `X-Forwarded-For`; read with `trustProxy: true`                     |
+| Field               | Type                | Default   | Description                                                                                                                      |
+| ------------------- | ------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `allowList`         | `string[]`          | —         | Allowed IPs or CIDR ranges; refuses nobody else without `defaultAction: 'deny'` (startup warns). Startup refuses any other entry |
+| `denyList`          | `string[]`          | —         | Blocked IPs or CIDR ranges; startup refuses any other entry                                                                      |
+| `defaultAction`     | `'allow' \| 'deny'` | `'allow'` | Action when IP matches neither list, or no client IP is known and there is no `denyList`                                         |
+| `trustProxy`        | `boolean`           | `false`   | `true` reads `X-Forwarded-For` like `FRONTMCP_TRUST_PROXY`; `false` defers to it                                                 |
+| `trustedProxyDepth` | `number`            | `1`       | Proxies appending to `X-Forwarded-For`; read with `trustProxy: true`                                                             |
 
 ## Partition Strategies
 
 - **`'global'`** — Single shared counter for all clients. Use for global capacity limits.
 - **`'ip'`** — Separate counter per client IP. Use for per-client rate limiting. Where the host knows no address, a signed-in user is counted as under `'caller'`.
-- **`'session'`** — Separate counter per MCP session the server verified; a `mcp-session-id` it does not accept is ignored. Use for per-session fairness. A request without a verified session (every MCP 2026-07-28 request, stateless HTTP, or a rejected session id) falls back to the signed-in user, counted as under `'caller'`; anonymous callers share one `anonymous` counter. A `throttle.global` partitioned by session, user or a function is checked right after authentication; one partitioned by `'ip'` or `'global'` is checked before it.
-- **`'userId'`** — Separate counter per signed-in user. A user of another issuer than the server's own (`additionalIssuers`, `verifyIssuer: false`, or a provider in local mode) is counted by issuer and subject, so the same `sub` at two issuers has two counters, and so is every user of a server whose apps sign users in in more than one way (BC2-243). The user is the `clientId` of the auth info: over HTTP, in direct calls and on a WebMCP page that is the user's `sub`; with `setAuthInfo()` of an in-memory server it is what the host gives, so users given the ID of one application share a counter. A session without a user is counted by its client IP, so a caller that opens another session keeps its counter; anonymous callers without a session share one `anonymous` counter, as above.
+- **`'session'`** — Separate counter per MCP session the server verified; a `mcp-session-id` it does not accept is ignored. Use for per-session fairness. A request without a verified session (every MCP 2026-07-28 request, stateless HTTP, or a rejected session id) falls back to the signed-in user, counted as under `'caller'`; an anonymous caller is counted by its client IP (one shared `anonymous` counter where the host knows no address). A `throttle.global` partitioned by session, user or a function is checked right after authentication; one partitioned by `'ip'` or `'global'` is checked before it.
+- **`'userId'`** — Separate counter per signed-in user. A user of another issuer than the server's own (`additionalIssuers`, `verifyIssuer: false`, or a provider in local mode) is counted by issuer and subject, so the same `sub` at two issuers has two counters, and so is every user of a server whose apps sign users in in more than one way (BC2-243). The user is the `clientId` of the auth info: over HTTP, in direct calls and on a WebMCP page that is the user's `sub`; with `setAuthInfo()` of an in-memory server it is what the host gives, so users given the ID of one application share a counter. A caller without a user is counted by its client IP, in a session or without one, so one that opens another session keeps its counter.
 - **`'caller'`** — Separate counter per signed-in user (with the tenant), else per client IP: a user keeps one budget from any address, and anonymous callers are told apart by address, never by a session id they chose. A user of another issuer is counted by issuer and subject, as under `'userId'`. Checked right after authentication, like `'userId'`; the OAuth and discovery routes count it by IP.
 
 ## Distributed Rate Limiting

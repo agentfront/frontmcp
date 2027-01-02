@@ -82,11 +82,11 @@ async function buildScope(stateValidation: 'strict' | 'format', resource?: strin
   return scope;
 }
 
-function run(scope: unknown, providerState: string) {
+function run(scope: unknown, providerState: string, query: Record<string, unknown> = {}) {
   const input = createMockHttpRequest({
     method: 'GET',
     path: '/oauth/provider/google/callback',
-    query: { state: providerState },
+    query: { state: providerState, ...query },
     // The browser that started the sign-in of 'sess-1'.
     headers: { cookie: signinCookie('pending-1') },
   });
@@ -111,6 +111,19 @@ describe('OauthProviderCallbackFlow — federated state nonce binding', () => {
     expect(output?.kind).toBe('html');
     expect(output?.status).toBe(400);
   });
+
+  it.each(['code', 'error', 'error_description', 'state', 'iss'])(
+    'answers 400 when the parameter %s is a list or an object',
+    async (parameter) => {
+      for (const value of [[GOOD_NONCE_STATE, 'other'], [GOOD_NONCE_STATE], { a: GOOD_NONCE_STATE }]) {
+        const { output } = await run(await buildScope('strict'), GOOD_NONCE_STATE, { [parameter]: value });
+
+        expect(output?.kind).toBe('html');
+        expect(output?.status).toBe(400);
+        expect(String(output?.body)).toContain('is not a single value');
+      }
+    },
+  );
 
   it('accepts the exact issued nonce (format mode) and proceeds', async () => {
     const scope = await buildScope('format');

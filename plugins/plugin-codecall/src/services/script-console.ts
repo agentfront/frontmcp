@@ -18,6 +18,17 @@ export const SCRIPT_LOG_MAX_CHARACTERS = 1024 * 1024;
 /** The last line of a run that reached {@link SCRIPT_LOG_MAX_CHARACTERS}. */
 export const SCRIPT_LOG_FULL = `Dropping the rest of what this script logs: more than ${SCRIPT_LOG_MAX_CHARACTERS} characters`;
 
+/** The levels a script logs at with `mcpLog`. */
+const SCRIPT_LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
+export type ScriptLogLevel = (typeof SCRIPT_LOG_LEVELS)[number];
+
+/** What a script gets for `mcpLog` with another level. */
+export const UNKNOWN_SCRIPT_LOG_LEVEL = `Unknown level for mcpLog: use one of ${SCRIPT_LOG_LEVELS.join(', ')}`;
+
+export function isScriptLogLevel(level: unknown): level is ScriptLogLevel {
+  return SCRIPT_LOG_LEVELS.some((known) => known === level);
+}
+
 const WINDOW_MS = 1000;
 
 /** The logger level of each console method: `log` and `info` both write at info. */

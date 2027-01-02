@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 
 import { InternalMcpError } from '../../../errors';
+import { streamLimitsOf } from '../../stream-limits';
 import { RecreateableSSEServerTransport } from '../sse-transport';
 import { loadSseTransport, TransportSSEAdapter } from '../transport.sse.adapter';
 
@@ -33,11 +34,13 @@ describe('TransportSSEAdapter loads its transport class on demand', () => {
     expect(RecreateableSSEServerTransport).toHaveBeenNthCalledWith(1, '/mcp/message', response, {
       sessionId: 'session-1',
       heartbeatMs: 15_000,
+      limits: streamLimitsOf(undefined),
     });
     expect(RecreateableSSEServerTransport).toHaveBeenNthCalledWith(2, '/mcp/message', response, {
       sessionId: 'session-2',
       initialEventId: 41,
       heartbeatMs: 15_000,
+      limits: streamLimitsOf(undefined),
     });
   });
 
@@ -50,6 +53,21 @@ describe('TransportSSEAdapter loads its transport class on demand', () => {
     expect(RecreateableSSEServerTransport).toHaveBeenLastCalledWith('/mcp/message', response, {
       sessionId: 'session-3',
       heartbeatMs: 0,
+      limits: streamLimitsOf(undefined),
     });
+  });
+
+  it('gives the stream the limits of transport.sse', async () => {
+    await loadSseTransport();
+    const sse = { maxUnsentBytes: 1_000, stallTimeoutMs: false };
+
+    makeAdapter({ transport: { sse } }).createTransport('session-4', {} as never);
+
+    const limits = { ...streamLimitsOf(undefined), maxUnsentBytes: 1_000, stallTimeoutMs: 0 };
+    expect(RecreateableSSEServerTransport).toHaveBeenLastCalledWith(
+      '/mcp/message',
+      expect.anything(),
+      expect.objectContaining({ limits }),
+    );
   });
 });

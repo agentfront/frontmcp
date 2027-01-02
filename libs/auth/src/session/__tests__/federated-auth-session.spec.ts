@@ -476,6 +476,15 @@ describe('federated-auth.session', () => {
     // -----------------------------------------------------------------------
     // createSession
     // -----------------------------------------------------------------------
+    it('keeps the 10,000 sessions that started last', async () => {
+      const sessionOf = (id: string) => ({ ...store.createSession(makeCreateParams()), id });
+      for (let n = 0; n <= 10_000; n++) await store.store(sessionOf(`s${n}`));
+
+      expect(store.size).toBe(10_000);
+      expect(await store.get('s0')).toBeNull();
+      expect(await store.get('s1')).not.toBeNull();
+    });
+
     describe('createSession', () => {
       it('should create a session with proper defaults', () => {
         const session = store.createSession(makeCreateParams());

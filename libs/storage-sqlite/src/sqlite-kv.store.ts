@@ -5,7 +5,8 @@
  * Supports TTL expiration, optional encryption, and WAL mode.
  */
 
-import { decryptValue, deriveEncryptionKey, encryptValue } from './encryption';
+import { rewriteEarlierValues } from './earlier-values';
+import { decryptValue, deriveEncryptionKey, encryptValue, type SqliteRowIdentity } from './encryption';
 import { withBusyRetry } from './open-database';
 import { acquireConnection, type SqliteConnection } from './sqlite-connection';
 import type { SqliteDatabase, SqliteStatement } from './sqlite-driver';
@@ -23,6 +24,14 @@ interface KvPreparedStatements {
   cleanup: SqliteStatement;
   ttl: SqliteStatement;
   expire: SqliteStatement;
+  replaceUnchanged: SqliteStatement;
+}
+
+const MAX_EXPIRE_ATTEMPTS = 8;
+
+/** The row of `key`, as its encrypted value is bound to it. */
+function rowIdentity(key: string, expiresAt: number | null): SqliteRowIdentity {
+  return ['kv', key, expiresAt];
 }
 
 /** One character of a LIKE pattern, with the `\` before it when there is one. */
@@ -123,6 +132,14 @@ export class SqliteKvStore {
 
     try {
       withBusyRetry(() => this.initSchema());
+      const identityOf = (row: { key: string; expires_at: number | null }) => rowIdentity(row.key, row.expires_at);
+      rewriteEarlierValues(
+        this.db,
+        this.encryptionKey,
+        options,
+        { table: 'kv', column: 'value', columns: 'key, expires_at', identityOf },
+        'SqliteKvStore',
+      );
       this.prepareStatements();
     } catch (error) {
       this.connection.release();
@@ -169,6 +186,9 @@ export class SqliteKvStore {
       cleanup: this.db.prepare('DELETE FROM kv WHERE expires_at IS NOT NULL AND expires_at <= ?'),
       ttl: this.db.prepare('SELECT expires_at FROM kv WHERE key = ?'),
       expire: this.db.prepare('UPDATE kv SET expires_at = ? WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)'),
+      replaceUnchanged: this.db.prepare(
+        'UPDATE kv SET value = ?, expires_at = ? WHERE key = ? AND value = ? AND (expires_at IS NULL OR expires_at > ?)',
+      ),
     };
   }
 
@@ -200,7 +220,7 @@ export class SqliteKvStore {
 
     // Decrypt if encryption is enabled
     if (this.encryptionKey) {
-      return decryptValue(this.encryptionKey, row.value);
+      return decryptValue(this.encryptionKey, row.value, rowIdentity(key, row.expires_at));
     }
 
     return row.value;
@@ -231,7 +251,9 @@ export class SqliteKvStore {
     const expiresAt = ttlMs !== undefined ? Date.now() + ttlMs : null;
 
     // Encrypt value if encryption is enabled
-    const storedValue = this.encryptionKey ? encryptValue(this.encryptionKey, value) : value;
+    const storedValue = this.encryptionKey
+      ? encryptValue(this.encryptionKey, value, rowIdentity(key, expiresAt))
+      : value;
 
     this.prepared().set.run(key, storedValue, expiresAt);
   }
@@ -303,8 +325,23 @@ export class SqliteKvStore {
    */
   expire(key: string, ttlMs: number): boolean {
     const now = Date.now();
+    if (this.encryptionKey) return this.expireEncrypted(this.encryptionKey, key, now + ttlMs);
     const result = this.prepared().expire.run(now + ttlMs, key, now);
     return result.changes > 0;
+  }
+
+  /** An encrypted value is bound to its expiry, so a new expiry stores the value again, unless it changed since. */
+  private expireEncrypted(encryptionKey: Uint8Array, key: string, expiresAt: number): boolean {
+    const stmts = this.prepared();
+    for (let attempt = 0; attempt < MAX_EXPIRE_ATTEMPTS; attempt++) {
+      const row = stmts.get.get(key) as { value: string; expires_at: number | null } | undefined;
+      const now = Date.now();
+      if (!row || (row.expires_at !== null && row.expires_at <= now)) return false;
+      const value = decryptValue(encryptionKey, row.value, rowIdentity(key, row.expires_at));
+      const stored = encryptValue(encryptionKey, value, rowIdentity(key, expiresAt));
+      if (stmts.replaceUnchanged.run(stored, expiresAt, key, row.value, now).changes > 0) return true;
+    }
+    throw new Error('SqliteKvStore: the value kept changing while its expiry was being set');
   }
 
   /**

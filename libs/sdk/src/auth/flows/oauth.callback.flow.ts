@@ -31,6 +31,8 @@ import {
   startNextProvider,
   subjectFromProvider,
   subjectOfValue,
+  typedProfile,
+  verifiedProfile,
   type AuthenticateContext,
   type AuthenticateResult,
   type ConsentConfig,
@@ -85,7 +87,7 @@ import {
 } from '../federated-steps';
 import { type LocalPrimaryAuth, type UserInfo } from '../instances/instance.local-primary-auth';
 import { requiredProviderIds } from '../required-providers.utils';
-import { parseFormBody } from './form-body.utils';
+import { parseFormBody, textsOf } from './form-body.utils';
 import {
   browserSigninCookie,
   clearedSigninBindingCookie,
@@ -270,7 +272,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     // Federated Login Parameters
     const isFederated = this.readParam(request, 'federated') === 'true';
     // providers can be array (multiple checkboxes) or string (single)
-    const providersParam = request.query['providers'] ?? this.readBodyParam(request, 'providers');
+    const providersParam = this.readValues(request, 'providers');
     let selectedProviders: string[] | undefined;
     if (providersParam) {
       // A provider named twice is linked once
@@ -281,7 +283,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     // Tools can be read from either the query (GET) or a urlencoded POST body
     // (the consent form POSTs back here). `selectedTools` stays `undefined`
     // until the consent form is submitted.
-    const toolsParam = request.query['tools'] ?? this.readBodyParam(request, 'tools');
+    const toolsParam = this.readValues(request, 'tools');
     let selectedTools: string[] | undefined;
     if (toolsParam) {
       selectedTools = Array.isArray(toolsParam) ? toolsParam : [toolsParam];
@@ -573,7 +575,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
         // The login page shown again carries no provider selection: keep the one submitted for the retry.
         if (answersPicker && pendingAuth.federatedLogin && selectedProviders) {
           pendingAuth.federatedLogin.selectedProviderIds = selectedProviders;
-          await localAuth.authorizationStore.storePendingAuthorization(pendingAuth);
+          await localAuth.authorizationStore.updatePendingAuthorization(pendingAuth);
         }
         // Keep the pending auth alive so the user can retry on the re-rendered page.
         this.respond(await this.loginRetryPage(pendingAuth, localOptions.login, loginFields ?? {}, result.message));
@@ -582,8 +584,14 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       const accountSubject = result.sub ?? this.accountSubjectOf(localOptions.login, loginFields ?? {});
       sessionSubject = accountSubject === undefined;
       userSub = accountSubject ?? randomUUID();
-      if (result.claims) {
-        this.state.set('customClaims', result.claims);
+      // The verifier names the user's email and name; a typed one counts only from a field of the form
+      const typed = typedProfile(localOptions.login, { email, name }, { providerPicker: answersPicker });
+      const profile = verifiedProfile(result.claims, typed);
+      email = profile.email;
+      name = profile.name;
+      this.state.set({ email, name });
+      if (profile.claims) {
+        this.state.set('customClaims', profile.claims);
       }
       // Checkpoint 3b — stash credentials returned by authenticate() so they can
       // be persisted into the per-session vault keyed by the minted userSub at
@@ -816,7 +824,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
 
     // Step 2: a selection was submitted (or consent is disabled / auto).
     if (consentGateApplies && !rememberSkip) {
-      const submitted = selectedTools ?? [];
+      const submitted = [...new Set(selectedTools ?? [])];
 
       // Reject any tool id that was not offered (excluded tools are never valid
       // selections — they are always available without being selected).
@@ -920,9 +928,18 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       selectedTools: finalSelectedTools,
     });
 
-    // Clean up the pending authorization (only now that we are proceeding to
+    // Claim the pending authorization (only now that we are proceeding to
     // mint — the consent-render branches above return WITHOUT deleting it).
-    await localAuth.authorizationStore.deletePendingAuthorization(pendingAuthId);
+    // Of submissions that arrive together, one gets a code.
+    if (!(await localAuth.authorizationStore.deletePendingAuthorization(pendingAuthId))) {
+      this.logger.warn(`Callback refused: the sign-in was completed already: ${signInIdHash(pendingAuthId)}`);
+      this.respond(
+        this.htmlPage(
+          this.renderErrorPage('invalid_request', 'This sign-in was completed already. Please try again.'),
+          400,
+        ),
+      );
+    }
   }
 
   /**
@@ -1435,13 +1452,15 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
    * checkbox groups (`tools`, `providers`) survive.
    */
   private readBodyParam(request: { body?: unknown }, key: string): string | string[] | undefined {
-    const value = parseFormBody(request.body)[key];
-    if (typeof value === 'string') return value;
-    if (Array.isArray(value)) {
-      const strings = value.filter((v): v is string => typeof v === 'string');
-      return strings.length > 0 ? strings : undefined;
-    }
-    return undefined;
+    return textsOf(parseFormBody(request.body)[key]);
+  }
+
+  /** The texts of a param that may have several, from the query (GET) or the form body (POST). */
+  private readValues(
+    request: { query?: Record<string, unknown>; body?: unknown },
+    key: string,
+  ): string | string[] | undefined {
+    return textsOf(request.query?.[key]) ?? this.readBodyParam(request, key);
   }
 
   /** A single-valued param from the query (GET) or the form body (POST). */
@@ -1698,7 +1717,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     }
 
     try {
-      await (this.scope.auth as LocalPrimaryAuth).authorizationStore.storePendingAuthorization(pendingAuth);
+      await (this.scope.auth as LocalPrimaryAuth).authorizationStore.updatePendingAuthorization(pendingAuth);
     } catch (err) {
       this.logger.error(`Failed to keep the federated step: ${err instanceof Error ? err.message : String(err)}`);
       this.respond(
@@ -1753,7 +1772,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
           return true;
         }
         record.authUiCsrf = csrfToken;
-        await localAuth.authorizationStore.storePendingAuthorization(record);
+        await localAuth.authorizationStore.updatePendingAuthorization(record);
       } catch (err) {
         this.logger.error(`Failed to persist auth-UI CSRF for consent: ${err instanceof Error ? err.message : err}`);
         this.respond(
@@ -1835,7 +1854,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
         // consent page and its extras endpoint see the same token.
         pendingAuth.authUiCsrf = this.scope.authUi?.mintCsrf(pendingAuth.id) ?? base64urlEncode(randomBytes(32));
       }
-      await localAuth.authorizationStore.storePendingAuthorization(pendingAuth);
+      await localAuth.authorizationStore.updatePendingAuthorization(pendingAuth);
       return true;
     } catch (err) {
       this.logger.error(`Failed to keep the sign-in for consent: ${err instanceof Error ? err.message : String(err)}`);

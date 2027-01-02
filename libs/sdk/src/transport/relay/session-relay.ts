@@ -37,6 +37,7 @@ import type {
   ResponseRelayMessage,
 } from '../../ha/relay-messages';
 import { mcpRefusal, requestIdOf } from '../mcp-refusal';
+import { endWhenStalled, PacedWriter, streamLimitsOf, type StreamLimits } from '../stream-limits';
 import { createRelayedServerRequest, decodeRelayChunk, RelayServerResponse } from './relay-http';
 
 /** Where the relaying node writes the owner's response (a Node / Express `ServerResponse`). */
@@ -48,7 +49,8 @@ export interface RelayResponseTarget {
   flushHeaders?(): void;
   write(chunk: Uint8Array | string): unknown;
   end(): unknown;
-  once(event: 'close', listener: () => void): unknown;
+  destroy?(): unknown;
+  once(event: 'close' | 'drain', listener: () => void): unknown;
   removeListener(event: 'close', listener: () => void): unknown;
 }
 
@@ -76,6 +78,8 @@ export interface SessionRelayOptions {
   ownerCheckIntervalMs?: number;
   /** `Retry-After` given to a client whose request could not be relayed. @default 30 */
   retryAfterSeconds?: number;
+  /** What a relayed stream keeps for a client that does not read it. @default the defaults of `transport.sse` */
+  limits?: StreamLimits;
   logger?: RelayLogger;
 }
 
@@ -176,12 +180,21 @@ export class SessionRelay {
       let done = false;
       let lastFrameAt = Date.now();
       let ownerTimer: ReturnType<typeof setInterval> | undefined;
+      const limits = this.options.limits ?? streamLimitsOf(undefined);
+      let stream: PacedWriter | undefined;
 
       const cleanup = (): void => {
         clearTimeout(ackTimer);
         if (ownerTimer) clearInterval(ownerTimer);
         response.removeListener('close', onClientClose);
         this.pending.delete(requestId);
+      };
+
+      /** Ends the response once the client has what the owner sent. */
+      const endResponse = (): void => {
+        if (response.writableEnded) return;
+        if (stream) stream.end();
+        else response.end();
       };
 
       const finish = (): void => {
@@ -204,7 +217,7 @@ export class SessionRelay {
           return;
         }
         // Part of the response already reached the client: end it there.
-        if (!response.writableEnded) response.end();
+        endResponse();
         resolve();
       };
 
@@ -254,12 +267,20 @@ export class SessionRelay {
               response.flushHeaders?.();
             }
             headWritten = true;
+            if (String(frame.headers['content-type'] ?? '').includes('text/event-stream')) {
+              // The client does not read its stream: closing the connection ends the request on its owner too
+              const writer = new PacedWriter(response, limits, () => response.destroy?.());
+              response.once('close', () => writer.clear());
+              stream = writer;
+              endWhenStalled(response, limits);
+            }
             return;
           case 'data':
-            response.write(decodeRelayChunk(frame));
+            if (!stream) response.write(decodeRelayChunk(frame));
+            else if (!stream.write(decodeRelayChunk(frame))) response.destroy?.();
             return;
           case 'end':
-            if (!response.writableEnded) response.end();
+            endResponse();
             finish();
             return;
           case 'error':

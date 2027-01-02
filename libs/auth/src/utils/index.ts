@@ -38,6 +38,7 @@ export {
   DEFAULT_ALLOWED_SCOPES,
   grantScopes,
   resourceScopesFor,
+  scopesStillGranted,
   type ResourceScopeOptions,
 } from './scope-grant.utils';
 export { isLoopbackRedirectUri } from './redirect-uri.utils';
@@ -88,6 +89,7 @@ export {
   isUnverifiedEmail,
   signInClaimsOf,
 } from './sign-in-claims';
+export { typedProfile, verifiedProfile, type SignInProfile } from './sign-in-profile';
 export { subjectFromProvider, subjectOfValue, type SubjectFromOptions } from './sign-in-subject';
 export {
   unforwardedTenantClaim,

@@ -27,22 +27,24 @@ const ATTRIBUTE_NAME_BREAKERS = /[\s"'<>/=]/;
 const COMMENT_END = /--!?>/g;
 
 /** Elements whose content the tokenizer reads as text up to their end tag, and what is kept of it. */
-const RAW_TEXT_CONTENT: Record<string, (content: string) => string> = {
-  script: (content) => content,
-  style: sanitizeStyleText,
-  // `&lt;` reads back as `<` in RCDATA and in SVG text alike, and leaves no `<` to read as a tag
-  textarea: (content) => content.replace(/</g, '&lt;'),
-  title: (content) => content.replace(/</g, '&lt;'),
-  xmp: (content) => content.replace(/</g, '&lt;'),
-  iframe: () => '',
-  noembed: () => '',
-  noframes: () => '',
-  noscript: () => '',
-};
+const RAW_TEXT_CONTENT: ReadonlyMap<string, (content: string) => string> = new Map(
+  Object.entries({
+    script: (content) => content,
+    style: sanitizeStyleText,
+    // `&lt;` reads back as `<` in RCDATA and in SVG text alike, and leaves no `<` to read as a tag
+    textarea: (content) => content.replace(/</g, '&lt;'),
+    title: (content) => content.replace(/</g, '&lt;'),
+    xmp: (content) => content.replace(/</g, '&lt;'),
+    iframe: () => '',
+    noembed: () => '',
+    noframes: () => '',
+    noscript: () => '',
+  }),
+);
 
 /** One end-tag pattern per raw-text element: `</name` and whitespace, `/` or `>`, matched in ASCII case only. */
-const RAW_TEXT_END = Object.fromEntries(
-  Object.keys(RAW_TEXT_CONTENT).map((name) => [name, new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, 'gi')]),
+const RAW_TEXT_END: ReadonlyMap<string, RegExp> = new Map(
+  [...RAW_TEXT_CONTENT.keys()].map((name) => [name, new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, 'gi')]),
 );
 
 /**
@@ -87,13 +89,13 @@ const SCRIPT_SOURCE_ATTRIBUTES = new Set(['src', 'href', 'xlink:href']);
 const TOOL_CALL_ATTRIBUTES = new Set(['data-tool-call', 'data-tool-args']);
 
 /** The attributes that navigate when the user follows them: `allowUnsafeLinks` relaxes only these. */
-const NAVIGATION_ATTRIBUTES: Record<string, Set<string>> = {
-  a: new Set(['href', 'xlink:href']),
-  area: new Set(['href', 'xlink:href']),
-  form: new Set(['action']),
-  button: new Set(['formaction']),
-  input: new Set(['formaction']),
-};
+const NAVIGATION_ATTRIBUTES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['a', new Set(['href', 'xlink:href'])],
+  ['area', new Set(['href', 'xlink:href'])],
+  ['form', new Set(['action'])],
+  ['button', new Set(['formaction'])],
+  ['input', new Set(['formaction'])],
+]);
 
 const SAFE_SCHEMES = new Set(['http', 'https', 'mailto']);
 const RASTER_IMAGE_DATA_URL = /^data:image\/(png|gif|jpeg|webp|avif)[;,]/i;
@@ -242,7 +244,7 @@ function writeElement(markup: string, open: number, output: string[], policy: UI
     return markup.length;
   }
 
-  const keepContent = RAW_TEXT_CONTENT[name];
+  const keepContent = RAW_TEXT_CONTENT.get(name);
   if (keepContent) {
     const { content, end } = readRawText(markup, tag.end, name);
     if (name === 'script' && !isAllowedScript(tag, policy)) return end;
@@ -282,7 +284,7 @@ function attributeValue(attributes: ParsedAttribute[], name: string): string | u
 
 /** The text of a raw-text element, up to its end tag, found by one forward scan of the markup. */
 function readRawText(markup: string, start: number, name: string): { content: string; end: number } {
-  const endTag = RAW_TEXT_END[name];
+  const endTag = RAW_TEXT_END.get(name) as RegExp;
   endTag.lastIndex = start;
   const match = endTag.exec(markup);
   if (!match) return { content: markup.slice(start), end: markup.length };
@@ -391,7 +393,7 @@ function isAllowedValue(tagName: string, attributeName: string, value: string, p
   if (URL_ATTRIBUTES.has(attributeName)) {
     return isAllowedUrl(value, {
       imageData: tagName === 'img' && attributeName === 'src',
-      navigation: policy.allowUnsafeLinks === true && NAVIGATION_ATTRIBUTES[tagName]?.has(attributeName) === true,
+      navigation: policy.allowUnsafeLinks === true && NAVIGATION_ATTRIBUTES.get(tagName)?.has(attributeName) === true,
     });
   }
   if (URL_LIST_ATTRIBUTES.has(attributeName)) {

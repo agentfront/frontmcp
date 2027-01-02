@@ -19,6 +19,17 @@ function stringClaim(claims: Record<string, unknown>, name: string): string | un
   return typeof value === 'string' && value !== '' ? value : undefined;
 }
 
+/**
+ * Who publishes, as the buffer of published events counts it: the caller's tenant, else the caller. Every anonymous
+ * caller counts as one.
+ */
+export function eventPublisherKeyOf(authInfo: Partial<AuthInfo>, contextBuilder?: AuthoritiesContextBuilder): string {
+  const caller = eventSubscriberOf(authInfo, contextBuilder);
+  if (!caller) return 'anonymous';
+  const { tenantId } = caller.subscriber;
+  return tenantId === undefined ? caller.principalKey : `tenant:${tenantId}`;
+}
+
 /** The owner a signed-in caller's subscription gets; undefined for an anonymous caller, who cannot own one. */
 export function eventSubscriberOf(
   authInfo: Partial<AuthInfo>,

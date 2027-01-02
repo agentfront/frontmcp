@@ -245,6 +245,15 @@ describe('StdioRevisionRouter', () => {
     scope = await createScope();
   });
 
+  it('refuses a message whose id is too long, and hands it to nobody', async () => {
+    const { stdio, legacy } = await connect(scope);
+    stdio.receive({ jsonrpc: '2.0', id: 'i'.repeat(1_025), method: 'tools/list' });
+    stdio.receive({ jsonrpc: '2.0', id: 'i'.repeat(1_024), method: 'tools/list' });
+
+    expect(legacy).toHaveBeenCalledTimes(1);
+    expect(stdio.written).toMatchObject([{ id: null, error: { code: -32600, data: { code: 'REQUEST_ID_TOO_LONG' } } }]);
+  });
+
   describe('2026-07-28 messages', () => {
     it('answers server/discover with every supported revision', async () => {
       const { stdio, legacy } = await connect(scope);

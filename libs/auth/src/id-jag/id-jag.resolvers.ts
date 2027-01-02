@@ -53,7 +53,7 @@ export function assertedPersonOf({
     ...(entry.organization !== undefined && { organization: entry.organization }),
     subject: claims.sub,
     ...(typeof email === 'string' && email !== '' && { email }),
-    emailVerified: typeof email === 'string' && email !== '' && !isUnverifiedEmail(claims),
+    emailVerified: typeof email === 'string' && email !== '' && !isUnverifiedEmail(claims, entry),
     ...(typeof name === 'string' && { name }),
     ...(tenant !== undefined && { tenant }),
     ...(typeof audTenant === 'string' && { audTenant }),

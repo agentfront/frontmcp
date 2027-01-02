@@ -106,6 +106,20 @@ describe('EventCallbackVerifier', () => {
     });
   });
 
+  it.each([
+    ['/hooks/mcp', 1],
+    ['/hooks', 1],
+    ['/hooks-archive/mcp', 2],
+  ])('matches a declared path /hooks at a slash: %s is verified with %i requests', async (path, requests) => {
+    const { verifier, sent } = verifierWith(async (request) =>
+      request.method === 'GET' ? answer(200, JSON.stringify({ receivers: ['/hooks'] })) : echoingReceiver(request),
+    );
+
+    const url = `https://hooks.example.com${path}`;
+    await expect(verifier.verify(verification({ url }))).resolves.toMatchObject({ outcome: 'verified' });
+    expect(sent).toHaveBeenCalledTimes(requests);
+  });
+
   it('reads the well-known document of an origin once for several callbacks', async () => {
     const { verifier, sent } = verifierWith(async () => answer(200, JSON.stringify({ receivers: ['/hooks/'] })));
 

@@ -15,6 +15,7 @@ import {
 } from '../authorities/authorities.context';
 import type { AuthoritiesClaimsMapping } from '../authorities/authorities.profiles';
 import { detectPrincipal, isAuthPrincipal, type AuthPrincipal } from '../session/utils/principal';
+import { decidingClaimsOf } from '../utils/deciding-claims';
 import type { FrontMcpAuthContext, FrontMcpAuthUser } from './frontmcp-auth-context';
 
 /**
@@ -108,7 +109,7 @@ export class FrontMcpAuthContextImpl implements FrontMcpAuthContext {
     const rawUser: NonNullable<AuthContextSourceInfo['user']> = resolveAuthUser(source);
     const mappedSub =
       !claimsResolver && claimsMapping?.userId
-        ? resolveDotPath(this.buildRawClaims(source), claimsMapping.userId)
+        ? resolveDotPath(decidingClaimsOf(this.buildRawClaims(source)), claimsMapping.userId)
         : undefined;
     const signedInSub = signedInSubject(rawUser.sub, mappedSub);
     const sub = signedInSub ?? (typeof rawUser.sub === 'string' ? rawUser.sub : '');
@@ -157,10 +158,11 @@ export class FrontMcpAuthContextImpl implements FrontMcpAuthContext {
 
     const rawClaims = this.buildRawClaims(source);
     this.claims = Object.freeze({ ...rawClaims });
+    const deciding = decidingClaimsOf(rawClaims);
 
     // -- Roles ---------------------------------------------------------
     if (claimsMapping?.roles) {
-      this.roles = Object.freeze([...toStringArray(resolveDotPath(rawClaims, claimsMapping.roles))]);
+      this.roles = Object.freeze([...toStringArray(resolveDotPath(deciding, claimsMapping.roles))]);
     } else {
       this.roles = Object.freeze([
         ...toStringArray((rawUser as Record<string, unknown>)['roles'] ?? (extraAuth?.['scopes'] as unknown) ?? []),
@@ -169,7 +171,7 @@ export class FrontMcpAuthContextImpl implements FrontMcpAuthContext {
 
     // -- Permissions ---------------------------------------------------
     if (claimsMapping?.permissions) {
-      this.permissions = Object.freeze([...toStringArray(resolveDotPath(rawClaims, claimsMapping.permissions))]);
+      this.permissions = Object.freeze([...toStringArray(resolveDotPath(deciding, claimsMapping.permissions))]);
     } else {
       this.permissions = Object.freeze([...toStringArray((rawUser as Record<string, unknown>)['permissions'] ?? [])]);
     }

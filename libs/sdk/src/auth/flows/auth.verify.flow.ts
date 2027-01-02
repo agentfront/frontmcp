@@ -154,10 +154,10 @@ export default class AuthVerifyFlow extends FlowBase<typeof name> {
 
     // Extract headers
     const authorizationHeader = (request.headers?.['authorization'] as string | undefined) ?? undefined;
+    const sessionIdQuery: unknown = request.query['sessionId'];
     const sessionIdHeader =
       (request.headers?.['mcp-session-id'] as string | undefined) ??
-      (request.query['sessionId'] as string | undefined) ??
-      undefined;
+      (typeof sessionIdQuery === 'string' ? sessionIdQuery : undefined);
 
     // Build PRM URL and WWW-Authenticate header
     const prmUrl = buildPrmUrl(baseUrl, entryPath, routeBase);

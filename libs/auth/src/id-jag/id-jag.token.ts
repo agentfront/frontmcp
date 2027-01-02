@@ -107,7 +107,7 @@ export function providersPerson(
     }),
     profile: {
       ...(email !== undefined && { email }),
-      ...(email !== undefined && isUnverifiedEmail(asserted) && { email_verified: false }),
+      ...(email !== undefined && isUnverifiedEmail(asserted, entry) && { email_verified: false }),
       ...(name !== undefined && { name }),
       ...(tenant !== undefined && { tenant }),
       ...signIn,
@@ -122,6 +122,7 @@ export function providersPerson(
  * So is how they signed in, unless the host keeps it: a rule would take the provider's word for the host's own user.
  */
 export function hostsPerson(
+  entry: Pick<IdJagGrantEntry, 'verifiesEmail'>,
   person: ResolvedPerson,
   ownIssuer: string | undefined,
   asserted: Claims,
@@ -134,7 +135,7 @@ export function hostsPerson(
     subjectId: issuer === undefined ? serverSubjectIdentifier(sub) : issuerSubjectIdentifier(issuer, sub),
     profile: {
       ...(email !== undefined && { email }),
-      ...(isAsserted && isUnverifiedEmail(asserted) && { email_verified: false }),
+      ...(isAsserted && isUnverifiedEmail(asserted, entry) && { email_verified: false }),
       ...(name !== undefined && { name }),
       ...(keepSignIn === true && signIn),
     },

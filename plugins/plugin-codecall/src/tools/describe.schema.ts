@@ -10,11 +10,18 @@ OUTPUT per tool: inputSchema (JSON Schema), outputSchema (JSON Schema), usageExa
 IMPORTANT: If notFound array is non-empty → re-search with corrected queries.
 FLOW: search → describe → execute/invoke`;
 
+/** The most names one call may have, whatever `maxDefinitions` says. */
+export const MAX_DESCRIBE_TOOL_NAMES = 1000;
+/** Longer than `app:tool` for any tool name a server may give (128 characters). */
+export const MAX_DESCRIBE_TOOL_NAME_LENGTH = 512;
+
 export const describeToolInputSchema = {
   toolNames: z
-    .array(z.string())
+    .array(z.string().max(MAX_DESCRIBE_TOOL_NAME_LENGTH))
     .min(1)
+    .max(MAX_DESCRIBE_TOOL_NAMES)
     .superRefine((toolNames, ctx) => {
+      if (toolNames.length > MAX_DESCRIBE_TOOL_NAMES) return;
       const seen = new Set<string>();
       const duplicates = new Set<string>();
       for (const name of toolNames) {

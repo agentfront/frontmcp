@@ -91,7 +91,7 @@ async function seed<T>(sqlitePath: string, write: (store: StorageAuthorizationSt
 
 /** The refresh token a sign-in of `userSub` ends with. */
 const refreshTokenRecord = (userSub: string) =>
-  buildRefreshTokenRecord({ clientId: CLIENT_ID, userSub, scopes: ['read'], clientAuthMethod: 'none' });
+  buildRefreshTokenRecord({ clientId: CLIENT_ID, userSub, scopes: ['openid'], clientAuthMethod: 'none' });
 
 /** Store the code of a sign-in as `userSub`, not yet exchanged. */
 function seedCode(sqlitePath: string, userSub: string): Promise<PendingCode> {
@@ -100,7 +100,7 @@ function seedCode(sqlitePath: string, userSub: string): Promise<PendingCode> {
     const record = buildCodeRecord({
       clientId: CLIENT_ID,
       redirectUri: REDIRECT_URI,
-      scopes: ['read'],
+      scopes: ['openid'],
       pkce: { challenge: sha256Base64url(codeVerifier), method: 'S256' },
       userSub,
       clientAuthMethod: 'none',

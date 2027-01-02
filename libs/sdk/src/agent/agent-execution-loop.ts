@@ -449,6 +449,18 @@ export class AgentExecutionLoop {
     return { content: completion.content, truncated: true };
   }
 
+  /** Runs a tool call of the model, unless its arguments could not be read: the model is told that it failed. */
+  private async runToolCall(toolCall: AgentToolCall, toolExecutor: ToolExecutor): Promise<unknown> {
+    if (toolCall.argumentsError !== undefined) {
+      this.config.logger?.warn(
+        `Agent ${this.agentId}: a tool call of the model was not run (${toolCall.argumentsError}); ` +
+          'raise llm.maxTokens when its replies reach the limit',
+      );
+      throw new AgentToolExecutionError(`The tool was not run: ${toolCall.argumentsError}. Send the whole call again.`);
+    }
+    return toolExecutor(toolCall.name, toolCall.arguments);
+  }
+
   private loopExceededError(): AgentLoopExceededError {
     return new AgentLoopExceededError(this.agentId, this.config.maxIterations);
   }
@@ -521,7 +533,7 @@ export class AgentExecutionLoop {
           let error: Error | undefined;
 
           try {
-            result = await toolExecutor(toolCall.name, toolCall.arguments);
+            result = await this.runToolCall(toolCall, toolExecutor);
           } catch (e) {
             error = e as Error;
             result = { error: toolErrorMessage(error) };
@@ -616,7 +628,7 @@ export class AgentExecutionLoop {
           let error: Error | undefined;
 
           try {
-            result = await toolExecutor(toolCall.name, toolCall.arguments);
+            result = await this.runToolCall(toolCall, toolExecutor);
           } catch (e) {
             error = e as Error;
             result = { error: toolErrorMessage(error) };

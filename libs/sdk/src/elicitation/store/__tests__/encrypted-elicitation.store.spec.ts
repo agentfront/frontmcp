@@ -4,10 +4,12 @@
  * Tests for the encrypted wrapper around ElicitationStore.
  */
 
+import { SqliteElicitationStore } from '@frontmcp/storage-sqlite';
 import { createMemoryStorage, type RootStorage } from '@frontmcp/utils';
 
+import type { FrontMcpLogger } from '../../../common';
 import type { ElicitResult, FallbackExecutionResult, PendingElicitFallback } from '../../elicitation.types';
-import type { PendingElicitRecord } from '../elicitation.store';
+import type { ElicitationStore, PendingElicitRecord } from '../elicitation.store';
 import { EncryptedElicitationStore } from '../encrypted-elicitation.store';
 import { StorageElicitationStore } from '../storage-elicitation.store';
 
@@ -218,6 +220,71 @@ describe('EncryptedElicitationStore', () => {
 
       expect(retrieved).toBeNull();
     });
+
+    it('opens a result from the SQLite store, for its own question only', async () => {
+      const sqliteStore = new SqliteElicitationStore({ path: ':memory:' });
+      const overSqlite = new EncryptedElicitationStore(sqliteStore as unknown as ElicitationStore, {
+        secret: testSecret,
+      });
+      const result: ElicitResult<unknown> = { status: 'accept', content: { confirmed: true } };
+      try {
+        await overSqlite.setResolvedResult('pay', result, testSessionId1);
+        const stored = await sqliteStore.getResolvedResult('pay');
+        await sqliteStore.setResolvedResult('refund', { status: 'accept', ...stored });
+        await sqliteStore.setResolvedResult('plain', { status: 'accept' });
+
+        expect(await overSqlite.getResolvedResult('pay', testSessionId1)).toMatchObject({ elicitId: 'pay', result });
+        expect(await overSqlite.getResolvedResult('pay', testSessionId2)).toBeNull();
+        expect(await overSqlite.getResolvedResult('refund', testSessionId1)).toBeNull();
+        expect(await overSqlite.getResolvedResult('plain', testSessionId1)).toBeNull();
+      } finally {
+        await overSqlite.destroy();
+      }
+    });
+
+    it.each(['text', 7, true])('reads %j, a stored result that is no object, as missing', async (value) => {
+      const sqliteStore = new SqliteElicitationStore({ path: ':memory:' });
+      const overSqlite = new EncryptedElicitationStore(sqliteStore as unknown as ElicitationStore, {
+        secret: testSecret,
+      });
+      try {
+        await sqliteStore.setResolvedResult('pay', value as never);
+        expect(await overSqlite.getResolvedResult('pay', testSessionId1)).toBeNull();
+      } finally {
+        await overSqlite.destroy();
+      }
+    });
+  });
+
+  describe('a subscriber that throws', () => {
+    const throwing = () => {
+      throw new Error('subscriber failed');
+    };
+
+    it.each([testSessionId1, undefined])('leaves the store running, subscribed with session %s', async (sessionId) => {
+      const error = jest.fn();
+      const logger = { error, warn: jest.fn(), debug: jest.fn() } as unknown as FrontMcpLogger;
+      const store = new EncryptedElicitationStore(baseStore, { secret: testSecret, logger });
+      const subscribeResult = jest.spyOn(baseStore, 'subscribeResult').mockResolvedValue(async () => undefined);
+      const subscribeFallback = jest
+        .spyOn(baseStore, 'subscribeFallbackResult')
+        .mockResolvedValue(async () => undefined);
+      const publishResult = jest.spyOn(baseStore, 'publishResult');
+      const publishFallback = jest.spyOn(baseStore, 'publishFallbackResult');
+      await store.subscribeResult('pay', throwing, sessionId);
+      await store.subscribeFallbackResult('pay', throwing, sessionId);
+      await store.publishResult('pay', testSessionId1, { status: 'accept' });
+      await store.publishFallbackResult('pay', testSessionId1, { success: true });
+
+      await subscribeResult.mock.calls[0][1](publishResult.mock.calls[0][2]);
+      await subscribeFallback.mock.calls[0][1](publishFallback.mock.calls[0][2]);
+
+      const logged = expect.objectContaining({ elicitId: 'pay', error: 'subscriber failed' });
+      expect(error.mock.calls).toEqual([
+        [expect.any(String), logged],
+        [expect.any(String), logged],
+      ]);
+    });
   });
 
   describe('publishResult / subscribeResult', () => {
@@ -312,9 +379,8 @@ describe('EncryptedElicitationStore', () => {
     });
   });
 
-  describe('migration support (unencrypted data handling)', () => {
-    it('should return plaintext pending records for migration', async () => {
-      // Write unencrypted record directly to base store (simulating pre-encryption data)
+  describe('records that are not encrypted', () => {
+    it('should read a pending record that is not encrypted as missing', async () => {
       const record: PendingElicitRecord = {
         elicitId: 'elicit-unencrypted',
         sessionId: testSessionId1,
@@ -326,12 +392,10 @@ describe('EncryptedElicitationStore', () => {
 
       await baseStore.setPending(record);
 
-      // Read through encrypted store - should return plaintext record for migration
-      const retrieved = await encryptedStore.getPending(testSessionId1);
-      expect(retrieved).toEqual(record);
+      expect(await encryptedStore.getPending(testSessionId1)).toBeNull();
     });
 
-    it('should return plaintext fallback records for migration', async () => {
+    it('should read a fallback record that is not encrypted as missing', async () => {
       const record: PendingElicitFallback = {
         elicitId: 'elicit-unencrypted-fallback',
         sessionId: testSessionId1,
@@ -345,12 +409,10 @@ describe('EncryptedElicitationStore', () => {
 
       await baseStore.setPendingFallback(record);
 
-      // Read through encrypted store - should return plaintext record for migration
-      const retrieved = await encryptedStore.getPendingFallback(record.elicitId, testSessionId1);
-      expect(retrieved).toEqual(record);
+      expect(await encryptedStore.getPendingFallback(record.elicitId, testSessionId1)).toBeNull();
     });
 
-    it('should return plaintext resolved results for migration', async () => {
+    it('should read a resolved result that is not encrypted as missing', async () => {
       const elicitId = 'elicit-unencrypted-resolved';
       const result: ElicitResult<unknown> = {
         status: 'accept',
@@ -360,12 +422,30 @@ describe('EncryptedElicitationStore', () => {
       // Store unencrypted result directly in base store
       await baseStore.setResolvedResult(elicitId, result);
 
-      // Read through encrypted store - should return plaintext for migration
-      const retrieved = await encryptedStore.getResolvedResult(elicitId, testSessionId1);
-      expect(retrieved).toBeTruthy();
-      expect(retrieved?.elicitId).toBe(elicitId);
-      expect(retrieved?.result).toEqual(result);
+      expect(await encryptedStore.getResolvedResult(elicitId, testSessionId1)).toBeNull();
     });
+  });
+
+  it('hands a published answer to the subscribers of its own question', async () => {
+    const heard: string[] = [];
+    const listen = (elicitId: string, questionId?: string) =>
+      encryptedStore.subscribeResult(
+        elicitId,
+        (result) => void heard.push(`${elicitId} ${questionId}: ${result.status}`),
+        testSessionId1,
+        questionId,
+      );
+    await listen('pay', 'first');
+    await listen('pay', 'second');
+    await listen('refund');
+
+    await encryptedStore.publishResult('pay', testSessionId1, { status: 'decline' }, 'second');
+    await encryptedStore.publishResult('refund', testSessionId1, { status: 'accept' });
+    for (let tries = 0; heard.length < 2 && tries < 200; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+
+    expect(heard.sort()).toEqual(['pay second: decline', 'refund undefined: accept']);
   });
 
   describe('publishFallbackResult / subscribeFallbackResult', () => {

@@ -142,11 +142,13 @@ export function sendFallbackNotification(deps: FallbackHandlerDeps, error: Elici
  *
  * @param deps - Dependencies including scope, sessionId, and logger
  * @param error - The ElicitationFallbackRequired error with elicitation details
+ * @param questionId - The question, as its pending record names it: the outcome of another one is left out
  * @returns Promise that resolves with the tool result when sendElicitationResult is called
  */
 export async function handleWaitingFallback(
   deps: FallbackHandlerDeps,
   error: ElicitationFallbackRequired,
+  questionId: string,
 ): Promise<unknown> {
   const { scope, sessionId, logger } = deps;
 
@@ -210,7 +212,7 @@ export async function handleWaitingFallback(
       .subscribeFallbackResult(
         error.elicitId,
         (result: FallbackExecutionResult) => {
-          if (!resolved) {
+          if (!resolved && result.questionId === questionId) {
             resolved = true;
             clearTimeout(timeoutHandle);
             safeUnsubscribe();

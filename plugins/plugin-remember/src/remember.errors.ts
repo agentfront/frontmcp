@@ -65,3 +65,15 @@ export class RememberQuotaExceededError extends PublicMcpError {
     return { limit: this.limit, max: this.max };
   }
 }
+
+/**
+ * Raised when a value is read or replaced that a version before 2.0.0 stored, in a scope that outlives a session. Such a
+ * value opens only with `encryption.earlierValues: 'rewrite'`. To give it up instead, forget its key.
+ */
+export class RememberEarlierEntryError extends PublicMcpError {
+  override readonly name = 'RememberEarlierEntryError';
+
+  constructor(refusal: string) {
+    super(refusal, 'REMEMBER_EARLIER_ENTRY', 409);
+  }
+}

@@ -509,6 +509,13 @@ describe('generateCliEntry', () => {
       expect(source).toContain('Logged in successfully');
     });
 
+    it.each([true, false])('should print the account of the stored credential (native sign-in: %s)', (nativeSignIn) => {
+      const source = generateCliEntry(
+        makeOptions({ authRequired: true, oauthConfig: { serverUrl: 'https://mcp.example.com', nativeSignIn } }),
+      );
+      expect(source).toContain('console.log(oauthHelper.describeAccount(credential))');
+    });
+
     it('should use oauthConfig defaults when provided', () => {
       const source = generateCliEntry(makeOptions({
         authRequired: true,
@@ -552,6 +559,8 @@ describe('generateCliEntry', () => {
       );
       expect(source).toContain("var nativeAuth = require('@frontmcp/auth/native');");
       expect(source).toContain('await nativeAuth.signInNative({');
+      // With --no-browser the user carries the URL to a browser
+      expect(source).toContain('callbackFromAnyUser: !opts.browser,');
       expect(source).toContain('issuer: "https://idp.example.com" || serverUrl,');
       expect(source).toContain('clientId: "my-cli",');
       expect(source).toContain('resource: "https://mcp.example.com/mcp",');

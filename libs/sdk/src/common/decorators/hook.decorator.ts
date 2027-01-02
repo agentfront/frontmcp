@@ -6,6 +6,7 @@
  */
 
 import { InvalidDecoratorMetadataError } from '../../errors/decorator.errors';
+import { currentFlowName } from '../flow/flow-name.utils';
 import { hookOptionsSchema, type FlowName, type HookMetadata, type HookOptions, type HookStageType } from '../metadata';
 import { FrontMcpFlowHookTokens } from '../tokens';
 import {
@@ -80,7 +81,7 @@ function make(flow: FlowName, type: HookStageType) {
       const meta: HookMetadata = {
         ...rest,
         [FrontMcpFlowHookTokens.type]: true,
-        flow,
+        flow: currentFlowName(flow),
         type,
         stage,
         method: String(name),

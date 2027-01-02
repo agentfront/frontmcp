@@ -52,7 +52,7 @@ describe('StorageAuthorizationStore with a serverName', () => {
 
     expect(await store.getRefreshToken(next.token)).toMatchObject({ userSub: 'user-1' });
 
-    await store.revokeReusedRefreshToken(refresh.token);
+    await store.revokeReusedRefreshToken(refresh.token, 'client-1');
     expect(await store.getRefreshToken(next.token)).toBeNull();
   });
 

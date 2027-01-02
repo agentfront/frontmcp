@@ -19,6 +19,7 @@ import {
   type SkillType,
 } from '../common';
 import { type SkillContent, type SkillExampleInfo, type SkillReferenceInfo } from '../common/interfaces';
+import { type FetchEgressOptionsInterface } from '../common/types/options/outbound-fetch';
 import { isExternalEntryRecord, unsupportedExternalEntry } from '../common/utils/external-entry.utils';
 import { InvalidInstructionSourceError, InvalidSkillError } from '../errors';
 import { refuseClassHooks } from '../hooks/entry-class-hooks';
@@ -163,9 +164,14 @@ export function skillDiscoveryDeps(rec: SkillRecord): Token[] {
  *
  * @param source - The instruction source (inline, file, or URL)
  * @param basePath - Base path for resolving relative file paths
+ * @param egress - The server's `fetch.egress`, which says what a URL and its redirects may reach
  * @returns The loaded instructions as a string
  */
-export async function loadInstructions(source: SkillInstructionSource, basePath?: string): Promise<string> {
+export async function loadInstructions(
+  source: SkillInstructionSource,
+  basePath?: string,
+  egress?: FetchEgressOptionsInterface,
+): Promise<string> {
   if (isInlineInstructions(source)) {
     return source;
   }
@@ -186,7 +192,7 @@ export async function loadInstructions(source: SkillInstructionSource, basePath?
 
   if (isUrlInstructions(source)) {
     const { fetchInstructions } = await import('./skill-instructions-url.js');
-    return fetchInstructions(source.url);
+    return fetchInstructions(source.url, egress);
   }
 
   throw new InvalidInstructionSourceError();

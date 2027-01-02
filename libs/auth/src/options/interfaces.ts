@@ -100,6 +100,7 @@ export interface ProviderConfig {
   /**
    * Inline JWKS for offline token verification
    * Falls back to fetching from provider's /.well-known/jwks.json
+   * Transparent mode publishes them at `/.well-known/jwks.json`, and does not start with a private or symmetric key.
    */
   jwks?: JSONWebKeySet;
 
@@ -179,6 +180,9 @@ export interface ProviderConfig {
    * @default none
    */
   forwardClaims?: string[] | Record<string, string>;
+
+  /** Remote mode: the provider checks its users' emails, which counts where it sends no `email_verified`. @default false */
+  verifiesEmail?: boolean;
 }
 
 /**
@@ -254,7 +258,7 @@ export interface TokenStorageSqliteConfig {
   /** Path to the `.sqlite` database file used for auth persistence. */
   path: string;
   /** Optional at-rest value encryption (AES-256-GCM via HKDF-SHA256). */
-  encryption?: { secret: string };
+  encryption?: { secret: string; earlierValues?: 'refuse' | 'rewrite' };
   /** Interval in ms for purging expired keys (default 60000). */
   ttlCleanupIntervalMs?: number;
   /** Enable WAL mode for better read concurrency (default true). */
@@ -293,6 +297,12 @@ export type SecureStoreScope = 'user' | 'session' | 'global';
 export interface SecureStoreEncryptionConfig {
   /** Server pepper mixed into HKDF key derivation. Defaults to `VAULT_SECRET`, else `JWT_SECRET` (empty values count as unset). */
   pepper?: string;
+  /**
+   * What to do with a secret that a version before 2.0.0 wrote, which is not bound to its name: `'refuse'` reads it as
+   * missing, `'rewrite'` opens it and binds it to its name when it is read. For the time after an upgrade only.
+   * @default 'refuse'
+   */
+  earlierValues?: 'refuse' | 'rewrite';
 }
 
 /**
@@ -483,6 +493,8 @@ export interface UpstreamProviderOptions {
   issuer?: string;
   /** Other issuer values this provider legitimately uses. */
   additionalIssuers?: string[];
+  /** The provider checks its users' emails, which counts where it sends no `email_verified`. @default false */
+  verifiesEmail?: boolean;
 }
 
 /**
@@ -922,7 +934,12 @@ export interface AuthenticateSuccess {
    * (`per-session`, the default), or the hash of the `login.subject.fromField` value (`per-account`).
    */
   sub?: string;
-  /** Custom claims to embed in the minted access token (namespaced to avoid clobbering reserved claims). */
+  /**
+   * Custom claims to embed in the minted access token (namespaced to avoid clobbering reserved claims). `email` and
+   * `name` among them are the token's: return the ones of the account you verified. Without an `email` here, one typed
+   * in a field of the form is in the token with `email_verified: false`, and any other submitted one is left out. Return
+   * `email_verified: true` beside an `email` you checked, for the rules that ask for it.
+   */
   claims?: Record<string, unknown>;
   /** Per-session credentials to persist into the encrypted vault (`this.credentials`) — see {@link AuthenticateCredential}. */
   credentials?: AuthenticateCredential[];
@@ -1221,7 +1238,8 @@ export interface TransparentAuthOptionsInterface {
   principal?: PrincipalResolver;
   /**
    * How to read the caller's tenant from a verified token: a claim name (a dot path such as `org.id`, or a namespaced
-   * claim), or a function of the token's claims. The tenant is `this.auth.user.tenantId`, the authorities'
+   * claim), or a function of the token's claims, which has no `email` that the token marks `email_verified: false`
+   * (but for the token of an assertion grant). The tenant is `this.auth.user.tenantId`, the authorities'
    * `user.tenantId`, and part of the key of every per-user store: Remember's `user` scope, the cache plugin's caller,
    * `authProviders` `user` credentials, the secure store's `user` scope, `this.credentials`, the `userId` rate-limit
    * partition, session-scoped storage of a caller without a verified session, the owner of job and workflow runs and
@@ -1321,7 +1339,8 @@ export interface LocalAuthOptionsInterface {
   principal?: PrincipalResolver;
   /**
    * How to read the caller's tenant from a verified token: a claim name (a dot path such as `org.id`, or a namespaced
-   * claim), or a function of the token's claims. The tenant is `this.auth.user.tenantId`, the authorities'
+   * claim), or a function of the token's claims, which has no `email` that the token marks `email_verified: false`
+   * (but for the token of an assertion grant). The tenant is `this.auth.user.tenantId`, the authorities'
    * `user.tenantId`, and part of the key of every per-user store: Remember's `user` scope, the cache plugin's caller,
    * `authProviders` `user` credentials, the secure store's `user` scope, `this.credentials`, the `userId` rate-limit
    * partition, session-scoped storage of a caller without a verified session, the owner of job and workflow runs and

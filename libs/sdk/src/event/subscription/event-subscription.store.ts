@@ -7,6 +7,7 @@ import { EventSubscriptionStoreError } from '../../errors';
 import { SharedStartLock } from '../../shared/start-lock';
 import { type EventDialect } from '../event-dialect';
 import { type EventOwnerIdentity } from '../event-owner';
+import { callerBytesOf } from './event-subscription-size';
 
 /** Where a webhook subscription is delivered, and the secrets its deliveries are signed with. */
 export interface EventWebhookDelivery {
@@ -141,14 +142,16 @@ export interface EventSubscriptionStore {
   /**
    * Create or replace the subscription; with `expected`, only over that revision, or over none live for `null`. With
    * `maxPerPrincipal`, it stores nothing and answers `'full'` when the owner holds that many others. The revision it is
-   * `replacing` is not counted among them while it is stored.
+   * `replacing` is not counted among them while it is stored. With `maxBytesPerPrincipal`, it answers `'too-large'`
+   * when this one and those others take more for what the owner chose (`callerBytesOf`).
    */
   upsert(
     record: EventSubscriptionRecord,
     expected?: EventSubscriptionRevision | null,
     maxPerPrincipal?: number,
     replacing?: EventSubscriptionRecord,
-  ): Promise<boolean | 'full'>;
+    maxBytesPerPrincipal?: number,
+  ): Promise<boolean | 'full' | 'too-large'>;
   get(id: string): Promise<EventSubscriptionRecord | undefined>;
   /** Remove a subscription, expired or not, with `revision` only while it is that one; resolves to it for its remover. */
   delete(id: string, revision?: EventSubscriptionRevision): Promise<EventSubscriptionRecord | undefined>;
@@ -243,12 +246,16 @@ export class StorageEventSubscriptionStore implements EventSubscriptionStore {
     expected?: EventSubscriptionRevision | null,
     maxPerPrincipal?: number,
     replacing?: EventSubscriptionRecord,
-  ): Promise<boolean | 'full'> {
-    if (maxPerPrincipal === undefined) return this.write(record, expected);
+    maxBytesPerPrincipal?: number,
+  ): Promise<boolean | 'full' | 'too-large'> {
+    if (maxPerPrincipal === undefined && maxBytesPerPrincipal === undefined) return this.write(record, expected);
     return this.whileOwnerLocked(record.principalKey, async () => {
       const held = await this.liveRecordsOf(this.principalIndexPattern(record.principalKey));
       const isReplaced = (other: EventSubscriptionRecord) => other.id === replacing?.id && isRevision(other, replacing);
-      if (held.filter((other) => other.id !== record.id && !isReplaced(other)).length >= maxPerPrincipal) return 'full';
+      const others = held.filter((other) => other.id !== record.id && !isReplaced(other));
+      if (maxPerPrincipal !== undefined && others.length >= maxPerPrincipal) return 'full';
+      const bytes = [record, ...others].reduce((total, one) => total + callerBytesOf(one), 0);
+      if (maxBytesPerPrincipal !== undefined && bytes > maxBytesPerPrincipal) return 'too-large';
       return this.write(record, expected);
     });
   }

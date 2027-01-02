@@ -15,7 +15,8 @@ interface AuthConfigShape {
 /**
  * A production server that serves HTTP must say who may call it. Without `auth` it used to serve as
  * `auth: { mode: 'public' }`, open to anyone. A `splitByApp` server is covered when every app sets its own `auth`.
- * Development and tests, a server in a browser page, and the in-process entries (stdio, Direct, CLI) are not checked.
+ * Development and tests, a server in a browser page, and the in-process entries (stdio, Direct, CLI) are not checked, nor
+ * is `runUnixSocket()`, whose socket only the account of the server can open.
  *
  * @throws AuthModeRequiredError naming the setting, and the apps without one on a `splitByApp` server.
  */

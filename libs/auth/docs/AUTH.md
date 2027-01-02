@@ -1034,7 +1034,8 @@ tenant, and a tenant copied into another customer's entry by mistake stops the s
 
 **Email.** The token carries the `email` of the ID-JAG, and `email_verified: false` beside it unless the provider said
 `email_verified: true`, as after any sign-in with a provider. The addresses in Claude's example have no `email_verified`, so
-they are marked. FrontMCP never finds a person by email.
+they are marked, unless the entry says `verifiesEmail: true`, by which you state that this provider checks addresses.
+FrontMCP never finds a person by email, and no rule and no `claimsMapping` takes a marked one.
 
 **What the provider says of a person.** The identity provider writes every claim of an ID-JAG, so a claim holds for its
 own people only, and says no more than the word of whoever administers that provider. Each claim has a type and a size; one
@@ -1240,7 +1241,8 @@ The email and name of the ID-JAG are left out of the token; what you answer is i
 How the provider signed them in (`acr`, `amr`, `auth_time`) is left out too, so a rule that asks your user for `mfa`
 refuses; answer `keepSignIn: true` where you take this provider's word for that user. Who acts for them (`act`) stays.
 **Answer the email of your own user record, never the one you were asked with:** a rule may tell your users apart by it
-(`authorities.claimsMapping.userId: 'email'`), and `auth.tenant` may read their tenant from it. Custom claims and roles are
+(`authorities.claimsMapping.userId: 'email'`, which takes none that is marked), and `auth.tenant` may read their tenant
+from it. Custom claims and roles are
 not in the token: read them where your rules look them up.
 
 **An email is not an identity.** Whoever administers a provider writes any address into its ID-JAGs, and an address can

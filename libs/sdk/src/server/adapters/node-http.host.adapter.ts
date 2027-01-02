@@ -10,6 +10,7 @@ import { HttpHostFeatureError } from '../../errors/transport.errors';
 import { applyMachineIdHeader } from '../../ha/ha-headers';
 import { resolveSecurityHeaders } from '../middleware/csp.middleware';
 import { HostServerAdapter } from './base.host.adapter';
+import { charsetGate, hasBody } from './body-charset';
 import { keepPeerAddress } from './connection-peers';
 import {
   answerRequestError,
@@ -25,7 +26,6 @@ import {
   type ExpressHostAdapterOptions,
   type HostValidation,
 } from './host-adapter.shared';
-import { charsetParameter } from './media-type';
 import { corsMiddleware, corsOriginInTime } from './node-http/cors';
 import {
   bodyParserLimit,
@@ -54,11 +54,6 @@ import {
 import { pendingBodiesOf } from './pending-bodies';
 import { keepBodyBytes, utf8JsonParserWith, type BodyReader } from './utf8-json.body';
 
-/** type-is's `hasBody`: a request with a Transfer-Encoding or a numeric Content-Length. */
-function hasBody(req: http.IncomingMessage): boolean {
-  return req.headers['transfer-encoding'] !== undefined || !isNaN(req.headers['content-length'] as unknown as number);
-}
-
 /** http-errors' `createError(400, error)` on a read error: its own status (else 400), and `expose` below 500. */
 function asReadError(error: BodyError): Error {
   let code: unknown = error.status || error.statusCode || 400;
@@ -69,11 +64,6 @@ function asReadError(error: BodyError): Error {
     error.status = error.statusCode = statusCode;
   }
   return error;
-}
-
-/** The charset parameter of a request's Content-Type, lower-cased; `utf-8` without one. */
-function charsetOf(req: http.IncomingMessage): string {
-  return charsetParameter(req.headers['content-type'] ?? '') ?? 'utf-8';
 }
 
 /**
@@ -158,18 +148,6 @@ function formParser(limit: number | string): BodyReader {
     });
   };
 }
-
-/** The answer to a body in a charset other than UTF-8: 415. */
-const charsetGate: RequestHandler = (req, _res, next) => {
-  if (isRequestFinished(req) || !hasBody(req) || !(isJson(req) || isUrlencoded(req))) return next();
-  const charset = charsetOf(req);
-  if (charset !== 'utf-8') {
-    return next(
-      clientError(415, `unsupported charset "${charset.toUpperCase()}"`, { charset, type: 'charset.unsupported' }),
-    );
-  }
-  next();
-};
 
 /** The members an Express request or response has and the built-in host's do not; FrontMCP reads `req.protocol`. */
 const EXPRESS_ONLY_REQUEST = [
@@ -373,7 +351,7 @@ export class NodeHttpHostAdapter extends HostServerAdapter {
     const jsonLimit = options?.bodyLimit ?? DEFAULT_EXPRESS_BODY_LIMIT;
     const pendingBodies = pendingBodiesOf(options);
     if (pendingBodies) this.app.use('/', pendingBodies.begin as unknown as RequestHandler);
-    this.app.use('/', charsetGate);
+    this.app.use('/', charsetGate as unknown as RequestHandler);
     this.app.use('/', formParser(options?.urlencodedLimit ?? jsonLimit) as unknown as RequestHandler);
     this.app.use('/', utf8JsonParserWith(readBodyOf(jsonLimit, isJson)) as unknown as RequestHandler);
     this.app.use('/', markBodyUnparsed);

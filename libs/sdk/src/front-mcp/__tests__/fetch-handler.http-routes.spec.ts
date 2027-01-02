@@ -33,6 +33,13 @@ let releaseStream: () => void = () => undefined;
 const routes: HttpRouteConfig[] = [
   {
     method: 'GET',
+    path: '/query',
+    handler: (req: ServerRequest, res: ServerResponse) => {
+      res.status(200).json(Object.entries(req.query));
+    },
+  },
+  {
+    method: 'GET',
     path: '/hello/:name',
     handler: (req: ServerRequest, res: ServerResponse) => {
       res.status(200).json({ hello: req.params?.['name'] });
@@ -116,6 +123,17 @@ describe('createFetchHandler() with http.routes (#819)', () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ hello: 'world' });
+  });
+
+  it('hands a route its query parameters under any name, a repeated one as a list', async () => {
+    const handler = await fetchHandler();
+
+    const response = await handler(new Request('http://localhost/query?constructor=a&page=1&page=2&page=3'));
+
+    await expect(response.json()).resolves.toEqual([
+      ['constructor', 'a'],
+      ['page', ['1', '2', '3']],
+    ]);
   });
 
   it('hands a POST route its parsed JSON body', async () => {

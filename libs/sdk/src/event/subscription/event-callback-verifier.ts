@@ -97,10 +97,12 @@ function isSameText(left: string, right: string): boolean {
 function isUnderAllowedPrefix(callback: URL, prefix: string): boolean {
   if (!URL.canParse(prefix)) return false;
   const allowed = new URL(prefix);
-  if (allowed.origin !== callback.origin) return false;
-  if (callback.pathname === allowed.pathname) return true;
-  const directory = allowed.pathname.endsWith('/') ? allowed.pathname : `${allowed.pathname}/`;
-  return callback.pathname.startsWith(directory);
+  return allowed.origin === callback.origin && isAtOrUnder(callback.pathname, allowed.pathname);
+}
+
+/** Whether a path is a prefix or continues it at a `/`. */
+function isAtOrUnder(path: string, prefix: string): boolean {
+  return path === prefix || path.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`);
 }
 
 /** The path prefixes a receiver's well-known document declares; none for a document that cannot be read. */
@@ -192,7 +194,7 @@ export class EventCallbackVerifier {
       receivers = receiversOf(result);
       this.receiversByOrigin.set(callback.origin, receivers, now + WELL_KNOWN_CACHE_MS);
     }
-    return receivers.some((prefix) => callback.pathname.startsWith(prefix));
+    return receivers.some((prefix) => isAtOrUnder(callback.pathname, prefix));
   }
 
   /** Send the signed verification envelope; the failure category, or undefined when the nonce came back. */

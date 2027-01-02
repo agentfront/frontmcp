@@ -391,7 +391,8 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       }
     }
     // Retained for the record only; never used as an authentication signal.
-    const existingSessionId = request.query['session_id'] as string | undefined;
+    const sessionIdParam: unknown = request.query['session_id'];
+    const existingSessionId = typeof sessionIdParam === 'string' ? sessionIdParam : undefined;
 
     // No `auth` is public mode (AuthRegistry's default): an explicit
     // `auth: { mode: 'public' }` is the same server and answers the same way.
@@ -572,9 +573,9 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     const grantedScopes = grantScopes(requestedScopes, authOptions?.allowedScopes);
     if (grantedScopes.length < requestedScopes.length) {
       this.logger.info(
-        `OAuth authorize: not granting scope(s) outside allowedScopes: ${requestedScopes
-          .filter((s) => !grantedScopes.includes(s))
-          .join(' ')}`,
+        `OAuth authorize: not granting scope(s) outside allowedScopes: ${requestTextForLog(
+          requestedScopes.filter((s) => !grantedScopes.includes(s)).join(' '),
+        )}`,
       );
     }
     let validatedRequest: OAuthAuthorizeRequest = {
@@ -641,7 +642,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
           this.state.set('cimdMetadata', resolution.metadata);
 
           this.logger.info(
-            `CIMD client validated: ${resolution.metadata.client_name} (${requestTextForLog(client_id)})`,
+            `CIMD client validated: ${requestTextForLog(resolution.metadata.client_name)} (${requestTextForLog(client_id)})`,
             resolution.fromCache ? ' [from cache]' : '',
           );
         }
@@ -744,7 +745,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       this.state.set('validatedRequest', { ...validatedRequest, resource: canonicalResource });
     } else if (!resourceUriMatches(validatedRequest.resource, canonicalResource)) {
       this.logger.warn(
-        `OAuth authorize: resource mismatch. Provided: ${validatedRequest.resource}, canonical: ${canonicalResource}`,
+        `OAuth authorize: resource mismatch. Provided: ${requestTextForLog(validatedRequest.resource)}, canonical: ${canonicalResource}`,
       );
       this.respondWithError(
         ['Invalid resource parameter: does not match server resource URI'],

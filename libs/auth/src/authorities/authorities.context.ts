@@ -7,8 +7,10 @@
 
 import { getEnv } from '@frontmcp/utils';
 
+import { isAssertionGrantToken } from '../assertion-grants/assertion-grants.tokens';
 import { ID_JAG_ENTRY_CLAIM } from '../id-jag/id-jag.constants';
 import { detectPrincipal, isAuthPrincipal, type PrincipalKind } from '../session/utils/principal';
+import { decidingClaimsOf } from '../utils/deciding-claims';
 import { mayIssuerNameTenant, type IssuerTenantOptions } from '../utils/issuer-tenants';
 import { qualifiedSubject } from '../utils/principal-identity';
 import type { AuthoritiesClaimsMapping } from './authorities.profiles';
@@ -59,9 +61,13 @@ function nameListOf(claim: unknown): NameList {
   return { names, isReadable: names.length === claim.length };
 }
 
-/** The list a mapped claim gives. A value on the way to it that cannot hold it is not an absent claim. */
+/**
+ * The list a mapped claim gives. A value on the way to it that cannot hold it is not an absent claim, and neither is an
+ * email that nobody verified, which `claims` has and the ones to decide by do not.
+ */
 function mappedNameList(claims: Record<string, unknown>, path: string): NameList {
-  const claim = resolveDotPath(claims, path);
+  const claim = resolveDotPath(decidingClaimsOf(claims), path);
+  if (claim === undefined && resolveDotPath(claims, path) !== undefined) return { names: [], isReadable: false };
   if (claim !== undefined && claim !== null) return nameListOf(claim);
   return { names: [], isReadable: !isPathBlocked(claims, path) };
 }
@@ -141,13 +147,16 @@ export function resolveAuthUser(authInfo: Partial<AuthInfoLike> | undefined): No
 
 /**
  * How `auth.tenant` reads a caller's tenant from a verified token: a claim name (a dot path, or a namespaced claim
- * such as `https://example.com/tenant`), or a function of the token's claims.
+ * such as `https://example.com/tenant`), or a function of the token's claims. Neither sees an `email` beside
+ * `email_verified: false`: it names no tenant, but for a token of an assertion grant, whose entry says which tenants its
+ * provider may name.
  */
 export type TenantResolver = string | ((claims: Readonly<Record<string, unknown>>) => string | undefined);
 
 /** The tenant `resolver` reads from a verified token's claims: a string or a number, else undefined. */
 export function resolveTenant(claims: Record<string, unknown>, resolver: TenantResolver): string | undefined {
-  return idTextOf(typeof resolver === 'function' ? resolver(claims) : resolveDotPath(claims, resolver));
+  const deciding = isAssertionGrantToken(claims) ? claims : decidingClaimsOf(claims);
+  return idTextOf(typeof resolver === 'function' ? resolver(deciding) : resolveDotPath(deciding, resolver));
 }
 
 /**
@@ -380,14 +389,16 @@ export class AuthoritiesContextBuilder {
     }
 
     // Anonymous callers have no sub, so `user.sub exists` excludes them
-    const mappedSub = this.claimsMapping?.userId ? resolveDotPath(rawClaims, this.claimsMapping.userId) : undefined;
+    const claims = decidingClaimsOf(rawClaims);
+    const mappedSub = this.claimsMapping?.userId ? resolveDotPath(claims, this.claimsMapping.userId) : undefined;
     const subject = signedInSubject(user.sub, mappedSub);
     return {
       user: {
         ...evaluatedCaller(subject, principalIssuer),
         ...listsOf(roles, permissions),
-        claims: rawClaims,
-        tenantId: this.mappedTenantOf(rawClaims, principalIssuer) ?? tenantOf(authInfo),
+        claims,
+        ...(claims !== rawClaims && { isEmailUnverified: true as const }),
+        tenantId: this.mappedTenantOf(claims, principalIssuer) ?? tenantOf(authInfo),
         principal: principalKindOf(authInfo, rawClaims, subject),
       },
       input,
@@ -415,7 +426,7 @@ export class AuthoritiesContextBuilder {
   unlistedTenantOf(authInfo: Partial<AuthInfoLike>): string | undefined {
     const principalIssuer = principalIssuerOf(authInfo);
     if (this.claimsResolver || principalIssuer === undefined) return undefined;
-    const claims = mergedClaimsOf(authInfo, resolveAuthUser(authInfo));
+    const claims = decidingClaimsOf(mergedClaimsOf(authInfo, resolveAuthUser(authInfo)));
     const tenant = this.claimedTenantOf(claims);
     return tenant === undefined || this.mayIssuerNameTenant(principalIssuer, tenant, claims) ? undefined : tenant;
   }

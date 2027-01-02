@@ -1,6 +1,12 @@
 import { base64urlDecode, base64urlEncode } from '@frontmcp/utils';
 
-import { decryptValue, deriveEncryptionKey, encryptValue } from '../encryption';
+import {
+  decryptValue,
+  deriveEncryptionKey,
+  encryptValue,
+  SqliteDecryptionError,
+  SqliteEarlierValueError,
+} from '../encryption';
 
 describe('Encryption', () => {
   const secret = 'test-secret-key-for-encryption';
@@ -90,9 +96,35 @@ describe('Encryption', () => {
   });
 });
 
+describe('a value bound to its row', () => {
+  const key = deriveEncryptionKey('test-secret-key-for-encryption');
+  const row = ['kv', 'user:1', 1_700_000_000_000] as const;
+
+  it('opens for the row it was encrypted for, and is marked v2', () => {
+    const encrypted = encryptValue(key, 'hello', row);
+    expect(encrypted.startsWith('v2:')).toBe(true);
+    expect(decryptValue(key, encrypted, row)).toBe('hello');
+  });
+
+  it.each([
+    ['another table', ['events', 'user:1', 1_700_000_000_000]],
+    ['another key', ['kv', 'user:2', 1_700_000_000_000]],
+    ['another expiry', ['kv', 'user:1', null]],
+    ['no row', undefined],
+  ])('throws SqliteDecryptionError for %s', (_name, other) => {
+    const encrypted = encryptValue(key, 'hello', row);
+    expect(() => decryptValue(key, encrypted, other)).toThrow(SqliteDecryptionError);
+  });
+
+  it('a value without a row opens for no row, and the error names the option', () => {
+    const attempt = () => decryptValue(key, encryptValue(key, 'hello'), row);
+    expect(attempt).toThrow(SqliteEarlierValueError);
+    expect(attempt).toThrow("encryption.earlierValues: 'rewrite'");
+  });
+});
+
 describe('SqliteDecryptionError (#646)', () => {
   it('is thrown with an actionable message when the encryption secret changed', () => {
-    const { SqliteDecryptionError } = require('../encryption') as typeof import('../encryption');
     const encrypted = encryptValue(deriveEncryptionKey('old-secret'), 'payload');
     const attempt = () => decryptValue(deriveEncryptionKey('new-secret'), encrypted);
     expect(attempt).toThrow(SqliteDecryptionError);

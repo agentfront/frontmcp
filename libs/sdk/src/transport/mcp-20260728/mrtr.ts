@@ -271,7 +271,7 @@ export class MrtrExchange {
   private readonly responses: InputResponses;
 
   /** Requests raised during THIS run that the client still has to answer. */
-  private readonly pending: InputRequests = {};
+  private readonly pending: InputRequests = Object.create(null);
 
   /** The key each pending question has in the scope of the code that asked, where another run's key names it. */
   private readonly pendingBy = new Map<string, string>();
@@ -345,7 +345,7 @@ export class MrtrExchange {
   constructor(readonly params: MrtrExchangeParams) {
     // Fresh `inputResponses` win over carried ones for the same key: the client
     // is answering the question we just asked.
-    this.responses = { ...(params.carriedResponses ?? {}), ...(params.inputResponses ?? {}) };
+    this.responses = Object.assign(Object.create(null), params.carriedResponses, params.inputResponses);
     const answered = Object.keys(params.inputResponses ?? {}).length > 0;
     const continues =
       Object.keys(params.carriedResponses ?? {}).length > 0 || Object.keys(params.carriedValues ?? {}).length > 0;
@@ -722,7 +722,7 @@ export class MrtrExchange {
   /** The requests and calls the calling code's input scope and the scopes inside it counted so far, by scope. */
   inputCounts(): InputCounts {
     const scope = getInputScope();
-    const counts: InputCounts = {};
+    const counts: InputCounts = Object.create(null);
     const within = (name: string) => scope === undefined || name === scope || name.startsWith(`${scope}/`);
     for (const [name, counters] of this.counters) if (within(name)) counts[name] = { ...counters };
     for (const [name, { made }] of this.calls) if (within(name)) counts[name] = { calls: made };

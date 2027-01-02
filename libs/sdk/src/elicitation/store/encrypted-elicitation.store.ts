@@ -10,10 +10,8 @@
  * - Resolved results: keyed by {sessionId}:{elicitId}, encrypted with sessionId
  * - Pub/sub messages: encrypted with sessionId before publish
  *
- * Migration Support:
- * - Reads attempt decryption first, falls back to plaintext for migration
- * - All new writes are encrypted
- * - Old data expires via TTL (5-10 minutes)
+ * What is read has to be encrypted, and a record has to be the one of the question that is asked for: its ids are part of
+ * what is encrypted. Anything else reads as missing, and a message as not sent. A record lives for minutes.
  *
  * @module elicitation/store/encrypted-elicitation.store
  */
@@ -54,6 +52,14 @@ export interface EncryptedElicitationStoreOptions {
    * Logger instance for store operations.
    */
   logger?: FrontMcpLogger;
+}
+
+/** What is encrypted of a published message: what it says, and which question it is for. */
+interface ElicitationMessage<T> {
+  kind: 'answer' | 'fallback';
+  elicitId: string;
+  questionId?: string;
+  result: T;
 }
 
 /**
@@ -119,7 +125,7 @@ export class EncryptedElicitationStore implements ElicitationStore {
 
   /**
    * Get a pending elicitation of a session: the given one, or else the session's latest.
-   * Attempts decryption, falls back to plaintext for migration.
+   * Null when it is not encrypted, does not decrypt, or is that of another question.
    */
   async getPending(sessionId: string, elicitId?: string): Promise<PendingElicitRecord | null> {
     const stored = await this.store.getPending(sessionId, elicitId);
@@ -127,7 +133,7 @@ export class EncryptedElicitationStore implements ElicitationStore {
       return null;
     }
 
-    return this.decryptPendingRecord(stored, sessionId);
+    return this.decryptPendingRecord(stored, sessionId, elicitId ?? stored.elicitId);
   }
 
   /**
@@ -150,34 +156,15 @@ export class EncryptedElicitationStore implements ElicitationStore {
     sessionId?: string,
     questionId?: string,
   ): Promise<ElicitUnsubscribe> {
-    // Wrap the callback to decrypt messages
-    const decryptingCallback: ElicitResultCallback<unknown> = async (rawResult) => {
-      // If sessionId provided and message is encrypted, must decrypt successfully
-      if (sessionId && isEncryptedBlob(rawResult)) {
-        try {
-          const decrypted = await decryptElicitationData<ElicitResult<T>>(rawResult, sessionId, this.secret);
-          if (decrypted) {
-            callback(decrypted);
-            return;
-          }
-          // Decryption returned null - drop message
-          this.logger?.warn('[EncryptedElicitationStore] Failed to decrypt pub/sub message (null result)', {
-            elicitId,
-          });
-          return;
-        } catch (error) {
-          this.logger?.warn('[EncryptedElicitationStore] Failed to decrypt pub/sub message', {
-            elicitId,
-            error: error instanceof Error ? error.message : String(error),
-          });
-          return; // Drop message on decryption failure
-        }
-      }
-      // No sessionId or not encrypted - pass through
-      callback(rawResult as ElicitResult<T>);
+    const open: ElicitResultCallback<unknown> = async (rawResult) => {
+      // Without the session it cannot be decrypted here
+      if (!sessionId) return this.callSubscriber(callback, rawResult as ElicitResult<T>, elicitId);
+      const question = { elicitId, questionId };
+      const message = await this.openMessage<ElicitResult<T>>(rawResult, 'answer', sessionId, question);
+      if (message) this.callSubscriber(callback, message.result, elicitId);
     };
 
-    return this.store.subscribeResult(elicitId, decryptingCallback, sessionId, questionId);
+    return this.store.subscribeResult(elicitId, open, sessionId, questionId);
   }
 
   /**
@@ -191,7 +178,8 @@ export class EncryptedElicitationStore implements ElicitationStore {
   ): Promise<void> {
     try {
       // Encrypt the result
-      const encrypted = await encryptElicitationData(result, sessionId, this.secret);
+      const message: ElicitationMessage<ElicitResult<T>> = { kind: 'answer', elicitId, questionId, result };
+      const encrypted = await encryptElicitationData(message, sessionId, this.secret);
 
       // Publish the encrypted blob
       await this.store.publishResult(elicitId, sessionId, encrypted as unknown as ElicitResult<T>, questionId);
@@ -257,7 +245,7 @@ export class EncryptedElicitationStore implements ElicitationStore {
       return null;
     }
 
-    return this.decryptFallbackRecord(stored, sessionId);
+    return this.decryptFallbackRecord(stored, elicitId, sessionId);
   }
 
   /**
@@ -325,7 +313,7 @@ export class EncryptedElicitationStore implements ElicitationStore {
       return null;
     }
 
-    return this.decryptResolvedRecord(stored, sessionId);
+    return this.decryptResolvedRecord(stored, elicitId, sessionId);
   }
 
   /**
@@ -347,34 +335,14 @@ export class EncryptedElicitationStore implements ElicitationStore {
     callback: FallbackResultCallback,
     sessionId?: string,
   ): Promise<ElicitUnsubscribe> {
-    // Wrap the callback to decrypt messages
-    const decryptingCallback: FallbackResultCallback = async (rawResult) => {
-      // If sessionId provided and message is encrypted, must decrypt successfully
-      if (sessionId && isEncryptedBlob(rawResult)) {
-        try {
-          const decrypted = await decryptElicitationData<FallbackExecutionResult>(rawResult, sessionId, this.secret);
-          if (decrypted) {
-            callback(decrypted);
-            return;
-          }
-          // Decryption returned null - drop message
-          this.logger?.warn('[EncryptedElicitationStore] Failed to decrypt fallback pub/sub message (null result)', {
-            elicitId,
-          });
-          return;
-        } catch (error) {
-          this.logger?.warn('[EncryptedElicitationStore] Failed to decrypt fallback pub/sub message', {
-            elicitId,
-            error: error instanceof Error ? error.message : String(error),
-          });
-          return; // Drop message on decryption failure
-        }
-      }
-      // No sessionId or not encrypted - pass through
-      callback(rawResult);
+    const open: FallbackResultCallback = async (rawResult) => {
+      // Without the session it cannot be decrypted here
+      if (!sessionId) return this.callSubscriber(callback, rawResult, elicitId);
+      const message = await this.openMessage<FallbackExecutionResult>(rawResult, 'fallback', sessionId, { elicitId });
+      if (message) this.callSubscriber(callback, message.result, elicitId);
     };
 
-    return this.store.subscribeFallbackResult(elicitId, decryptingCallback, sessionId);
+    return this.store.subscribeFallbackResult(elicitId, open, sessionId);
   }
 
   /**
@@ -383,7 +351,8 @@ export class EncryptedElicitationStore implements ElicitationStore {
   async publishFallbackResult(elicitId: string, sessionId: string, result: FallbackExecutionResult): Promise<void> {
     try {
       // Encrypt the result
-      const encrypted = await encryptElicitationData(result, sessionId, this.secret);
+      const message: ElicitationMessage<FallbackExecutionResult> = { kind: 'fallback', elicitId, result };
+      const encrypted = await encryptElicitationData(message, sessionId, this.secret);
 
       // Publish the encrypted blob
       await this.store.publishFallbackResult(elicitId, sessionId, encrypted as unknown as FallbackExecutionResult);
@@ -413,29 +382,69 @@ export class EncryptedElicitationStore implements ElicitationStore {
   // Internal Decryption Helpers
   // ============================================
 
+  /** Calls a subscriber and logs what it throws: the wrapped store does not wait for the call, so nobody else sees it. */
+  private callSubscriber<T>(callback: (result: T) => void, result: T, elicitId: string): void {
+    try {
+      callback(result);
+    } catch (error) {
+      this.logger?.error('[EncryptedElicitationStore] A subscriber failed', {
+        elicitId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
+   * The message when it is encrypted for the session, and is the one meant: of this kind, and for this question. Anything
+   * else is refused, as if it had not been sent.
+   */
+  private async openMessage<T>(
+    raw: unknown,
+    kind: ElicitationMessage<T>['kind'],
+    sessionId: string,
+    { elicitId, questionId }: { elicitId: string; questionId?: string },
+  ): Promise<ElicitationMessage<T> | undefined> {
+    const refuse = (why: string): undefined => {
+      this.logger?.warn(`[EncryptedElicitationStore] Refused a message: ${why}`, { elicitId, kind });
+    };
+    if (!isEncryptedBlob(raw)) return refuse('it is not encrypted');
+    let message: ElicitationMessage<T> | null;
+    try {
+      message = await decryptElicitationData<ElicitationMessage<T>>(raw, sessionId, this.secret);
+    } catch (error) {
+      return refuse(error instanceof Error ? error.message : String(error));
+    }
+    if (!message) return refuse('it does not decrypt');
+    const answersAnother =
+      questionId !== undefined && message.questionId !== undefined && message.questionId !== questionId;
+    if (message.kind !== kind || message.elicitId !== elicitId || answersAnother) {
+      return refuse('it is for another question');
+    }
+    return message;
+  }
+
   /**
    * Decrypt a pending record.
    */
   private async decryptPendingRecord(
     stored: PendingElicitRecord,
     sessionId: string,
+    elicitId: string,
   ): Promise<PendingElicitRecord | null> {
     // Check if the record has an encrypted blob
     const encryptedBlob = (stored as unknown as { __encrypted?: ElicitationEncryptedBlob }).__encrypted;
 
     if (!encryptedBlob || !isEncryptedBlob(encryptedBlob)) {
-      // Migration support: return plaintext record during transition period
-      // Old records without encryption will be served as-is until they expire via TTL
-      this.logger?.debug('[EncryptedElicitationStore] Plaintext fallback for pending record (migration)', {
+      this.logger?.warn('[EncryptedElicitationStore] Refused a pending record that is not encrypted', {
         sessionId: sessionId.slice(0, 8) + '...',
         elicitId: stored.elicitId,
       });
-      return stored;
+      return null;
     }
 
     try {
       const decrypted = await decryptElicitationData<PendingElicitRecord>(encryptedBlob, sessionId, this.secret);
-      if (decrypted) {
+      if (decrypted && decrypted.elicitId === elicitId && decrypted.questionId === stored.questionId) {
         this.logger?.debug('[EncryptedElicitationStore] Decrypted pending record', {
           sessionId: sessionId.slice(0, 8) + '...',
           elicitId: decrypted.elicitId,
@@ -460,18 +469,17 @@ export class EncryptedElicitationStore implements ElicitationStore {
    */
   private async decryptFallbackRecord(
     stored: PendingElicitFallback,
+    elicitId: string,
     sessionId?: string,
   ): Promise<PendingElicitFallback | null> {
     // Check if the record has an encrypted blob
     const encryptedBlob = (stored as unknown as { __encrypted?: ElicitationEncryptedBlob }).__encrypted;
 
     if (!encryptedBlob || !isEncryptedBlob(encryptedBlob)) {
-      // Migration support: return plaintext record during transition period
-      // Old records without encryption will be served as-is until they expire via TTL
-      this.logger?.debug('[EncryptedElicitationStore] Plaintext fallback for fallback record (migration)', {
+      this.logger?.warn('[EncryptedElicitationStore] Refused a fallback record that is not encrypted', {
         elicitId: stored.elicitId,
       });
-      return stored;
+      return null;
     }
 
     // Need sessionId to decrypt - try to get from stored record if not provided
@@ -488,7 +496,7 @@ export class EncryptedElicitationStore implements ElicitationStore {
 
     try {
       const decrypted = await decryptElicitationData<PendingElicitFallback>(encryptedBlob, sessionId, this.secret);
-      if (decrypted) {
+      if (decrypted?.elicitId === elicitId) {
         this.logger?.debug('[EncryptedElicitationStore] Decrypted fallback record', {
           elicitId: decrypted.elicitId,
         });
@@ -512,43 +520,43 @@ export class EncryptedElicitationStore implements ElicitationStore {
    */
   private async decryptResolvedRecord(
     stored: ResolvedElicitResult,
+    elicitId: string,
     sessionId?: string,
   ): Promise<ResolvedElicitResult | null> {
-    // Check if the result has an encrypted blob
-    const encryptedResult = stored.result as unknown as { __encrypted?: ElicitationEncryptedBlob };
-    const encryptedBlob = encryptedResult?.__encrypted;
+    // The SQLite store returns the encrypted value as the record itself, the others as its `result`
+    const isHolder = typeof stored === 'object' && '__encrypted' in stored;
+    const holder: object | undefined = isHolder ? stored : stored.result;
+    const encryptedBlob = (holder as { __encrypted?: ElicitationEncryptedBlob } | undefined)?.__encrypted;
 
     if (!encryptedBlob || !isEncryptedBlob(encryptedBlob)) {
-      // Migration support: return plaintext record during transition period
-      // Old records without encryption will be served as-is until they expire via TTL
-      this.logger?.debug('[EncryptedElicitationStore] Plaintext fallback for resolved result (migration)', {
-        elicitId: stored.elicitId,
+      this.logger?.warn('[EncryptedElicitationStore] Refused a resolved result that is not encrypted', {
+        elicitId,
       });
-      return stored;
+      return null;
     }
 
     if (!sessionId) {
       this.logger?.warn('[EncryptedElicitationStore] Cannot decrypt resolved result: no sessionId', {
-        elicitId: stored.elicitId,
+        elicitId,
       });
       return null;
     }
 
     try {
       const decrypted = await decryptElicitationData<ResolvedElicitResult>(encryptedBlob, sessionId, this.secret);
-      if (decrypted) {
+      if (decrypted?.elicitId === elicitId) {
         this.logger?.debug('[EncryptedElicitationStore] Decrypted resolved result', {
           elicitId: decrypted.elicitId,
         });
         return decrypted;
       }
       this.logger?.warn('[EncryptedElicitationStore] Failed to decrypt resolved result', {
-        elicitId: stored.elicitId,
+        elicitId,
       });
       return null;
     } catch (error) {
       this.logger?.warn('[EncryptedElicitationStore] Decryption error for resolved result', {
-        elicitId: stored.elicitId,
+        elicitId,
         error: error instanceof Error ? error.message : String(error),
       });
       return null;

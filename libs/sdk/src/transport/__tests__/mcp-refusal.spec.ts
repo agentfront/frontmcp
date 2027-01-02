@@ -20,7 +20,7 @@ import {
   UnauthorizedError,
   UnsupportedMediaTypeError,
 } from '../../errors';
-import { mcpFlowErrorOutput, mcpRefusal, requestIdOf } from '../mcp-refusal';
+import { MAX_REQUEST_ID_LENGTH, mcpFlowErrorOutput, mcpRefusal, requestIdOf, requestIdRefusalOf } from '../mcp-refusal';
 
 function withNodeEnv<T>(value: string, run: () => T): T {
   const previous = process.env['NODE_ENV'];
@@ -31,6 +31,31 @@ function withNodeEnv<T>(value: string, run: () => T): T {
     process.env['NODE_ENV'] = previous;
   }
 }
+
+describe('requestIdRefusalOf', () => {
+  const longest = 'i'.repeat(MAX_REQUEST_ID_LENGTH);
+
+  it('refuses an id longer than the server takes, also in a list', () => {
+    expect(requestIdRefusalOf({ id: `${longest}i` })).toMatchObject({ code: 'REQUEST_ID_TOO_LONG' });
+    expect(requestIdRefusalOf([{ id: 1 }, { id: `${longest}i` }])).toMatchObject({ code: 'REQUEST_ID_TOO_LONG' });
+    expect(requestIdOf({ id: `${longest}i` })).toBeNull();
+  });
+
+  it('refuses an id that is neither a text nor a number, also in a list', () => {
+    for (const id of [{ text: 'a' }, ['a'], true]) {
+      expect(requestIdRefusalOf({ id })).toMatchObject({ code: 'INVALID_REQUEST', statusCode: 400 });
+      expect(requestIdRefusalOf([{ id: 1 }, { id }])).toMatchObject({ code: 'INVALID_REQUEST' });
+    }
+  });
+
+  it('takes every other id, and a body of another shape', () => {
+    for (const id of [longest, '', 0, Number.MAX_SAFE_INTEGER, null, undefined]) {
+      expect(requestIdRefusalOf({ id })).toBeUndefined();
+    }
+    for (const body of [undefined, null, 'text', [null]]) expect(requestIdRefusalOf(body)).toBeUndefined();
+    expect(requestIdOf({ id: longest })).toBe(longest);
+  });
+});
 
 describe('requestIdOf', () => {
   it('reads a string or number id of a parsed request', () => {

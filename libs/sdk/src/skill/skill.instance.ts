@@ -12,6 +12,7 @@ import {
 } from '@frontmcp/utils';
 
 import {
+  isUrlInstructions,
   normalizeToolRef,
   SkillContext,
   SkillEntry,
@@ -158,7 +159,9 @@ export class SkillInstance extends SkillEntry {
 
     // Load instructions from source
     try {
-      return await loadInstructions(this.metadata.instructions, basePath);
+      const source = this.metadata.instructions;
+      const egress = isUrlInstructions(source) ? this.scope.metadata.fetch?.egress : undefined;
+      return await loadInstructions(source, basePath, egress);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
         // In bundled/CLI environments, callerDir may resolve incorrectly.

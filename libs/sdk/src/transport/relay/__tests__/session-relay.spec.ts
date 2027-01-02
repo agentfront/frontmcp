@@ -123,6 +123,53 @@ describe('SessionRelay', () => {
     expect(target.removeListener).toHaveBeenCalledWith('close', expect.any(Function));
   });
 
+  describe('a relayed stream', () => {
+    /** A relay whose owner streams 10 messages, and a client that takes one more with each `read()`. */
+    async function relayStream(stallTimeoutMs: number) {
+      const serve = async (_req: ServerRequest, res: ServerResponse) => {
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        for (let index = 0; index < 10; index++) res.write(`data: ${'x'.repeat(50)}\n\n`);
+        res.end();
+      };
+      createRelay('node-a', { serve });
+      const relaying = createRelay('node-b', { limits: { maxUnsentBytes: 200, stallTimeoutMs } });
+      const target = createTarget();
+      const { write, once } = target;
+      const drained: Array<() => void> = [];
+      const destroy = jest.fn(() => target.close());
+      const client = Object.assign(target, {
+        destroy,
+        write: (chunk: Uint8Array) => (write(chunk), false),
+        once: (event: string, listener: () => void) =>
+          event === 'drain' ? drained.push(listener) : once('close', listener),
+        /** Takes what was written, so the host can write more. */
+        read: () => drained.shift()?.(),
+      });
+      await relaying.forward('node-a', 'sess-1', request(), client);
+      await flush();
+      return client;
+    }
+
+    it('reaches a client that reads in whole, however much waits at once', async () => {
+      const target = await relayStream(5_000);
+      for (let index = 0; index < 20; index++) target.read();
+
+      expect(target.text()).toHaveLength(10 * 58);
+      expect(target.writableEnded).toBe(true);
+      expect(target.destroy).not.toHaveBeenCalled();
+    });
+
+    it('ends, with its connection, once the client takes nothing', async () => {
+      const target = await relayStream(40);
+      for (let tries = 0; target.destroy.mock.calls.length === 0 && tries < 400; tries++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+
+      expect(target.destroy).toHaveBeenCalledTimes(1);
+      expect(target.text()).toHaveLength(58);
+    });
+  });
+
   it('fails with a retryable 503 when the owner does not listen', async () => {
     const relaying = createRelay('node-b', { retryAfterSeconds: 12 });
     const target = createTarget();

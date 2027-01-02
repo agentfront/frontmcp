@@ -344,6 +344,31 @@ const transportOptionsShape = {
           z.literal(false),
         ])
         .optional(),
+      maxUnsentBytes: z
+        .union([z.number().int().positive('transport.sse.maxUnsentBytes must be greater than 0'), z.literal(false)])
+        .optional(),
+      maxUnsentBytesTotal: z
+        .union([
+          z.number().int().positive('transport.sse.maxUnsentBytesTotal must be greater than 0'),
+          z.literal(false),
+        ])
+        .optional(),
+      minBytesPerSecond: z
+        .union([z.number().nonnegative('transport.sse.minBytesPerSecond must be 0 or more'), z.literal(false)])
+        .optional(),
+      stallTimeoutMs: z
+        .union([
+          z
+            .number()
+            .int()
+            .nonnegative('transport.sse.stallTimeoutMs must be 0 or more')
+            .max(
+              MAX_HEARTBEAT_MS,
+              `transport.sse.stallTimeoutMs must be at most ${MAX_HEARTBEAT_MS} ms (about 24.8 days)`,
+            ),
+          z.literal(false),
+        ])
+        .optional(),
     } satisfies RawZodShape<TransportSseOptions>)
     .optional(),
 
@@ -364,6 +389,11 @@ const transportOptionsShape = {
         .optional(),
       maxSessions: z
         .union([z.number().int().nonnegative('transport.sessions.maxSessions must be 0 or more'), z.literal(false)])
+        .optional(),
+      maxClientDataBytes: z
+        .number()
+        .int()
+        .positive('transport.sessions.maxClientDataBytes must be 1 or more')
         .optional(),
       missingSessionStatus: z.union([z.literal(200), z.literal(400)]).optional(),
     } satisfies RawZodShape<TransportSessionsOptions>)

@@ -109,8 +109,9 @@ const sharedAuthFields = {
   requireRegisteredClients: z.boolean().default(true),
   /**
    * Scopes the server may grant (exact values or `*` globs). Requested scopes
-   * outside this list are dropped from the grant. Unset → the standard OpenID
-   * scopes only (see `DEFAULT_ALLOWED_SCOPES`).
+   * outside this list are dropped from the grant, and a scope taken out of it
+   * leaves an earlier grant at its next refresh, which is refused when none is
+   * left. Unset → the standard OpenID scopes only (see `DEFAULT_ALLOWED_SCOPES`).
    */
   allowedScopes: z.array(z.string().trim().min(1, 'allowedScopes entries must be non-empty')).optional(),
   cimd: cimdConfigSchema.optional(),

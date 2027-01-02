@@ -50,7 +50,10 @@ function createScope() {
 }
 
 async function makeAuth() {
-  const auth = new LocalPrimaryAuth(createScope(), createProviders(), { mode: 'local' } as never);
+  const auth = new LocalPrimaryAuth(createScope(), createProviders(), {
+    mode: 'local',
+    allowedScopes: ['read', 'write'],
+  } as never);
   await auth.ready;
   return auth;
 }

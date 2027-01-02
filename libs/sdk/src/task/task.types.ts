@@ -298,7 +298,7 @@ export interface TasksConfig {
     /** Path to the SQLite database file. */
     path: string;
     /** Optional encryption secret (derives AES-256 key). */
-    encryption?: { secret: string };
+    encryption?: { secret: string; earlierValues?: 'refuse' | 'rewrite' };
     /** Enable WAL journal mode. Default: `true`. */
     walMode?: boolean;
     /** Periodic TTL cleanup interval in ms. Default: 60000. */

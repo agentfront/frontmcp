@@ -7,6 +7,7 @@ import type { ServerRequest, ServerResponse } from '../../common';
 import type { HaManager, HaRelayMessage } from '../../ha';
 import { isRequestRelayMessage, type DestroySessionRelayMessage } from '../../ha/relay-messages';
 import type { RedisTransportBus } from '../bus/redis-transport-bus';
+import type { StreamLimits } from '../stream-limits';
 import type { TransportService } from '../transport.registry';
 import { serveRelayedHttpRequest, type RelayFlowRunner } from './relay-flow';
 import { SessionRelay } from './session-relay';
@@ -30,6 +31,8 @@ export interface WireSessionRelayOptions {
   logger: RelayScopeLogger;
   /** Override the relay's acknowledgement timeout (ms). */
   ackTimeoutMs?: number;
+  /** What a relayed stream keeps for a client that does not read it. */
+  limits?: StreamLimits;
 }
 
 export interface SessionRelayHandle {
@@ -65,6 +68,7 @@ export function wireSessionRelay(options: WireSessionRelayOptions): SessionRelay
     ackTimeoutMs: options.ackTimeoutMs,
     ownerCheckIntervalMs: config.heartbeatIntervalMs,
     retryAfterSeconds: Math.ceil(config.heartbeatTtlMs / 1000),
+    limits: options.limits,
     logger,
   });
 

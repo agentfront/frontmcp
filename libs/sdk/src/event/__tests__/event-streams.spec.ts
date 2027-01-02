@@ -235,7 +235,7 @@ describe('EventStreams', () => {
 
       const audience = { roles: { any: ['admin'] } };
       await publishing.streams.publish(
-        publishing.buffer.append(occurrence('order.created', 'evt_1'), audience, 'sub_1'),
+        publishing.buffer.append(occurrence('order.created', 'evt_1'), audience, 'sub_1', 'tenant:acme'),
       );
       await relayed();
 
@@ -247,6 +247,7 @@ describe('EventStreams', () => {
         occurrence: occurrence('order.created', 'evt_1'),
         audience,
         subscriptionId: 'sub_1',
+        publisher: 'tenant:acme',
       });
       expect(listening.buffer.read('order.created', cursor).events).toHaveLength(1);
       await publishing.streams.stop();

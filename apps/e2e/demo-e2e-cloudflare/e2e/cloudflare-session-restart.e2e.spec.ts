@@ -273,16 +273,17 @@ describe('Durable Object sessions across a restart of workerd', () => {
     expect(refused.result?.isError).toBe(true);
   });
 
+  const initializeWith = (owner: string, note: string) => {
+    const capabilities = { experimental: { notes: { note } } };
+    return send('POST', owner, undefined, { ...initialize, params: { ...initialize.params, capabilities } });
+  };
+
   it('keep up to 64000 characters of what the client declares, in any script', async () => {
     const owner = await sign('acme');
-    const initializeWith = (note: string) => {
-      const capabilities = { experimental: { notes: { note } } };
-      return send('POST', owner, undefined, { ...initialize, params: { ...initialize.params, capabilities } });
-    };
-    const refused = await initializeWith('x'.repeat(64_000));
+    const refused = await initializeWith(owner, 'x'.repeat(64_000));
     expect(refused.status).toBe(400);
     expect(await refused.text()).toContain('SESSION_DATA_TOO_LARGE');
-    const opened = await initializeWith('漢'.repeat(63_900));
+    const opened = await initializeWith(owner, '漢'.repeat(63_900));
     await opened.text();
     const sessionId = opened.headers.get('mcp-session-id') ?? '';
 
@@ -294,9 +295,15 @@ describe('Durable Object sessions across a restart of workerd', () => {
 
   it('take one of two subscriptions sent at once that are too long together', async () => {
     const owner = await sign('acme');
-    const sessionIds = await Promise.all(Array.from({ length: 10 }, () => openSession(owner)));
+    // Room for one of the two
+    const openFullSession = async () => {
+      const opened = await initializeWith(owner, 'x'.repeat(57_000));
+      await opened.text();
+      return opened.headers.get('mcp-session-id') ?? '';
+    };
+    const sessionIds = await Promise.all(Array.from({ length: 10 }, openFullSession));
     const subscribe = async (sessionId: string, id: string) => {
-      const params = { uri: `orders://by-id/${id.repeat(32_000)}` };
+      const params = { uri: `orders://by-id/${id.repeat(4_000)}` };
       const answer = await send('POST', owner, sessionId, {
         jsonrpc: '2.0',
         id,

@@ -29,7 +29,7 @@ import {
 } from '@frontmcp/protocol';
 import { escapeControlCharacters, ReceivedBytes, shownAddress, withoutPathOf, withShownAddress } from '@frontmcp/utils';
 
-import { listAllPages } from '../../../common/utils/list-all-pages.utils';
+import { listAllPages, type ListLimits } from '../../../common/utils/list-all-pages.utils';
 import { fetchWithinOrigin, isRedirect } from '../../../utils/same-origin-fetch.utils';
 import { answerWithin, runAfter } from '../../../utils/timer.utils';
 import { assertNoReservedHeaders, buildMcpRequestHeaders } from '../request-headers';
@@ -90,6 +90,8 @@ export interface McpStatelessClientOptions {
   maxTaskWaitMs?: number;
   /** The most bytes read for one JSON answer or one event of an event stream; default 16 MiB. */
   maxResponseBytes?: number;
+  /** The most one listing keeps, over all its pages; default 10,000 entries and 16 MiB. */
+  listLimits?: ListLimits;
   /** Injected for tests. */
   fetchImpl?: typeof fetch;
 }
@@ -217,8 +219,11 @@ export class McpStatelessClient {
         };
       },
       (message) => new McpStatelessError(-32603, message),
+      this.options.listLimits,
     );
 
+    // The list is whole: what the server lists no more is forgotten
+    this.inputSchemas[kind].clear();
     return listed.filter((definition) => {
       const name = String(definition['name']);
       const { valid, reason } = this.registerInputSchema(kind, name, definition['inputSchema']);
@@ -402,7 +407,7 @@ export class McpStatelessClient {
     requests: Record<string, InputRequest>,
     { handlers = this.options.handlers, signal, maxWaitMs = Number.POSITIVE_INFINITY }: McpStatelessCallOptions,
   ): Promise<Record<string, Record<string, unknown>>> {
-    const answers: Record<string, Record<string, unknown>> = {};
+    const answers: Record<string, Record<string, unknown>> = Object.create(null);
     for (const [key, request] of Object.entries(requests)) {
       const answer = this.answerOf(request, handlers);
       if (!answer) {

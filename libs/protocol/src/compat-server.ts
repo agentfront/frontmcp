@@ -23,6 +23,7 @@ import {
   type BaseContext,
   type ClientCapabilities,
   type Implementation,
+  type InitializeRequest,
   type InitializeResult,
   type JSONRPCMessage,
   type JSONRPCRequest,
@@ -64,6 +65,11 @@ type V2SetNotificationHandler = (method: string, ...rest: unknown[]) => void;
 const FIRST_MODERN_PROTOCOL_VERSION = '2026-07-28';
 /** A transport's own `send`, kept the first time a server wraps it. */
 const ORIGINAL_SEND = Symbol('frontmcp.originalSend');
+/** Where the MCP SDK's Streamable HTTP transport keeps the stream of each request; the one for Node.js wraps it. */
+interface RequestStreams {
+  _webStandardTransport?: RequestStreams;
+  _requestToStreamMapping?: Map<RequestId, string>;
+}
 type WrappableTransport = Transport & { [ORIGINAL_SEND]?: Transport['send'] };
 
 function codeOf(error: unknown): unknown {
@@ -111,9 +117,9 @@ export class Server extends V2Server {
       return;
     }
     const method = methodOfSchema(first);
-    let handler = adaptRequestHandler(first, method, second as V1RequestHandler);
-    if (method === 'initialize') handler = this.recordingInitialize(handler);
-    v2SetRequestHandler(method, { params: PASS_THROUGH_PARAMS }, handler);
+    const handler =
+      method === 'initialize' ? this.recordingInitialize(second as V1RequestHandler) : (second as V1RequestHandler);
+    v2SetRequestHandler(method, { params: PASS_THROUGH_PARAMS }, adaptRequestHandler(first, method, handler));
   }
 
   // v1: (notificationSchema, handler). v2: (method, handler) or (method, schemas, handler).
@@ -138,13 +144,26 @@ export class Server extends V2Server {
   ): (request: JSONRPCRequest, ctx: ServerContext) => Promise<Result> {
     const wrapped = method === 'tools/call' ? this.v1ToolsCall(handler) : super._wrapHandler(method, handler);
     return async (request, ctx) => {
+      const stream = this.requestStreams?.get(request.id);
       try {
         return await wrapped(request, ctx);
       } catch (error) {
-        if (codeOf(error) === ProtocolErrorCode.ResourceNotFound) this.resourceNotFoundIds.add(request.id);
+        const isNotFound = codeOf(error) === ProtocolErrorCode.ResourceNotFound;
+        if (isNotFound && !ctx.mcpReq.signal.aborted) this.resourceNotFoundIds.add(request.id);
         throw error;
+      } finally {
+        // The transport forgets a request when it sends the answer, and one that was cancelled gets none. Its client may have
+        // sent another with the same id since then, on a stream of its own
+        const isCancelled = ctx.mcpReq.signal.aborted && stream !== undefined;
+        if (isCancelled && this.requestStreams?.get(request.id) === stream) this.requestStreams.delete(request.id);
       }
     };
+  }
+
+  /** The stream of each request that waits for its answer, where the transport has one for each. */
+  private get requestStreams(): Map<RequestId, string> | undefined {
+    const transport = this.transport as RequestStreams | undefined;
+    return (transport?._webStandardTransport ?? transport)?._requestToStreamMapping;
   }
 
   /** v1's `tools/call` checks (see the module comment). */
@@ -198,18 +217,19 @@ export class Server extends V2Server {
     return { ...message, error: { ...message.error, code: ProtocolErrorCode.ResourceNotFound } };
   }
 
-  /** Record the version and client details of FrontMCP's `initialize` answer, as v2's own handler does. */
-  private recordingInitialize(
-    handler: (params: Record<string, unknown>, ctx: BaseContext) => Promise<never>,
-  ): (params: Record<string, unknown>, ctx: BaseContext) => Promise<never> {
-    return async (params, ctx) => {
-      const result: InitializeResult = await handler(params, ctx);
+  /**
+   * Record the version and client details of FrontMCP's `initialize` answer, as v2's own handler does: those its schema
+   * knows, which are what the handler was given.
+   */
+  private recordingInitialize(handler: V1RequestHandler): V1RequestHandler {
+    return async (request: InitializeRequest, extra) => {
+      const result = (await handler(request as never, extra)) as InitializeResult;
       const state = this as unknown as InitializeState;
-      state._clientCapabilities = params['capabilities'] as ClientCapabilities | undefined;
-      state._clientVersion = params['clientInfo'] as Implementation | undefined;
+      state._clientCapabilities = request.params.capabilities;
+      state._clientVersion = request.params.clientInfo;
       state._negotiatedProtocolVersion = result.protocolVersion;
       this.transport?.setProtocolVersion?.(result.protocolVersion);
-      return result as never;
+      return result;
     };
   }
 }

@@ -7,7 +7,7 @@ import {
   limitedJsonOf,
   requestWithTimeout,
 } from './authorization-server-metadata';
-import { listenForRedirect } from './loopback-redirect';
+import { listenForRedirect, type LoopbackRedirect } from './loopback-redirect';
 import { NativeSignInError } from './native-sign-in.error';
 import { memoryTokenStore, type NativeTokenSet, type NativeTokenStore } from './native-token-store';
 
@@ -41,9 +41,19 @@ export interface NativeSignInOptions {
   redirectPath?: string;
   /**
    * Shows the user the authorization URL. The callback is awaited meanwhile, so one that never settles still ends at
-   * `timeoutMs`, and one that fails before the callback comes back fails the sign-in. @default {@link openSystemBrowser}
+   * `timeoutMs`, and one that fails before the callback comes back fails the sign-in. `openPage()` is the default: it
+   * opens the URL in the system's browser, and keeps the sign-in's `state` off the command lines that other users of the
+   * machine can read, where {@link openSystemBrowser} passes the URL as it is. It fails with `browser_launch_failed` when
+   * its launcher does (`osascript` on macOS, `xdg-open` elsewhere), so show the user the URL then. Call it once: where
+   * `xdg-open` opens the page, a second browser that asks for it ends the sign-in with `opened_elsewhere`.
    */
-  openBrowser?: (url: string) => void | Promise<void>;
+  openBrowser?: (url: string, openPage: () => Promise<void>) => void | Promise<void>;
+  /**
+   * Take the callback from the browser of any user of the machine: for a URL you show, which the user carries to a
+   * browser. Otherwise a browser that Linux shows as another user's is refused. Its `state` is checked either way.
+   * @default false
+   */
+  callbackFromAnyUser?: boolean;
   /** How long to wait for the browser to come back, in milliseconds. @default 120000 */
   timeoutMs?: number;
 }
@@ -115,6 +125,7 @@ export async function signInNative(options: NativeSignInOptions): Promise<Native
     state,
     issuer: metadata.issuer,
     issRequired: metadata.authorization_response_iss_parameter_supported === true,
+    callbackFromAnyUser: options.callbackFromAnyUser,
   });
 
   try {
@@ -132,8 +143,10 @@ export async function signInNative(options: NativeSignInOptions): Promise<Native
 
     // The callback is awaited while the launcher runs: a launcher that never settles cannot outlast the callback
     // timeout, one that fails first ends the sign-in, and a callback that comes back first is taken.
-    const open = options.openBrowser ?? openSystemBrowser;
-    const launched = Promise.resolve().then(() => open(authorizationUrl.toString()));
+    const openPage = () => openSignInPage(authorizationUrl.toString(), redirect);
+    const launched = Promise.resolve().then(() =>
+      options.openBrowser ? options.openBrowser(authorizationUrl.toString(), openPage) : openPage(),
+    );
     const code = await Promise.race([redirect.code, launched.then(() => redirect.code)]);
 
     const tokens = await requestTokens(options, metadata.issuer, metadata.token_endpoint, {
@@ -194,17 +207,40 @@ export function signOutNative(options: NativeTokenOptions): Promise<void> {
  */
 export function openSystemBrowser(url: string): Promise<void> {
   const href = webUrlOf(url);
-  if (href === undefined) {
-    return Promise.reject(new NativeSignInError('invalid_url', 'Only an http or https URL is opened in the browser'));
-  }
-  const [command, args] =
-    process.platform === 'darwin'
-      ? ['open', [href]]
-      : process.platform === 'win32'
-        ? ['rundll32', ['url.dll,FileProtocolHandler', href]]
-        : ['xdg-open', [href]];
+  if (href === undefined) return Promise.reject(notAWebUrl());
+  if (process.platform === 'darwin') return launch('open', [href]);
+  if (process.platform === 'win32') return launch('rundll32', ['url.dll,FileProtocolHandler', href]);
+  return launch('xdg-open', [href]);
+}
+
+/**
+ * Opens a sign-in's authorization URL as `openSystemBrowser` does, without its `state` and challenge on a command line:
+ * macOS and Linux show those to every user of the machine. macOS gets the URL on the standard input of `osascript`.
+ * Elsewhere `xdg-open`, and the browser it starts, get a URL of the sign-in's own listener, which sends the browser on.
+ * Windows shows a command line to its own user only.
+ */
+async function openSignInPage(authorizationUrl: string, redirect: LoopbackRedirect): Promise<void> {
+  const href = webUrlOf(authorizationUrl);
+  if (href === undefined) throw notAWebUrl();
+  if (process.platform === 'win32') return openSystemBrowser(href);
+  if (process.platform !== 'darwin') return openSystemBrowser(redirect.urlThatOpens(href));
+  const quoted = href.replace(/[\\"]/g, '\\$&');
+  return launch('osascript', ['-'], `open location "${quoted}"\n`);
+}
+
+function notAWebUrl(): NativeSignInError {
+  return new NativeSignInError('invalid_url', 'Only an http or https URL is opened in the browser');
+}
+
+/** Runs a launcher, with `input` on its standard input. */
+function launch(command: string, args: string[], input?: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = getSpawnFn()(command, args, { detached: true, stdio: 'ignore' });
+    const stdio: 'ignore' | ['pipe', 'ignore', 'ignore'] =
+      input === undefined ? 'ignore' : ['pipe', 'ignore', 'ignore'];
+    const child = getSpawnFn()(command, args, { detached: true, stdio });
+    // A launcher that ends before it read its input is reported by its exit
+    child.stdin?.on('error', () => undefined);
+    child.stdin?.end(input);
     let settled: ReturnType<typeof setTimeout> | undefined;
     const finish = (error?: unknown) => {
       clearTimeout(settled);

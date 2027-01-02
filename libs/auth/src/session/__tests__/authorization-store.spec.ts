@@ -253,11 +253,31 @@ describe('InMemoryAuthorizationStore', () => {
 
     it('keeps the CSRF token of a sign-in page, and the one the record already has', async () => {
       const record = makePendingRecord(store);
+      await store.storePendingAuthorization(record);
       await keepAuthUiCsrf(store, record, 'first');
       expect((await store.getPendingAuthorization(record.id))?.authUiCsrf).toBe('first');
 
       await keepAuthUiCsrf(store, record, 'second');
       expect((await store.getPendingAuthorization(record.id))?.authUiCsrf).toBe('first');
+    });
+
+    it('tells the call that deleted a pending record from the ones that came later', async () => {
+      const record = makePendingRecord(store);
+      await store.storePendingAuthorization(record);
+
+      const deleted = await Promise.all([record.id, record.id].map((id) => store.deletePendingAuthorization(id)));
+      expect(deleted.sort()).toEqual([false, true]);
+    });
+
+    it('updates a pending record while it is there, and brings none back', async () => {
+      const record = makePendingRecord(store);
+      await store.storePendingAuthorization(record);
+      await store.updatePendingAuthorization({ ...record, authUiCsrf: 'token' });
+      expect((await store.getPendingAuthorization(record.id))?.authUiCsrf).toBe('token');
+
+      await store.deletePendingAuthorization(record.id);
+      await store.updatePendingAuthorization(record);
+      expect(await store.getPendingAuthorization(record.id)).toBeNull();
     });
 
     it('should return null for expired pending authorization', async () => {
@@ -343,13 +363,26 @@ describe('InMemoryAuthorizationStore', () => {
       const newRecord = makeRefreshTokenRecord(store);
       await store.rotateRefreshToken(oldRecord.token, newRecord);
 
-      await store.revokeReusedRefreshToken(oldRecord.token);
+      await store.revokeReusedRefreshToken(oldRecord.token, oldRecord.clientId);
       expect(await store.getRefreshToken(newRecord.token)).toBeNull();
 
       const other = makeRefreshTokenRecord(store);
       await store.storeRefreshToken(other);
-      await store.revokeReusedRefreshToken(`${other.familyId}.a-token-whose-row-expired`);
+      const gone = makeRefreshTokenRecord(store, { familyId: other.familyId });
+      await store.revokeReusedRefreshToken(gone.token, gone.clientId);
       expect(await store.getRefreshToken(other.token)).toBeNull();
+    });
+
+    it('should keep the family of a token that another client presents, or that the store did not issue', async () => {
+      const oldRecord = makeRefreshTokenRecord(store);
+      await store.storeRefreshToken(oldRecord);
+      const newRecord = makeRefreshTokenRecord(store);
+      await store.rotateRefreshToken(oldRecord.token, newRecord);
+
+      await store.revokeReusedRefreshToken(oldRecord.token, 'another-client');
+      await store.revokeReusedRefreshToken(`${oldRecord.familyId}.unknown`, oldRecord.clientId);
+
+      expect(await store.getRefreshToken(newRecord.token)).not.toBeNull();
     });
 
     it('should refuse every token of a revoked family, and keep other families', async () => {
@@ -831,7 +864,7 @@ describe('RedisAuthorizationStore', () => {
       await redisStore.storeRefreshToken(first);
       await redisStore.rotateRefreshToken(first.token, second);
 
-      await redisStore.revokeReusedRefreshToken(first.token);
+      await redisStore.revokeReusedRefreshToken(first.token, 'client-1');
 
       expect(await redisStore.getRefreshToken(second.token)).toBeNull();
     });
@@ -1073,6 +1106,27 @@ describe('RedisAuthorizationStore', () => {
     it('should delete the hashed row of the pending authorization', async () => {
       await store.deletePendingAuthorization('p1');
       expect(mockRedis.del.mock.calls).toEqual([[`test:pending:${hashed('p1')}`]]);
+    });
+
+    it('should say whether this call deleted it', async () => {
+      mockRedis.del.mockResolvedValueOnce(1).mockResolvedValueOnce(0);
+      expect(await store.deletePendingAuthorization('p1')).toBe(true);
+      expect(await store.deletePendingAuthorization('p1')).toBe(false);
+    });
+  });
+
+  describe('updatePendingAuthorization', () => {
+    it('should write the row only while it is there', async () => {
+      const record = new InMemoryAuthorizationStore().createPendingRecord({
+        clientId: 'client-1',
+        redirectUri: 'http://localhost/cb',
+        scopes: [],
+        pkce: { challenge: 'c', method: 'S256' },
+      });
+      await store.updatePendingAuthorization(record);
+      expect(mockRedis.set.mock.calls).toEqual([
+        [`test:pending:${hashed(record.id)}`, expect.any(String), 'EX', expect.any(Number), 'XX'],
+      ]);
     });
   });
 

@@ -1,7 +1,7 @@
 import { MCP_20260728_META } from '@frontmcp/protocol';
 
 import { DEFAULT_CACHE_TTL_MS } from '../protocol-20260728.constants';
-import { decorateResult, orderListResult, resolveCacheScope } from '../result-decorator';
+import { decorateResult, isShapedPerCaller, orderListResult, resolveCacheScope } from '../result-decorator';
 
 const serverInfo = { name: 'test-server', version: '1.0.0' };
 
@@ -119,5 +119,20 @@ describe('orderListResult', () => {
     const input = { tools: [{ name: 'b' }, { name: 'a' }] };
     orderListResult('tools/list', input);
     expect(input.tools.map((t) => t.name)).toEqual(['b', 'a']);
+  });
+});
+
+describe('isShapedPerCaller', () => {
+  const scope = {
+    metadata: {},
+    hooks: { getFlowHooks: () => [] },
+    prompts: { listAllInstances: () => [] },
+  } as unknown as Parameters<typeof isShapedPerCaller>[0];
+
+  it('counts a method the server does not have as per caller, whatever its name', () => {
+    expect(isShapedPerCaller(scope, 'prompts/list')).toBe(false);
+    for (const method of ['prompts/unknown', 'constructor', 'toString']) {
+      expect(isShapedPerCaller(scope, method)).toBe(true);
+    }
   });
 });

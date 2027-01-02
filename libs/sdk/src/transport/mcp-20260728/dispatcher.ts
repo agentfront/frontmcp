@@ -266,14 +266,14 @@ const MRTR_PARAMS_SCHEMA = z.object({
   params: z.object({ inputResponses: z.record(z.string(), z.record(z.string(), z.unknown())).optional() }).optional(),
 });
 
-/** What a request gets wrong for its method, or `undefined` when it fits the handler's request schema. */
+/** What a request gets wrong for its method, or `undefined` when it fits the handler's request schema, if it has one. */
 function invalidParamsOf(
-  schema: McpHandler['requestSchema'],
+  schema: McpHandler['requestSchema'] | undefined,
   body: Record<string, unknown>,
 ): InvalidRequestParamsError | undefined {
-  const issues = [safeParseInput<unknown>(schema, body), safeParseInput<unknown>(MRTR_PARAMS_SCHEMA, body)].flatMap(
-    (parsed) => (parsed.success ? [] : parsed.error.issues),
-  );
+  const issues = [...(schema ? [schema] : []), MRTR_PARAMS_SCHEMA]
+    .map((each) => safeParseInput<unknown>(each, body))
+    .flatMap((parsed) => (parsed.success ? [] : parsed.error.issues));
   if (issues.length === 0) return undefined;
   const problems = issues.map(({ path, message }) => (path.length > 0 ? `${path.join('.')}: ${message}` : message));
   return new InvalidRequestParamsError(`Invalid params: ${problems.join('; ')}`, issues);
@@ -368,6 +368,10 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
     if (!ownership.ok) {
       return { kind: 'error', status: 200, error: { code: -32602, message: ownership.reason } };
     }
+
+    // `tasks/update` carries answers as the retry of a call does
+    const invalidAnswers = invalidParamsOf(undefined, body);
+    if (invalidAnswers) return { kind: 'error', ...toJsonRpcError(invalidAnswers, method, scope.logger) };
 
     const outcome = await dispatchTasksMethod({
       scope,

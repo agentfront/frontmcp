@@ -5,7 +5,8 @@
  * Stores events in SQLite with TTL-based expiration and max event limits.
  */
 
-import { decryptValue, deriveEncryptionKey, encryptValue } from './encryption';
+import { rewriteEarlierValues } from './earlier-values';
+import { decryptValue, deriveEncryptionKey, encryptValue, type SqliteRowIdentity } from './encryption';
 import { withBusyRetry } from './open-database';
 import { acquireConnection, type SqliteConnection } from './sqlite-connection';
 import type { SqliteDatabase, SqliteStatement } from './sqlite-driver';
@@ -34,6 +35,11 @@ export interface SqliteEventStoreOptions extends SqliteStorageOptions {
   maxEvents?: number;
   /** TTL in milliseconds for stored events. @default 300000 (5 minutes) */
   ttlMs?: number;
+}
+
+/** The row of an event, as its encrypted message is bound to it. */
+function rowIdentity(id: string, streamId: string, createdAt: number): SqliteRowIdentity {
+  return ['events', id, streamId, createdAt];
 }
 
 /** Bundled prepared statements - all-or-nothing initialization. */
@@ -86,6 +92,15 @@ export class SqliteEventStore implements EventStoreInterface {
 
     try {
       withBusyRetry(() => this.initSchema());
+      const identityOf = (row: { id: string; stream_id: string; created_at: number }) =>
+        rowIdentity(row.id, row.stream_id, row.created_at);
+      rewriteEarlierValues(
+        this.db,
+        this.encryptionKey,
+        options,
+        { table: 'events', column: 'message', columns: 'id, stream_id, created_at', identityOf },
+        'SqliteEventStore',
+      );
       this.prepareStatements();
     } catch (error) {
       this.connection.release();
@@ -175,7 +190,8 @@ export class SqliteEventStore implements EventStoreInterface {
     const now = Date.now();
 
     const json = JSON.stringify(message);
-    stmts.insert.run(id, streamId, this.encryptionKey ? encryptValue(this.encryptionKey, json) : json, now);
+    const stored = this.encryptionKey ? encryptValue(this.encryptionKey, json, rowIdentity(id, streamId, now)) : json;
+    stmts.insert.run(id, streamId, stored, now);
 
     // Evict oldest if over max
     const countRow = stmts.count.get() as { count: number };
@@ -214,7 +230,7 @@ export class SqliteEventStore implements EventStoreInterface {
     }[];
 
     for (const row of rows) {
-      const message = this.readMessage(row.message);
+      const message = this.readMessage(row.message, rowIdentity(row.id, streamId, row.created_at));
       if (message !== undefined) await send(row.id, message);
     }
 
@@ -223,12 +239,12 @@ export class SqliteEventStore implements EventStoreInterface {
 
   /**
    * A stored message, decrypted when a secret is set. A message that does not decrypt (stored before
-   * the secret was set, or with another secret) is undefined, and left out of the replay.
+   * the secret was set, with another secret, or for another row) is undefined, and left out of the replay.
    */
-  private readMessage(stored: string): unknown {
+  private readMessage(stored: string, row: SqliteRowIdentity): unknown {
     if (!this.encryptionKey) return JSON.parse(stored);
     try {
-      return JSON.parse(decryptValue(this.encryptionKey, stored));
+      return JSON.parse(decryptValue(this.encryptionKey, stored, row));
     } catch {
       return undefined;
     }

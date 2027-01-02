@@ -8,7 +8,6 @@ import {
 
 import { authExtensionCapabilities } from '../../auth/auth-extensions';
 import { updateSessionPayload } from '../../auth/session/utils/session-id.utils';
-import { UnsupportedClientVersionError } from '../../errors';
 import { requestTextForLog } from '../../logger/request-text';
 import {
   detectPlatformFromCapabilities,
@@ -18,6 +17,7 @@ import {
 } from '../../notification';
 import { type SdkAuthInfo } from '../../server/server.types';
 import type { ServerCapabilitiesWithExtensions } from '../build-scoped-server-options';
+import { initializeRefusalOf, keptCapabilitiesOf } from '../initialize-params';
 import { INITIALIZE_PROTOCOL_VERSIONS } from '../mcp-20260728/protocol-20260728.constants';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
 import { mcpRequestConnection } from './mcp-surface';
@@ -42,18 +42,6 @@ function persistInitPayload(
   transport?.setInitSessionPayload(initPayload);
 }
 
-/**
- * Validates that the client's protocol version is a valid date string format.
- * Per MCP spec, older versions should be accepted if supported - version negotiation
- * determines which version to use, not this guard.
- */
-function guardClientVersion(clientVersion: string): void {
-  const parsed = new Date(clientVersion);
-  if (isNaN(parsed.getTime())) {
-    throw UnsupportedClientVersionError.fromVersion(clientVersion);
-  }
-  // Don't reject older versions - let version negotiation handle it
-}
 export default function initializeRequestHandler({
   serverOptions,
   scope,
@@ -72,12 +60,14 @@ export default function initializeRequestHandler({
         sessionId: ctx.authInfo?.sessionId?.slice(0, 20),
       });
 
-      guardClientVersion(request.params.protocolVersion);
-
       // Store client capabilities and client info from the initialize request
       // The session ID is available in the auth info from the transport
       const sessionId = ctx.authInfo?.sessionId;
       const session = sessionId ? scope.notifications.getRegisteredServer(sessionId) : undefined;
+      // A persistent session whose state is stored has a limit of its own, which goes with its storage
+      const hasOwnLimit = session?.assertRoomFor !== undefined;
+      const refusal = initializeRefusalOf(request.params, scope.metadata?.transport, { hasOwnLimit });
+      if (refusal) throw refusal;
       // The connection that declares itself: the one that has the session after an `await` may be another client's
       const connection = mcpRequestConnection(ctx) ?? session?.server;
 
@@ -95,19 +85,8 @@ export default function initializeRequestHandler({
         const hasRegisteredServer = session !== undefined;
 
         // Store client capabilities if provided
-        let clientCapabilities: ClientCapabilities | undefined;
-        if (request.params.capabilities) {
-          // Map MCP client capabilities to our ClientCapabilities interface
-          clientCapabilities = {
-            roots: request.params.capabilities.roots as ClientCapabilities['roots'],
-            sampling: request.params.capabilities.sampling as ClientCapabilities['sampling'],
-            // Include experimental capabilities for MCP Apps extension detection
-            experimental: request.params.capabilities.experimental as ClientCapabilities['experimental'],
-            // ...and the SEP-2133 extensions, where newer clients declare MCP Apps
-            extensions: (request.params.capabilities as { extensions?: ClientCapabilities['extensions'] }).extensions,
-            // Include elicitation capability for interactive user input support
-            elicitation: request.params.capabilities.elicitation as ClientCapabilities['elicitation'],
-          };
+        const clientCapabilities = keptCapabilitiesOf(request.params);
+        if (clientCapabilities) {
           if (hasRegisteredServer) scope.notifications.setClientCapabilities(sessionId, clientCapabilities, connection);
 
           // Try to detect platform from capabilities first (e.g., MCP Apps extension)

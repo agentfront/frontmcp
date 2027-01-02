@@ -22,8 +22,8 @@ const UNRESOLVED_TENANT_PARTITION = 'no-tenant';
 /** Bucket for callers without a workload grant entry under `partitionBy: 'grantEntry'`. */
 const UNRESOLVED_GRANT_ENTRY_PARTITION = 'no-grant-entry';
 
-/** Bucket for callers without a user and a session under `partitionBy: 'userId'`, and the session id they have here. */
-const ANONYMOUS_PARTITION = 'anonymous';
+/** The session id of a caller without a user and a session, and the bucket of such callers without an address. */
+export const ANONYMOUS_PARTITION = 'anonymous';
 
 /** What the user partition of a caller with a tenant starts with. */
 const TENANT_USER_MARK = '~';
@@ -59,13 +59,10 @@ export function resolvePartitionKey(
       // FRONTMCP_TRUST_PROXY makes the forwarded client IP available.
       return ctx.clientIp ?? (ctx.userId ? userPartition(ctx) : UNRESOLVED_IP_PARTITION);
     case 'session':
-      return ctx.sessionId;
+      return ctx.sessionId === ANONYMOUS_PARTITION ? anonymousPartition(ctx) : ctx.sessionId;
     case 'userId':
       // Never the id of the session: a caller without a user opens as many as it likes
-      if (ctx.userId === undefined) {
-        const byIp = ctx.sessionId !== ANONYMOUS_PARTITION && ctx.clientIp !== undefined;
-        return byIp ? `~ip:${ctx.clientIp}` : ANONYMOUS_PARTITION;
-      }
+      if (ctx.userId === undefined) return anonymousPartition(ctx);
       // A user id is its partition as before; one in a tenant is marked (a user id of that form shares its bucket)
       if (ctx.tenant !== undefined) return `${TENANT_USER_MARK}${JSON.stringify([ctx.tenant, ctx.userId])}`;
       return ctx.userId;
@@ -79,6 +76,11 @@ export function resolvePartitionKey(
     default:
       return 'global';
   }
+}
+
+/** The bucket of a caller without a user: its address, marked, so no user id or session id shares it. */
+function anonymousPartition({ clientIp }: PartitionKeyContext): string {
+  return clientIp === undefined ? ANONYMOUS_PARTITION : `~ip:${clientIp}`;
 }
 
 /** The bucket of a signed-in user. One in a tenant is marked, so no user id without one, whatever its form, shares it. */

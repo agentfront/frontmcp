@@ -61,7 +61,7 @@ describe('RememberAccessor 1.x tool names', () => {
   let accessor: RememberAccessor;
   const config: RememberPluginOptions = {
     type: 'memory',
-    encryption: { enabled: true, customKey: CUSTOM_KEY },
+    encryption: { enabled: true, customKey: CUSTOM_KEY, earlierValues: 'rewrite' },
     skipLegacyPurge: true,
   };
 

@@ -309,10 +309,13 @@ export interface FederatedAuthSessionCreateParams {
   clientName?: string;
 }
 
+/** Sessions the in-memory store keeps at once, as many as it keeps sign-ins waiting; the oldest goes first. */
+const MAX_IN_MEMORY_SESSIONS = 10_000;
+
 /**
  * In-Memory Federated Auth Session Store
  *
- * Development/testing implementation for federated auth session storage.
+ * Development/testing implementation for federated auth session storage. It keeps at most 10,000 sessions.
  */
 export class InMemoryFederatedAuthSessionStore implements FederatedAuthSessionStore {
   private readonly sessions = new Map<string, FederatedAuthSessionRecord>();
@@ -337,6 +340,10 @@ export class InMemoryFederatedAuthSessionStore implements FederatedAuthSessionSt
   async store(session: FederatedAuthSession): Promise<void> {
     const record = toSessionRecord(session);
     this.sessions.set(session.id, record);
+    for (const oldest of this.sessions.keys()) {
+      if (this.sessions.size <= MAX_IN_MEMORY_SESSIONS) break;
+      this.sessions.delete(oldest);
+    }
   }
 
   async get(id: string): Promise<FederatedAuthSession | null> {

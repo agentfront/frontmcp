@@ -13,7 +13,7 @@ export interface ShownPage {
   tags: string[];
 }
 
-const PAGE_SCRIPT = /<script type="module">([\s\S]*?)<\/script>/;
+const PAGE_SCRIPT = /<script type="module"[^>]*>([\s\S]*?)<\/script>/;
 const IMPORT_STATEMENTS = /^\s*import [^;]*;$/gm;
 const LOADING_TEXT = 'Loading graph data...';
 

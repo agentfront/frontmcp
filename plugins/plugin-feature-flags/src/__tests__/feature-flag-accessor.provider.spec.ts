@@ -1,6 +1,7 @@
 import type { FrontMcpContext } from '@frontmcp/sdk';
 
 import type { FeatureFlagAdapter } from '../adapters/feature-flag-adapter.interface';
+import { featureFlagSessionId } from '../feature-flag.session-id';
 import type { FeatureFlagPluginOptions } from '../feature-flag.types';
 import { FeatureFlagAccessor } from '../providers/feature-flag-accessor.provider';
 
@@ -50,7 +51,7 @@ describe('FeatureFlagAccessor', () => {
         ['my-flag'],
         expect.objectContaining({
           userId: 'user-123',
-          sessionId: 'test-session-id',
+          sessionId: featureFlagSessionId('test-session-id'),
         }),
       );
     });

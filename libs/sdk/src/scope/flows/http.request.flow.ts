@@ -60,7 +60,13 @@ import {
   type CorsPreflightAnswer,
 } from '../../server/middleware/cors-preflight';
 import { detectSkillsOnlyMode, SKILLS_ONLY_REQUEST } from '../../skill/skill-mode.utils';
-import { mcpFlowErrorOutput, mcpRefusal, requestIdOf, type McpRefusalOptions } from '../../transport/mcp-refusal';
+import {
+  mcpFlowErrorOutput,
+  mcpRefusal,
+  requestIdOf,
+  requestIdRefusalOf,
+  type McpRefusalOptions,
+} from '../../transport/mcp-refusal';
 import { type WebStandardMcpPair } from '../../transport/web-standard-mcp';
 import { type Scope } from '../scope.instance';
 import { servesProtocol20260728, servesWithoutSession } from '../sessionless-request';
@@ -99,6 +105,8 @@ const plan = {
     'router',
   ],
   execute: [
+    // a request id the server does not take, before anything takes the message
+    'checkRequestId',
     // A Durable Object's persistent session serves only the caller that opened
     // it: anyone else presenting its id is answered as an unknown session. First,
     // before every protocol handler (2026-07-28 included), so none can serve it.
@@ -736,6 +744,12 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     }
   }
 
+  @Stage('checkRequestId')
+  async checkRequestId() {
+    const refusal = requestIdRefusalOf(this.rawInput.request.body);
+    if (refusal) this.respond(this.refusal(refusal, { id: null }));
+  }
+
   /**
    * Web-fetch (V8-isolate) MCP execute stage. The worker carries its native Web
    * `Request` on the normalized `ServerRequest` under {@link
@@ -892,7 +906,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
   })
   async handleMcp2026() {
     try {
-      const response = await this.scope.runFlow('handle:mcp-202607280728', this.rawInput);
+      const response = await this.scope.runFlow('handle:mcp-20260728', this.rawInput);
       if (response) {
         this.respond(response);
       }

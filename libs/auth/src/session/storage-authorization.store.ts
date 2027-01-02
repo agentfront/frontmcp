@@ -31,6 +31,7 @@ import {
   isRedeemableCode,
   isRotatableRefreshToken,
   refreshTokenRedeemedError,
+  replacedRefreshToken,
   reusedRefreshTokenFamily,
   REVOKED_FAMILY_TTL_SECONDS,
   type AuthorizationCodeRecord,
@@ -43,6 +44,7 @@ import {
   type RefreshTokenRecord,
 } from './authorization.store';
 import { namedRecord, ownRecord, type RecordServer } from './record-server';
+import { RefreshTokenProof } from './refresh-token-proof';
 
 /** What the store does with a record that has no server's name: it finds a refresh token, and nothing else. */
 const UNNAMED_RECORDS = { pending: 'refused', code: 'refused', refresh: 'accepted' } as const;
@@ -59,7 +61,8 @@ export interface StorageAuthorizationStoreOptions {
    * `<type>:<HMAC-SHA256(k, value)>`, with `k` derived from this secret by HKDF-SHA256. Keep it the same across
    * restarts and on every instance that shares the storage: rows named under another secret are not found. Local
    * auth passes `tokenStorageKeyHashSecret()`: the SQLite `encryption.secret`, else `JWT_SECRET`. Without one the
-   * names are hashed under a fixed key: they hold no value, and stay the same across restarts.
+   * names are hashed under a fixed key: they hold no value, and stay the same across restarts. Refresh tokens are then
+   * proven with a random key of the process, which a production process warns of.
    */
   keyHashSecret?: AuthorizationKeyHashSecret;
 
@@ -75,6 +78,7 @@ export class StorageAuthorizationStore implements AuthorizationStore {
   private readonly storageIsNamespaced: boolean;
   private readonly base: StorageAdapter | NamespacedStorage;
   private readonly rowNames: AuthorizationRowNames;
+  private readonly tokenProof: RefreshTokenProof;
   private readonly serverName: string | undefined;
 
   constructor(storage: StorageAdapter | NamespacedStorage, options: StorageAuthorizationStoreOptions = {}) {
@@ -82,6 +86,7 @@ export class StorageAuthorizationStore implements AuthorizationStore {
     this.storageIsNamespaced = this.isNamespacedStorage(storage);
     this.rowNames = new AuthorizationRowNames(options.keyHashSecret);
     this.serverName = options.serverName;
+    this.tokenProof = new RefreshTokenProof(options.keyHashSecret, options.serverName, 'StorageAuthorizationStore');
     this.base = this.storageIsNamespaced ? (storage as NamespacedStorage).namespace(this.namespace) : storage;
   }
 
@@ -106,7 +111,8 @@ export class StorageAuthorizationStore implements AuthorizationStore {
   }
 
   createRefreshTokenRecord(params: CreateRefreshTokenRecordParams): RefreshTokenRecord {
-    return buildRefreshTokenRecord(params);
+    const record = buildRefreshTokenRecord(params);
+    return { ...record, token: this.tokenProof.addTo(record.token, record.clientId) };
   }
 
   // ============================================
@@ -152,8 +158,12 @@ export class StorageAuthorizationStore implements AuthorizationStore {
     return this.readUnexpired<PendingAuthorizationRecord>('pending', id);
   }
 
-  async deletePendingAuthorization(id: string): Promise<void> {
-    await this.base.delete(this.key('pending', id));
+  async updatePendingAuthorization(record: PendingAuthorizationRecord): Promise<void> {
+    await this.write('pending', record.id, record, { ifExists: true });
+  }
+
+  async deletePendingAuthorization(id: string): Promise<boolean> {
+    return this.base.delete(this.key('pending', id));
   }
 
   // ============================================
@@ -181,12 +191,12 @@ export class StorageAuthorizationStore implements AuthorizationStore {
     await this.base.set(this.familyKey(familyId), 'revoked', { ttlSeconds: REVOKED_FAMILY_TTL_SECONDS });
   }
 
-  async revokeReusedRefreshToken(token: string): Promise<void> {
+  async revokeReusedRefreshToken(token: string, clientId: string): Promise<void> {
     const stored = await this.readStored<RefreshTokenRecord>('refresh', token);
     const record = this.own('refresh', stored);
     // The family of another server's token is not this server's to end
     if (stored && !record) return;
-    const familyId = reusedRefreshTokenFamily(record, token);
+    const familyId = reusedRefreshTokenFamily(record, token, clientId, this.tokenProof);
     if (familyId) await this.revokeRefreshTokenFamily(familyId);
   }
 
@@ -196,11 +206,9 @@ export class StorageAuthorizationStore implements AuthorizationStore {
     if (!isRotatableRefreshToken(current) || (await this.isFamilyRevoked(current.familyId))) {
       throw refreshTokenRedeemedError();
     }
-    const claimed = await this.claim<RefreshTokenRecord>('refresh', oldToken, isRotatableRefreshToken, (record) => ({
-      ...record,
-      revoked: true,
-      rotatedAt: Date.now(),
-    }));
+    const claimed = await this.claim<RefreshTokenRecord>('refresh', oldToken, isRotatableRefreshToken, (record) =>
+      replacedRefreshToken(record, this.tokenProof),
+    );
     if (!claimed || (await this.isFamilySeenRevoked(claimed.familyId))) throw refreshTokenRedeemedError();
     continueGrant(claimed, newRecord);
     await this.storeRefreshToken(newRecord);
@@ -250,9 +258,10 @@ export class StorageAuthorizationStore implements AuthorizationStore {
     type: AuthorizationRowType,
     id: string,
     record: T,
+    condition: { ifExists?: true } = {},
   ): Promise<void> {
     const row = authorizationRowValue(type, namedRecord(record, this.serverName));
-    await this.base.set(this.key(type, id), row, this.ttl(record.expiresAt));
+    await this.base.set(this.key(type, id), row, { ...this.ttl(record.expiresAt), ...condition });
   }
 
   private async isFamilyRevoked(familyId: string | undefined): Promise<boolean> {

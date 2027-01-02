@@ -33,9 +33,13 @@ export interface OnShutdown {
 }
 
 /**
- * A GLOBAL provider whose `onSessionEnd()` runs when a session ends: its client ended it with a DELETE, or it was ended
- * or deleted through another instance. It runs on each instance that hears of the end, so it must be safe to run more
- * than once, within `lifecycle.shutdownHookTimeoutMs`. Use it to release what the provider keeps for the session.
+ * A GLOBAL provider whose `onSessionEnd()` runs when a session ends: its client ended it with a DELETE or closed its
+ * legacy SSE stream or in-process connection, the server released it (idle, expired, or to make room for another), or it
+ * ended through another instance. It runs once on each instance that hears of the end, so it must be safe to run more than
+ * once, within `lifecycle.shutdownHookTimeoutMs`. It does not run for a session that may go on: when the server stops, or
+ * when another node takes the session over. Nor does it run for one that never began, whose `initialize` was refused or
+ * whose client left before sending a request, unless a DELETE ends it by its id: another instance may have served it, so the
+ * hooks run for any id its caller may end. Use it to release what the provider keeps for the session.
  */
 export interface OnSessionEnd {
   onSessionEnd(sessionId: string): void | Promise<void>;

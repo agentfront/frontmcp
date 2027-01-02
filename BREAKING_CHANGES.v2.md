@@ -94,7 +94,7 @@ http.createServer(listener).listen(3000);
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x Express (`qs`) parses a form body (`application/x-www-form-urlencoded`), and under Express 4 a query string, into nested objects, and decodes JSON in a charset other than UTF-8; 1.15 hands each such request to Express with a one-time notice. In 2.0 the built-in host parses form fields and query strings as flat fields (`a[b]=1` stays the key `"a[b]"`, and a repeated field is an array), and answers JSON in another charset with `415 Unsupported Media Type` (#1582). A gzip, deflate or br body is decoded with `http.bodyLimit` applied to its decoded size (413 past it, 400 for data that does not decode, 415 for an unknown encoding), as Express decodes it in 1.x. The Express host (`hostFactory: expressHost()`) parses bodies and query strings as before. To prepare: read nested form or query keys yourself (`"b[c]"`), and send JSON as UTF-8.
+In 1.x Express (`qs`) parses a form body (`application/x-www-form-urlencoded`), and under Express 4 a query string, into nested objects, and decodes JSON in a charset other than UTF-8; 1.15 hands each such request to Express with a one-time notice. In 2.0 the built-in host parses form fields and query strings as flat fields (`a[b]=1` stays the key `"a[b]"`, and a repeated field is an array), and every host answers JSON, and a form, in another charset with `415 Unsupported Media Type` (#1582). A gzip, deflate or br body is decoded with `http.bodyLimit` applied to its decoded size (413 past it, 400 for data that does not decode, 415 for an unknown encoding), as Express decodes it in 1.x. The Express host (`hostFactory: expressHost()`) parses fields and query strings as before. To prepare: read nested form or query keys yourself (`"b[c]"`), and send JSON as UTF-8.
 
 **Before:**
 
@@ -651,7 +651,7 @@ In 1.x a server with no `auth` serves in public mode: anyone who reaches it can 
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-In 1.x a server without `throttle` has no server-wide limit: one caller can send any number of requests and run any number of tool calls at once (#1633). In 2.0 a production server (`NODE_ENV=production`) that serves HTTP gets `throttle: { enabled: true }` with two server-wide limits per caller unless it sets them: `global` allows 600 requests a minute and `globalConcurrency` 20 tool and agent calls at once, with no queue (`PRODUCTION_THROTTLE_DEFAULTS`). A request over the rate is answered HTTP 429 with `Retry-After` (`RATE_LIMIT_EXCEEDED`), a call over the concurrency is an `isError` result with `CONCURRENCY_LIMIT`. Both are keyed on the new partition `'caller'`: the signed-in user (with the tenant), else the client IP, so callers behind one proxy share a budget unless `FRONTMCP_TRUST_PROXY` lets the server read their own address. A `throttle` that sets `enabled: true` keeps its limits and gets the default `global` and `globalConcurrency` it leaves out; `throttle: { enabled: false }` turns every limit off, as before. The counts are kept in memory unless `throttle.storage` or `REDIS_URL` names a shared store, so each instance counts on its own. Unchanged: development and tests, the in-process entries (`runStdio()`, `createDirect()`, `connect()`, the CLI, `runUnixSocket()`), per-tool `rateLimit` and `concurrency`, and the 1.x behaviour of an explicit `throttle`. To prepare: if a single caller of yours sends more than 600 requests a minute or 20 calls at once, set `throttle.global` and `throttle.globalConcurrency` to the limits you want, or `throttle: { enabled: false }`; behind a load balancer, set `FRONTMCP_TRUST_PROXY=1` (and `FRONTMCP_TRUSTED_PROXY_DEPTH`) so anonymous callers are told apart; with more than one instance, give `throttle.storage` a Redis store.
+In 1.x a server without `throttle` has no server-wide limit: one caller can send any number of requests and run any number of tool calls at once (#1633). In 2.0 a production server (`NODE_ENV=production`) that serves HTTP gets `throttle: { enabled: true }` with two server-wide limits per caller unless it sets them: `global` allows 600 requests a minute and `globalConcurrency` 20 tool and agent calls at once, with no queue (`PRODUCTION_THROTTLE_DEFAULTS`). A request over the rate is answered HTTP 429 with `Retry-After` (`RATE_LIMIT_EXCEEDED`), a call over the concurrency is an `isError` result with `CONCURRENCY_LIMIT`. Both are keyed on the new partition `'caller'`: the signed-in user (with the tenant), else the client IP, so callers behind one proxy share a budget unless `FRONTMCP_TRUST_PROXY` lets the server read their own address. A `throttle` that sets `enabled: true` keeps its limits and gets the default `global` and `globalConcurrency` it leaves out; `throttle: { enabled: false }` turns every limit off, as before. The counts are kept in memory unless `throttle.storage` or `REDIS_URL` names a shared store, so each instance counts on its own. A production server on a Unix socket (`runUnixSocket()`, `FRONTMCP_DAEMON_SOCKET`, a daemon of the CLI) has the limits too: its callers have no address, so those without a user share one count. Unchanged: development and tests, the in-process entries (`runStdio()`, `createDirect()`, `connect()`, the CLI), per-tool `rateLimit` and `concurrency`, and the 1.x behaviour of an explicit `throttle`. To prepare: if a single caller of yours sends more than 600 requests a minute or 20 calls at once, set `throttle.global` and `throttle.globalConcurrency` to the limits you want, or `throttle: { enabled: false }`; behind a load balancer, set `FRONTMCP_TRUST_PROXY=1` (and `FRONTMCP_TRUSTED_PROXY_DEPTH`) so anonymous callers are told apart; with more than one instance, give `throttle.storage` a Redis store.
 
 **Before:**
 
@@ -2088,7 +2088,7 @@ class ArchiveTool extends ToolContext {
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-In 1.x the `session` scope values `RememberPlugin` kept stayed in its store after the session ended, until their TTL, and an `initialize` that named an ended session's id was served under that id again (#474), so whoever presented the id read what the session had stored. For a session bound to a token that is only its own holder, but an anonymous session (public mode, or transparent mode with `allowAnonymous`) is bound to no token: anyone who learned its id got its memory back. In 2.0 a session's end erases its `session` scope values: a DELETE from its client answers once they are gone, and an instance that hears of the end from another (the session-end channel, or a stored session found deleted) erases them as well. An `initialize` that names an ended anonymous session's id gets a new session id with a new anonymous subject, and any other request with the ended id is answered 404 `SESSION_NOT_FOUND`, as the MCP spec has it. A token-bound session (`transparent`, `local`, `remote`, `static`) is still initialized again under its id by its token holder, with empty session memory. Providers get the same moment: a GLOBAL provider with an `onSessionEnd(sessionId)` method (interface `OnSessionEnd` from `@frontmcp/sdk`) has it called when a session ends, within `lifecycle.shutdownHookTimeoutMs`; a hook that throws is logged. Hooks are found by method name, so a provider that already has a method called `onSessionEnd` has it called. Unchanged: `user`, `tool` and `global` memory, sessions that expire without a DELETE (their values keep their TTL), and `RememberEraser.eraseOwner()`. To prepare: keep what must outlive a session in `user` scope, rename a provider method called `onSessionEnd` that is not meant for this, and have clients that re-send `initialize` with an anonymous session id use the id the answer gives.
+In 1.x the `session` scope values `RememberPlugin` kept stayed in its store after the session ended, until their TTL, and an `initialize` that named an ended session's id was served under that id again (#474), so whoever presented the id read what the session had stored. For a session bound to a token that is only its own holder, but an anonymous session (public mode, or transparent mode with `allowAnonymous`) is bound to no token: anyone who learned its id got its memory back. In 2.0 a session's end erases its `session` scope values, also when its client closes its legacy SSE stream or its in-process connection, or the server that holds it releases it (idle, past the `auth.sessionTtl` of a public mode session, or to make room for another): a DELETE from its client answers once they are gone, and an instance that hears of the end from another (the session-end channel, or a stored session found deleted) erases them as well. An `initialize` that names an ended anonymous session's id gets a new session id with a new anonymous subject, and any other request with the ended id is answered 404 `SESSION_NOT_FOUND`, as the MCP spec has it. A token-bound session (`transparent`, `local`, `remote`, `static`) is still initialized again under its id by its token holder, with empty session memory. Providers get the same moment: a GLOBAL provider with an `onSessionEnd(sessionId)` method (interface `OnSessionEnd` from `@frontmcp/sdk`) has it called when a session ends, within `lifecycle.shutdownHookTimeoutMs`; a hook that throws is logged. It is not called for a session that never began, one whose `initialize` was refused or whose client left before sending a request, unless something ends it by its id: a DELETE calls the hooks for any id its caller may end, as another instance may have served the session. Hooks are found by method name, so a provider that already has a method called `onSessionEnd` has it called. Unchanged: `user`, `tool` and `global` memory, the values of a session whose stored record expires while no instance holds the session, and of the sessions a server holds when it stops (they keep their TTL), and `RememberEraser.eraseOwner()`. To prepare: keep what must outlive a session in `user` scope, rename a provider method called `onSessionEnd` that is not meant for this, and have clients that re-send `initialize` with an anonymous session id use the id the answer gives.
 
 **Before:**
 
@@ -4421,7 +4421,7 @@ auth: {
 
 **Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** medium
 
-In 1.x the token of a sign-in with a provider carries the `email` the provider names, without `email_verified`. In 2.0 a token whose `email` comes from a provider has `email_verified: false` unless the provider says `email_verified: true` (or the text `'true'`): after a sign-in with `auth.providers`, in remote mode, and for an ID-JAG of `assertionGrants`. `/oauth/userinfo` answers so for such a token. A verified email gives the token of 1.x. A provider that never says whether an email is verified, as some do, gives `false` for all of its users: a host that refuses `email_verified: false` at every request locks them all out. To change: where a rule or a tool goes by `email`, ask for one the provider verified. Look first at what your provider sends, and for one that never says it, go by `sub`.
+In 1.x the token of a sign-in with a provider carries the `email` the provider names, without `email_verified`. In 2.0 a token whose `email` comes from a provider has `email_verified: false` unless the provider says `email_verified: true` (or the text `'true'`): after a sign-in with `auth.providers`, in remote mode, and for an ID-JAG of `assertionGrants`. `/oauth/userinfo` answers so for such a token. An email the user typed on the sign-in page has `email_verified: false` too, unless `authenticate()` returned an email (BC2-536). A verified email gives the token of 1.x. A provider that never says whether an email is verified, as some do, gives `false` for all of its users: a host that refuses `email_verified: false` at every request locks them all out. To change: where a rule or a tool goes by `email`, ask for one the provider verified. Look first at what your provider sends. For one that never says it, set `verifiesEmail: true` on its entry (`auth.providers`, `auth.assertionGrants.issuers`, or `providerConfig` in remote mode), by which you state that this provider checks the addresses of its users, or go by `sub`: rules, `claimsMapping` and `auth.tenant` take no email with `email_verified: false` (BC2-545).
 
 **Before:**
 
@@ -5022,7 +5022,7 @@ the 501st open stream of one caller: 429, QUOTA_EXCEEDED
 
 **Package:** `@frontmcp/guard`, `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x a limit with `partitionBy: 'userId'` counts a caller without a user under the session id, so each session has a counter of its own. In 2.0 a session without a user is counted under its client IP: the sessions of one IP share the counter, and a new session keeps it. Unchanged: signed-in users, callers without a session, who share one counter, and `partitionBy: 'session'`. Behind a proxy, `FRONTMCP_TRUST_PROXY=1` gives each client its own IP. To change: raise the limit where many anonymous users share an address, or count per session with `partitionBy: 'session'`.
+In 1.x a limit with `partitionBy: 'userId'` counts a caller without a user under the session id, so each session has a counter of its own. In 2.0 a session without a user is counted under its client IP: the sessions of one IP share the counter, and a new session keeps it. Callers without a user and a session: BC2-539. Unchanged: signed-in users, and sessions under `partitionBy: 'session'`. Behind a proxy, `FRONTMCP_TRUST_PROXY=1` gives each client its own IP. To change: raise the limit where many anonymous users share an address, or count per session with `partitionBy: 'session'`.
 
 **Before:**
 
@@ -6971,8 +6971,8 @@ By default, servers that share a Redis, SQLite, D1, KV or Durable Object store k
 
 | State                                                                                  | Keys in 1.x                                | Keys in 2.0                                              | After the update                                                                 |
 | -------------------------------------------------------------------------------------- | ------------------------------------------ | -------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Remember plugin                                                                        | `remember:`                                | `remember:<hash>:`                                       | earlier values are still read                                                    |
-| `this.secureStore`                                                                     | `mcp:secret:`                              | `mcp:secret:<hash>:`                                     | earlier values are still read                                                    |
+| Remember plugin                                                                        | `remember:`                                | `remember:<hash>:`                                       | earlier values are read with `encryption.earlierValues: 'rewrite'` (BC2-559)     |
+| `this.secureStore`                                                                     | `mcp:secret:`                              | `mcp:secret:<hash>:`                                     | earlier values are read with `encryption.earlierValues: 'rewrite'` (BC2-559)     |
 | Approval plugin                                                                        | `approval:`                                | `approval:<hash>:`                                       | a call that was approved or denied before asks again                             |
 | Credentials of `authProvidersVault`                                                    | `authproviders:`                           | `authproviders:<hash>:`                                  | users connect them again; a `factory` runs again                                 |
 | `this.credentials`                                                                     | `mcp:cred:`                                | `mcp:cred:<hash>:`                                       | back at the next sign-in, or connected again                                     |
@@ -6993,7 +6993,7 @@ The keys come after the prefix of the store itself, where it has one. `<hash>` i
 
 What to know before the update:
 
-- **Earlier values of the Remember plugin and of `this.secureStore`** are read by every server on the store that has no prefix of its own set, while it has no newer value for the key. Once a server sets or deletes the key, the earlier value no longer counts there; the other servers still read it. `forgetAll()`, the eraser and `retention` of the Remember plugin delete the earlier values themselves. 3.0 no longer reads them. To end it before, once all servers are updated and have stored what they need, set `keyPrefix` to the prefix of 2.0, with the hash.
+- **Earlier values of the Remember plugin and of `this.secureStore`** are read by every server on the store that has no prefix of its own set, while it has no newer value for the key. Encrypted ones open only with the option of BC2-559. Once a server sets or deletes the key, the earlier value no longer counts there; the other servers still read it. `forgetAll()`, the eraser and `retention` of the Remember plugin delete the earlier values themselves. 3.0 no longer reads them. To end it before, once all servers are updated and have stored what they need, set `keyPrefix` to the prefix of 2.0, with the hash.
 - **Servers of different names** can be updated one after another, except those that share a job store (BC2-322), a cache with `invalidation` (BC2-248) or an `auth.tokenStorage` (BC2-376): update these together. Servers on 1.15.14 name the server in a stored sign-in already, so for an `auth.tokenStorage` they can be updated one after another from there. Until a server is updated, what it stores with the Remember plugin or `this.secureStore` counts as an earlier value for the updated ones, and `forgetAll()`, the eraser and `retention` of the Remember plugin there delete it.
 - **Erasing a person** from the Remember plugin: call `eraseOwner()` at each server on the store. A call erases what its server keeps and what is from before 2.0, and returns how many values these were: a number above 0 does not say that the other servers have none. The same holds for `forgetAll()`.
 - **`quota` of the Remember plugin** counts what its server keeps and the earlier values that it still reads, each key once. As before, a value from before 2.0 counts once `reindex` has gone over it; until then a person can have more than `maxEntries`.
@@ -9717,6 +9717,695 @@ OpenapiAdapter.init({
   url: 'https://api.example.com/openapi.json',
   maxCheckSteps: 3_000_000, // for calls with very long lists
 });
+```
+
+**Automatic fix:** no
+
+## BC2-536: The token's email and name are the ones `authenticate()` returns
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+In 1.x the token of a sign-in with `auth.authenticate` has the `email` and `name` sent with the sign-in, and an `email` or `name` among the `claims` the verifier returns is dropped with a warning. In 2.0 the verifier names them: an `email` and a `name` among its `claims` are the token's, in `/oauth/userinfo` too. Where it returns no email, the one typed in the form's email field is in the token with `email_verified: false`, also when the claims say `email_verified: true`; where it returns no name, the typed one is. The fields of the form are the ones `login.fields` declares, or the email and name of the built-in form without it; a value of any other field reaches the verifier only. A `login.render` page without `login.fields` declares none. A typed email is one that nobody checked: the verifier of a form with an email field vouches for the account, not for that address, unless it returns it. So a tool or a client that reads `email` should read `email_verified` too (`this.auth.claims['email_verified']` in a tool), as `this.auth.user.email` is the typed one as well. Rules, `claimsMapping` and `auth.tenant` take no email with the mark (BC2-545). Unchanged: a sign-in without a verifier, whose email is always a typed one with `email_verified: false`, and the `sub`. To change: return the account's `email` and `name` among the `claims`, with `email_verified: true` where you checked that the address is theirs, and declare in `login.fields` the `email` and `name` inputs of a page of your own that the token should have.
+
+**Before:**
+
+```typescript
+// 1.x: the email of the form's field is in the token
+login: { fields: { email: { type: 'email' }, password: { type: 'password' } } },
+authenticate: async ({ fields }) => {
+  const account = await accounts.check(fields.email, fields.password);
+  return account ? { ok: true, sub: account.id } : { ok: false, message: 'Wrong email or password' };
+},
+```
+
+**After:**
+
+```typescript
+// 2.0: return the email and name of the account you verified
+login: { fields: { email: { type: 'email' }, password: { type: 'password' } } },
+authenticate: async ({ fields }) => {
+  const account = await accounts.check(fields.email, fields.password);
+  return account
+    ? { ok: true, sub: account.id, claims: { email: account.email, email_verified: true, name: account.name } }
+    : { ok: false, message: 'Wrong email or password' };
+},
+
+// A rule about the email asks for a verified one too: a typed email has email_verified: false
+authorities: {
+  attributes: {
+    conditions: [
+      { path: 'claims.email', op: 'endsWith', value: '@acme.com' },
+      { path: 'claims.email_verified', op: 'eq', value: true },
+    ],
+  },
+},
+```
+
+**Automatic fix:** no
+
+## BC2-537: A custom `AuthorizationStore` is told which client presents a replaced refresh token
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+For code with an `AuthorizationStore` of its own. In 2.0 `revokeReusedRefreshToken` gets the client that presents the token too, and `reusedRefreshTokenFamily` takes it with the store's `RefreshTokenProof`. A refresh token now ends with a proof, a keyed hash, so a store knows the tokens it issued, and to which client, also once a token's record is gone: only such a token ends its family. The store has a new method too, `updatePendingAuthorization(record)`, which keeps a changed sign-in only while the store still has its record, and `deletePendingAuthorization(id)` returns a boolean: `true` from the one call that removed the record, else `false`. A sign-in gives its code only after `true`: with a store that returns nothing, each one ends with a `400` page. Unchanged: clients, which treat a refresh token as opaque text; the stores of `@frontmcp/auth`, which do this themselves; and a live refresh token issued before, which is refreshed as usual. A token of an earlier version, presented after it was replaced, ends its family while its record is kept. `replacedRefreshToken(record, proof)` gives the record to keep of a replaced token: that of an earlier version is kept until its grant ends. A `StorageAuthorizationStore` of your own without `keyHashSecret` proves its tokens with a random key of the process, and warns of it in production: a replaced token whose record is gone then ends its family only until that process stops. A server with `local` or `remote` auth passes its secret, and does not start in production without `JWT_SECRET`. To change: add the proof in `createRefreshTokenRecord`, with a secret that all instances share, pass the client on, add `updatePendingAuthorization`, and return from `deletePendingAuthorization` whether it removed the record.
+
+**Before:**
+
+```typescript
+// 1.x
+async revokeReusedRefreshToken(token: string) {
+  const familyId = reusedRefreshTokenFamily(await this.find(token), token);
+  if (familyId) await this.revokeRefreshTokenFamily(familyId);
+}
+
+async deletePendingAuthorization(id: string) {
+  this.pending.delete(id);
+}
+```
+
+**After:**
+
+```typescript
+// 2.0
+private readonly tokenProof = new RefreshTokenProof(this.secret);
+
+createRefreshTokenRecord(params: CreateRefreshTokenRecordParams) {
+  const record = buildRefreshTokenRecord(params);
+  return { ...record, token: this.tokenProof.addTo(record.token, record.clientId) };
+}
+
+async revokeReusedRefreshToken(token: string, clientId: string) {
+  const familyId = reusedRefreshTokenFamily(await this.find(token), token, clientId, this.tokenProof);
+  if (familyId) await this.revokeRefreshTokenFamily(familyId);
+}
+
+async updatePendingAuthorization(record: PendingAuthorizationRecord) {
+  if (this.pending.has(record.id)) this.pending.set(record.id, record);
+}
+
+async deletePendingAuthorization(id: string) {
+  return this.pending.delete(id);
+}
+```
+
+**Automatic fix:** no
+
+## BC2-538: A stream ends when its client does not read it, or reads very slowly
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/protocol` | **Category:** change | **Severity:** low
+
+In 2.0 a server-sent stream ends when its client does not read it, or reads it very slowly. These are the limits of one stream, in `transport.sse`:
+
+- `stallTimeoutMs`, 5 minutes: the longest time the client takes nothing of what waits for it. While more than `maxUnsentBytes` wait, it is 30 seconds, if that is less.
+- `minBytesPerSecond`, 8 KiB: what the client takes at least, on average over each `stallTimeoutMs` in which something waits: 2.3 MiB in 5 minutes. So an answer of 16 MiB, the largest FrontMCP's own clients read by default, waits for at most about 35 minutes. A client that takes 20 KiB a second gets it in 14 minutes, and loses no stream for its speed.
+- `maxUnsentBytes`, 4 MiB: what may wait behind the message being sent. Answers that are ready together may be more, and the client gets them all as long as it reads; the stream ends when one of them waits for 12 times `stallTimeoutMs` (an hour) to be within the 4 MiB, or more than 10,000 messages wait.
+
+What the client takes is counted in pieces of up to 64 KiB, so a large message on a slow connection counts as read while it arrives. And this is the limit of all streams together, over the servers of one process:
+
+- `maxUnsentBytesTotal`, 256 MiB (32 MiB on an edge runtime, such as a Cloudflare Worker): the bytes of every message that is not yet sent whole. Past it, streams end until the rest is within it: first those whose client took nothing for 10 seconds (an `events/stream` whose events the server holds back, because it cannot check the reader's access, counts among them only after `stallTimeoutMs`, or five minutes when that is `false`), then those of clients that take less than 16 KiB a second, then those with the most waiting for what their client took lately. A stream with more waiting than all of it ends too, so an answer larger than it is not sent as a stream. The limit is for all callers together: callers who read fast enough can hold all of it, and until they have taken enough, a new answer to another client can be refused, or its stream ended, though that client reads.
+
+That goes for the legacy SSE stream, the `GET` and answer streams of Streamable HTTP, `subscriptions/listen`, and a request of MCP 2026-07-28 that reports its progress. A legacy SSE session ends with its stream, and its next message gets 404. Before that a request on it is answered 503 with `data.code: 'STREAM_NOT_READ'` and `Retry-After: 1`, and is not run: while more than 4 MiB wait for it, or its client took nothing for a second and 2 MiB wait for it, or half of the limit for all streams is used. A Streamable HTTP session goes on, and the client opens its stream again. `subscriptions/listen` ends with the `STREAM_NOT_READ` error, after which the client lists again. `events/stream` does not end for its size: past 4 MiB of published events, 1,000 waiting notifications or the limit for all streams it goes on behind a gap it tells of (`truncated: true`). A client that reads gets every answer of an event's `check()` whole, also one larger than `maxUnsentBytes`: the next is asked for once it has room. For a client that does not read, the stream keeps up to `maxUnsentBytes`, or one answer where that is larger, and asks for no other; what is published meanwhile has `maxUnsentBytes` of its own. `check()` may be asked again from the same cursor, so it must answer the same events for it. Keep the bytes of one answer bounded, by `maxEvents` and the size of its events, and well below `maxUnsentBytesTotal`. Unchanged while the limit for all streams is not reached: a client that reads its streams, faster than `minBytesPerSecond`, gets every answer, also several large ones that are ready together; only a further request of a legacy SSE session can get the 503 while they arrive, and is to be sent again.
+
+To change: raise `maxUnsentBytesTotal` where many clients get large answers at once and the process has the memory, and lower it in a small container; lower `minBytesPerSecond` for clients on a very slow line; raise `stallTimeoutMs` where clients pause for longer. Each takes `false` for no limit.
+
+**Before:**
+
+```typescript
+// 1.x: a stream keeps what its client has not read, for as long as the connection is open
+```
+
+**After:**
+
+```typescript
+// 2.0: the defaults; change them for your clients, or set one to false for no limit
+transport: {
+  sse: {
+    maxUnsentBytes: 4 * 1024 * 1024,
+    maxUnsentBytesTotal: 256 * 1024 * 1024,
+    minBytesPerSecond: 8 * 1024,
+    stallTimeoutMs: 5 * 60_000,
+  },
+}
+```
+
+**Automatic fix:** no
+
+## BC2-539: An anonymous caller without a session is counted under its client IP
+
+**Package:** `@frontmcp/guard`, `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A request of MCP 2026-07-28 or stateless HTTP has no session. In 1.x a limit with `partitionBy: 'userId'` or `'session'` counts all such callers without a user in one counter, `anonymous`. In 2.0 each is counted under its client IP, as a session without a user is under `'userId'` (BC2-293), with the same address as `partitionBy: 'ip'`. Where the host knows no address, they share the one counter as before. Unchanged: signed-in users, sessions, the context a partition function gets, and a `throttle.global` with `unauthenticated: 'none'`. Behind a proxy, `FRONTMCP_TRUST_PROXY=1` gives each client its own IP. To change: add a limit with `partitionBy: 'global'` where the one counter was your cap on all anonymous calls.
+
+**Before:**
+
+```typescript
+// 1.x: all anonymous callers without a session may call 10 times a minute, together
+rateLimit: { maxRequests: 10, windowMs: 60_000, partitionBy: 'userId' }
+```
+
+**After:**
+
+```typescript
+// 2.0: each address may; one limit for everybody is 'global'
+rateLimit: { maxRequests: 10, windowMs: 60_000, partitionBy: 'global' }
+```
+
+**Automatic fix:** no
+
+## BC2-540: The texts of an event subscription have a maximum size
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 2.0 `events/subscribe`, `events/poll` and `events/stream` refuse (`-32602`) a cursor longer than 4096 characters (`events.subscriptions.maxCursorLength`) and arguments over 16 KiB as JSON, and `events/subscribe` a callback URL longer than 2048 characters. The callback URLs, arguments and cursors of one caller's webhook subscriptions take at most 1 MiB together (`events.subscriptions.maxBytesPerPrincipal`); past it a new one is answered `ResourceExhausted` with `limit: 'subscriptionBytes'`. Unchanged: subscriptions stored before the upgrade, and the cursors a webhook subscription itself goes on from. To change: have `check()` answer a short position, or raise `maxCursorLength`.
+
+**Before:**
+
+```typescript
+// 1.x: a cursor of any length, for example the whole state of a check()
+return { events, cursor: JSON.stringify(allSeenIds) };
+```
+
+**After:**
+
+```typescript
+// 2.0: a position, at most 4096 characters, or raise the limit
+events: { subscriptions: { maxCursorLength: 20_000, maxBytesPerPrincipal: 4 * 1024 * 1024 } }
+```
+
+**Automatic fix:** no
+
+## BC2-541: The definition of a workflow registered at runtime has a maximum size
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+With `jobs.allowDynamicRegistration: true`, callers register workflows with `register_workflow` and change them with `update_workflow`. In 2.0 both refuse a definition of more than 64 KiB as JSON, static step inputs included. A name (of the workflow, a step, a job or a tag) has at most 128 characters, a description 4096, and a workflow 50 tags; 100 steps are the maximum as before. Unchanged: workflows declared with `@Workflow`, and what `execute_workflow` and `execute_job` take as input. To change: pass large data to the run, or have the job read it.
+
+**Before:**
+
+```typescript
+// 1.x: a step may carry any amount of static input
+register_workflow({ name: 'import', steps: [{ id: 'load', jobName: 'load', input: { rows } }] });
+```
+
+**After:**
+
+```typescript
+// 2.0: name the data, and let the job read it
+register_workflow({ name: 'import', steps: [{ id: 'load', jobName: 'load', input: { file: 'rows.csv' } }] });
+```
+
+**Automatic fix:** no
+
+## BC2-542: A list of a remote MCP server has a maximum size
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A server with a remote app or a `.remote()` entry lists the remote's tools, resources, resource templates and prompts. In 2.0 each of these lists holds at most 10,000 entries (`transportOptions.maxListEntries`) and 16 MiB as JSON (`transportOptions.maxListBytes`), over all its pages. A longer one is refused with a warning that names the remote and the option, and what the remote listed before stays; at the first listing that is nothing. A value that is not a positive whole number stops the start. The client of a remote that speaks a protocol version before 2026-07-28 follows up to 1000 pages of a list, not 64. `McpStatelessClient` and `EventsClient` have the same limits (`listLimits` of `McpStatelessClient`), and fail past them with `LIST_TOO_LONG`. Unchanged: shorter lists, and those of the server's own entries. To change: raise the option for a remote that lists more.
+
+**Before:**
+
+```typescript
+// 1.x: every page of a remote's tools, resources and prompts is kept
+App.remote('https://catalog.example.com/mcp');
+```
+
+**After:**
+
+```typescript
+// 2.0: 10,000 entries and 16 MiB per list, or what you set
+App.remote('https://catalog.example.com/mcp', {
+  transportOptions: { maxListEntries: 50_000, maxListBytes: 64 * 1024 * 1024 },
+});
+```
+
+**Automatic fix:** no
+
+## BC2-543: A session keeps at most 64 KiB of what its client declares
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 2.0 an `initialize` is answered `-32602` with `data.code: 'CLIENT_DATA_TOO_LARGE'`, and opens no session, when its `clientInfo` and its capabilities, with every member MCP defines for them, take more than 64 KiB as JSON (`transport.sessions.maxClientDataBytes`); an id of the request that is a text counts too. That goes for every transport but the sessions of a Cloudflare Worker, which take at most 64,000 characters, whatever the option says, and answer `SESSION_DATA_TOO_LARGE`; `title`, `icons` and the other members of `clientInfo` now count there too. An `initialize` whose `protocolVersion` is no date is refused with HTTP 400 over Streamable HTTP, not 200, and its answer has no `Mcp-Session-Id`; the JSON-RPC error is the same. An `initialize` that fails for another reason leaves no session either. `getClientCapabilities()` and `getClientVersion()` of the MCP server object return the members MCP defines, as the handler of `initialize` gets them, without others the client sent. Unchanged: clients that declare less, and on a Node host capabilities of a name MCP does not define and such members of `clientInfo` (they are neither kept nor counted).
+
+**Before:**
+
+```typescript
+// 1.x: a session keeps the capabilities of `initialize` at any size up to http.bodyLimit
+```
+
+**After:**
+
+```typescript
+// 2.0: the default; raise it for a client that declares more
+const transport = { sessions: { maxClientDataBytes: 65_536 } };
+```
+
+**Automatic fix:** no
+
+## BC2-544: The id of a request has at most 1,024 characters
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/protocol` | **Category:** change | **Severity:** low
+
+The MCP schema says that the id of a request is a string or an integer, and gives a string no length. In 2.0 a message with an `id` of more than 1,024 characters is refused over HTTP, legacy SSE and stdio, on every revision: HTTP 400, `-32600`, `data.code: 'REQUEST_ID_TOO_LONG'`, with `id: null`. An `id` that is an object, a list or a boolean is refused the same way over HTTP and legacy SSE, with `data.code: 'INVALID_REQUEST'`, where 1.x answered `-32700`. Over Streamable HTTP, on the revisions before 2026-07-28, an `id` of `null` and a number that is not an integer (`1.5`) or not finite once parsed (`1e400`) are answered `-32700` as in 1.x, and a second `initialize` with one of them still resets the session it names. The server keeps an id until it has sent the answer, and no longer: also the one of `initialize`, and of a request its client cancelled. Unchanged: integers, which is what the MCP TypeScript SDK writes, and shorter texts.
+
+**Before:**
+
+```typescript
+// 1.x: an id of any length is taken
+const request = { jsonrpc: '2.0', id: longText, method: 'tools/list' };
+```
+
+**After:**
+
+```typescript
+// 2.0: a number, a UUID or a text of up to 1,024 characters
+const request = { jsonrpc: '2.0', id: crypto.randomUUID(), method: 'tools/list' };
+```
+
+**Automatic fix:** no
+
+## BC2-545: An unverified email decides nothing about its user
+
+**Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 2.0 what the framework decides by the `email` of a token takes none that the token marks `email_verified: false`. A token has the mark when the user typed the address at the sign-in and `authenticate()` returned no email (BC2-536), and when the provider does not say `email_verified: true`, which some never do (BC2-261).
+
+For such a token, `authorities.claimsMapping.userId: 'email'` gives no user id, so `user.sub` is the token's own `sub`, in rules, relationships and `this.auth.user.sub`. `roles`, `permissions` or `tenantId` mapped from `email` give none, and a rule on those roles or permissions denies, under `not` too. A condition on `claims.email` is undecided, so its rule denies, and a custom evaluator, guard or relationship resolver finds no `email` in the claims it is given. `auth.tenant` finds no tenant in it, by claim name or by function: with `auth.tenantRequired`, on by default, the token is refused. The token of an assertion grant keeps its tenant, as its entry lists the ones its provider may name.
+
+Unchanged: a token without the mark, or with `email_verified: true`; `/oauth/userinfo`, `this.auth.user.email` and `this.auth.claims`, which show the address with its mark; and what an `authorities.claimsResolver` returns, which is taken as it is.
+
+To keep a setup that maps the user from `email`: with `authenticate()`, return the address the verifier checked with `email_verified: true` among its `claims`, as below. With a provider, have it send `email_verified: true`. For one that never sends the claim, set `verifiesEmail: true` on its entry in `auth.providers` or `auth.assertionGrants.issuers`, or in `providerConfig` in remote mode: by it you state that this provider checks the addresses of its users. An `email_verified` that it does send still counts, and a typed address is never covered. Otherwise go by a claim the provider does vouch for, such as `sub`, or its tenant id for `auth.tenant`. Data kept for a user under the address is then found under the same address; without the change, it is looked for under `sub`.
+
+**Before:**
+
+```typescript
+// 1.x: the address of the token is the user, whoever checked it
+authorities: {
+  claimsMapping: {
+    userId: 'email';
+  }
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: the verifier returns the address it checked
+auth: {
+  mode: 'local',
+  authenticate: async ({ fields }) => {
+    const user = await accounts.check(fields.email, fields.password);
+    if (!user) return { ok: false, message: 'Wrong email or password' };
+    return { ok: true, sub: user.id, claims: { email: user.email, email_verified: true } };
+  },
+},
+authorities: { claimsMapping: { userId: 'email' } }
+```
+
+**Automatic fix:** no
+
+## BC2-546: The URL of a skill's instructions reaches what `fetch.egress` allows
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 2.0 `instructions: { url }` of a skill is fetched under the rules of `this.fetch()`: a loopback, private, link-local or cloud metadata address is refused, for the URL itself and for each redirect, unless `fetch.egress` allows it. A refused skill is logged as `Failed to load skill <name>` with the reason, and has no instructions. Unchanged: URLs on public addresses, with their redirects, and skills with inline or file instructions. To change: list the host in `fetch.egress.allow`, or set `fetch.egress.allowPrivate`. Both apply to `this.fetch()` too.
+
+**Before:**
+
+```typescript
+// 1.x: any address
+@FrontMcp({
+  apps: [DocsApp],
+  skills: [skill({ name: 'runbook', description: 'On call', instructions: { url: 'http://docs.internal/runbook.md' } })],
+})
+```
+
+**After:**
+
+```typescript
+// 2.0: name a host on a private network
+@FrontMcp({
+  apps: [DocsApp],
+  skills: [skill({ name: 'runbook', description: 'On call', instructions: { url: 'http://docs.internal/runbook.md' } })],
+  fetch: { egress: { allow: ['docs.internal'] } },
+})
+```
+
+**Automatic fix:** no
+
+## BC2-547: A subscribed resource URI has at most 4096 characters
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 2.0 `resources/subscribe` refuses a URI of more than 4096 characters with `INVALID_INPUT`, and a `subscriptions/listen` stream leaves it out of its acknowledgement. Unchanged: `resources/read` of such a URI, and subscriptions to shorter ones. To change: give a resource that clients follow a shorter URI, such as an id in place of the whole filter.
+
+**Before:**
+
+```typescript
+// 1.x: a URI of any length
+await client.subscribeResource(`reports://${longFilter}`);
+```
+
+**After:**
+
+```typescript
+// 2.0: at most 4096 characters
+await client.subscribeResource(`reports://${filterId}`);
+```
+
+**Automatic fix:** no
+
+## BC2-548: A webhook receiver's declared path covers what continues it at a slash
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+For the origin of a webhook callback that serves `/.well-known/mcp-webhook-receiver.json`. In 2.0 a path in `receivers` covers itself and the paths that continue it at a `/`, as an entry of `events.webhook.allowedCallbacks` does. A callback whose path only begins with the same characters is verified with the challenge, as one without a document. Unchanged: `/hooks` and `/hooks/` for a callback under `/hooks/`, and a receiver that answers the challenge. To change: list each path, or answer the challenge.
+
+**Before:**
+
+```typescript
+// 1.x: also covers /hooks-orders and /hooks-billing
+// https://app.example.com/.well-known/mcp-webhook-receiver.json
+{ "receivers": ["/hooks"] }
+```
+
+**After:**
+
+```typescript
+// 2.0: name each path
+// https://app.example.com/.well-known/mcp-webhook-receiver.json
+{ "receivers": ["/hooks", "/hooks-orders", "/hooks-billing"] }
+```
+
+**Automatic fix:** no
+
+## BC2-549: Transparent mode takes public keys only in `providerConfig.jwks`
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 2.0 a transparent server does not start when a key in `auth.providerConfig.jwks` has a private member (`d`, `p`, `q`, `dp`, `dq`, `qi`, `k`, `priv`) or is symmetric (`kty: 'oct'`), as a local server does not with such a key in `local.jwks`. Tokens are checked with the public members alone, and those are what `/.well-known/jwks.json` lists. Unchanged: public keys, a key set from `jwksUri` or the provider, and the other modes. To change: list the public members of each key.
+
+**Before:**
+
+```typescript
+// 1.x
+auth: {
+  mode: 'transparent',
+  provider: 'https://idp.example.com',
+  providerConfig: { jwks: { keys: [providerKeyPair] } },
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: the public key
+const { kty, crv, x, y, kid, alg, use } = providerKeyPair;
+
+auth: {
+  mode: 'transparent',
+  provider: 'https://idp.example.com',
+  providerConfig: { jwks: { keys: [{ kty, crv, x, y, kid, alg, use }] } },
+}
+```
+
+**Automatic fix:** no
+
+## BC2-550: On Linux a browser of another user does not complete a sign-in
+
+**Package:** `@frontmcp/auth`, `frontmcp` | **Category:** change | **Severity:** low
+
+For `signInNative` of `@frontmcp/auth/native` and the `login` command of a built CLI. In 2.0 the listener on `127.0.0.1` refuses a browser that Linux shows as another user's than the one who runs the program: it answers 403 and a page that says so, and the sign-in goes on waiting. `signInNative` names it in the error of its timeout, and the `login` of a built CLI in the terminal. Root, the user who signed in to the machine (`/proc/self/loginuid`, so also after `su`) and the one who ran `sudo` count as the same user. Where the system does not tell users apart, every connection is answered as before: on macOS and Windows, where `/proc/net/tcp` cannot be read or does not hold the connection in five reads over 200 ms (a browser outside the Linux system, such as one of Windows with WSL's mirrored network, or in another network namespace), and for a program of root that does not know who signed in, such as one in a container. There the first request to the listener completes the sign-in. After each sign-in `login` prints the account and the server of the token it stored, on every platform, so that the user can compare them. The launcher changes too: on Linux `xdg-open` gets a URL of the listener, which sends one browser on to the authorization URL, and macOS gets the authorization URL through `osascript` instead of `open`. A second request for the URL of the listener gets 404 and ends the sign-in (`opened_elsewhere`), which has to be started again. Where a security tool blocks `osascript`, `signInNative` rejects with `browser_launch_failed`, and the `login` of a built CLI prints the URL to open. To change: run `login` with `--no-browser` and open the URL it prints in any browser of the machine. In your own program, show the URL in `openBrowser` and set `callbackFromAnyUser: true`, or run it as the user whose browser opens the page. An `openBrowser` of your own gets `openPage()` as its second argument, which opens the page as the default does.
+
+**Before:**
+
+```bash
+# 1.x: the browser that xdg-open starts runs as another user of the machine
+tasks-cli login
+```
+
+**After:**
+
+```bash
+# 2.0: open the URL it prints in that browser
+tasks-cli login --no-browser
+```
+
+**Automatic fix:** no
+
+## BC2-551: A refreshed token holds only the scopes that are allowed now
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+For a server in `local` or `remote` mode with persistent token storage. In 2.0 a refresh grants the scopes of the sign-in that `auth.allowedScopes` and the `scope` of the client (its registration, its `dcr.clients` entry or its client ID metadata document) allow at that time, so a scope that was taken out of either since leaves the token at the next refresh, and does not come back without a new sign-in. When none of the scopes of a sign-in is allowed any more, the refresh is refused with `invalid_grant` (400) and the grant ends: its refresh tokens stay refused, also when the scopes are allowed again later, and the client signs the user in again. A sign-in that was granted no scope refreshes as before. To change: before the upgrade, list in `allowedScopes` (unset, it holds the OpenID scopes), and in the client's `scope`, each scope that the tokens of earlier sign-ins need.
+
+**Before:**
+
+```typescript
+// 1.x: a sign-in was granted `reports:read reports:write`; its refreshed tokens keep both
+auth: { mode: 'local', allowedScopes: ['reports:read'] }
+```
+
+**After:**
+
+```typescript
+// 2.0: list every scope that earlier sign-ins go on with
+auth: { mode: 'local', allowedScopes: ['reports:read', 'reports:write'] }
+```
+
+**Automatic fix:** no
+
+## BC2-552: An encrypted SQLite value is bound to its row
+
+**Package:** `@frontmcp/storage-sqlite` | **Category:** change | **Severity:** low
+
+In 2.0 the stores of `@frontmcp/storage-sqlite` bind an encrypted value to its row: its table, its key and its expiry. A value in another row, or with an expiry that was changed by other means than the store, throws `SqliteDecryptionError`, and a kept event is left out of the replay. `expire()` throws it too. A value that a version before 2.0.0 wrote, the release candidates included, is bound to no row and does not open: BC2-559 says how to keep such values. Unchanged: files without `encryption`, and the secret. To change: update all processes that share an encrypted file together, as earlier versions do not read values that 2.0 wrote, and give `decryptValue()` the row where your own code reads the file.
+
+**Before:**
+
+```typescript
+// 1.x: a value opens with the key alone
+const { value } = db.prepare('SELECT value FROM kv WHERE key = ?').get(key);
+decryptValue(deriveEncryptionKey(secret), value);
+```
+
+**After:**
+
+```typescript
+// 2.0: read it through the store
+new SqliteKvStore({ path, encryption: { secret } }).get(key);
+
+// or give the row it was read from
+const { value, expires_at } = db.prepare('SELECT value, expires_at FROM kv WHERE key = ?').get(key);
+decryptValue(deriveEncryptionKey(secret), value, ['kv', key, expires_at]);
+```
+
+**Automatic fix:** no
+
+## BC2-553: A record of `EncryptedTypedStorage` is bound to its storage key
+
+**Package:** `@frontmcp/utils`, `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 2.0 `EncryptedTypedStorage` binds a record to the key it is stored under, with the prefix of the namespace. Under another key it reads as `null`, or throws `EncryptedStorageError` with `throwOnError`. The time to live is not part of the binding. A record that a version before 2.0.0 wrote, the release candidates included, is bound to no key and does not open: BC2-559 says how to keep such records. Unchanged: the encryption keys, key rotation and `clientBinding`. To change: move a record with `get()` and `set()`, not by copying it in the store or renaming its namespace, and update all processes that share the store together, as earlier versions do not read records that 2.0 wrote.
+
+**Before:**
+
+```typescript
+// 1.x: a record could be renamed in the store
+await storage.set('user:new', await storage.get('user:old'));
+```
+
+**After:**
+
+```typescript
+// 2.0: move the value
+await secrets.set('user:new', await secrets.get('user:old'));
+await secrets.delete('user:old');
+```
+
+**Automatic fix:** no
+
+## BC2-554: `codecall.describe` counts every name of a call towards `maxDefinitions`
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+In 2.0 `codecall.describe` refuses a call with more than `maxDefinitions` (8 by default) names before it looks any up, whether they reach a tool or not. Only tools that were found counted before. A name has at most 512 characters, and a call at most 1000 names whatever `maxDefinitions` says. Unchanged: calls of up to `maxDefinitions` names, and `notFound` for those that reach no tool. To change: ask for the rest in another call, or raise `maxDefinitions`.
+
+**Before:**
+
+```typescript
+// 1.x, maxDefinitions: 8: 8 tools, and any number of names that reach no tool
+await callTool('codecall.describe', { toolNames: [...eightTools, 'no_such_tool'] });
+```
+
+**After:**
+
+```typescript
+// 2.0: at most 8 names
+CodeCallPlugin.init({ maxDefinitions: 12 }); // to describe more in one call
+```
+
+**Automatic fix:** no
+
+## BC2-555: An answer of the OpenAPI adapter does not repeat the server's credential
+
+**Package:** `@frontmcp/adapter-openapi` | **Category:** change | **Severity:** low
+
+In 2.0 the answer of an OpenAPI tool, its data and its error, has `[REDACTED]` where the API repeats a credential the server added to the request: one placed for a security scheme, or one that `additionalHeaders` or `headersMapper` set under a name of a credential (`authorization`, `cookie`, `x-api-key`, `x-...-token`). The replacement follows `postToolTransform`. The forms it is found in are those of BC2-560. Unchanged: answers without the credential, one shorter than 8 characters, other headers, and a credential that the arguments of the call carry. To change: where your client needs the credential itself, give it that by another way than the answer of a tool.
+
+**Before:**
+
+```typescript
+// 1.x: the answer of an API that repeats the request's headers, as the API gave it
+// { "headers": { "x-api-key": "<the server's key>" } }
+```
+
+**After:**
+
+```typescript
+// 2.0
+// { "headers": { "x-api-key": "[REDACTED]" } }
+```
+
+**Automatic fix:** no
+
+## BC2-556: The flow of protocol 2026-07-28 is named handle:mcp-20260728
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 2.0 the flow that handles requests of protocol 2026-07-28 is registered as `handle:mcp-20260728`. Up to 1.15 its name had the last four digits twice. Hooks declared with `FlowHooksOf('handle:mcp-202607280728')` and `scope.runFlow('handle:mcp-202607280728')` keep working, and a hook declared with the name of 2.0 runs as well. What changes is the name where the server writes it: `flow_name` in structured logs and `frontmcp.flow.name` in OTLP log records. `HookRegistry.getFlowHooks()`, and a hook record registered by hand, take the new name only. To change: use the new name in hooks, and in log queries and alerts that name the flow.
+
+**Before:**
+
+```typescript
+// 1.15
+const { Will } = FlowHooksOf('handle:mcp-202607280728');
+```
+
+**After:**
+
+```typescript
+// 2.0: the name before keeps working, and is deprecated
+const { Will } = FlowHooksOf('handle:mcp-20260728');
+```
+
+**Automatic fix:** no
+
+## BC2-557: The dashboard page loads from the hosts that cdn names only
+
+**Package:** `@frontmcp/plugin-dashboard` | **Category:** change | **Severity:** low
+
+In 2.0 the dashboard page has a `Content-Security-Policy`. Scripts come from the hosts of the `cdn` URLs, any file of them (with the default URLs, every package of esm.sh), and the page calls its own server only. With `cdn.entrypoint`, the page may also load data, styles, images and fonts from the host of the entrypoint and from the origins in the new option `cdn.origins`, which allows scripts too. An inline script that the page itself does not hold, and `eval()`, are refused. Each `cdn` value has to be an `https:` URL with the name of one host (`http:` for localhost only) or, for a library, a path of this server that starts with `/`, `./` or `../`; anything else, such as `//cdn.example.com/react.js`, a `data:` URL or a `*`, stops the start. The policy gets the origin of the URL only. The page does not check the content of the libraries: serve copies of your own where that matters. A policy set for the whole server no longer applies to this page. Unchanged: the page without `cdn.entrypoint`, with the default libraries or copies of them that load from their own host. To change: list the other hosts your UI, or a library, loads from in `cdn.origins`.
+
+**Before:**
+
+```typescript
+// 1.x: a UI of your own loads from any host
+DashboardPlugin.init({ cdn: { entrypoint: 'https://ui.example.com/dashboard.js' } });
+```
+
+**After:**
+
+```typescript
+// 2.0: list the other hosts it loads from
+DashboardPlugin.init({
+  cdn: { entrypoint: 'https://ui.example.com/dashboard.js', origins: ['https://api.example.com'] },
+});
+```
+
+**Automatic fix:** no
+
+## BC2-558: A feature flag adapter gets a hash of the session id
+
+**Package:** `@frontmcp/plugin-feature-flags` | **Category:** change | **Severity:** low
+
+In 2.0 the `sessionId` that an adapter gets is a keyed hash of the session's id, 32 hex digits. LaunchDarkly and Split.io use it as the key of a caller without a user, and Unleash gets it as `sessionId`. A percentage rollout over sessions puts each caller without a user in a new bucket once, at the upgrade, with `MCP_SESSION_SECRET` set, and at every start without it. A rule at the flag service that names a session by its id no longer matches it. The key comes from `MCP_SESSION_SECRET`: instances that share it give a session the same hash, a new secret gives new hashes, and without one each process has its own. Unchanged: callers with a user, who are still evaluated for the user in LaunchDarkly and Split.io, the key `anonymous` of a caller without a session, and the attributes. To change: target the value of `featureFlagSessionId(id)`, and set the same `MCP_SESSION_SECRET` on every instance.
+
+**Before:**
+
+```typescript
+// 1.x: the adapter's context holds the session's id
+async isEnabled(flagKey, context) {
+  return context.sessionId === pilotSession;
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: it holds a keyed hash of the id
+import { featureFlagSessionId } from '@frontmcp/plugin-feature-flags';
+
+async isEnabled(flagKey, context) {
+  return context.sessionId === featureFlagSessionId(pilotSession);
+}
+```
+
+**Automatic fix:** no
+
+## BC2-559: Encrypted values of earlier versions open after a start with `earlierValues: 'rewrite'` only
+
+**Package:** `@frontmcp/storage-sqlite`, `@frontmcp/utils`, `@frontmcp/sdk`, `@frontmcp/auth`, `@frontmcp/plugin-remember` | **Category:** change | **Severity:** high
+
+Versions before 2.0.0, the release candidates included, did not bind an encrypted value to the place it is stored in. In 2.0 such a value does not open, and the error or the log line names the option that keeps it: `earlierValues`. `'refuse'` is the default. `'rewrite'` binds the values to the place they are in. It cannot tell whether a value was written there: while it is on, a value of the earlier form is accepted wherever it is found, in a SQLite file at each start and whenever another store of the process opens the file, and elsewhere at each read. So set it for one start after the upgrade, and remove it then.
+
+A SQLite file with `encryption.secret` takes `encryption.earlierValues`, wherever its options are given: `sqlite`, `transport.persistence.sqlite`, `tasks.sqlite`, `auth.tokenStorage.sqlite` and a storage of `type: 'sqlite'`. Each store rewrites all its values when it opens the file, and logs how many. Without it, sessions end and clients start new ones, kept events are not replayed, and running tasks and open questions are lost. A server whose elicitation secret is set no longer reads questions and answers that were stored without encryption either: those that are open when the secret is first set have to be asked again, and no option keeps them. An answer names its question in what is encrypted, so one that an instance of an earlier version hands to one of 2.0 through a shared store, or the other way round, does not count: update all instances at once, or ask again. What is kept for longer does not open until a start with `'rewrite'`, and nothing of it is deleted. With a storage of `type: 'sqlite'`, a read fails with an error that names the option: jobs, workflows, event subscriptions, approvals, materialized resources, idempotency records, result handles, CodeCall runs, cached results and your own keys.
+
+With `auth.tokenStorage.sqlite` and no such start, clients behave as follows. An access token is served until it ends. Then the refresh at `/oauth/token` answers 500, and not `invalid_grant`, so a client may try again and not ask for a new sign-in. `/oauth/authorize` answers 400, "Unknown client_id", to a client that registered itself; one that registers and signs in again is served. `this.authProviders.get()` goes on as if nothing were kept: the provider's factory runs again, or the user is asked to connect the account again, and the new credential replaces the earlier one for good (the log line of the refused value says so; one of a further, named connection cannot be kept, as the user's list of connections does not open either). With `authProvidersVault.onStoreError: 'fail'` it fails with 503 instead. `this.credentials` fails the call.
+
+The secrets of `this.secureStore` are bound to their names too. `auth.secureStore` with a `sqlite` or `redis` backing takes `encryption.earlierValues`, and binds a secret when it is read. Without it, a secret of an earlier version reads as missing, with one warning in the log, and a secret that is set again replaces it for good. Leave `'rewrite'` on until the secrets that must be kept were read.
+
+Entries of the Remember plugin are bound to their keys, in every store it has. `RememberPlugin.init()` takes `encryption.earlierValues`: with `'rewrite'` the plugin goes over the store once when its memory is first used, binds every entry and logs how many. Without it, the log counts the entries of earlier versions by scope, until a start finds none and notes that in the store under `<keyPrefix>__bound__`. And in `user`, `tool` and `global` scope, which outlive a session, `get()`, `getEntry()` and `update()` of one throw `RememberEarlierEntryError`, which names the option, and so does the `set()` that would replace it. `knows()` and `list()` show its key. To give it up instead, call `forget()` and then `set()`. In `session` scope such an entry reads as missing and can be replaced, as it ends with the session; where a signed-in caller has no session, that scope is kept for the user and behaves like `user`. Quotas, retention and erasure find the entries either way.
+
+`EncryptedTypedStorage` takes `earlierValues` too, and rewrites a record when it is read. It reads other records of earlier versions as `null`, or throws `EncryptedStorageError` with `throwOnError`. The framework itself keeps nothing in it.
+
+Unchanged: files without `encryption`, and values that 2.0.0 wrote. To change: start once with `'rewrite'`, see the count in the log, then remove the option.
+
+**Before:**
+
+```typescript
+// before 2.0.0: nothing to do
+@FrontMcp({
+  auth: {
+    mode: 'local',
+    tokenStorage: { sqlite: { path, encryption: { secret } } },
+  },
+})
+```
+
+**After:**
+
+```typescript
+// 2.0: the first start after the upgrade
+@FrontMcp({
+  auth: {
+    mode: 'local',
+    tokenStorage: { sqlite: { path, encryption: { secret, earlierValues: 'rewrite' } } },
+  },
+})
+
+// after that start, without `earlierValues`
+```
+
+**Automatic fix:** no
+
+## BC2-560: An answer of a Skilled OpenAPI action or a remote MCP server does not repeat the server's credential
+
+**Package:** `@frontmcp/plugin-skilled-openapi`, `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 2.0 a successful answer has `[REDACTED]` where it repeats a credential its request was sent with, as an error has in 1.15: the answer of a Skilled OpenAPI action, to a caller, a workflow script and the audit log, and the answer of a tool, resource or prompt of a remote app, for the credential of its `remoteAuth`, the caller's own in `forward` mode too. In a `Basic` credential the password counts as well. It is the rule the OpenAPI adapter has for its answers (BC2-555). The credential is found as it is sent, without the scheme word before it (`Bearer`, `Token`, ...), and, in one with named parts such as `Token token="..."`, by the value of each part; written as it is, percent-encoded, or with JSON or HTML escapes, in texts, names and numbers. A number that holds one becomes a text. It is not found in another letter case, in base64 or hex, in bytes, or cut into two texts. With 8 or more backslashes in a row in the credential, a form that writes each of them with a backslash before it can be missed, or keep the last of them; as it is, the credential is found. Where an answer has `\ufffd` for some of the credential's characters outside ASCII and not for others, it is found while its length times 2 to the power of their number is at most 16,384, divided by the number of texts looked for together (4 for a `Basic` credential, its pair and its password among them); with `\ufffd` for all of them, or for none, it is always found. What a remote sends during a call, such as progress, log lines and questions, is passed on as it is. Unchanged: answers without the credential, one shorter than 8 characters, and a user name alone. To change: where your client or script needs the credential itself, give it that by another way than an answer.
+
+**Before:**
+
+```typescript
+// 1.x: a successful answer that repeats the request's headers, as the service gave it
+// { "headers": { "x-api-key": "<the server's key>" } }
+```
+
+**After:**
+
+```typescript
+// 2.0
+// { "headers": { "x-api-key": "[REDACTED]" } }
 ```
 
 **Automatic fix:** no

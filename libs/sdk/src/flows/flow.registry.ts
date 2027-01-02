@@ -10,6 +10,7 @@ import {
   type FlowType,
   type ServerRequest,
 } from '../common';
+import { currentFlowName } from '../common/flow/flow-name.utils';
 import { FrontMcpContextStorage } from '../context';
 import { leaveRequest } from '../context/frontmcp-context-storage';
 import { inProcessRequestContext, startsOwnRequest, type InProcessRequestMetadata } from '../context/metadata.utils';
@@ -124,7 +125,7 @@ export default class FlowRegistry extends RegistryAbstract<FlowInstance<FlowName
     input: FlowInputOf<Name>,
     deps?: Map<Token, Type>,
   ): Promise<FlowOutputOf<Name> | undefined> {
-    const flow = this.instances.get(name);
+    const flow = this.instances.get(currentFlowName(name));
     if (!flow) {
       throw new FlowNotRegisteredError(name);
     }

@@ -1,28 +1,47 @@
 import { z } from '@frontmcp/lazy-zod';
 import { isProduction } from '@frontmcp/utils';
 
+import { policyOriginOf, policySourceOf } from './html/page-csp';
+
+/** Where the page loads a file from: an `https:` URL (`http:` on this machine), or a path of this server. */
+const cdnUrlSchema = z.string().refine((url) => policySourceOf(url) !== undefined, {
+  message: 'a dashboard cdn URL has to be an https: URL with the name of one host, or a path that starts with "/"',
+});
+
 /**
  * CDN configuration for loading dashboard UI from external sources.
  */
 export const cdnConfigSchema = z.object({
   /** Base URL for the dashboard UI bundle (e.g., https://esm.sh/@frontmcp/dashboard-ui@1.0.0) */
-  entrypoint: z.string().optional(),
+  entrypoint: cdnUrlSchema.optional(),
   /** React CDN URL */
-  react: z.string().default('https://esm.sh/react@19.3.1'),
+  react: cdnUrlSchema.default('https://esm.sh/react@19.3.1'),
   /** React DOM CDN URL */
-  reactDom: z.string().default('https://esm.sh/react-dom@19.3.1?external=react'),
+  reactDom: cdnUrlSchema.default('https://esm.sh/react-dom@19.3.1?external=react'),
   /** React DOM client CDN URL */
-  reactDomClient: z.string().default('https://esm.sh/react-dom@19.3.1/client?external=react'),
+  reactDomClient: cdnUrlSchema.default('https://esm.sh/react-dom@19.3.1/client?external=react'),
   /** React JSX runtime CDN URL */
-  reactJsxRuntime: z.string().default('https://esm.sh/react@19.3.1/jsx-runtime'),
+  reactJsxRuntime: cdnUrlSchema.default('https://esm.sh/react@19.3.1/jsx-runtime'),
   /** React Router CDN URL */
-  reactRouter: z.string().default('https://esm.sh/react-router-dom@7.18.8?external=react,react-dom'),
+  reactRouter: cdnUrlSchema.default('https://esm.sh/react-router-dom@7.18.8?external=react,react-dom'),
   /** XYFlow (React Flow) CDN URL */
-  xyflow: z.string().default('https://esm.sh/@xyflow/react@13.1.0?external=react,react-dom'),
+  xyflow: cdnUrlSchema.default('https://esm.sh/@xyflow/react@13.1.0?external=react,react-dom'),
   /** Dagre layout library CDN URL */
-  dagre: z.string().default('https://esm.sh/dagre@0.8.5'),
+  dagre: cdnUrlSchema.default('https://esm.sh/dagre@0.8.5'),
   /** XYFlow CSS URL */
-  xyflowCss: z.string().default('https://esm.sh/@xyflow/react@13.1.0/dist/style.css'),
+  xyflowCss: cdnUrlSchema.default('https://esm.sh/@xyflow/react@13.1.0/dist/style.css'),
+  /**
+   * Further origins the page may load from, such as `https://api.example.com`, when your `entrypoint`, or a
+   * library, loads scripts from hosts that no other URL here names, or your `entrypoint` loads data from them. The page's
+   * Content-Security-Policy refuses every other host.
+   */
+  origins: z
+    .array(
+      z.string().refine((origin) => policyOriginOf(origin) !== undefined, {
+        message: 'a dashboard cdn origin has to be an https: URL with the name of one host',
+      }),
+    )
+    .default([]),
 });
 
 /** CDN config type */

@@ -3,6 +3,14 @@ import { credentialTextsOf } from '../credential-texts';
 const PAIR = Buffer.from('billing:pass phrase:é').toString('base64');
 
 describe('credentialTextsOf', () => {
+  it('leaves out the user name of a Basic value without userNames', () => {
+    const apiKey = `Basic ${Buffer.from('service:example-password').toString('base64')}`;
+    expect(credentialTextsOf({ apiKey })).toContain('service');
+    const texts = credentialTextsOf({ apiKey }, { userNames: false });
+    expect(texts).not.toContain('service');
+    expect(texts).toEqual(expect.arrayContaining(['service:example-password', 'example-password']));
+  });
+
   it('names each credential of the request once', () => {
     const context = { jwt: 'jwt-1', apiKey: 'key-1', apiKeys: { 'X-Api-Key': 'key-1', 'X-Client': ' key-2 ' } };
 

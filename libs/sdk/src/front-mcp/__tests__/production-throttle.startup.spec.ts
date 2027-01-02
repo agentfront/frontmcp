@@ -31,6 +31,11 @@ function serverConfig(extra: Partial<FrontMcpConfigInput> = {}): FrontMcpConfigI
   } as FrontMcpConfigInput;
 }
 
+type SocketOptions = Parameters<typeof FrontMcpInstance.runUnixSocket>[0];
+interface StartsServer {
+  startOrRelease(): Promise<void>;
+}
+
 async function guardConfigOf(config: FrontMcpConfigInput) {
   const instance = await FrontMcpInstance.bootstrap(config);
   try {
@@ -86,6 +91,24 @@ describe('the production throttle', () => {
   it('adds nothing outside production', async () => {
     process.env['NODE_ENV'] = 'test';
     expect(await guardConfigOf(serverConfig())).toBeUndefined();
+  });
+
+  it('limits a server on a Unix socket, without auth too', async () => {
+    const { auth: _auth, ...config } = serverConfig() as FrontMcpConfigInput & { auth?: unknown };
+    const started: FrontMcpInstance[] = [];
+    const startOrRelease = jest.spyOn(FrontMcpInstance.prototype as unknown as StartsServer, 'startOrRelease');
+    startOrRelease.mockImplementation(async function (this: FrontMcpInstance) {
+      started.push(this);
+    });
+    const handle = await FrontMcpInstance.runUnixSocket({ ...config, socketPath: '/unused.sock' } as SocketOptions);
+    try {
+      expect((started[0].getPrimaryScope() as Scope).rateLimitManager?.config).toMatchObject({
+        global: PRODUCTION_THROTTLE_DEFAULTS.global,
+        globalConcurrency: PRODUCTION_THROTTLE_DEFAULTS.globalConcurrency,
+      });
+    } finally {
+      await handle.close();
+    }
   });
 
   it('applyProductionThrottle() leaves a config with enabled: false as written', () => {

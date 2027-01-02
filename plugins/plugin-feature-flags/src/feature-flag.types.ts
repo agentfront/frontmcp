@@ -7,6 +7,7 @@ import type { FrontMcpContext } from '@frontmcp/sdk';
 /** Context passed to feature flag adapters for per-user/session evaluation. */
 export interface FeatureFlagContext {
   userId?: string;
+  /** A keyed hash of the id of the session the server verified: `featureFlagSessionId()` gives it for an id. */
   sessionId?: string;
   attributes?: Record<string, unknown>;
 }

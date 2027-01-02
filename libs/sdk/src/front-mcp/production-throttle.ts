@@ -14,7 +14,8 @@ export const PRODUCTION_THROTTLE_DEFAULTS = {
 /**
  * Give a production server that serves HTTP a server-wide rate and concurrency limit per caller: `throttle.global`
  * and `throttle.globalConcurrency` default to {@link PRODUCTION_THROTTLE_DEFAULTS} unless `throttle.enabled` is
- * `false`. Development, tests, a server in a browser page and in-process entries are left as configured.
+ * `false`. A server on a Unix socket gets them too; its callers have no address, so those without a user share one count.
+ * Development, tests, a server in a browser page and in-process entries are left as configured.
  */
 export function applyProductionThrottle(
   config: { throttle?: Partial<GuardConfig> },

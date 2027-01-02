@@ -2,6 +2,8 @@
  * Unit tests of native sign-in. The flows over real HTTP, against a small authorization server on a loopback port,
  * are in apps/e2e/demo-e2e-transparent/e2e/native-sign-in-client.e2e.spec.ts.
  */
+import { EventEmitter } from 'node:events';
+
 import {
   authorizationServerMetadataUrls,
   discoverAuthorizationServer,
@@ -10,16 +12,21 @@ import {
   NativeSignInError,
   signInNative,
   signOutNative,
+  type NativeSignInOptions,
   type NativeTokenOptions,
   type NativeTokenSet,
   type NativeTokenStore,
 } from '..';
 import { listenForRedirect } from '../loopback-redirect';
 
+const mockSpawn = jest.fn();
+jest.mock('@frontmcp/utils', () => ({ ...jest.requireActual('@frontmcp/utils'), getSpawnFn: () => mockSpawn }));
+
 // The browser half is the loopback listener's own spec: here the callback comes back at once with a code.
 jest.mock('../loopback-redirect', () => ({
   listenForRedirect: jest.fn(async () => ({
     redirectUri: 'http://127.0.0.1:5555/callback',
+    urlThatOpens: () => 'http://127.0.0.1:5555/callback/open',
     code: Promise.resolve('the-code'),
     close: jest.fn(),
   })),
@@ -495,6 +502,57 @@ describe('the default store key', () => {
   });
 });
 
+describe('signInNative and the system browser', () => {
+  const platform = process.platform;
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', { value: platform });
+    mockSpawn.mockReset();
+  });
+
+  /** Signs in on a platform; what its launcher was started with. */
+  async function launched(os: string, openBrowser?: NativeSignInOptions['openBrowser']) {
+    Object.defineProperty(process, 'platform', { value: os });
+    fakeIdp();
+    let input = '';
+    const stdin = Object.assign(new EventEmitter(), { end: (text: string) => void (input += text) });
+    mockSpawn.mockImplementation((_command: string, _args: string[], { stdio }: { stdio: unknown }) => {
+      const child = new EventEmitter();
+      setImmediate(() => child.emit('exit', 0, null));
+      return Object.assign(child, { unref: jest.fn(), stdin: stdio === 'ignore' ? null : stdin });
+    });
+    await signInNative({ issuer: ISSUER, clientId: 'notes-cli', store: memoryTokenStore(), openBrowser });
+    return { calls: mockSpawn.mock.calls.map(([command, args]) => [command, ...args]), input };
+  }
+
+  it('gives osascript the authorization URL on its standard input', async () => {
+    const { calls, input } = await launched('darwin');
+    expect(calls).toEqual([['osascript', '-']]);
+    expect(input).toMatch(/^open location "https:\/\/auth\.example\.com\/tenant\/authorize\?[^"]*state=[^"]*"\n$/);
+  });
+
+  it("gives xdg-open the listener's URL, which sends the browser on", async () => {
+    const { calls } = await launched('linux');
+    expect(calls).toEqual([['xdg-open', 'http://127.0.0.1:5555/callback/open']]);
+  });
+
+  it('gives rundll32 the authorization URL', async () => {
+    const { calls } = await launched('win32');
+    expect(calls).toEqual([
+      ['rundll32', 'url.dll,FileProtocolHandler', expect.stringContaining(`${ISSUER}/authorize?`)],
+    ]);
+  });
+
+  it('hands an openBrowser of its own the URL and the default way to open it', async () => {
+    const shown: string[] = [];
+    const { calls } = await launched('linux', async (url, openPage) => {
+      shown.push(url);
+      await openPage();
+    });
+    expect(shown).toEqual([expect.stringContaining(`${ISSUER}/authorize?`)]);
+    expect(calls).toEqual([['xdg-open', 'http://127.0.0.1:5555/callback/open']]);
+  });
+});
+
 describe('signInNative with a launcher that never settles', () => {
   const never = () => new Promise<void>(() => undefined);
 
@@ -506,6 +564,7 @@ describe('signInNative with a launcher that never settles', () => {
     timedOut.catch(() => undefined);
     jest.mocked(listenForRedirect).mockResolvedValueOnce({
       redirectUri: 'http://127.0.0.1:5555/callback',
+      urlThatOpens: () => 'http://127.0.0.1:5555/callback/open',
       code: timedOut,
       close: jest.fn(),
     });
@@ -528,6 +587,7 @@ describe('signInNative with a launcher that never settles', () => {
     fakeIdp();
     jest.mocked(listenForRedirect).mockResolvedValueOnce({
       redirectUri: 'http://127.0.0.1:5555/callback',
+      urlThatOpens: () => 'http://127.0.0.1:5555/callback/open',
       code: new Promise<string>(() => undefined),
       close: jest.fn(),
     });

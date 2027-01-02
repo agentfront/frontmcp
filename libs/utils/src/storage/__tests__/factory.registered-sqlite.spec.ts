@@ -27,6 +27,16 @@ describe('createStorage() with @frontmcp/storage-sqlite registered', () => {
     await storage.disconnect();
   });
 
+  it('hands encryption.earlierValues on', async () => {
+    const SqliteStorageAdapter = jest.fn(() => new MemoryStorageAdapter());
+    registerOptionalModule(SQLITE_STORAGE, { SqliteStorageAdapter });
+    const sqlite = { path: 'bundled.sqlite', encryption: { secret: 'test-secret', earlierValues: 'rewrite' as const } };
+
+    await (await createStorage({ ...SQLITE, sqlite })).disconnect();
+
+    expect(SqliteStorageAdapter).toHaveBeenCalledWith(sqlite);
+  });
+
   it('requires the package when it is not registered', async () => {
     registerOptionalModule('@frontmcp/another-package', {});
 

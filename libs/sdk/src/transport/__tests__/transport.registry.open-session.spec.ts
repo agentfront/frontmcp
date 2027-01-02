@@ -92,8 +92,21 @@ describe('TransportService.isSessionOpen', () => {
     expect(await service.isSessionOpen('', 'left')).toBe(false);
     expect(await service.getStoredSession('sse', '', 'left')).toBeUndefined();
 
+    // As an initialize of the id does
+    ended.delete('left');
     await service.createTransporter('sse', '', 'left', response);
     expect(await service.isSessionOpen('', 'left')).toBe(true);
+  });
+
+  it('ends a session whose transport went away, and not one that another transport here serves', async () => {
+    const gone = await service.createTransporter('sse', '', 'gone', response);
+    await gone.destroy();
+    expect(ended).toEqual(new Set(['gone']));
+
+    const first = await service.createTransporter('streamable-http', 'first', 'two', response);
+    await service.createTransporter('streamable-http', 'second', 'two', response);
+    await first.destroy();
+    expect(ended.has('two')).toBe(false);
   });
 
   it('is false for a session held here whose record another instance deleted', async () => {

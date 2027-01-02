@@ -7,6 +7,7 @@ import {
   type FrontMcpContext,
 } from '@frontmcp/sdk';
 
+import { featureFlagSessionId } from './feature-flag.session-id';
 import type { FeatureFlagContext, FeatureFlagPluginOptions } from './feature-flag.types';
 
 /**
@@ -49,6 +50,9 @@ function signedInUserId(ctx: FrontMcpContext): string | undefined {
  * to pass `{}`, which asks a targeted adapter "is this flag on for nobody in particular" — a
  * question it can answer differently from "is it on for THIS caller", letting a gate allow
  * access the caller should not have.
+ *
+ * An adapter may send the context to a flag service, so it gets a keyed hash of the session id ({@link
+ * featureFlagSessionId}).
  */
 export function buildFeatureFlagContext(
   ctx: FrontMcpContext | undefined,
@@ -56,11 +60,12 @@ export function buildFeatureFlagContext(
 ): FeatureFlagContext {
   if (!ctx) return {};
 
+  const sessionId = verifiedSessionId(ctx);
   const userId = config.userIdResolver ? config.userIdResolver(ctx) : signedInUserId(ctx);
 
   return {
     userId: userId ?? undefined,
-    sessionId: verifiedSessionId(ctx),
+    sessionId: sessionId === undefined ? undefined : featureFlagSessionId(sessionId),
     attributes: config.attributesResolver ? config.attributesResolver(ctx) : {},
   };
 }

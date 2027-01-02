@@ -98,6 +98,9 @@ export interface Transporter {
    */
   readonly isInitialized: boolean;
 
+  /** Whether the latest `initialize` was answered with an error, so that the session has no client. */
+  readonly isInitializeRefused?: boolean;
+
   /** Whether a request or stream of the session is open; `false` lets an idle session be released. */
   readonly hasOpenStreams?: boolean;
 

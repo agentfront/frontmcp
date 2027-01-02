@@ -14,7 +14,8 @@ import type { AuthoritiesEvaluator, AuthoritiesPolicyMetadata, RelationshipResol
 
 /**
  * Maps IdP-specific JWT claim paths to standard authority fields.
- * Each value is a dot-path into the JWT claims object.
+ * Each value is a dot-path into the JWT claims object. An `email` that the token marks `email_verified: false` is not
+ * taken: `userId` is the token's `sub` then, and rules on roles or permissions read from it deny.
  *
  * @example
  * ```typescript

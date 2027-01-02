@@ -1,5 +1,5 @@
-/** A Content-Type split on the semicolons outside quoted strings: the media type, then each parameter, trimmed. */
-export function mediaTypeParts(header: string): string[] {
+/** `header` split on each `separator` outside quoted strings, trimmed. */
+function splitUnquoted(header: string, separator: string): string[] {
   const parts: string[] = [];
   let start = 0;
   let quoted = false;
@@ -10,13 +10,18 @@ export function mediaTypeParts(header: string): string[] {
       else if (char === '"') quoted = false;
     } else if (char === '"') {
       quoted = true;
-    } else if (char === ';') {
+    } else if (char === separator) {
       parts.push(header.slice(start, index).trim());
       start = index + 1;
     }
   }
   parts.push(header.slice(start).trim());
   return parts;
+}
+
+/** A Content-Type split on the semicolons outside quoted strings: the media type, then each parameter, trimmed. */
+export function mediaTypeParts(header: string): string[] {
+  return splitUnquoted(header, ';');
 }
 
 /** A parameter's name, lower-cased: what comes before its `=`. */
@@ -51,4 +56,22 @@ export function charsetParameter(header: string): string | undefined {
     }
   }
   return charset;
+}
+
+const JSON_AND_FORM_TYPES: readonly string[] = ['application/json', 'application/x-www-form-urlencoded'];
+
+/**
+ * The charset, lower-cased, of a JSON or form body that is not in UTF-8, which every host answers 415 to; undefined for
+ * any other Content-Type. A header that lists several types counts when one of them is JSON or a form.
+ */
+export function unreadCharsetOf(header: string): string | undefined {
+  const types = splitUnquoted(header, ',').map(mediaTypeOf);
+  if (!types.some((type) => JSON_AND_FORM_TYPES.includes(type))) return undefined;
+  const charset = charsetParameter(header);
+  return charset === 'utf-8' ? undefined : charset;
+}
+
+/** What the answer to such a body says. */
+export function unreadCharsetMessage(charset: string): string {
+  return `unsupported charset "${charset.toUpperCase()}"`;
 }

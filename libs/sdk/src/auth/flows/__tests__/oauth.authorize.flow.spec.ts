@@ -870,6 +870,23 @@ describe('OAuth Authorize Flow', () => {
         contains: ['invalid_request', 'scope'],
       });
     });
+
+    it('logs the start of a long resource and of long scopes that are not granted', async () => {
+      const scope = createMockScopeEntry({ auth: { mode: 'local', allowedScopes: ['openid'] } as never });
+      const resource = `https://other.example.com/${'r'.repeat(2000)}`;
+      const input = createOAuthInput(createValidOAuthRequest({ resource, scope: `openid ${'p'.repeat(2000)}` }));
+      const flow = new OauthAuthorizeFlow(createFlowMetadata(), input, scope, jest.fn(), new Map());
+      const logger = { ...scope.logger, info: jest.fn(), warn: jest.fn() };
+      Object.assign(flow, { logger });
+      await runFlowStages(flow, ['parseInput', 'validateInput']);
+
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.stringMatching(/not granting scope\(s\) .*: p{200}… \(1800 more characters\)$/),
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringMatching(/Provided: https:\/\/other\.example\.com\/r+… \(\d+ more characters\), canonical: /),
+      );
+    });
   });
 
   // ============================================

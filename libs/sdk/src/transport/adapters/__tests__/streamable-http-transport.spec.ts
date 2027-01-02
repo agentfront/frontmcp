@@ -164,6 +164,35 @@ describe('RecreateableStreamableHTTPServerTransport', () => {
     });
   });
 
+  describe('the id of an initialize', () => {
+    const initializeIdOf = (held: object) => (held as { _initializeId?: unknown })._initializeId;
+    const base = Object.getPrototypeOf(RecreateableStreamableHTTPServerTransport.prototype);
+    const inherited = base.handleRequest;
+    afterEach(() => (base.handleRequest = inherited));
+
+    it('is noted while the request is handled when it is a text or a number, and let go at its end', async () => {
+      const noted: unknown[] = [];
+      base.handleRequest = jest.fn(async () => void noted.push(initializeIdOf(transport)));
+      for (const id of ['a', 7, { text: 'a' }, ['a']]) {
+        await transport.handleRequest({}, {}, { method: 'initialize', id });
+        expect(initializeIdOf(transport)).toBeUndefined();
+      }
+      expect(noted).toEqual(['a', 7, undefined, undefined]);
+    });
+
+    it('stays noted while another request ends', async () => {
+      let finish: () => void = () => undefined;
+      base.handleRequest = jest.fn((_req, _res, body: { method: string }) =>
+        body.method === 'initialize' ? new Promise<void>((resolve) => (finish = resolve)) : Promise.resolve(),
+      );
+      const initializing = transport.handleRequest({}, {}, { method: 'initialize', id: 1 });
+      await transport.handleRequest({}, {}, { method: 'tools/list', id: 2 });
+      expect(initializeIdOf(transport)).toBe(1);
+      finish();
+      await initializing;
+    });
+  });
+
   describe('deferred initialization (serverless cold start)', () => {
     it('should store initialization state when _webStandardTransport does not exist', () => {
       (transport as any)._webStandardTransport = undefined;

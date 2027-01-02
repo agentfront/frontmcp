@@ -406,6 +406,43 @@ describe('createOpenApiTool - Tool Execution', () => {
       await expect(executor({ id: '123' }, toolCtx)).rejects.toThrow('Network error');
     });
 
+    it.each(['Error', 'AbortError'])('reports an %s of a step after the answer as itself', async (name) => {
+      const mockLogger = createMockLogger();
+      const stepError = Object.assign(new Error('The filter failed'), { name });
+      const requestTimeoutMs = 50;
+      const filter = () => {
+        jest.advanceTimersByTime(requestTimeoutMs);
+        throw stepError;
+      };
+      mockFetch.mockResolvedValue({ ok: true, status: 200 });
+
+      const tool = createOpenApiTool(
+        createMockTool({
+          metadata: {
+            method: 'get',
+            path: '/test',
+            servers: [],
+            adapter: { postToolTransform: { filter, transform: (data: unknown) => data } },
+          },
+        } as Partial<McpOpenAPITool>),
+        {
+          name: 'test-api',
+          baseUrl: 'https://api.example.com',
+          spec: basicOpenApiSpec,
+          logger: mockLogger,
+          requestTimeoutMs,
+        },
+        mockLogger,
+      );
+      const executor = tool() as unknown as ToolExecutor;
+
+      jest.useFakeTimers();
+      try {
+        await expect(executor({ id: '123' }, createMockToolContext())).rejects.toBe(stepError);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
     it.each([
       ['a failed request', new Error('Network error')],
       ['a timeout', Object.assign(new Error('The operation was aborted'), { name: 'AbortError' })],

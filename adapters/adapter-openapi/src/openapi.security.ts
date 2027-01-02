@@ -828,7 +828,7 @@ export function inputSecuritySchemes(
 }
 
 /** Whether the tool input carries the credential of a scheme (`includeSecurityInInput` / `securitySchemesInInput`). */
-function isInputScheme(
+export function isInputScheme(
   scheme: string,
   options: Pick<OpenApiAdapterOptions, 'generateOptions' | 'securitySchemesInInput'>,
 ): boolean {

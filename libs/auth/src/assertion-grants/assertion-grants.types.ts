@@ -65,6 +65,8 @@ export interface IdJagGrantEntry extends AssertionGrantKeySource {
    * entries that name the same tenant fail startup unless both have the same `organization`.
    */
   organization?: string;
+  /** The provider checks its users' emails, which counts where it sends no `email_verified`. @default false */
+  verifiesEmail?: boolean;
   /** The apps its people's tokens reach when incremental authorization is on (default none). */
   apps?: string[];
   /** Access token lifetime (default 3600, max 3600). */
@@ -223,7 +225,7 @@ export interface AssertedPerson {
   readonly entryId?: string;
   readonly organization?: string;
   readonly email?: string;
-  /** Whether the provider said that the email is theirs (`email_verified: true`). */
+  /** Whether the provider said that the email is theirs (`email_verified: true`), or its entry does (`verifiesEmail`). */
   readonly emailVerified: boolean;
   readonly name?: string;
   /** The tenant the entry or the ID-JAG puts them in. */

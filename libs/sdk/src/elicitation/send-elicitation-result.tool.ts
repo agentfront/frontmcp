@@ -176,6 +176,7 @@ export class SendElicitationResultTool extends ToolContext {
       await store.publishFallbackResult(elicitId, pending.sessionId, {
         success: true,
         result: toolResult,
+        questionId: pending.questionId,
       });
 
       return toolResult;
@@ -187,6 +188,7 @@ export class SendElicitationResultTool extends ToolContext {
         success: false,
         result,
         error: resultTextOf(result),
+        questionId: pending.questionId,
       });
 
       this.logger.error('sendElicitationResult: original tool failed', {

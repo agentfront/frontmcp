@@ -16,6 +16,8 @@ import { type HttpOutput } from '../common/schemas/http-output.schema';
 import { failureOf, toMcpAnswer, type AnswerLogger, type JsonRpcErrorBody } from '../errors/mcp-answer';
 import { InternalMcpError } from '../errors/mcp.error';
 import { findMisconfiguration, misconfigurationBody } from '../errors/misconfiguration';
+import { InvalidMcpRequestError, RequestIdTooLongError } from '../errors/transport.errors';
+import { isRequestId } from './mcp-20260728/request-validation';
 
 /** A JSON-RPC request id, or `null` when the request did not parse or carried none. */
 export type JsonRpcId = string | number | null;
@@ -23,11 +25,32 @@ export type JsonRpcId = string | number | null;
 /** The method `toMcpAnswer` is told a refusal answers: never `tools/call`, so a refusal is always a JSON-RPC error. */
 const REFUSAL_METHOD = 'http';
 
-/** The id of a parsed JSON-RPC request body, else `null` (no body, a batch, or an id JSON-RPC does not allow). */
+/**
+ * The longest request id taken. MCP gives the id of a request no length, and the server keeps it until the answer is
+ * sent; clients write a number, a UUID or a short text.
+ */
+export const MAX_REQUEST_ID_LENGTH = 1_024;
+
+/** Why a parsed JSON-RPC message, or a list of them, has an id the server does not take; undefined when it has none. */
+export function requestIdRefusalOf(body: unknown): InvalidMcpRequestError | undefined {
+  const messages: unknown[] = Array.isArray(body) ? body : [body];
+  for (const message of messages) {
+    const id = (message as { id?: unknown } | null | undefined)?.id;
+    if (id === undefined || id === null) continue;
+    if (!isRequestId(id)) return new InvalidMcpRequestError('Invalid Request: the id must be a string or a number');
+    if (typeof id === 'string' && id.length > MAX_REQUEST_ID_LENGTH) {
+      return new RequestIdTooLongError(MAX_REQUEST_ID_LENGTH);
+    }
+  }
+  return undefined;
+}
+
+/** The id of a parsed JSON-RPC request body, else `null` (no body, a batch, or an id the server does not take). */
 export function requestIdOf(body: unknown): JsonRpcId {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
   const id = (body as { id?: unknown }).id;
-  return typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id)) ? id : null;
+  if (typeof id === 'string') return id.length <= MAX_REQUEST_ID_LENGTH ? id : null;
+  return typeof id === 'number' && Number.isFinite(id) ? id : null;
 }
 
 /** The JSON-RPC method a parsed request body names, for the log. */

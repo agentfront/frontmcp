@@ -50,6 +50,71 @@ describe('McpError', () => {
 });
 
 describe('Server with v1 handlers', () => {
+  it('has the transport forget a request that was cancelled, as it gets no answer', async () => {
+    const server = new Server({ name: 'test', version: '1.0.0' }, { capabilities: { tools: {} } });
+    let finish: () => void = () => undefined;
+    server.setRequestHandler(ListToolsRequestSchema, async () => {
+      await new Promise<void>((resolve) => (finish = resolve));
+      return { tools: [] };
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const streams = new Map([
+      ['a', 'stream-a'],
+      ['b', 'stream-b'],
+    ]);
+    Object.assign(serverTransport, { _webStandardTransport: { _requestToStreamMapping: streams } });
+    await server.connect(serverTransport);
+    await clientTransport.start();
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+    await clientTransport.send({ jsonrpc: '2.0', id: 'a', method: 'tools/list' });
+    await settled();
+    await clientTransport.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 'a' } });
+    finish();
+    await settled();
+
+    expect([...streams.keys()]).toEqual(['b']);
+
+    // A request sent since then with the id of the cancelled one keeps its own stream
+    streams.set('c', 'stream-c');
+    await clientTransport.send({ jsonrpc: '2.0', id: 'c', method: 'tools/list' });
+    await settled();
+    await clientTransport.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 'c' } });
+    streams.set('c', 'another stream');
+    finish();
+    await settled();
+    expect([...streams.keys()]).toEqual(['b', 'c']);
+  });
+
+  it('records the client details its initialize schema knows, as its handler gets them', async () => {
+    const server = new Server({ name: 'test', version: '1.0.0' }, { capabilities: {} });
+    let given: unknown;
+    server.setRequestHandler(InitializeRequestSchema, async (request: { params: Record<string, unknown> }) => {
+      given = [request.params['clientInfo'], request.params['capabilities']];
+      const serverInfo = { name: 'frontmcp', version: '1.0.0' };
+      return { protocolVersion: '2025-06-18', capabilities: {}, serverInfo };
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    const answered = new Promise<void>((resolve) => (clientTransport.onmessage = () => resolve()));
+    await clientTransport.start();
+    await clientTransport.send({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-06-18',
+        capabilities: { roots: { listChanged: true }, 'example.com/other': { note: 'n' } },
+        clientInfo: { name: 'c', version: '2', title: 'C', note: 'n' },
+      },
+    });
+    await answered;
+
+    expect(server.getClientVersion()).toEqual({ name: 'c', version: '2', title: 'C' });
+    expect(server.getClientCapabilities()).toEqual({ roots: { listChanged: true } });
+    expect(given).toEqual([server.getClientVersion(), server.getClientCapabilities()]);
+  });
+
   it('passes a v1 extra built from the v2 context, and records the initialize answer', async () => {
     const server = new Server({ name: 'test', version: '1.0.0' }, { capabilities: { tools: {} } });
     const seen: RequestHandlerExtra[] = [];

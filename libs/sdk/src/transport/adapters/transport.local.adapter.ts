@@ -43,6 +43,7 @@ import { composeCallerInstructions } from '../../skill/skill-instructions.helper
 import { computeTaskCapabilities } from '../../task/task-scope.helper';
 import { createMcpHandlers, registerMcpHandler } from '../mcp-handlers';
 import { createMcpServer, questionCountOf } from '../mcp-server.factory';
+import { tellingOfBegin } from '../session-begin';
 import { STATELESS_SESSION_ID, type TransportKey, type TransportType } from '../transport.types';
 import { type RecreateableSSEServerTransport } from './sse-transport';
 import { type RecreateableStreamableHTTPServerTransport } from './streamable-http-transport';
@@ -132,6 +133,7 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
 
   ready: Promise<void>;
   server: McpServer;
+  private sessionBegan = false;
 
   constructor(
     protected readonly scope: Scope,
@@ -171,6 +173,16 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
    * Override in subclasses that track initialization state.
    */
   get isInitialized(): boolean {
+    return false;
+  }
+
+  /** Whether the session was initialized on this transport, or got another request here. */
+  get hasBegun(): boolean {
+    return this.sessionBegan;
+  }
+
+  /** Whether the latest `initialize` was answered with an error. */
+  get isInitializeRefused(): boolean {
     return false;
   }
 
@@ -296,7 +308,7 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
 
     const notificationContext = { authInfo: { sessionId: this.key.sessionId } };
     for (const handler of handlers) {
-      const handle = askingOnItsStream(this.server, handler.handler);
+      const handle = tellingOfBegin(askingOnItsStream(this.server, handler.handler), () => (this.sessionBegan = true));
       registerMcpHandler(this.server, handler.requestSchema, handle, notificationContext);
     }
 

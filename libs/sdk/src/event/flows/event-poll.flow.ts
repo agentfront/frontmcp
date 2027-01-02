@@ -37,6 +37,7 @@ import type EventRegistry from '../event.registry';
 import { payloadProblemOf } from '../payload-problem';
 import { type BufferedEvent, type EventBuffer } from '../poll/event-buffer';
 import { pollLeaseMs, type EventPollLeases } from '../poll/event-poll-leases';
+import { assertSubscriptionSize } from '../subscription/event-subscription-size';
 import { isInAudience } from './event-publish.flow';
 
 const inputSchema = z.object({
@@ -108,9 +109,10 @@ export default class EventPollFlow extends FlowBase<typeof name> {
     return EVENT_DIALECTS[this.state.required.dialect].errorCodes;
   }
 
-  /** Read the caller's auth from the request context. */
+  /** Refuse a request too long to keep, and read the caller's auth from the request context. */
   @Stage('parseInput')
   async parseInput() {
+    assertSubscriptionSize(this.input.request.params, this.events.config.subscriptions);
     const authInfo = (this.input.ctx as { authInfo?: Partial<AuthInfo> } | undefined)?.authInfo ?? {};
     this.state.set('authInfo', authInfo);
   }
@@ -296,7 +298,7 @@ export default class EventPollFlow extends FlowBase<typeof name> {
       return { events: [], cursor: buffer.currentCursor(), truncated: false, hasMore: false, nextPollMs };
     }
 
-    const read = buffer.read(this.state.required.event.name, cursor);
+    const read = buffer.read(this.state.required.event.name, cursor, this.state.required.reader.subscriber);
     const endCursor = buffer.currentCursor();
     const floor = this.replayFloor(Date.now());
     const events: EventOccurrence[] = [];

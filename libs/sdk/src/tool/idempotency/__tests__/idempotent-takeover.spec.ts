@@ -16,6 +16,7 @@ import { type Scope } from '../../../scope/scope.instance';
 
 let charges = 0;
 let starts = 0;
+let reportLength = 0;
 /** The server "stops" at the next call: it holds there until the test lets it go. */
 let stopNext = false;
 let reached: () => void = () => undefined;
@@ -32,7 +33,7 @@ function stopHere(): Promise<void> {
 class ChargeThenReceiptTool extends ToolContext {
   async execute(input: { amount: number }) {
     charges += 1;
-    return { chargeId: `ch_${charges}`, amount: input.amount, receipt: false };
+    return { chargeId: `ch_${charges}`, amount: input.amount, receipt: false, report: 'x'.repeat(reportLength) };
   }
 
   @ToolHook.Did('execute')
@@ -91,6 +92,7 @@ describe('an idempotent call whose server stopped', () => {
   beforeEach(() => {
     charges = 0;
     starts = 0;
+    reportLength = 0;
   });
 
   /** Start a call that stops where `stopHere()` is, and resolve once it got there. */
@@ -140,6 +142,22 @@ describe('an idempotent call whose server stopped', () => {
     expect(taken.structuredContent).toEqual({ failed: 'IDEMPOTENCY_OUTCOME_UNKNOWN' });
     expect(repeat.structuredContent).toEqual({ failed: 'IDEMPOTENCY_OUTCOME_UNKNOWN' });
     expect(starts).toBe(1);
+    letGo();
+    await stopped;
+  });
+
+  it('answers IDEMPOTENCY_RESULT_NOT_KEPT when the output execute() returned was too large to keep', async () => {
+    reportLength = 2 * 1024 * 1024;
+    const args = { key: 'stop-after-2', amount: 5, target: 'charge_then_receipt' };
+    const { stopped } = await startStoppedCall(args);
+    await endLeases();
+
+    const taken = await server.callTool('checkout', args, alice);
+    const repeat = await server.callTool('checkout', args, alice);
+
+    expect(taken.structuredContent).toEqual({ failed: 'IDEMPOTENCY_RESULT_NOT_KEPT' });
+    expect(repeat.structuredContent).toEqual({ failed: 'IDEMPOTENCY_RESULT_NOT_KEPT' });
+    expect(charges).toBe(1);
     letGo();
     await stopped;
   });

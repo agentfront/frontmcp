@@ -37,13 +37,39 @@ export function buildStartArgs(
   return args;
 }
 
+/** `value`, which a service file holds on one line: neither format can carry a control character in it. */
+function oneLine(value: string): string {
+  if (/\p{Cc}/u.test(value)) {
+    throw new Error(`A service file cannot hold a name or path with a control character: ${JSON.stringify(value)}.`);
+  }
+  return value;
+}
+
 function xmlEscape(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return oneLine(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/** `value` as one quoted word of a unit's command line (systemd.syntax, "Quoting"; `%` starts a specifier). */
+function systemdWord(value: string): string {
+  return `"${oneLine(value)
+    .replace(/(["\\])/g, '\\$1')
+    .replace(/%/g, '%%')}"`;
+}
+
+/** The unit `frontmcp-<name>` takes what systemd allows in a unit's name (systemd.unit), so its text needs no escape. */
+function systemdName(name: string): string {
+  if (!/^[A-Za-z0-9:_.@-]+$/.test(name)) {
+    throw new Error(
+      `The name ${JSON.stringify(name)} cannot be a systemd unit's. Use letters, digits, ":", "-", "_", "." and "@".`,
+    );
+  }
+  return name;
 }
 
 export function generateLaunchdPlist(data: Parameters<typeof buildStartArgs>[0]): string {
-  const name = data.name;
+  const name = xmlEscape(data.name);
   const frontmcpBin = process.argv[1] || 'frontmcp';
+  const logs = xmlEscape(path.join(os.homedir(), '.frontmcp', 'logs'));
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -53,9 +79,7 @@ export function generateLaunchdPlist(data: Parameters<typeof buildStartArgs>[0])
   <string>dev.agentfront.frontmcp.${name}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>${process.execPath}</string>
-    <string>${frontmcpBin}</string>
-${buildStartArgs(data)
+${[process.execPath, frontmcpBin, ...buildStartArgs(data)]
   .map((arg) => `    <string>${xmlEscape(arg)}</string>`)
   .join('\n')}
   </array>
@@ -64,16 +88,19 @@ ${buildStartArgs(data)
   <key>KeepAlive</key>
   <false/>
   <key>StandardOutPath</key>
-  <string>${path.join(os.homedir(), '.frontmcp', 'logs', `${name}.launchd.log`)}</string>
+  <string>${logs}/${name}.launchd.log</string>
   <key>StandardErrorPath</key>
-  <string>${path.join(os.homedir(), '.frontmcp', 'logs', `${name}.launchd.error.log`)}</string>
+  <string>${logs}/${name}.launchd.error.log</string>
 </dict>
 </plist>`;
 }
 
 export function generateSystemdUnit(data: Parameters<typeof buildStartArgs>[0]): string {
-  const name = data.name;
-  const frontmcpBin = process.argv[1] || 'frontmcp';
+  const name = systemdName(data.name);
+  // In the arguments, and not in the program's own path, `$` starts a variable
+  const args = [process.argv[1] || 'frontmcp', ...buildStartArgs(data)].map((arg) =>
+    systemdWord(arg).replace(/\$/g, '$$$$'),
+  );
 
   return `[Unit]
 Description=FrontMCP Server - ${name}
@@ -81,9 +108,7 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart="${process.execPath}" "${frontmcpBin}" ${buildStartArgs(data)
-    .map((arg) => `"${arg.replace(/(["\\])/g, '\\$1').replace(/%/g, '%%')}"`)
-    .join(' ')}
+ExecStart=${systemdWord(process.execPath)} ${args.join(' ')}
 Restart=on-failure
 RestartSec=5
 StandardOutput=journal
@@ -96,13 +121,15 @@ WantedBy=default.target
 }
 
 export function installService(name: string): string {
-  const pidData = readPidFile(name);
-  if (!pidData) {
+  const recorded = readPidFile(name);
+  if (!recorded) {
     throw new Error(
       `No PID file found for "${name}". Start the server first with: frontmcp start ${name} --entry <path>`,
     );
   }
 
+  // The service is the one the user names, whatever its file says
+  const pidData = { ...recorded, name };
   ensurePmDirs();
   const platform = detectPlatform();
 
@@ -116,8 +143,8 @@ export function installService(name: string): string {
     fs.writeFileSync(plistPath, content, 'utf-8');
     return plistPath;
   } else {
-    const unitPath = systemdUnitPath(name);
     const content = generateSystemdUnit(pidData);
+    const unitPath = systemdUnitPath(name);
     const dir = path.dirname(unitPath);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });

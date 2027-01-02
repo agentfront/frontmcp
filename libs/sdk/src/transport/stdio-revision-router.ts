@@ -29,7 +29,7 @@ import {
   resolveTaskPrincipal,
   unsupportedProtocolVersionError,
 } from './mcp-20260728';
-import { mcpFlowErrorOutput } from './mcp-refusal';
+import { mcpFlowErrorOutput, mcpRefusal, requestIdRefusalOf } from './mcp-refusal';
 
 type SendOptions = Parameters<Transport['send']>[1];
 type MessageExtra = Parameters<NonNullable<Transport['onmessage']>>[1];
@@ -90,7 +90,7 @@ function requestedRevision(request: JSONRPCRequest): string {
   return typeof declared === 'string' ? declared : PROTOCOL_2026_07_28;
 }
 
-/** Runs MCP 2026-07-28 messages through `handle:mcp-202607280728`, and passes the rest to the session-era server. */
+/** Runs MCP 2026-07-28 messages through `handle:mcp-20260728`, and passes the rest to the session-era server. */
 export class StdioRevisionRouter implements Transport {
   onclose?: () => void;
   onerror?: (error: Error) => void;
@@ -154,6 +154,12 @@ export class StdioRevisionRouter implements Transport {
   }
 
   private route(message: JSONRPCMessage, extra?: MessageExtra): void {
+    const refusal = requestIdRefusalOf(message);
+    if (refusal) {
+      const { body } = mcpRefusal(refusal);
+      this.inner.send(body as JSONRPCMessage).catch((error: Error) => this.onerror?.(error));
+      return;
+    }
     if (isJSONRPCRequest(message) && !STREAM_METHODS.has(message.method)) this.awaitingReply.add(message.id);
     const cancelled = cancelledRequestId(message);
     if (cancelled !== undefined) {
@@ -252,7 +258,7 @@ export class StdioRevisionRouter implements Transport {
       ...(authorization && { [ServerRequestTokens.auth]: authorization }),
     };
     try {
-      return await this.options.scope.runFlow('handle:mcp-202607280728', { request, response: {} });
+      return await this.options.scope.runFlow('handle:mcp-20260728', { request, response: {} });
     } catch (error) {
       return mcpFlowErrorOutput(error, { body: message, logger: this.options.scope.logger });
     }

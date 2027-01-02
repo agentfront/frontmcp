@@ -826,6 +826,8 @@ export { isListedByAuthorities } from './surface/entry-authorized';
 // For FrontMCP's own plugins, as `skills/list` and `skills/load` judge it: which skills the server serves a caller, by the
 // apps their token was granted and the skills' `authorities`
 export { skillsServedTo } from './skill';
+// For FrontMCP's own adapters: whether a header or a field is named as one that carries a credential
+export { isCredentialName } from './scope/flows/request-log.redaction';
 // For FrontMCP's own plugins: the apps the caller's token was granted; undefined when nothing limits them
 export { appGrantOf } from './auth/authorized-apps.utils';
 // For own code that signs an "authorize this app" ticket with `signIncrementalAuthTicket()` of `@frontmcp/auth`

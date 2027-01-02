@@ -28,11 +28,8 @@ import {
 } from '../../common';
 import { MAX_RESOURCE_SUBSCRIPTIONS } from '../../notification/notification.service';
 import { type Scope } from '../../scope/scope.instance';
-import {
-  MAX_CLIENT_DATA_LENGTH,
-  type PersistentSession,
-  type PersistentSessionStateStore,
-} from '../persistent-session-state';
+import { MAX_CLIENT_DATA_LENGTH } from '../initialize-params';
+import { type PersistentSession, type PersistentSessionStateStore } from '../persistent-session-state';
 import { runHttpRequestFlowWeb } from '../web-fetch-handler';
 import { buildPersistentWebStandardMcp } from '../web-standard-mcp';
 
@@ -244,10 +241,9 @@ const initialize = {
 /** An `initialize` whose client name, version and capabilities take up this many characters of JSON. */
 function initializeWith(length: number, declaredToo: Record<string, unknown> = {}) {
   const { clientInfo } = initialize.params;
-  const declared = { name: clientInfo.name, version: clientInfo.version };
   const capabilitiesWith = (note: string) => ({ ...declaredToo, experimental: { notes: { note } } });
   const capabilities = capabilitiesWith(
-    'x'.repeat(length - JSON.stringify([declared, capabilitiesWith(''), []]).length),
+    'x'.repeat(length - JSON.stringify([clientInfo, capabilitiesWith(''), []]).length),
   );
   return { ...initialize, params: { ...initialize.params, capabilities } };
 }
@@ -583,6 +579,20 @@ describe('the state kept of a persistent session', () => {
     expect(kept.state).toBeUndefined();
   });
 
+  it('keeps nothing of an initialize that fails, and takes the next one', async () => {
+    const kept: Kept = {};
+    const instance = await startInstance(kept);
+    const failing = jest.spyOn(instance.scope.notifications, 'setClientInfo').mockImplementationOnce(() => {
+      throw new Error('not now');
+    });
+    expect(await (await instance.send('POST', 'nour', initializeWith(1_000))).text()).toContain('"error"');
+    expect(failing).toHaveBeenCalled();
+    expect(kept.state).toBeUndefined();
+
+    expect(await (await instance.send('POST', 'nour', initializeWith(1_000))).text()).toContain('"result"');
+    expect((await instance.call('nour', 'tools/list')).status).toBe(200);
+  });
+
   it('refuses a subscription past that length, and keeps the ones before it', async () => {
     const kept: Kept = {};
     const instance = await startInstance(kept);
@@ -607,7 +617,11 @@ describe('the state kept of a persistent session', () => {
     const kept: Kept = {};
     const instance = await startInstance(kept);
     await initializeAs(instance, 'nour');
-    const uris = ['a', 'b'].map((letter) => `orders://by-id/${letter.repeat(32_000)}`);
+    const uriOf = (part: string) => `orders://by-id/${part}-${'x'.repeat(4_000)}`;
+    for (let order = 0; order < 14; order++) {
+      await instance.call('nour', 'resources/subscribe', { uri: uriOf(`${order}`) });
+    }
+    const uris = ['a', 'b'].map(uriOf);
     letRequestsOvertake(instance, uris.length);
 
     const answers = await Promise.all(

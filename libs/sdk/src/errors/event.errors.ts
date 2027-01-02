@@ -64,6 +64,9 @@ export class EventForbiddenError extends EventProtocolError {
 const RESOURCE_LIMIT_MESSAGES = {
   subscriptions: (max: number) =>
     `The limit of ${max} webhook subscriptions per caller is reached. Remove one with events/unsubscribe, then retry.`,
+  subscriptionBytes: (max: number) =>
+    `The webhook subscriptions of a caller take at most ${max} bytes. Remove one with events/unsubscribe, or use ` +
+    'shorter arguments, then retry.',
   pollLeases: (max: number) =>
     `The limit of ${max} poll leases per caller is reached. A lease ends when its subscription is not polled for ` +
     'its lease time: stop polling one, then retry.',

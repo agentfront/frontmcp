@@ -53,6 +53,16 @@ describe('NotificationService.moveSession', () => {
     expect(service.getSubscribersForResource('desk://notes')).toEqual([]);
   });
 
+  it('logs a notification that its connection rejects, and keeps the session', async () => {
+    notification.mockRejectedValueOnce(new Error('the stream is full'));
+    service.setLogLevel('first', 'debug');
+    service.sendLogMessageToSession('first', 'debug', 'import', 'saving');
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('the stream is full'));
+    expect(service.getRegisteredServer('first')?.server).toBe(server);
+  });
+
   it('leaves a session to the connection that is registered for it', () => {
     const other = { notification: jest.fn(), request: jest.fn() } as never;
     service.moveSession('first', 'second', other);

@@ -14,6 +14,7 @@ import {
   type ServerResponse,
 } from '@frontmcp/sdk';
 
+import { expressCharsetGate } from './charset.gate';
 import { utf8JsonParser } from './utf8-json.parser';
 
 const {
@@ -113,6 +114,7 @@ export class ExpressHostAdapter extends HostServerAdapter {
     const formLimit = options?.urlencodedLimit ?? jsonLimit;
     const pendingBodies = pendingBodiesOf(options);
     if (pendingBodies) this.app.use(pendingBodies.begin);
+    this.app.use(expressCharsetGate);
     this.app.use((req, _res, next) => {
       if (isUrlencoded(req) || isJson(req)) joinSmallPieces(req);
       next();

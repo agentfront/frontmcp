@@ -5,6 +5,7 @@ import { PaymentsApp } from './apps/payments';
 const port = parseInt(process.env['PORT'] ?? '3116', 10);
 const idpProviderUrl = process.env['IDP_PROVIDER_URL'];
 const idempotencyFile = process.env['IDEMPOTENCY_SQLITE'];
+const maxResultBytes = process.env['IDEMPOTENCY_MAX_RESULT_BYTES'];
 
 @FrontMcp({
   info: { name: 'Demo E2E Idempotency', version: '0.1.0' },
@@ -25,7 +26,10 @@ const idempotencyFile = process.env['IDEMPOTENCY_SQLITE'];
       }
     : { mode: 'public', sessionTtl: 3600, anonymousScopes: ['anonymous'] },
   elicitation: { enabled: true },
-  idempotency: idempotencyFile ? { store: { sqlite: { path: idempotencyFile } } } : undefined,
+  idempotency: {
+    ...(idempotencyFile && { store: { sqlite: { path: idempotencyFile } } }),
+    ...(maxResultBytes && { maxResultBytes: Number(maxResultBytes) }),
+  },
   transport: { protocol: { json: true, legacy: true, strictSession: false } },
 })
 export default class Server {}

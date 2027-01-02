@@ -82,6 +82,8 @@ if (authoritiesMode) {
       plugins: serverPlugins,
       logging: { level: LogLevel.Info },
       http: { port },
+      // The remote skill fixture answers on 127.0.0.1
+      fetch: { egress: { allowPrivate: process.env['SKILLS_E2E_REMOTE_SKILL_URL'] !== undefined } },
       auth: {
         mode: 'public',
         sessionTtl: 3600,

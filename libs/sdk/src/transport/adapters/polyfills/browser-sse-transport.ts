@@ -6,6 +6,12 @@ export interface SSEServerTransportOptions {
   enableDnsRebindingProtection?: boolean;
   sessionId?: string;
   heartbeatMs?: number;
+  limits?: {
+    maxUnsentBytes: number;
+    stallTimeoutMs: number;
+    minBytesPerSecond?: number;
+    maxUnsentBytesTotal?: number;
+  };
 }
 
 export class SSEServerTransport {

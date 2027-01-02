@@ -76,7 +76,7 @@ describe('Idempotency when the server running a call dies E2E', () => {
     if (!existsSync(storeFile)) return [];
     const db = new Database(storeFile, { readonly: true, fileMustExist: true });
     try {
-      const rows = db.prepare("SELECT value FROM kv WHERE key NOT LIKE '%:lease'").all() as Array<{ value: string }>;
+      const rows = db.prepare("SELECT value FROM kv WHERE value LIKE '{%'").all() as Array<{ value: string }>;
       return rows.map((row) => JSON.parse(row.value)).filter((record) => record.state === 'running');
     } finally {
       db.close();

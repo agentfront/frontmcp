@@ -81,7 +81,7 @@ describe('Dashboard authentication (GHSA-rgxj-434m-vxh3)', () => {
       const setCookie = first.headers.get('set-cookie') ?? '';
 
       expect(setCookie).toContain('Max-Age=43200');
-      expect(first.headers.get('cache-control')).toBe('no-store');
+      expect(first.headers.get('cache-control')).toBe('no-store, no-transform');
       const again = await fetch(`${baseUrl}/dashboard`, { headers: { cookie: setCookie.split(';')[0] } });
       expect(again.status).toBe(200);
     });

@@ -3002,6 +3002,7 @@ __metadata:
   resolution: "@frontmcp/plugin-feature-flags@workspace:plugins/plugin-feature-flags"
   dependencies:
     "@frontmcp/sdk": "npm:2.0.0-rc.5"
+    "@frontmcp/utils": "npm:2.0.0-rc.5"
     reflect-metadata: "npm:^0.2.2"
   peerDependencies:
     "@frontmcp/sdk": 2.0.0-rc.5

@@ -19,12 +19,15 @@ import { MCP_20260728_META, SUBSCRIPTIONS_ACKNOWLEDGED_METHOD, type Subscription
 
 import { CHANNEL_NOTIFICATION_METHOD } from '../../channel/channel.utils';
 import type { ListChangedKind } from '../../common/interfaces/flow.interface';
+import { StreamNotReadError } from '../../errors/transport.errors';
 import type { ChangeListener } from '../../notification/change-hub';
 import type { SessionCaller } from '../../notification/notification.service';
 import { type Scope } from '../../scope';
 import { announcesListChangeNow } from '../../surface/list-change-batch';
 import type { TaskRecord } from '../../task/task.types';
+import { mcpRefusal } from '../mcp-refusal';
 import { DEFAULT_STREAM_HEARTBEAT_MS } from '../stream-keep-alive';
+import { piecesOf, streamLimitsOf, UnsentMessages, type StreamLimits } from '../stream-limits';
 import { MAX_LISTEN_STREAMS } from './listen-streams';
 import { watchTask } from './task-watch';
 import { taskToWire20260728 } from './tasks-extension';
@@ -63,6 +66,8 @@ export interface SubscriptionStreamOptions {
   holder?: string;
   /** How long the stream stays quiet before it sends a bare SSE comment (`transport.sse.heartbeatMs`); `0` sends none. */
   keepAliveMs?: number;
+  /** What the stream keeps for a client that does not read it (`transport.sse`). @default the defaults of `transport.sse` */
+  limits?: StreamLimits;
   /** When the caller's credentials expire, in epoch milliseconds: the stream sends nothing after it and ends then. */
   endsAt?: number;
   /** Called once when the stream ends, whichever side ends it. */
@@ -107,16 +112,16 @@ function frame(message: unknown): Uint8Array {
   return encoder.encode(`event: message\ndata: ${JSON.stringify(message)}\n\n`);
 }
 
+/** The error that ends a stream its client does not read: the answer to the `subscriptions/listen` request. */
+function unreadErrorFrame(id: string | number): Uint8Array {
+  return frame(mcpRefusal(new StreamNotReadError(), { id }).body);
+}
+
 /** A bare SSE comment — ignored by clients, keeps intermediaries from timing out. */
 const KEEPALIVE_FRAME = encoder.encode(':\n\n');
 
 /** The longest delay a timer keeps. */
 const MAX_TIMER_MS = 2_147_483_647;
-
-interface QueuedNotification {
-  method: string;
-  params: Record<string, unknown>;
-}
 
 /**
  * Build the SSE body for a `subscriptions/listen` request.
@@ -136,7 +141,8 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
   const acknowledged = resolveAcknowledgedFilter(scope, requested);
   if (tasks?.records.length) acknowledged.taskIds = tasks.records.map(({ taskId }) => taskId);
 
-  const queue: QueuedNotification[] = [];
+  const meta = { [MCP_20260728_META.subscriptionId]: subscriptionId };
+  const queue: Uint8Array[] = [];
   let notify: (() => void) | undefined;
   let closed = false;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -144,9 +150,17 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
 
   const push = (method: string, params: Record<string, unknown> = {}): void => {
     if (closed || hasExpired()) return;
-    queue.push({ method, params });
+    const next = frame({ jsonrpc: '2.0', method, params: { ...params, _meta: meta } });
+    if (!unsent.add(next.byteLength)) return endUnread();
+    queue.push(next);
     notify?.();
   };
+  // The client does not read: what waits for it is let go, and the stream ends with the error that answers its request
+  const endUnread = (): void => {
+    queue.splice(0, queue.length, unreadErrorFrame(subscriptionId));
+    cleanup();
+  };
+  const unsent = new UnsentMessages(options.limits ?? streamLimitsOf(undefined), endUnread);
   const pushListChanged = (kind: ListChangedKind): void => {
     if (announcesListChangeNow(scope, kind)) push(`notifications/${kind}/list_changed`);
   };
@@ -231,6 +245,7 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
     if (closed) return;
     closed = true;
     clearTimeout(expiryTimer);
+    unsent.clear();
     for (const unsubscribe of unsubscribes) {
       try {
         unsubscribe();
@@ -259,7 +274,7 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
         method: SUBSCRIPTIONS_ACKNOWLEDGED_METHOD,
         params: {
           notifications: acknowledged,
-          _meta: { [MCP_20260728_META.subscriptionId]: subscriptionId },
+          _meta: meta,
         },
       });
 
@@ -267,15 +282,11 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
         while (queue.length > 0 && !hasExpired()) {
           if (mayGoOn && !(await mayGoOn())) return;
           if (hasExpired()) break;
-          const next = queue.shift() as QueuedNotification;
-          yield frame({
-            jsonrpc: '2.0',
-            method: next.method,
-            params: {
-              ...next.params,
-              _meta: { [MCP_20260728_META.subscriptionId]: subscriptionId },
-            },
-          });
+          for (const piece of piecesOf(queue.shift() as Uint8Array)) {
+            if (hasExpired()) return;
+            yield piece;
+            unsent.take(piece.byteLength);
+          }
         }
 
         if (closed || signal?.aborted) break;

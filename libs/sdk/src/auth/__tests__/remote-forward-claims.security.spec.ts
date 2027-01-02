@@ -203,4 +203,11 @@ describe("remote mode and the provider's claims", () => {
       expect(await signIn()).not.toHaveProperty('email_verified');
     }
   });
+
+  it('takes the word of `verifiesEmail` where the provider says nothing', async () => {
+    userinfo = USERINFO;
+    expect(await signIn({ verifiesEmail: true })).not.toHaveProperty('email_verified');
+    userinfo = { ...USERINFO, email_verified: false };
+    expect(await signIn({ verifiesEmail: true })).toMatchObject({ email_verified: false });
+  });
 });

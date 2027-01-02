@@ -845,7 +845,7 @@ export interface FrontMcpBaseMetadata {
      */
     sqlite?: {
       path: string;
-      encryption?: { secret: string };
+      encryption?: { secret: string; earlierValues?: 'refuse' | 'rewrite' };
       walMode?: boolean;
       ttlCleanupIntervalMs?: number;
       /** Ms to wait for a lock held by another process before `SQLITE_BUSY`. Default: 5000. */
@@ -1032,7 +1032,9 @@ const frontMcpBaseShape = {
       sqlite: z
         .object({
           path: z.string().min(1),
-          encryption: z.object({ secret: z.string().min(1) }).optional(),
+          encryption: z
+            .object({ secret: z.string().min(1), earlierValues: z.enum(['refuse', 'rewrite']).optional() })
+            .optional(),
           walMode: z.boolean().optional(),
           ttlCleanupIntervalMs: z.number().int().positive().optional(),
           busyTimeoutMs: z.number().int().nonnegative().optional(),

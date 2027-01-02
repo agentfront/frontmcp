@@ -46,6 +46,7 @@ import { type Scope } from '../../scope';
 import { detectSkillsOnlyMode } from '../../skill/skill-mode.utils';
 import { toolCallRefusal } from '../../tool/tool-call-gate';
 import { WIDGET_CALL_META_KEY } from '../../tool/ui/ui-shared';
+import { initializeBodyRefusalOf } from '../initialize-params';
 import { mcpRequestSurface } from '../mcp-handlers/mcp-surface';
 import { mcpRefusal, requestIdOf } from '../mcp-refusal';
 import { sessionHolderOf } from '../persistent-session-owner';
@@ -477,6 +478,13 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
     const { request, response } = this.rawInput;
     const { token, session } = this.state.required;
 
+    // Before a session is made, or the one of a client that initializes again is touched
+    const refusal = initializeBodyRefusalOf(request.body, this.scope.metadata.transport);
+    if (refusal) {
+      this.respond(mcpRefusal(refusal, { id: requestIdOf(request.body) }));
+      return;
+    }
+
     logger.info('onInitialize: creating transport', {
       sessionId: session.id?.slice(0, 20),
       hasToken: !!token,
@@ -539,8 +547,8 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
 
       logger.info('onInitialize: transport created, calling initialize');
       await transport.initialize(request, response);
-      if (!transport.isInitialized && !heldBefore) {
-        // The MCP SDK refused the initialize, so no client knows this session's id
+      if ((!transport.isInitialized || transport.isInitializeRefused) && !heldBefore) {
+        // The MCP SDK or the handler refused the initialize, so no client has this session
         logger.info('onInitialize: initialize refused, releasing its session');
         await transportService.destroyTransporter('streamable-http', token, session.id).catch(() => undefined);
         this.handled();

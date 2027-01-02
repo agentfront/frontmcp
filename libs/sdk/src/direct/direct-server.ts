@@ -27,7 +27,7 @@ import {
 } from '../common';
 import { type CallSurface } from '../common/availability';
 import { inProcessCallerKey } from '../common/utils/issuer-subject.utils';
-import { listAllPages } from '../common/utils/list-all-pages.utils';
+import { listAllOwnPages } from '../common/utils/list-all-pages.utils';
 import { leaveRequest } from '../context/frontmcp-context-storage';
 import { ErrorHandler, EventsNotEnabledError, InternalMcpError, toMcpError } from '../errors';
 import { type Scope } from '../scope/scope.instance';
@@ -208,7 +208,7 @@ export class DirectMcpServerImpl implements DirectMcpServer {
     if (options?.paginate || options?.cursor !== undefined) return fetchPage(options?.cursor);
 
     let first: TResult | undefined;
-    const items = await listAllPages(method, async (cursor) => {
+    const items = await listAllOwnPages(method, async (cursor) => {
       const page = await fetchPage(cursor);
       first ??= page;
       return { items: page[itemsKey] as unknown[] | undefined, nextCursor: page.nextCursor };

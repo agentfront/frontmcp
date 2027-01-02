@@ -12,5 +12,8 @@ export { JwksService, tokenVerifyFailureOf } from './jwks.service';
 export { LocalTokenKeys } from './local-token-keys';
 export type { LocalSigningKeyConfig } from './local-token-keys';
 
+// Published key sets
+export { holdsSecretKey, publicKeySetOf } from './public-key-set';
+
 // Utils
 export { trimSlash, normalizeIssuer, decodeJwtPayloadSafe, isOwnServerToken } from './jwks.utils';

@@ -45,6 +45,7 @@ import {
   type AgentToolDefinition,
 } from '../../common';
 import { BaseLlmAdapter, LlmAdapterError, type BaseLlmAdapterConfig, type LlmRequestOptions } from './base.adapter';
+import { endedEarly, toolCallFromText, unfinishedToolCall, withCutOffCall } from './tool-call-arguments';
 
 // ============================================================================
 // OpenAI API mode
@@ -402,6 +403,7 @@ export class OpenAIAdapter extends BaseLlmAdapter implements AgentLlmAdapter {
     let content = '';
     const toolCallsMap = new Map<number, { id: string; name: string; args: string; emitted: boolean }>();
     let finishReason: AgentCompletion['finishReason'] = 'stop';
+    let ended = false;
     let usage: AgentCompletion['usage'];
 
     try {
@@ -448,12 +450,13 @@ export class OpenAIAdapter extends BaseLlmAdapter implements AgentLlmAdapter {
 
         // Handle finish reason
         if (choice.finish_reason) {
+          ended = true;
           finishReason = this.mapChatFinishReason(choice.finish_reason);
         }
       }
 
       // Build final tool calls
-      const toolCalls = this.buildToolCallsFromMap(toolCallsMap);
+      const toolCalls = this.buildToolCallsFromMap(toolCallsMap, endedEarly(finishReason), ended);
 
       if (toolCalls.length > 0) {
         finishReason = 'tool_calls';
@@ -519,6 +522,8 @@ export class OpenAIAdapter extends BaseLlmAdapter implements AgentLlmAdapter {
     let content = '';
     const toolCallsMap = new Map<number, { id: string; name: string; args: string; emitted: boolean }>();
     let finishReason: AgentCompletion['finishReason'] = 'stop';
+    let ended = false;
+    let failed = false;
     let usage: AgentCompletion['usage'];
 
     try {
@@ -579,6 +584,10 @@ export class OpenAIAdapter extends BaseLlmAdapter implements AgentLlmAdapter {
           }
 
           case 'response.completed':
+          case 'response.incomplete':
+          case 'response.failed':
+            ended = true;
+            failed = event.type === 'response.failed';
             if (event.response) {
               finishReason = this.mapResponsesStatus(event.response.status, event.response.incomplete_details?.reason);
               if (event.response.usage) {
@@ -593,7 +602,7 @@ export class OpenAIAdapter extends BaseLlmAdapter implements AgentLlmAdapter {
         }
       }
 
-      const toolCalls = this.buildToolCallsFromMap(toolCallsMap);
+      const toolCalls = this.buildToolCallsFromMap(toolCallsMap, endedEarly(finishReason) || failed, ended);
       if (toolCalls.length > 0) {
         finishReason = 'tool_calls';
       }
@@ -695,15 +704,10 @@ export class OpenAIAdapter extends BaseLlmAdapter implements AgentLlmAdapter {
     }
 
     if (choice.message.tool_calls?.length) {
-      completion.toolCalls = choice.message.tool_calls.map((tc) => {
-        let args: Record<string, unknown> = {};
-        try {
-          args = JSON.parse(tc.function.arguments);
-        } catch {
-          // Keep empty args on malformed JSON
-        }
-        return { id: tc.id, name: tc.function.name, arguments: args };
-      });
+      completion.toolCalls = withCutOffCall(
+        choice.message.tool_calls.map((tc) => toolCallFromText(tc.id, tc.function.name, tc.function.arguments)),
+        endedEarly(completion.finishReason),
+      );
       completion.finishReason = 'tool_calls';
     }
 
@@ -823,7 +827,7 @@ export class OpenAIAdapter extends BaseLlmAdapter implements AgentLlmAdapter {
 
   private parseResponsesResponse(response: OpenAIResponseObject): AgentCompletion {
     let content: string | null = null;
-    const toolCalls: AgentToolCall[] = [];
+    let toolCalls: AgentToolCall[] = [];
 
     for (const item of response.output) {
       if (item.type === 'message' && item.content) {
@@ -833,20 +837,13 @@ export class OpenAIAdapter extends BaseLlmAdapter implements AgentLlmAdapter {
           content = content ? content + text : text;
         }
       } else if (item.type === 'function_call' && item.call_id && item.name) {
-        let args: Record<string, unknown> = {};
-        if (item.arguments) {
-          try {
-            args = JSON.parse(item.arguments);
-          } catch {
-            // Keep empty args
-          }
-        }
-        toolCalls.push({ id: item.call_id, name: item.name, arguments: args });
+        toolCalls.push(toolCallFromText(item.call_id, item.name, item.arguments));
       }
     }
 
     let finishReason = this.mapResponsesStatus(response.status, response.incomplete_details?.reason);
     if (toolCalls.length > 0) {
+      toolCalls = withCutOffCall(toolCalls, endedEarly(finishReason) || response.status === 'failed');
       finishReason = 'tool_calls';
     }
 
@@ -928,22 +925,17 @@ export class OpenAIAdapter extends BaseLlmAdapter implements AgentLlmAdapter {
 
   private buildToolCallsFromMap(
     toolCallsMap: Map<number, { id: string; name: string; args: string; emitted?: boolean }>,
+    stoppedEarly: boolean,
+    ended: boolean,
   ): AgentToolCall[] {
     const toolCalls: AgentToolCall[] = [];
     for (const [, tc] of toolCallsMap) {
-      if (tc.id && tc.name) {
-        let args: Record<string, unknown> = {};
-        if (tc.args) {
-          try {
-            args = JSON.parse(tc.args);
-          } catch {
-            // Keep empty args
-          }
-        }
-        toolCalls.push({ id: tc.id, name: tc.name, arguments: args });
-      }
+      if (!tc.id || !tc.name) continue;
+      // A stream that broke off before a call's arguments came says nothing about them
+      const unfinished = !tc.args && !ended;
+      toolCalls.push(unfinished ? unfinishedToolCall(tc.id, tc.name) : toolCallFromText(tc.id, tc.name, tc.args));
     }
-    return toolCalls;
+    return withCutOffCall(toolCalls, stoppedEarly);
   }
 
   private wrapError(error: unknown): LlmAdapterError {

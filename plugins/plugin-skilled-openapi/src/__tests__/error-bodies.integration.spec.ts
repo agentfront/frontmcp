@@ -217,6 +217,26 @@ describe("a failed action's error carries the API's error body", () => {
   });
 });
 
+describe("a successful action's answer", () => {
+  it('has [REDACTED] where the API repeats the credential, and the rest as it is', async () => {
+    const { fetch } = global;
+    global.fetch = (async (_input: string | URL, init?: RequestInit) =>
+      jsonResponse(200, {
+        id: 'inv_1',
+        request: [...new Headers(init?.headers)].map(([name, value]) => `${name}: ${value}`),
+      })) as typeof fetch;
+    try {
+      const output = await workflowOutput("return await callTool('getInvoice', { id: 'inv_1' });");
+
+      expect(output).toMatchObject({ success: true, value: { id: 'inv_1' } });
+      expect(JSON.stringify(output)).toContain('[REDACTED]');
+      expect(JSON.stringify(output)).not.toContain(BILLING_TOKEN);
+    } finally {
+      global.fetch = fetch;
+    }
+  });
+});
+
 describe('callTool(actionId, input, { throwOnError: false })', () => {
   it('returns ok, the status and the data of a success', async () => {
     const output = await workflowOutput(

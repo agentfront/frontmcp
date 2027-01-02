@@ -5,6 +5,7 @@
  * with key rotation support on top of StorageAdapter.
  *
  * Uses AES-256-GCM for encryption with automatic JSON serialization.
+ * A record is bound to its storage key (with the namespace it is in), so it opens only under that key.
  *
  * @example
  * ```typescript
@@ -32,6 +33,7 @@
  */
 
 import { base64urlDecode, base64urlEncode, decryptAesGcm, encryptAesGcm, hkdfSha256, randomBytes } from '../crypto';
+import { EarlierValuesPolicy } from './earlier-values';
 import type {
   ClientKeyBinding,
   EncryptedSetEntry,
@@ -47,6 +49,9 @@ const textEncoder = new TextEncoder();
 
 /** Text decoder for Uint8Array to string conversion */
 const textDecoder = new TextDecoder();
+
+/** The mark of a record bound to its storage key. One without it was written by an earlier version: `earlierValues`. */
+const BOUND_RECORD_VERSION = 2;
 
 /**
  * EncryptedTypedStorage provides transparent encryption/decryption
@@ -67,6 +72,7 @@ export class EncryptedTypedStorage<T> {
   private readonly throwOnError: boolean;
   private readonly onKeyRotationNeeded?: EncryptedTypedStorageOptions<T>['onKeyRotationNeeded'];
   private readonly clientBinding?: ClientKeyBinding;
+  private readonly earlierValues: EarlierValuesPolicy;
 
   constructor(storage: StorageAdapter | NamespacedStorage, options: EncryptedTypedStorageOptions<T>) {
     if (!options.keys || options.keys.length === 0) {
@@ -89,6 +95,12 @@ export class EncryptedTypedStorage<T> {
     this.throwOnError = options.throwOnError ?? false;
     this.onKeyRotationNeeded = options.onKeyRotationNeeded;
     this.clientBinding = options.clientBinding;
+    this.earlierValues = new EarlierValuesPolicy(
+      'EncryptedTypedStorage',
+      'earlierValues',
+      options.earlierValues,
+      options.logger,
+    );
   }
 
   /**
@@ -114,7 +126,7 @@ export class EncryptedTypedStorage<T> {
    * @param options - Optional TTL and conditional flags
    */
   async set(key: string, value: T, options?: SetOptions): Promise<void> {
-    const encrypted = this.encryptValue(value);
+    const encrypted = this.encryptValue(value, key);
     const serialized = JSON.stringify(encrypted);
     await this.storage.set(key, serialized, options);
   }
@@ -151,12 +163,7 @@ export class EncryptedTypedStorage<T> {
     }
 
     const rawValues = await this.storage.mget(keys);
-    return rawValues.map((raw, index) => {
-      if (raw === null) {
-        return null;
-      }
-      return this.decryptAndParse(raw, keys[index]);
-    });
+    return Promise.all(rawValues.map((raw, index) => (raw === null ? null : this.decryptAndParse(raw, keys[index]))));
   }
 
   /**
@@ -171,7 +178,7 @@ export class EncryptedTypedStorage<T> {
 
     const rawEntries = entries.map((entry) => ({
       key: entry.key,
-      value: JSON.stringify(this.encryptValue(entry.value)),
+      value: JSON.stringify(this.encryptValue(entry.value, entry.key)),
       options: entry.options,
     }));
 
@@ -335,11 +342,17 @@ export class EncryptedTypedStorage<T> {
     return hkdfSha256(ikm, salt, info, 32);
   }
 
+  /** The storage key with its namespace, as a record is bound to it. */
+  private associatedData(storageKey: string): Uint8Array {
+    const prefix = 'prefix' in this.storage ? this.storage.prefix : '';
+    return textEncoder.encode(`${prefix}${storageKey}`);
+  }
+
   /**
-   * Encrypt a value using the active key.
+   * Encrypt a value using the active key, bound to the storage key it is stored under.
    * If client binding is configured, uses derived key from server key + client secret.
    */
-  private encryptValue(value: T): StoredEncryptedBlob {
+  private encryptValue(value: T, storageKey: string): StoredEncryptedBlob {
     let jsonString: string;
     try {
       jsonString = JSON.stringify(value);
@@ -353,10 +366,11 @@ export class EncryptedTypedStorage<T> {
     // Derive encryption key (applies client binding if configured)
     const encryptionKey = this.deriveKey(this.activeKey.key);
 
-    const { ciphertext, tag } = encryptAesGcm(encryptionKey, plaintext, iv);
+    const { ciphertext, tag } = encryptAesGcm(encryptionKey, plaintext, iv, this.associatedData(storageKey));
 
     return {
       alg: 'A256GCM',
+      v: BOUND_RECORD_VERSION,
       kid: this.activeKey.kid,
       iv: base64urlEncode(iv),
       tag: base64urlEncode(tag),
@@ -367,7 +381,7 @@ export class EncryptedTypedStorage<T> {
   /**
    * Decrypt and parse a stored value.
    */
-  private decryptAndParse(raw: string, storageKey: string): T | null {
+  private async decryptAndParse(raw: string, storageKey: string): Promise<T | null> {
     let blob: StoredEncryptedBlob;
     try {
       blob = JSON.parse(raw);
@@ -383,6 +397,13 @@ export class EncryptedTypedStorage<T> {
       if (this.throwOnError) {
         throw new EncryptedStorageError(`Invalid encrypted blob structure for key "${storageKey}"`);
       }
+      return null;
+    }
+
+    const isBound = blob.v !== undefined;
+    if (!isBound && !this.earlierValues.rewrites) {
+      if (this.throwOnError) throw new EncryptedStorageError(`${this.earlierValues.refusal} Key: "${storageKey}"`);
+      this.earlierValues.warnOfRefusal();
       return null;
     }
 
@@ -408,13 +429,19 @@ export class EncryptedTypedStorage<T> {
       const tag = base64urlDecode(blob.tag);
       const ciphertext = base64urlDecode(blob.data);
 
-      const plaintext = decryptAesGcm(decryptionKey, ciphertext, iv, tag);
+      const boundTo = isBound ? this.associatedData(storageKey) : undefined;
+      const plaintext = decryptAesGcm(decryptionKey, ciphertext, iv, tag, boundTo);
       decrypted = JSON.parse(textDecoder.decode(plaintext));
     } catch (error) {
       if (this.throwOnError) {
         throw new EncryptedStorageError(`Decryption failed for key "${storageKey}": ${(error as Error).message}`);
       }
       return null;
+    }
+
+    if (!isBound) {
+      const record = JSON.stringify(this.encryptValue(decrypted, storageKey));
+      await this.earlierValues.rewrite(this.storage, storageKey, raw, record);
     }
 
     // Validate with schema if provided
@@ -450,6 +477,7 @@ export class EncryptedTypedStorage<T> {
       'tag' in blob &&
       'data' in blob &&
       (blob as StoredEncryptedBlob).alg === 'A256GCM' &&
+      ((blob as StoredEncryptedBlob).v === undefined || (blob as StoredEncryptedBlob).v === BOUND_RECORD_VERSION) &&
       typeof (blob as StoredEncryptedBlob).kid === 'string' &&
       typeof (blob as StoredEncryptedBlob).iv === 'string' &&
       typeof (blob as StoredEncryptedBlob).tag === 'string' &&

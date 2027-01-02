@@ -829,8 +829,8 @@ the server to be ready, and a request applies a bundle that failed to apply agai
   connected it is asked to. Redirects aren't followed, so a credential isn't sent elsewhere. The error of a failed call,
   in the audit log too, holds `[REDACTED]` where it repeats the credential, a `Basic` value's user name or password, the
   value of a `name=value` part of a credential such as `Token token="…"` or a cookie, or a user name or password in the
-  service's `baseUrl`. A credential shorter than 4 characters isn't looked for, and a successful answer is passed on as it
-  is. Use `outbound.errorBodies: 'status-only'` when error bodies hold other internal details.
+  service's `baseUrl`. A credential shorter than 4 characters isn't looked for. A successful answer holds `[REDACTED]` in the
+  same places, except that a user name alone and a text shorter than 8 characters stay, as they can be words of it. Use `outbound.errorBodies: 'status-only'` when error bodies hold other internal details.
 - **Outbound requests.** URLs must be `https:` (unless `allowHttp`) and on the operation's service host. The host's
   addresses are checked before sending: private and loopback addresses are refused unless `allowPrivateNetworks`, and
   link-local and cloud metadata addresses always (the AWS, GCP and Azure metadata address 169.254.169.254 and

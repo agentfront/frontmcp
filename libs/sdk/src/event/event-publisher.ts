@@ -51,11 +51,15 @@ export class ScopeEventPublisher implements EventPublisher {
     private readonly events: EventRegistry,
   ) {}
 
-  /** Check the event and its data, give the occurrence an id and a time, and queue its deliveries. */
+  /**
+   * Check the event and its data, give the occurrence an id and a time, and queue its deliveries. `publisher` names who
+   * publishes, when it is not the caller of the current request.
+   */
   async publish(
     event: string | EventReference<unknown>,
     data: unknown,
     options: EventPublishOptions = {},
+    publisher?: string,
   ): Promise<EventPublishResult> {
     const eventName = eventNameOf(event);
     const entry = this.events.findByName(eventName);
@@ -82,6 +86,7 @@ export class ScopeEventPublisher implements EventPublisher {
       subscriptionId: options.subscriptionId,
       audience: options.audience,
       priority: priorityOf(eventName, options.priority),
+      publisher,
     });
     // Its deliveries go on when the code that publishes does not wait for them, or the client hangs up
     keepRequestAlive(publishing);

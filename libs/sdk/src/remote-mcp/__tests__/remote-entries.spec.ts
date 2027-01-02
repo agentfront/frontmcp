@@ -2,11 +2,13 @@
 import 'reflect-metadata';
 
 import { App, LogLevel, Prompt, Resource, Tool, type PromptType, type ResourceType, type ToolType } from '../../common';
+import { frontMcpRemoteAppMetadataSchema } from '../../common/metadata/app.metadata';
 import type { DirectMcpServer } from '../../direct/direct.types';
 import { ExternalEntryLoadError, ExternalEntryNotFoundError, RemoteConnectionError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { McpClientService } from '../mcp-client.service';
 import type { McpClientConnection, McpConnectRequest, McpRemoteCapabilities } from '../mcp-client.types';
+import { buildRemoteConnectRequest } from '../remote-entries';
 
 const URL = 'http://localhost:65533/mcp';
 
@@ -174,5 +176,25 @@ describe('per-entry .remote() loading', () => {
 
     await expect(startup).rejects.toThrow(ExternalEntryNotFoundError);
     await expect(startup).rejects.toThrow(`Prompt "farewell" was not found in ${URL} (prompts there: greeting)`);
+  });
+});
+
+describe('the limits of a remote, in transportOptions', () => {
+  const request = (transportOptions: object) =>
+    buildRemoteConnectRequest({ appId: 'far', name: 'far', url: 'http://far.test', transportOptions });
+
+  it('takes maxListEntries and maxListBytes', () => {
+    const limits = { maxListEntries: 5, maxListBytes: 1_000 };
+    expect(request(limits).transportOptions).toMatchObject(limits);
+  });
+
+  it('refuses a limit that is not a positive whole number', () => {
+    for (const limit of [0, -1, 1.5, '10']) {
+      expect(() => request({ maxListEntries: limit })).toThrow();
+      expect(() => request({ maxListBytes: limit })).toThrow();
+      const app = { name: 'far', urlType: 'url', url: 'https://far.example.com' };
+      const transportOptions = { maxListEntries: limit };
+      expect(frontMcpRemoteAppMetadataSchema.safeParse({ ...app, transportOptions }).success).toBe(false);
+    }
   });
 });

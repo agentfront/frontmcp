@@ -16,6 +16,7 @@
 import { MemoryStorageAdapter, StorageNotSupportedError } from '@frontmcp/utils';
 
 import { EncryptedStorageSecureStoreBackend } from '../secure-store-backends';
+import { VaultEncryption } from '../vault-encryption';
 
 const PEPPER = 'secure-store-test-pepper-32-bytes-min';
 const NS = 'u:namespace-alpha';
@@ -242,6 +243,42 @@ describe('EncryptedStorageSecureStoreBackend', () => {
       await desk.delete(NS, 'own');
 
       expect(await adapter.keys('mcp:secret:desk:left:*')).toEqual([]);
+    });
+  });
+
+  describe('with a value of a version before 2.0.0', () => {
+    const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn(), child: () => logger };
+    const backendWith = (earlierValues?: 'refuse' | 'rewrite', earlierKeyPrefix?: string) =>
+      new EncryptedStorageSecureStoreBackend({
+        storage: adapter,
+        pepper: PEPPER,
+        logger: logger as never,
+        ...(earlierKeyPrefix && { keyPrefix: `${earlierKeyPrefix}desk:`, earlierKeyPrefix }),
+        ...(earlierValues && { earlierValues }),
+      });
+
+    beforeEach(async () => {
+      logger.warn.mockClear();
+      const encryption = new VaultEncryption({ pepper: PEPPER, hkdfInfo: 'frontmcp-secure-store-v1' });
+      const key = await encryption.deriveKey({ jti: NS, vaultKey: NS, sub: NS, iat: 0 });
+      const record = JSON.stringify({ enc: await encryption.encrypt('kept', key) });
+      await adapter.set(`mcp:secret:data:${NS}:token`, record, { ttlSeconds: 600 });
+    });
+
+    it('reads it as missing by default, and says so once', async () => {
+      const refusing = backendWith();
+      expect(await refusing.get(NS, 'token')).toBeNull();
+      expect(await refusing.get(NS, 'token')).toBeNull();
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("set secureStore.encryption.earlierValues: 'rewrite'"),
+      );
+    });
+
+    it.each([undefined, 'mcp:secret:'])("binds it to its name with 'rewrite', earlier prefix %j", async (prefix) => {
+      expect(await backendWith('rewrite', prefix).get(NS, 'token')).toBe('kept');
+      expect(await backendWith('refuse', prefix).get(NS, 'token')).toBe('kept');
+      expect(await adapter.ttl(`mcp:secret:data:${NS}:token`)).toBeGreaterThan(500);
     });
   });
 });

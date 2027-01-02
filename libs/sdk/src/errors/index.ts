@@ -4,6 +4,7 @@ export {
   McpError,
   PublicMcpError,
   InternalMcpError,
+  ListTooLongError,
   // Refusals
   refused,
   type ErrorRemedy,
@@ -331,6 +332,9 @@ export {
   SessionOwnerUnreachableError,
   SessionEndUnconfirmedError,
   SessionLimitReachedError,
+  RequestIdTooLongError,
+  StreamNotReadError,
+  ClientDataTooLargeError,
   SessionDataTooLargeError,
   SessionStorageUnavailableError,
   InvalidMcpRequestError,

@@ -98,6 +98,7 @@ export {
   RememberConfigurationError,
   RememberIdentityError,
   RememberQuotaExceededError,
+  RememberEarlierEntryError,
   RememberScopeNotAllowedError,
 } from './remember.errors';
 export { default as RememberMemoryProvider } from './providers/remember-memory.provider';

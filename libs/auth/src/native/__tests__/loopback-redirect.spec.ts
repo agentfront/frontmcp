@@ -52,6 +52,28 @@ class StandInServer extends EventEmitter {
 let mockServer: StandInServer;
 jest.mock('node:http', () => ({ createServer: () => mockServer }));
 
+const mockIsFromAnotherUser = jest.fn(async () => false);
+jest.mock('../loopback-peer', () => ({ isFromAnotherUser: () => mockIsFromAnotherUser() }));
+
+/** The answer to a request of `url` once it is written. */
+function respond(
+  url: string,
+  hungUp = false,
+): Promise<{ status: number; headers: Record<string, string>; body?: string }> {
+  return new Promise((resolve) => {
+    const answer = { status: 0, headers: {} };
+    const res = {
+      writeHead: (status: number, headers = {}) => (Object.assign(answer, { status, headers }), res),
+      end: (body?: string, done?: () => void) => {
+        done?.();
+        resolve({ ...answer, body });
+      },
+    };
+    mockServer.emit('request', { url, socket: { destroyed: hungUp } }, res);
+    if (hungUp) setImmediate(() => resolve(answer));
+  });
+}
+
 const OPTIONS: LoopbackRedirectOptions = {
   path: '/callback',
   timeoutMs: 60_000,
@@ -130,31 +152,77 @@ describe('listenForRedirect', () => {
   it('answers 400 to a request whose target is not a URL, and still takes the callback', async () => {
     mockServer = new StandInServer(() => false);
     const redirect = await listening(OPTIONS);
-    const respond = (url: string) => {
-      const res = { status: 0, writeHead: jest.fn(), end: jest.fn((_body?: string, done?: () => void) => done?.()) };
-      res.writeHead.mockImplementation((status: number) => ((res.status = status), res));
-      mockServer.emit('request', { url }, res);
-      return res.status;
-    };
-
-    expect(respond('//')).toBe(400);
-    expect(respond('/callback?state=state-1&code=the-code')).toBe(200);
+    expect((await respond('//')).status).toBe(400);
+    expect((await respond('/callback?state=state-1&code=the-code')).status).toBe(200);
     await expect(redirect.code).resolves.toBe('the-code');
   });
 
   it('answers 400 to a request with another state or none, and keeps waiting for its own', async () => {
     mockServer = new StandInServer(() => false);
     const redirect = await listening(OPTIONS);
-    const respond = (url: string) => {
-      const res = { status: 0, writeHead: jest.fn(), end: jest.fn((_body?: string, done?: () => void) => done?.()) };
-      res.writeHead.mockImplementation((status: number) => ((res.status = status), res));
-      mockServer.emit('request', { url }, res);
-      return res.status;
-    };
+    expect((await respond('/callback?state=other&code=their-code')).status).toBe(400);
+    expect((await respond('/callback?error=access_denied')).status).toBe(400);
+    expect((await respond('/callback?state=state-1&code=the-code')).status).toBe(200);
+    await expect(redirect.code).resolves.toBe('the-code');
+  });
 
-    expect(respond('/callback?state=other&code=their-code')).toBe(400);
-    expect(respond('/callback?error=access_denied')).toBe(400);
-    expect(respond('/callback?state=state-1&code=the-code')).toBe(200);
+  it('sends the browser on from a URL of its own, which names nothing of the page', async () => {
+    mockServer = new StandInServer(() => false);
+    const redirect = await listening({ ...OPTIONS, port: 5000 });
+    expect((await respond('/callback/open')).status).toBe(404);
+
+    const page = 'https://auth.example.com/authorize?state=state-1';
+    expect(redirect.urlThatOpens(page)).toBe('http://127.0.0.1:5000/callback/open');
+    expect(await respond('/callback/open')).toMatchObject({ status: 302, headers: { location: page } });
+  });
+
+  it('sends one browser on, and ends the sign-in when another one asks for its page', async () => {
+    mockServer = new StandInServer(() => false);
+    const redirect = await listening({ ...OPTIONS, port: 5000 });
+    redirect.urlThatOpens('https://auth.example.com/authorize?state=state-1');
+    // One that hung up before it was answered did not get the page
+    expect((await respond('/callback/open', true)).status).toBe(0);
+    expect((await respond('/callback/open')).status).toBe(302);
+
+    const second = await respond('/callback/open');
+    expect(second).toMatchObject({ status: 404, body: expect.stringMatching(/opened elsewhere.*start it again/) });
+    expect(second.headers['location']).toBeUndefined();
+    await expect(redirect.code).rejects.toMatchObject({ code: 'opened_elsewhere' });
+  });
+
+  it('answers 403 to every request of another user of the machine, and keeps waiting', async () => {
+    mockServer = new StandInServer(() => false);
+    const redirect = await listening({ ...OPTIONS, path: '/' });
+    expect(new URL(redirect.urlThatOpens('https://auth.example.com/authorize')).pathname).toBe('/open');
+
+    mockIsFromAnotherUser.mockResolvedValueOnce(true).mockResolvedValueOnce(true);
+    expect((await respond('/open')).status).toBe(403);
+    expect((await respond('/?state=state-1&code=their-code')).status).toBe(403);
+    expect((await respond('/?state=state-1&code=the-code')).status).toBe(200);
+    await expect(redirect.code).resolves.toBe('the-code');
+  });
+
+  it('tells a refused browser why, and the application once the time is over', async () => {
+    mockServer = new StandInServer(() => false);
+    const redirect = await listening({ ...OPTIONS, timeoutMs: 20 });
+    mockIsFromAnotherUser.mockResolvedValueOnce(true);
+
+    expect((await respond('/callback?state=state-1&code=c')).body).toContain('runs as another user of this machine');
+    await expect(redirect.code).rejects.toMatchObject({
+      code: 'timeout',
+      message: 'No sign-in came back within 0s; a browser that runs as another user of this machine was refused',
+    });
+  });
+
+  it('takes the response, and only that, from any user when told to', async () => {
+    mockServer = new StandInServer(() => false);
+    const redirect = await listening({ ...OPTIONS, callbackFromAnyUser: true });
+    redirect.urlThatOpens('https://auth.example.com/authorize');
+    mockIsFromAnotherUser.mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValueOnce(true);
+
+    expect((await respond('/callback/open')).status).toBe(403);
+    expect((await respond('/callback?state=another&code=c')).status).toBe(400);
+    expect((await respond('/callback?state=state-1&code=the-code')).status).toBe(200);
     await expect(redirect.code).resolves.toBe('the-code');
   });
 

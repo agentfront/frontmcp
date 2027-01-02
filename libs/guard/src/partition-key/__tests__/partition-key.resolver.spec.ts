@@ -45,6 +45,13 @@ describe('resolvePartitionKey', () => {
     it('should return "anonymous" when context is undefined', () => {
       expect(resolvePartitionKey('session', undefined)).toBe('anonymous');
     });
+
+    it('should fallback to the client IP for a caller without a session', () => {
+      const keyAt = (clientIp: string) => resolvePartitionKey('session', { sessionId: 'anonymous', clientIp });
+      expect(keyAt('203.0.113.7')).toBe(keyAt('203.0.113.7'));
+      expect(keyAt('203.0.113.7')).not.toBe(keyAt('198.51.100.9'));
+      expect(resolvePartitionKey('session', { sessionId: 'sess-1', clientIp: '203.0.113.7' })).toBe('sess-1');
+    });
   });
 
   describe('userId strategy', () => {
@@ -60,8 +67,17 @@ describe('resolvePartitionKey', () => {
       expect(resolvePartitionKey('userId', { sessionId: 'sess-1', userId: '203.0.113.7' })).not.toBe(first);
     });
 
-    it('should fallback to one bucket without a user and a session, or a client IP', () => {
-      expect(resolvePartitionKey('userId', { sessionId: 'anonymous', clientIp: '203.0.113.7' })).toBe('anonymous');
+    it('should fallback to the client IP without a user and a session', () => {
+      const ctx = { sessionId: 'anonymous', clientIp: '203.0.113.7' };
+      expect(resolvePartitionKey('userId', ctx)).toBe(
+        resolvePartitionKey('userId', { sessionId: 'sess-1', clientIp: '203.0.113.7' }),
+      );
+      expect(resolvePartitionKey('userId', ctx)).not.toBe(
+        resolvePartitionKey('userId', { ...ctx, clientIp: '198.51.100.9' }),
+      );
+    });
+
+    it('should fallback to one bucket without a user and a client IP', () => {
       expect(resolvePartitionKey('userId', { sessionId: 'sess-1' })).toBe('anonymous');
     });
 

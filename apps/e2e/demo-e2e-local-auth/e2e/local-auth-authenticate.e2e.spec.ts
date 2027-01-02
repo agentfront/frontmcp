@@ -141,6 +141,10 @@ describe('LOCAL-mode custom authenticate() E2E (Checkpoint 3a)', () => {
     const payload = decodeJwtPayload(body.access_token);
     expect(payload['tenantId']).toBe('acme-corp');
     expect(payload['plan']).toBe('enterprise');
+    // So are the email and name it returned for the account.
+    expect(payload['email']).toBe('operator@example.com');
+    expect(payload['email_verified']).toBeUndefined();
+    expect(payload['name']).toBe('Operator');
     // A subject was derived (per-account strategy from the apiKey).
     expect(payload['sub']).toBeTruthy();
   });

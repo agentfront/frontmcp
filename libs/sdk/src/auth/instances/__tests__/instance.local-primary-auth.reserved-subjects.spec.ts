@@ -45,7 +45,7 @@ async function codeFor(auth: LocalPrimaryAuth, userSub: string): Promise<{ code:
     clientId: CLIENT_ID,
     clientAuthMethod: 'none',
     redirectUri: REDIRECT_URI,
-    scopes: ['read'],
+    scopes: ['openid'],
     codeChallenge: sha256Base64url(verifier),
     userSub,
   });
@@ -75,7 +75,7 @@ describe('LocalPrimaryAuth: reserved subjects at code exchange and refresh', () 
       clientId: CLIENT_ID,
       clientAuthMethod: 'none',
       redirectUri: REDIRECT_URI,
-      scopes: ['read'],
+      scopes: ['openid'],
       codeChallenge: sha256Base64url(verifier),
       userSub: 'wag:acme:a1',
       pendingAuthId: 'pending-1',

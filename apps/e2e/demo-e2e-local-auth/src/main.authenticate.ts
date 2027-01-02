@@ -51,7 +51,8 @@ const EXPECTED_API_KEY = 'sk-test-fixed-secret';
       }
       return {
         ok: true,
-        claims: { tenantId: 'acme-corp', plan: 'enterprise' },
+        // The form has no email or name field: the verifier names the account's.
+        claims: { tenantId: 'acme-corp', plan: 'enterprise', email: 'operator@example.com', name: 'Operator' },
       };
     },
   },

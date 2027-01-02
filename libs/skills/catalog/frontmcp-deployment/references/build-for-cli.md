@@ -110,6 +110,17 @@ deployments: [
   `~/.frontmcp/apps/<name>/credential.key` (`0600`). Up to 1.13 macOS kept the
   credential itself in the Keychain; a credential an earlier build wrote is still
   read, and moved to the new store the first time.
+- `login` opens the browser and prints the URL too; `login --no-browser` only
+  prints it, for a browser the CLI cannot start, one of another user of the
+  machine included. On Linux the page opens in one browser: when a second one
+  asks for it, the login ends and has to be started again.
+- After a sign-in `login` prints the account that the stored token names, and the
+  server: `Signed in as nour@example.com (user-1) at https://mcp.example.com`.
+  Compare it with your own. Where Linux does not show whose a connection is (the
+  cases are in `configure-auth` in `frontmcp-config`), the first request to the
+  listener completes the sign-in; on a shared machine of that kind use
+  `--no-browser`. Run `logout` when the
+  account is not yours.
 - By default `login` posts to `<serverUrl>/oauth/authorize` and `/oauth/token`
   and stores the access token; it never refreshes it. `oauth.nativeSignIn: true`
   makes it sign in with `signInNative` from `@frontmcp/auth/native` instead (see

@@ -5,8 +5,9 @@
  * Uses key-prefix namespace isolation for session data.
  */
 
-import { randomUUID } from '@frontmcp/utils';
+import { EarlierValuesPolicy, randomUUID } from '@frontmcp/utils';
 
+import { SqliteEarlierValueError } from './encryption';
 import { SqliteKvStore } from './sqlite-kv.store';
 import type { SqliteStorageOptions } from './sqlite.options';
 
@@ -48,8 +49,11 @@ export class SqliteSessionStore implements SessionStoreInterface {
   private kv: SqliteKvStore;
   private keyPrefix: string;
   private defaultTtlMs: number;
+  private readonly earlierValues: EarlierValuesPolicy;
 
   constructor(options: SqliteSessionStoreOptions) {
+    const { earlierValues } = options.encryption ?? {};
+    this.earlierValues = new EarlierValuesPolicy('SqliteSessionStore', 'encryption.earlierValues', earlierValues);
     this.kv = new SqliteKvStore(options);
     this.keyPrefix = options.keyPrefix ?? 'mcp:session:';
     this.defaultTtlMs = options.defaultTtlMs ?? 3600000;
@@ -59,8 +63,15 @@ export class SqliteSessionStore implements SessionStoreInterface {
     return `${this.keyPrefix}${sessionId}`;
   }
 
+  /** A session that a version before 2.0.0 stored encrypted has ended: see `encryption.earlierValues`. */
   async get(sessionId: string): Promise<StoredSessionData | null> {
-    return this.kv.getJSON<StoredSessionData>(this.sessionKey(sessionId));
+    try {
+      return this.kv.getJSON<StoredSessionData>(this.sessionKey(sessionId));
+    } catch (error) {
+      if (!(error instanceof SqliteEarlierValueError)) throw error;
+      this.earlierValues.warnOfRefusal();
+      return null;
+    }
   }
 
   async set(sessionId: string, session: StoredSessionData, ttlMs?: number): Promise<void> {

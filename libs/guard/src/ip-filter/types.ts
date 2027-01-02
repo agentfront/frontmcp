@@ -6,7 +6,7 @@
  * IP filtering configuration.
  */
 export interface IpFilterConfig {
-  /** IP addresses or CIDR ranges to always allow (bypass rate limiting). */
+  /** IP addresses or CIDR ranges to allow. Refuses no other address unless `defaultAction` is `'deny'`. */
   allowList?: string[];
   /** IP addresses or CIDR ranges to always block. */
   denyList?: string[];

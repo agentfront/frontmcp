@@ -191,6 +191,30 @@ describe('create and update permission rules', () => {
       expect(entries().workflows.findByName('wide')?.metadata.steps).toHaveLength(100);
     });
 
+    it('takes a definition up to each maximum, and refuses one past it', async () => {
+      const send = (tool: string, definition: object) =>
+        rejectOnToolError(server.callTool(tool, { steps, ...definition } as Record<string, unknown>));
+      const noted = (bytes: number) => ({
+        steps: [{ id: 'run', jobName: 'open', input: { note: 'n'.repeat(bytes) } }],
+      });
+
+      const longest = { description: 'd'.repeat(4096), tags: Array.from({ length: 50 }, () => 't'.repeat(128)) };
+      await send('register_workflow', { name: 'n'.repeat(128), ...longest });
+      await send('register_workflow', { name: 'noted', ...noted(60_000) });
+
+      const tooLong = [{ description: 'd'.repeat(4097) }, { tags: ['t'.repeat(129)] }, noted(65_536)];
+      for (const definition of [...tooLong, { name: 'n'.repeat(129) }]) {
+        await expect(send('register_workflow', { name: 'too-long', ...definition })).rejects.toThrow();
+      }
+      for (const definition of tooLong) {
+        await expect(send('update_workflow', { name: 'noted', ...definition })).rejects.toThrow();
+      }
+      await expect(
+        rejectOnToolError(server.callTool('update_workflow', { name: 'noted', tags: longest.tags })),
+      ).rejects.toThrow('65536 bytes');
+      expect(entries().workflows.findByName('too-long')).toBeUndefined();
+    });
+
     it('records the caller who registers a workflow at runtime as its owner', async () => {
       const authContext = { user: { sub: 'ada', iss: 'https://idp.example.com', roles: ['admin'] } };
       await server.callTool('register_workflow', { name: 'owned-flow', steps }, { authContext });

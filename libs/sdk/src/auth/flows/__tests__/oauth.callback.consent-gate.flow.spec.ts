@@ -135,6 +135,28 @@ describe('OAuth Callback Flow — consent gate', () => {
     expect(gone == null).toBe(true);
   });
 
+  it('gives one of two selections submitted together a code', async () => {
+    const scope = createMockScopeEntry({
+      auth: { mode: 'local', requireEmail: false, consent: { enabled: true } } as any,
+      apps: [{ id: 'notes', name: 'Notes' }],
+      tools: TOOLS,
+    });
+    const query = {
+      pending_auth_id: await seedConsentPendingAuth(scope, ['notes:create', 'notes:list']),
+      email: 'user@example.com',
+      consent_submitted: '1',
+      tools: ['notes:create', 'notes:create'],
+    };
+
+    const results = await Promise.all([runCallback(scope, query), runCallback(scope, query)]);
+
+    const proceeding = results.filter(({ output }) => output === undefined);
+    expect(proceeding.map(({ state }) => state.selectedTools)).toEqual([['notes:create']]);
+    const refused = results.find(({ output }) => output !== undefined)?.output;
+    expect(refused?.status).toBe(400);
+    expect(String(refused?.body)).toContain('This sign-in was completed already');
+  });
+
   it('rejects an empty submit (requireSelection default) by re-rendering with an error', async () => {
     const scope = createMockScopeEntry({
       auth: { mode: 'local', requireEmail: false, consent: { enabled: true } } as any,

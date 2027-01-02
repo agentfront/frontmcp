@@ -174,7 +174,7 @@ describe('OpenAPI Adapter Security E2E', () => {
   });
 
   describe('staticAuth JWT', () => {
-    it('should include Authorization Bearer header in API requests', async () => {
+    it('should answer with [REDACTED] where the API repeats the credential', async () => {
       // Call the secured tool
       const result = await client.tools.call('getSecuredData', {});
 
@@ -185,7 +185,7 @@ describe('OpenAPI Adapter Security E2E', () => {
       // Parse the JSON response - OpenAPI adapter wraps in { data: { ... } }
       const response = result.json<{ data: { message: string; receivedAuth: string } }>();
       expect(response.data.message).toBe('Access granted');
-      expect(response.data.receivedAuth).toBe('Bearer test-jwt-token-12345');
+      expect(response.data.receivedAuth).toBe('[REDACTED]');
     });
 
     it('should have sent Authorization header to mock server', async () => {

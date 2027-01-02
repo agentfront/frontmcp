@@ -33,6 +33,24 @@ export function grantScopes(requested: readonly string[], allowed: readonly stri
 }
 
 /**
+ * The scopes of an earlier grant that are still allowed: those `allowed` lets a client have, and among them the ones its
+ * own `scope` names, when it declares one. `undefined` when none is left; a grant without a scope has none to lose.
+ *
+ * @param granted     The scopes the grant was made with.
+ * @param allowed     The configured allowlist, as {@link grantScopes} takes it.
+ * @param clientScope The `scope` the client declares, separated by spaces.
+ */
+export function scopesStillGranted(
+  granted: readonly string[],
+  allowed: readonly string[] | undefined,
+  clientScope: string | undefined,
+): string[] | undefined {
+  const clientScopes = clientScope?.split(' ');
+  const left = grantScopes(granted, allowed).filter((scope) => !clientScopes || clientScopes.includes(scope));
+  return left.length > 0 || granted.length === 0 ? left : undefined;
+}
+
+/**
  * The scope values to advertise as `scopes_supported` (RFC 8414 §2, RFC 9728 §2)
  * for a server that grants `allowed`: the literal entries, in order, without
  * duplicates. A `*` glob such as `'tickets:*'` names no single scope a client

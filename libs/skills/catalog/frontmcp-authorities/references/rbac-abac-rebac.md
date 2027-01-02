@@ -212,6 +212,34 @@ Every condition needs a `value` the operator can use: `exists` and `empty` take 
 
 A `matches` pattern runs only when it is at most 256 characters, a valid regular expression, and free of nested or overlapping repetition (such as `(a+)+`). A literal pattern that breaks one of these rules fails startup with `Invalid authorities rule`; one taken from `fromClaims` makes the check deny as unresolved, under `not` too. A value longer than 10,000 characters, or one the pattern can take too long to match, is not matched either: that check also denies as unresolved.
 
+### Rules on an email
+
+The `email` of a token may be one that the user typed on the sign-in page, or one a provider has not verified. The token
+says `email_verified: false` beside it then, and no rule decides by it: a condition on `claims.email` is undecided, so the
+rule denies, under `not` too, and a guard, a custom evaluator or a relationship resolver finds no `email` in the claims. A
+token that says nothing of `email_verified`, as from a provider whose tokens the server takes directly, keeps its address.
+A rule can ask for a verified one:
+
+```typescript
+authorities: {
+  attributes: {
+    conditions: [
+      { path: 'claims.email', op: 'endsWith', value: '@acme.com' },
+      { path: 'claims.email_verified', op: 'eq', value: true },
+    ],
+  },
+}
+```
+
+This denies a token without `email_verified` as well. Local sign-in with `auth.authenticate` has `true` there when the
+verifier returns `email` and `email_verified: true` among its `claims`. `claimsMapping` and `auth.tenant` take no address
+with the mark either: with `claimsMapping.userId: 'email'`, `user.sub` is the token's own `sub` then. A `claimsResolver`
+that returns the address is taken at its word.
+
+For a provider that checks addresses and never sends `email_verified`, set `verifiesEmail: true` on its entry in
+`auth.providers` or `auth.assertionGrants.issuers`, or in `providerConfig` in remote mode. You state by it that the
+provider checks them: its tokens have no mark then, unless it sends an `email_verified` other than `true`.
+
 ### Types an operator compares
 
 A comparison never converts a value: a numeric text is a text, so `gt` doesn't compare `'5'` with `3`. Where the token or the arguments give a number as text, let the entry's `inputSchema` or the identity provider make it a number, or compare it as text (`value: '5'`). An environment variable (`env.*`) is always a text.

@@ -11,6 +11,7 @@ import {
 import { randomUUID } from '@frontmcp/utils';
 
 import {
+  StreamNotReadError,
   TransportAlreadyStartedError,
   TransportNotConnectedError,
   UnsupportedContentTypeError,
@@ -19,6 +20,7 @@ import { readBody } from '../../server/adapters/node-http/read-body';
 import { isUtf8Json } from '../../server/adapters/utf8-json.body';
 import { compileHostValidation, validateHostHeaders } from '../../server/security/host-validation';
 import { KEEP_ALIVE_COMMENT } from '../stream-keep-alive';
+import { endWhenStalled, PacedWriter, streamLimitsOf, type StreamLimits } from '../stream-limits';
 
 const MAXIMUM_MESSAGE_BYTES = 4 * 1024 * 1024;
 
@@ -56,6 +58,9 @@ export interface SSEServerTransportOptions {
 
   /** Milliseconds without a write before the stream sends a keep-alive comment (`transport.sse.heartbeatMs`); `0` sends none. */
   heartbeatMs?: number;
+
+  /** What the stream keeps for a client that does not read it (`transport.sse`). @default the defaults of `transport.sse` */
+  limits?: StreamLimits;
 }
 
 /**
@@ -70,6 +75,8 @@ export class SSEServerTransport implements Transport {
   /** Incrementing event ID counter for SSE events (MCP 2025-11-25 spec compliance) */
   private _eventIdCounter = 0;
   private _heartbeat?: ReturnType<typeof setTimeout>;
+  private readonly _limits: StreamLimits;
+  private readonly _writer: PacedWriter;
   onclose?: () => void;
   onerror?: (error: Error) => void;
   onmessage?: (message: JSONRPCMessage, extra?: MessageExtraInfo) => void;
@@ -84,6 +91,9 @@ export class SSEServerTransport implements Transport {
   ) {
     this._sessionId = options?.sessionId ?? randomUUID();
     this._options = options || { enableDnsRebindingProtection: false };
+    this._limits = options?.limits ?? streamLimitsOf(undefined);
+    // The client does not read: what waits for it goes with the connection, whose close ends the session
+    this._writer = new PacedWriter(res, this._limits, () => res.destroy());
   }
 
   /**
@@ -153,9 +163,11 @@ export class SSEServerTransport implements Transport {
     this._sseResponse = this.res;
     this.res.on('close', () => {
       clearTimeout(this._heartbeat);
+      this._writer.clear();
       this._sseResponse = undefined;
       this.onclose?.();
     });
+    endWhenStalled(this.res, this._limits);
     this.armHeartbeat(this._options.heartbeatMs ?? 0);
   }
 
@@ -163,7 +175,8 @@ export class SSEServerTransport implements Transport {
     if (heartbeatMs <= 0) return;
     this._heartbeat = setTimeout(() => {
       if (!this._sseResponse || this._sseResponse.writableEnded) return;
-      this._sseResponse.write(KEEP_ALIVE_COMMENT);
+      // What waits for the client keeps the connection busy already
+      if (!this._writer.isWaiting && !this._sseResponse.writableLength) this._sseResponse.write(KEEP_ALIVE_COMMENT);
       this._heartbeat?.refresh();
     }, heartbeatMs);
     this._heartbeat.unref?.();
@@ -238,7 +251,7 @@ export class SSEServerTransport implements Transport {
 
   async close(): Promise<void> {
     clearTimeout(this._heartbeat);
-    this._sseResponse?.end();
+    if (this._sseResponse) this._writer.end();
     this._sseResponse = undefined;
     this.onclose?.();
   }
@@ -250,8 +263,17 @@ export class SSEServerTransport implements Transport {
 
     // Include event ID per MCP 2025-11-25 spec for client reconnection support
     const eventId = ++this._eventIdCounter;
-    this._sseResponse.write(`id: ${eventId}\nevent: message\ndata: ${JSON.stringify(message)}\n\n`);
+    const event = `id: ${eventId}\nevent: message\ndata: ${JSON.stringify(message)}\n\n`;
+    if (!this._writer.write(event)) {
+      this._sseResponse.destroy();
+      throw new StreamNotReadError();
+    }
     this._heartbeat?.refresh();
+  }
+
+  /** Whether the client is so far behind that a request should be refused rather than its answer added. */
+  get isReaderBehind(): boolean {
+    return this._writer.isBehind;
   }
 
   /**

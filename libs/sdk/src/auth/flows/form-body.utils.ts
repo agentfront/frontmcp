@@ -17,3 +17,11 @@ export function parseFormBody(body: unknown): Record<string, unknown> {
   }
   return out;
 }
+
+/** A parameter's text, or its texts when it has several; what is no text (an object of a query parser) does not count. */
+export function textsOf(value: unknown): string | string[] | undefined {
+  if (typeof value === 'string') return value;
+  if (!Array.isArray(value)) return undefined;
+  const texts = value.filter((item): item is string => typeof item === 'string');
+  return texts.length > 0 ? texts : undefined;
+}

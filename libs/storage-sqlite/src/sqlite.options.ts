@@ -5,6 +5,7 @@
  */
 
 import { z } from '@frontmcp/lazy-zod';
+import type { EarlierValues } from '@frontmcp/utils';
 
 /**
  * SQLite storage configuration options.
@@ -20,6 +21,14 @@ export interface SqliteStorageOptions {
   encryption?: {
     /** Secret key material for AES-256-GCM encryption via HKDF-SHA256 */
     secret: string;
+
+    /**
+     * What to do with a value that a version before 2.0.0 wrote, which is not bound to its row: `'refuse'` does not open
+     * it, `'rewrite'` binds every such value of the file to the row it is in when the store opens, and refuses the ones
+     * written later. Set `'rewrite'` for the first start after an upgrade only.
+     * @default 'refuse'
+     */
+    earlierValues?: EarlierValues;
   };
 
   /**
@@ -50,6 +59,7 @@ export const sqliteStorageOptionsSchema = z.object({
   encryption: z
     .object({
       secret: z.string().min(1),
+      earlierValues: z.enum(['refuse', 'rewrite']).optional(),
     })
     .optional(),
   ttlCleanupIntervalMs: z.number().int().nonnegative().optional().default(60000),

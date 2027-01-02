@@ -60,6 +60,7 @@ import {
   dispatch20260728,
   eventStreamFrames,
   isProtocol20260728Request,
+  isRequestId,
   listenerMayReceive,
   MCP_HEADERS,
   readHeader,
@@ -84,6 +85,7 @@ import {
 import { mcpRequestSurface } from '../mcp-handlers/mcp-surface';
 import { mcpRefusal } from '../mcp-refusal';
 import { streamHeartbeatMs, withKeepAlive } from '../stream-keep-alive';
+import { endedWhenUnread, endWhenStalled, streamLimitsOf, type StreamLimits } from '../stream-limits';
 
 export const plan = {
   pre: ['parseInput', 'validate', 'router'],
@@ -140,18 +142,22 @@ export const stateSchema = z.object({
   lateHeaderCheck: (z.any() as z.ZodType<LateHeaderCheck>).optional(),
 });
 
-const name = 'handle:mcp-202607280728' as const;
+const name = 'handle:mcp-20260728' as const;
 const { Stage } = FlowHooksOf(name);
+
+type HandleMcp20260728RunOptions = FlowRunOptions<
+  HandleMcp20260728Flow,
+  typeof plan,
+  typeof httpInputSchema,
+  typeof httpOutputSchema,
+  typeof stateSchema
+>;
 
 declare global {
   interface ExtendFlows {
-    'handle:mcp-202607280728': FlowRunOptions<
-      HandleMcp20260728Flow,
-      typeof plan,
-      typeof httpInputSchema,
-      typeof httpOutputSchema,
-      typeof stateSchema
-    >;
+    'handle:mcp-20260728': HandleMcp20260728RunOptions;
+    /** @deprecated The name of the flow before 2.0. Its hooks run as those of `handle:mcp-20260728`. */
+    'handle:mcp-202607280728': HandleMcp20260728RunOptions;
   }
 }
 
@@ -212,20 +218,19 @@ async function* streamMessageResponse(
     }
   }).finally(() => sink.close());
 
-  while (!sink.closed) {
-    await sink.waitForActivity();
-    for (const notification of sink.drain()) {
-      yield frame({ jsonrpc: '2.0', method: notification.method, params: notification.params });
+  try {
+    while (!sink.closed) {
+      await sink.waitForActivity();
+      for (let notification = sink.next(); notification; notification = sink.next()) {
+        yield frame({ jsonrpc: '2.0', method: notification.method, params: notification.params });
+      }
     }
+  } finally {
+    // A client that left takes none of what waits
+    sink.discard();
   }
 
   await running;
-
-  // Anything queued between the last drain and close still belongs to this
-  // request, so flush it before the terminating response.
-  for (const notification of sink.drain()) {
-    yield frame({ jsonrpc: '2.0', method: notification.method, params: notification.params });
-  }
 
   const id = requestId ?? null;
   if (failure !== undefined) {
@@ -259,7 +264,8 @@ function errorResponse(status: number, error: JsonRpcErrorPayload, id: unknown) 
   return httpRespond.json(
     {
       jsonrpc: '2.0',
-      id: id === undefined ? null : id,
+      // A refused request whose id is none is answered with a null id
+      id: isRequestId(id) ? id : null,
       error,
     },
     { status },
@@ -599,6 +605,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
         ),
       mayGoOn: entryPushCheck(this.scope.auth, { ...listenerAuthInfo }),
       keepAliveMs: streamHeartbeatMs(this.scope.metadata.transport),
+      limits: this.streamLimits,
       endsAt: listenerExpiresAt === undefined ? undefined : listenerExpiresAt * 1000,
       onEnd: stopCounting,
     });
@@ -608,6 +615,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       return;
     }
 
+    endWhenStalled(this.rawInput.response, this.streamLimits);
     this.log.info('handleSubscriptions: stream opened', {
       subscriptionId: body['id'],
       acknowledged: Object.keys(acknowledged),
@@ -626,6 +634,12 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
         Connection: 'keep-alive',
       },
     });
+  }
+
+  /** What a stream keeps for a client that does not read it. A stdio host reads one channel, which may rest. */
+  private get streamLimits(): StreamLimits {
+    const limits = streamLimitsOf(this.scope.metadata.transport);
+    return this.stdioOrigin ? { ...limits, stallTimeoutMs: 0, minBytesPerSecond: 0 } : limits;
   }
 
   /** Tells when the client of a request that stays open goes away, or cancels it over stdio. */
@@ -689,10 +703,13 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     }
 
     this.log.info('handleEventStream: stream opened', { subscriptionId: requestId.data });
+    endWhenStalled(this.rawInput.response, this.streamLimits);
     this.respond({
       kind: 'sse',
       status: 200,
-      stream: eventStreamFrames(opened.stream, requestId.data),
+      stream: endedWhenUnread(eventStreamFrames(opened.stream, requestId.data), this.streamLimits, {
+        hasExpired: () => opened.stream.hasExpired,
+      }),
       contentType: 'text/event-stream',
       disposition: 'inline',
       headers: {
@@ -771,11 +788,27 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     const rawProgressToken = meta['progressToken'];
     const progressToken =
       typeof rawProgressToken === 'string' || typeof rawProgressToken === 'number' ? rawProgressToken : undefined;
-    const sink = new RequestNotificationSink(logLevel, progressToken);
+    // When the client opted into request-scoped notifications AND accepts SSE
+    // (always, over stdio's one shared channel), the response becomes a stream so
+    // log/progress frames can arrive while the work is still running. Otherwise
+    // the answer is a single JSON object — both framings are required to be
+    // supported by the client.
+    const streams = stdio !== undefined || acceptsEventStream(request.headers as Record<string, unknown> | undefined);
+    const cancellation = this.watchClient();
+    // A client that does not read its stream ends its request, as one that left does
+    const endUnread = () => {
+      this.log.info('handleMessage: the client does not read its stream; the request ends');
+      cancellation.cancel();
+      (this.rawInput.response as { destroy?: () => void } | undefined)?.destroy?.();
+    };
+    const sink = new RequestNotificationSink(logLevel, progressToken, {
+      limits: this.streamLimits,
+      onUnread: endUnread,
+    });
+    // An answer that is no stream carries no notification, so none is kept for it
+    if (!streams) sink.close();
 
     this.identifyClient(meta);
-
-    const cancellation = this.watchClient();
 
     const dispatchOptions = {
       scope: this.scope as unknown as Scope,
@@ -801,21 +834,20 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       lateHeaderCheck: this.state.lateHeaderCheck,
     } satisfies Parameters<typeof dispatch20260728>[0];
 
-    // When the client opted into request-scoped notifications AND accepts SSE
-    // (always, over stdio's one shared channel), the response becomes a stream so
-    // log/progress frames can arrive while the work is still running. Otherwise
-    // the answer is a single JSON object — both framings are required to be
-    // supported by the client.
-    const streams = stdio !== undefined || acceptsEventStream(request.headers as Record<string, unknown> | undefined);
     if (sink.active && streams) {
       const runInContext = this.buildContextRunner();
       const frames = streamMessageResponse(dispatchOptions, sink, body['id'], (dispatch) =>
         runInContext(dispatch).finally(cancellation.answered),
       );
+      endWhenStalled(this.rawInput.response, this.streamLimits);
       this.respond({
         kind: 'sse',
         status: 200,
-        stream: cancellation.watch(withKeepAlive(frames, stdio ? 0 : streamHeartbeatMs(this.scope.metadata.transport))),
+        stream: endedWhenUnread(
+          cancellation.watch(withKeepAlive(frames, stdio ? 0 : streamHeartbeatMs(this.scope.metadata.transport))),
+          this.streamLimits,
+          { progress: (bytes) => sink.noteProgress(bytes), unread: endUnread },
+        ),
         contentType: 'text/event-stream',
         disposition: 'inline',
         headers: {

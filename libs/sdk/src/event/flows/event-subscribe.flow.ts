@@ -24,6 +24,7 @@ import {
 import { ownerIdentityOf } from '../event-owner';
 import { type EventSubscriberIdentity } from '../event-subscriber';
 import type EventRegistry from '../event.registry';
+import { assertSubscriptionSize, callerBytesOf } from '../subscription/event-subscription-size';
 import { accessRevokedError, terminateEventSubscription } from '../subscription/event-subscription-termination';
 import {
   isAbandonedSetup,
@@ -154,9 +155,10 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
     return EVENT_DIALECTS[this.state.required.dialect].errorCodes;
   }
 
-  /** Read the caller's auth from the request context. */
+  /** Refuse a request too long to keep, and read the caller's auth from the request context. */
   @Stage('parseInput')
   async parseInput() {
+    assertSubscriptionSize(this.input.request.params, this.events.config.subscriptions);
     const authInfo = (this.input.ctx as { authInfo?: Partial<AuthInfo> } | undefined)?.authInfo ?? {};
     this.state.set('authInfo', authInfo);
   }
@@ -365,12 +367,18 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
     };
     this.state.set('record', record);
     // Written only over what findSubscription read; only an explicit false is a write another subscribe won
-    const { maxPerPrincipal } = this.subscriptions.settings;
+    const { maxPerPrincipal, maxBytesPerPrincipal } = this.subscriptions.settings;
     const expected = existing ?? this.state.abandoned ?? null;
     // Counted again where it is stored: others may have been stored since `enforceLimits`
     const mostHeld = existing ? undefined : maxPerPrincipal;
-    const written = await this.subscriptions.store.upsert(record, expected, mostHeld, this.state.superseded);
+    const grows = !existing || callerBytesOf(record) > callerBytesOf(existing);
+    const mostBytes = grows ? maxBytesPerPrincipal : undefined;
+    const { store } = this.subscriptions;
+    const written = await store.upsert(record, expected, mostHeld, this.state.superseded, mostBytes);
     if (written === 'full') throw new EventResourceExhaustedError(this.codes, 'subscriptions', maxPerPrincipal);
+    if (written === 'too-large') {
+      throw new EventResourceExhaustedError(this.codes, 'subscriptionBytes', maxBytesPerPrincipal);
+    }
     if (written === false) await this.adoptStored(!existing);
     const { createdAt } = this.state.required.record;
     this.events.outbox?.noteRefresh({ subscriptionId, subscriptionCreatedAt: createdAt });

@@ -31,6 +31,9 @@ export { FeatureFlagConfigurationError, FeatureFlagDisabledError } from './featu
 // Flags as EnabledSources (`enabled: featureFlagSource(adapter, 'beta')`)
 export { featureFlagSource, FeatureFlagSource, type FeatureFlagSourceOptions } from './feature-flag.source';
 
+// What an adapter gets as the `sessionId` of a session
+export { featureFlagSessionId } from './feature-flag.session-id';
+
 // Symbols (DI tokens)
 export { FeatureFlagAdapterToken, FeatureFlagConfigToken, FeatureFlagAccessorToken } from './feature-flag.symbols';
 

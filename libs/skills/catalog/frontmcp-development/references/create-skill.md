@@ -158,6 +158,9 @@ Load instructions from a remote URL.
 class ApiStandardsSkill extends SkillContext {}
 ```
 
+The request reaches what `this.fetch()` does (BC2-546). A URL on localhost or a private network, and a redirect to one, needs an
+entry in `@FrontMcp({ fetch: { egress: { allow: ['docs.internal'] } } })`.
+
 > **When file and URL instructions are read:** when the server starts, for every skill — the server indexes each skill for `frontmcp/skills/search` and checks its tools then, so a URL is fetched at every start whether or not a client reads the skill. A read that fails is logged (`Failed to load skill <name>: …`) and tried again the first time the skill is loaded; the content is kept once a read succeeds.
 
 > **Search index:** `frontmcp/skills/search` ranks with TF-IDF from `vectoriadb`, an optional peer of `@frontmcp/sdk`: install it (`npm i vectoriadb`) when clients search skills, or `frontmcp/skills/search` answers an error naming the package. Under the `browser` and `worker` export conditions it resolves to its TF-IDF/BM25 entry (no Node built-ins), so search works the same in Node, on edge runtimes and in the browser build. The index is created the first time a search runs, not at server start.

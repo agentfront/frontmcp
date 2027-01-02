@@ -10,31 +10,21 @@ import {
   JobsDisabledError,
 } from '../../errors';
 import { ANONYMOUS_REGISTRANT, makeRoomToRegister, registrantOf } from '../../job/job-run-access';
-import { MAX_RUNTIME_WORKFLOW_STEPS } from './runtime-workflow.limits';
+import {
+  assertRuntimeWorkflowSize,
+  runtimeWorkflowDescriptionSchema,
+  runtimeWorkflowNameSchema,
+  runtimeWorkflowStepsSchema,
+  runtimeWorkflowTagsSchema,
+} from './runtime-workflow.definition';
 
 @Tool({
   name: 'register_workflow',
   description: 'Register a dynamic workflow with step definitions.',
   inputSchema: {
-    name: z.string().describe('Workflow name'),
-    description: z.string().optional().describe('Workflow description'),
-    steps: z
-      .array(
-        z.object({
-          id: z.string().describe('Step identifier'),
-          jobName: z.string().describe('Job name to execute'),
-          input: z.record(z.string(), z.unknown()).optional().describe('Static input for the step'),
-          dependsOn: z
-            .array(z.string())
-            .max(MAX_RUNTIME_WORKFLOW_STEPS)
-            .optional()
-            .describe('Step IDs that must complete first'),
-          continueOnError: z.boolean().optional().describe('Continue on failure'),
-          timeout: z.number().optional().describe('Step timeout in ms'),
-        }),
-      )
-      .max(MAX_RUNTIME_WORKFLOW_STEPS)
-      .describe('Workflow step definitions'),
+    name: runtimeWorkflowNameSchema.describe('Workflow name'),
+    description: runtimeWorkflowDescriptionSchema.optional().describe('Workflow description'),
+    steps: runtimeWorkflowStepsSchema.describe('Workflow step definitions'),
     trigger: z
       .enum(['manual', 'webhook', 'event', 'schedule'])
       .optional()
@@ -42,7 +32,7 @@ import { MAX_RUNTIME_WORKFLOW_STEPS } from './runtime-workflow.limits';
         "Trigger type; 'webhook', 'event' and 'schedule' are refused: a workflow registered at runtime runs " +
           'through execute_workflow, and a triggered workflow is declared with @Workflow',
       ),
-    tags: z.array(z.string()).optional().describe('Tags for categorization'),
+    tags: runtimeWorkflowTagsSchema.optional().describe('Tags for categorization'),
     startStepsWhenReady: z
       .boolean()
       .optional()
@@ -93,6 +83,8 @@ export default class RegisterWorkflowTool extends ToolContext {
         ),
       );
     }
+
+    assertRuntimeWorkflowSize(input);
 
     const existing = workflowRegistry.findByName(input.name);
     if (existing) {

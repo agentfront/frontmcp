@@ -402,7 +402,8 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
     const authorizationHeader = (request.headers?.['authorization'] as string | undefined) ?? undefined;
     const httpTransportHeader = request.headers?.['http-transport'] as string | undefined;
     const sessionIdRawHeader = request.headers?.['mcp-session-id'] as string | undefined;
-    const sessionIdQuery = request.query['sessionId'] as string | undefined;
+    const sessionIdParam: unknown = request.query['sessionId'];
+    const sessionIdQuery = typeof sessionIdParam === 'string' ? sessionIdParam : undefined;
 
     const sessionIdHeader = sessionIdRawHeader ?? sessionIdQuery ?? undefined;
     // Use sessionIdRawHeader (not sessionIdHeader) to distinguish header vs query param

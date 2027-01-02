@@ -145,6 +145,22 @@ describe('web-fetch handler: http.bodyLimit', () => {
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
   });
 
+  it('answers JSON in a charset other than UTF-8 with 415, as the Node hosts do', async () => {
+    const res = await handler(
+      new Request('https://worker.example.com/mcp', {
+        method: 'POST',
+        headers: { ...MCP_HEADERS, 'content-type': 'application/json; charset=utf-16le' },
+        body: Buffer.from(JSON.stringify(INITIALIZE), 'utf16le'),
+      }),
+    );
+    expect(res.status).toBe(415);
+    expect(await res.json()).toEqual({
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32600, message: 'unsupported charset "UTF-16LE"' },
+    });
+  });
+
   it('rejects a chunked body (no content-length) that grows past the limit', async () => {
     const chunk = 'x'.repeat(600);
     const res = await handler(chunkedPost(['{"a":"', chunk, chunk, chunk, '"}']));

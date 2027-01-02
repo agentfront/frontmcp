@@ -200,6 +200,9 @@ export const providerConfigSchema = z.object({
    * @default none
    */
   forwardClaims: z.union([z.array(z.string().min(1)), z.record(z.string().min(1), z.string().min(1))]).optional(),
+
+  /** Remote mode: see {@link ProviderConfig.verifiesEmail} in `interfaces.ts`. */
+  verifiesEmail: z.boolean().optional(),
 });
 
 export type ProviderConfig = z.infer<typeof providerConfigSchema>;
@@ -342,6 +345,8 @@ export const upstreamProviderSchema = z
     issuer: z.string().url().optional(),
     /** Other issuer values this provider legitimately uses. */
     additionalIssuers: z.array(z.string().trim().min(1, 'additionalIssuers entries must be non-empty')).optional(),
+    /** See {@link UpstreamProviderOptions.verifiesEmail}. */
+    verifiesEmail: z.boolean().optional(),
   })
   .refine((p) => !!(p.authorizationEndpoint ?? p.authorizeUrl), {
     message: 'authorizationEndpoint (or authorizeUrl) is required',
@@ -570,6 +575,8 @@ export const tokenStorageSqliteSchema = z.object({
   encryption: z
     .object({
       secret: z.string().min(1),
+      /** `'rewrite'` binds the values of versions before 2.0.0 to their rows when the file is opened. */
+      earlierValues: z.enum(['refuse', 'rewrite']).optional(),
     })
     .optional(),
 
@@ -643,6 +650,8 @@ export const secureStoreEncryptionSchema = z.object({
    * `VAULT_SECRET`, else `JWT_SECRET`, at runtime when omitted (empty values count as unset).
    */
   pepper: z.string().min(1).optional(),
+  /** `'rewrite'` binds the secrets of versions before 2.0.0 to their names when they are read. */
+  earlierValues: z.enum(['refuse', 'rewrite']).optional(),
 });
 export type SecureStoreEncryptionConfig = z.infer<typeof secureStoreEncryptionSchema>;
 
@@ -1024,6 +1033,7 @@ export const idJagGrantEntrySchema = z
     tenants: z.array(z.string().min(1)).optional(),
     samlIssuer: z.string().min(1).max(ID_JAG_MAX_SAML_LENGTH).optional(),
     organization: z.string().min(1).optional(),
+    verifiesEmail: z.boolean().optional(),
     apps: z.array(z.string().min(1)).optional(),
     accessTokenTtlSeconds: z.number().int().min(1).max(ID_JAG_MAX_ACCESS_TOKEN_TTL_SECONDS).optional(),
     maxAssertionLifetimeSeconds: z.number().int().min(1).max(ID_JAG_MAX_ASSERTION_LIFETIME_SECONDS).optional(),

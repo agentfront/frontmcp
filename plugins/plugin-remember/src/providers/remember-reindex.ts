@@ -1,7 +1,7 @@
 import { Duty, type DutyRunContext, type FrontMcpLogger } from '@frontmcp/sdk';
 import { randomUUID } from '@frontmcp/utils';
 
-import { deserializeAndDecrypt, getKeySourceForScope } from '../remember.crypto';
+import { deserializeAndDecrypt, getKeySourceForScope, type EncryptionKeySource } from '../remember.crypto';
 import type { RememberEntry, RememberScope, RememberServerOptions } from '../remember.types';
 import {
   isExpiredIndexEntry,
@@ -37,7 +37,7 @@ export interface RememberReindexResult {
 }
 
 /** Who a value is indexed under, and the key it was encrypted with, as its storage key names them. */
-interface ValueLocation {
+export interface ValueLocation {
   owner: string;
   scope: RememberScope;
   identity?: string;
@@ -45,6 +45,39 @@ interface ValueLocation {
 }
 
 const STATELESS_USER = 'stateless-user:';
+
+/** What the storage keys of a scope's values start with. */
+export function valueKeyPrefix(keyPrefix: string, scope: RememberScope): string {
+  return scope === 'global' ? `${keyPrefix}global:` : `${keyPrefix}${STORAGE_LAYOUT_VERSION}:${scope}:`;
+}
+
+/** The owner and key source a storage key names, or undefined for a key that is not a value of `scope`. */
+export function valueLocationOf(keyPrefix: string, key: string, scope: RememberScope): ValueLocation | undefined {
+  const prefix = valueKeyPrefix(keyPrefix, scope);
+  if (!key.startsWith(prefix)) return undefined;
+  if (scope === 'global') return { owner: 'global', scope };
+  const parts = key.slice(prefix.length).split(':');
+  if (parts.length < (scope === 'tool' ? 3 : 2)) return undefined;
+  const [toolPart, identityPart] = scope === 'tool' ? parts : [undefined, parts[0]];
+  const identity = safeDecode(identityPart);
+  const toolName = toolPart === undefined ? undefined : safeDecode(toolPart);
+  if (!identity || (scope === 'tool' && !toolName)) return undefined;
+  if (scope === 'user') return { owner: `user:${identity}`, scope, identity };
+  const owner = identity.startsWith(STATELESS_USER)
+    ? `user:${identity.slice(STATELESS_USER.length)}`
+    : `session:${identity}`;
+  return { owner, scope, identity, toolName };
+}
+
+/** What the accessor derives the key of a value there from. */
+export function keySourceAt(location: ValueLocation, config: RememberServerOptions): EncryptionKeySource {
+  const { scope, identity, toolName } = location;
+  return getKeySourceForScope(
+    scope,
+    { sessionId: identity ?? '', userId: identity, toolName },
+    config.encryption?.customKey,
+  );
+}
 
 /**
  * Rebuilds the owner index entries of values written before 2.0, which wrote none, so quotas count them, the retention
@@ -113,7 +146,7 @@ export class RememberReindex {
     let indexed = 0;
     let complete = true;
     for (const scope of scopes) {
-      for (const key of await keysUnder(this.store, this.keyPrefix, this.scopePrefix(scope))) {
+      for (const key of await keysUnder(this.store, this.keyPrefix, valueKeyPrefix(this.keyPrefix, scope))) {
         if (signal?.aborted) return { indexed, complete: false, alreadyDone: false };
         try {
           if (await this.indexValue(key, scope, now)) indexed++;
@@ -137,14 +170,14 @@ export class RememberReindex {
 
   /** Writes the index entry of the value under `key`, where none is; false when there was one, or nothing to index. */
   private async indexValue(key: string, scope: RememberScope, now: number): Promise<boolean> {
-    const location = this.locationOf(key, scope);
+    const location = valueLocationOf(this.keyPrefix, key, scope);
     if (!location) return false;
     const indexKey = ownerIndexKey(this.keyPrefix, location.owner, key);
     if (await this.store.exists(indexKey)) return false;
     const stored = await this.store.getValue<unknown>(key);
     if (stored === undefined || stored === null) return false;
     const raw = typeof stored === 'string' ? stored : JSON.stringify(stored);
-    const entry = await this.readEntry(raw, location);
+    const entry = await this.readEntry(key, raw, location);
     if (!entry) return false;
     const expiresAt = entry.expiresAt;
     const indexEntry: RememberIndexEntry = {
@@ -168,36 +201,10 @@ export class RememberReindex {
   }
 
   /** The value's entry, decrypted as the accessor would for its scope and identity; undefined when unreadable. */
-  private async readEntry(raw: string, location: ValueLocation): Promise<RememberEntry | undefined> {
+  private async readEntry(key: string, raw: string, location: ValueLocation): Promise<RememberEntry | undefined> {
     if (this.config.encryption?.enabled === false) return parseEntry(raw);
-    const keySource = getKeySourceForScope(
-      location.scope,
-      { sessionId: location.identity ?? '', userId: location.identity, toolName: location.toolName },
-      this.config.encryption?.customKey,
-    );
-    return (await deserializeAndDecrypt<RememberEntry>(raw, keySource)) ?? undefined;
-  }
-
-  /** The owner and key source a storage key names, or undefined for a key that is not a value of `scope`. */
-  private locationOf(key: string, scope: RememberScope): ValueLocation | undefined {
-    const prefix = this.scopePrefix(scope);
-    if (!key.startsWith(prefix)) return undefined;
-    if (scope === 'global') return { owner: 'global', scope };
-    const parts = key.slice(prefix.length).split(':');
-    if (parts.length < (scope === 'tool' ? 3 : 2)) return undefined;
-    const [toolPart, identityPart] = scope === 'tool' ? parts : [undefined, parts[0]];
-    const identity = safeDecode(identityPart);
-    const toolName = toolPart === undefined ? undefined : safeDecode(toolPart);
-    if (!identity || (scope === 'tool' && !toolName)) return undefined;
-    if (scope === 'user') return { owner: `user:${identity}`, scope, identity };
-    const owner = identity.startsWith(STATELESS_USER)
-      ? `user:${identity.slice(STATELESS_USER.length)}`
-      : `session:${identity}`;
-    return { owner, scope, identity, toolName };
-  }
-
-  private scopePrefix(scope: RememberScope): string {
-    return scope === 'global' ? `${this.keyPrefix}global:` : `${this.keyPrefix}${STORAGE_LAYOUT_VERSION}:${scope}:`;
+    const keySource = keySourceAt(location, this.config);
+    return (await deserializeAndDecrypt<RememberEntry>(raw, keySource, key)) ?? undefined;
   }
 
   private async readMarker(): Promise<ReindexMarker | undefined> {

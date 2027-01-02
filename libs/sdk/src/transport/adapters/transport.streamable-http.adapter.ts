@@ -12,6 +12,7 @@ import { type AuthenticatedServerRequest } from '../../server/server.types';
 import { createPlainNamesEventStore } from '../event-stores/plain-names.event-store';
 import { createSessionScopedEventStore } from '../event-stores/session-scoped.event-store';
 import { streamHeartbeatMs } from '../stream-keep-alive';
+import { streamLimitsOf } from '../stream-limits';
 import { rpcRequest } from '../transport.error';
 import { type TransportType } from '../transport.types';
 import type { RecreateableStreamableHTTPServerTransport } from './streamable-http-transport';
@@ -79,6 +80,7 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
       // ("Event types MUST be message") and confuses some clients
       eventStore,
       keepAliveMs: streamHeartbeatMs(this.scope.metadata.transport),
+      limits: streamLimitsOf(this.scope.metadata.transport),
     });
   }
 
@@ -275,6 +277,10 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
 
   override get isInitialized(): boolean {
     return this.transport.isInitialized || this.transport.hasPendingInitState;
+  }
+
+  override get isInitializeRefused(): boolean {
+    return this.transport.isInitializeRefused;
   }
 
   override get hasOpenStreams(): boolean {

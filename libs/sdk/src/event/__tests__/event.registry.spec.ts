@@ -18,6 +18,8 @@ const configDefaults = {
     minTtlMs: 60_000,
     allowNoExpiry: false,
     maxPerPrincipal: 100,
+    maxBytesPerPrincipal: 1_048_576,
+    maxCursorLength: 4096,
     reauthorizeEveryMs: 300_000,
     suspendedTtlMs: 604_800_000,
     setupLeaseMs: 60_000,

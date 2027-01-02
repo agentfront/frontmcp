@@ -60,7 +60,9 @@ describe('RememberPlugin encryption.customKey', () => {
     const keySource = getKeySourceForScope('user', { sessionId: 'session-1', userId: 'user-1' }, 'custom-secret-a');
     const otherUser = getKeySourceForScope('user', { sessionId: 'session-1', userId: 'user-2' }, 'custom-secret-a');
 
-    expect(await deserializeAndDecrypt<{ value: string }>(stored ?? '', keySource)).toMatchObject({ value: 'he' });
-    expect(await deserializeAndDecrypt(stored ?? '', otherUser)).toBeNull();
+    expect(await deserializeAndDecrypt<{ value: string }>(stored ?? '', keySource, storageKey)).toMatchObject({
+      value: 'he',
+    });
+    expect(await deserializeAndDecrypt(stored ?? '', otherUser, storageKey)).toBeNull();
   });
 });

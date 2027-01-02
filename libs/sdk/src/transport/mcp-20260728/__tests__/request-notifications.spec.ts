@@ -1,3 +1,4 @@
+import { FULL_STREAM_GRACE_MS } from '../../stream-limits';
 import { meetsLogLevel, RequestNotificationSink } from '../request-notifications';
 
 describe('meetsLogLevel', () => {
@@ -124,5 +125,83 @@ describe('RequestNotificationSink', () => {
     const waiting = sink.waitForActivity();
     sink.close();
     await expect(waiting).resolves.toBeUndefined();
+  });
+
+  it('drops what waits and tells once, when its client takes nothing and more waits than the limit', () => {
+    jest.useFakeTimers();
+    try {
+      const onUnread = jest.fn();
+      const limits = { maxUnsentBytes: 500, stallTimeoutMs: 60_000 };
+      const sink = new RequestNotificationSink('debug', undefined, { limits, onUnread });
+
+      for (let index = 0; index < 20; index++) sink.log('info', undefined, 'x'.repeat(100));
+      expect(sink.next()?.params).toEqual({ level: 'info', data: 'x'.repeat(100) });
+      jest.advanceTimersByTime(FULL_STREAM_GRACE_MS - 1);
+      sink.noteProgress(100);
+      jest.advanceTimersByTime(FULL_STREAM_GRACE_MS - 1);
+      expect(onUnread).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(1);
+
+      expect(onUnread).toHaveBeenCalledTimes(1);
+      expect(sink.closed).toBe(true);
+      expect(sink.next()).toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps any number for a reader that drains them', () => {
+    const onUnread = jest.fn();
+    const limits = { maxUnsentBytes: 500, stallTimeoutMs: 0 };
+    const sink = new RequestNotificationSink('debug', undefined, { limits, onUnread });
+
+    for (let index = 0; index < 20; index++) {
+      sink.log('info', undefined, 'x'.repeat(100));
+      expect(sink.drain()).toHaveLength(1);
+    }
+    expect(onUnread).not.toHaveBeenCalled();
+  });
+
+  it('counts what waits in UTF-8 bytes', () => {
+    const onUnread = jest.fn();
+    const limits = { maxUnsentBytes: Infinity, stallTimeoutMs: 0, maxUnsentBytesTotal: 1_000 };
+    const sink = new RequestNotificationSink('debug', undefined, { limits, onUnread });
+
+    sink.log('info', undefined, '\u20ac'.repeat(300));
+    expect(onUnread).not.toHaveBeenCalled();
+    sink.log('info', undefined, '\u20ac'.repeat(50));
+
+    expect(onUnread).toHaveBeenCalledTimes(1);
+    expect(sink.drain()).toEqual([]);
+  });
+
+  it('counts what is queued until it is taken or discarded, also once it is closed', () => {
+    const limits = { maxUnsentBytes: Infinity, stallTimeoutMs: 0, maxUnsentBytesTotal: 1_000 };
+    const closedSink = () => {
+      const sink = new RequestNotificationSink('debug', undefined, { limits, onUnread: jest.fn() });
+      sink.log('info', undefined, 'x'.repeat(600));
+      sink.close();
+      return sink;
+    };
+    const hasRoom = () => {
+      const onUnread = jest.fn();
+      const sink = new RequestNotificationSink('debug', undefined, { limits, onUnread });
+      for (let index = 0; index < 2; index++) sink.log('info', undefined, 'x'.repeat(250));
+      sink.discard();
+      return onUnread.mock.calls.length === 0;
+    };
+
+    const taken = closedSink();
+    expect(taken.next()?.params['data']).toHaveLength(600);
+    expect(hasRoom()).toBe(true);
+
+    const left = closedSink();
+    left.discard();
+    expect(left.next()).toBeUndefined();
+    expect(hasRoom()).toBe(true);
+
+    const first = closedSink();
+    const second = closedSink();
+    expect([first.drain(), second.drain()].flat()).toHaveLength(1);
   });
 });

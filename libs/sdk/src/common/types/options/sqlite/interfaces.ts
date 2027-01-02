@@ -19,6 +19,14 @@ export interface SqliteOptionsInterface {
   encryption?: {
     /** Secret key material for AES-256-GCM encryption via HKDF-SHA256 */
     secret: string;
+
+    /**
+     * What to do with a value that a version before 2.0.0 wrote, which is not bound to its row: `'refuse'` does not open
+     * it, `'rewrite'` binds every such value of the file to the row it is in when the store opens, and refuses the ones
+     * written later. Set `'rewrite'` for the first start after an upgrade only.
+     * @default 'refuse'
+     */
+    earlierValues?: 'refuse' | 'rewrite';
   };
 
   /**

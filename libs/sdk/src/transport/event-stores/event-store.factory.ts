@@ -148,7 +148,7 @@ export function createEventStore(config: EventStoreConfig | undefined, logger?: 
       eventStore: new SqliteEventStore({
         ...(config.sqlite as {
           path: string;
-          encryption?: { secret: string };
+          encryption?: { secret: string; earlierValues?: 'refuse' | 'rewrite' };
           walMode?: boolean;
           ttlCleanupIntervalMs?: number;
           busyTimeoutMs?: number;
