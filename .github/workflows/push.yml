@@ -425,11 +425,22 @@ jobs:
   # run as child processes whose output is discarded, and what is printed is a count per project.
   # No test name, no request, no value, no path. For the same reason this job uploads no report.
   # A failure is reproduced locally with the submodule checked out (`yarn test:security`).
+  #
+  # The projects run as parallel jobs. A project that no job names runs in the last one, so a new project
+  # needs no change here; a project with a job of its own is also named in `--except` of the last one.
   security-tests:
-    name: "Security Tests"
+    name: "Security Tests (${{ matrix.part.name }})"
     needs: [setup, build]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - { name: "sdk 1/2", arguments: "sdk --summary -- --shard=1/2" }
+          - { name: "sdk 2/2", arguments: "sdk --summary -- --shard=2/2" }
+          - { name: "plugin-codecall", arguments: "plugin-codecall --summary" }
+          - { name: "others", arguments: "--summary --except sdk,plugin-codecall" }
     if: >-
       github.repository == 'agentfront/frontmcp' && github.actor != 'dependabot[bot]' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
@@ -483,10 +494,11 @@ jobs:
         with:
           name: dist
 
-      # The artifact holds the built libraries and plugins the specs load, so nothing is built here. Rebuilding
-      # them took about 13 of this job's 17 minutes; the tests themselves take about 2.
+      # The artifact holds the built libraries and plugins the specs load, so nothing is built here.
       - name: Run the security tests
-        run: node scripts/security-tests.mjs --specs --summary
+        env:
+          PART: ${{ matrix.part.arguments }}
+        run: node scripts/security-tests.mjs --specs $PART
 
   # E2E tests - chunked matrix strategy to reduce API rate limit pressure
   e2e-tests:
