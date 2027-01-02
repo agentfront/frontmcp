@@ -9,6 +9,7 @@
  *   yarn test:security                 the security specs of every project
  *   node scripts/security-tests.mjs --specs [sdk|auth|plugin-codecall ...] [-- <jest arguments>]
  *
+ *   --except <a,b> with no project named: every project except these
  *   --summary      print totals only (see below)
  *   --find <id>    print the spec a public log named by its id
  *   --if-present   exit with 0 instead of 2 where the submodule is not checked out
@@ -222,6 +223,13 @@ if (has('--find') && !/^[0-9a-f]{12}$/.test(wanted ?? '')) {
   process.exit(1);
 }
 
+const excepted = has('--except') ? (own[own.indexOf('--except') + 1] ?? '').split(',') : [];
+const unknown = excepted.filter((project) => !(project in PROJECTS));
+if (unknown.length > 0) {
+  console.error(`--except names no project of this script: ${unknown.join(', ')}`);
+  process.exit(1);
+}
+
 if (!existsSync(specs)) {
   console.error(
     'The security tests are not checked out.\n\n' +
@@ -238,8 +246,9 @@ if (wanted) {
   process.exit(found.length > 0 ? 0 : 1);
 }
 
-const named = own.filter((arg) => !arg.startsWith('--'));
-const exitCode = runSpecs(named.length > 0 ? named : Object.keys(PROJECTS), named.length > 0);
+const named = own.filter((arg, index) => !arg.startsWith('--') && own[index - 1] !== '--except');
+const others = Object.keys(PROJECTS).filter((project) => !excepted.includes(project));
+const exitCode = runSpecs(named.length > 0 ? named : others, named.length > 0);
 
 if (summary && exitCode !== 0) say(HOW_TO_REPRODUCE);
 process.exit(exitCode);

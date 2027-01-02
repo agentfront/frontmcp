@@ -22,9 +22,9 @@ What stays in this repository are the functional suites, which hold no attempt: 
 
 ### CI
 
-CI runs the security tests for every push and for every pull request from a branch of this repository (job "Security Tests" in `.github/workflows/push.yml`). The job checks the submodule out at the commit this repository pins, with the secret `SECURITY_TESTS_TOKEN`, a token that can only read that repository. Pull requests from forks and from Dependabot do not have the secret and do not run the job; without the secret the job fails rather than skipping.
+CI runs the security tests for every push and for every pull request from a branch of this repository (the jobs "Security Tests" in `.github/workflows/push.yml`: the largest projects have a job of their own, and one job runs all the others). Each job checks the submodule out at the commit this repository pins, with the secret `SECURITY_TESTS_TOKEN`, a token that can only read that repository. Pull requests from forks and from Dependabot do not have the secret and do not run these jobs; without the secret a job fails rather than skipping.
 
-The logs of that CI are public, so the job runs the tests with `--summary` (`scripts/security-tests.mjs`): every project runs as a child process whose output is discarded, and what is printed is a count per project. No test name, no request, no value and no path reaches the log, and the job uploads no report. A failure is reproduced locally with `yarn test:security`.
+The logs of that CI are public, so each job runs the tests with `--summary` (`scripts/security-tests.mjs`): every project runs as a child process whose output is discarded, and what is printed is a count per project. No test name, no request, no value and no path reaches the log, and no job uploads a report. A failure is reproduced locally with `yarn test:security`.
 
 ## How the tests are organised
 
