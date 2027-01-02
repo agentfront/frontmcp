@@ -28,6 +28,7 @@ import { channelSessionReader, eventChannelMessage, type EventChannelMessage } f
 import { EVENT_DIALECTS } from '../event-dialect';
 import { ownerRequestOf, type EventOwnerRequest } from '../event-owner';
 import { hasReauthorization, namedSubscriber, reauthorizeOwner, reauthorizeSubscriber } from '../event-reauthorization';
+import { eventPublisherKeyOf } from '../event-subscriber';
 import type EventRegistry from '../event.registry';
 import { type BufferedEvent } from '../poll/event-buffer';
 import {
@@ -70,6 +71,8 @@ const inputSchema = z.object({
     })
     .optional(),
   priority: z.enum(EVENT_PRIORITIES).optional(),
+  /** Who publishes, when it is not the caller of the request the publish runs in. */
+  publisher: z.string().optional(),
 });
 
 const outputSchema = z.object({
@@ -152,7 +155,10 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
     const { occurrence, audience, subscriptionId } = this.input;
     const modes = this.events.deliveryModesOf(this.state.required.event);
     if (!modes.includes('poll') && !modes.includes('push')) return;
-    this.state.set('buffered', this.events.buffer?.append(occurrence, audience, subscriptionId));
+    const context = this.tryGetContext();
+    const publisher =
+      this.input.publisher ?? (context && eventPublisherKeyOf(context.authInfo, this.scope.authoritiesContextBuilder));
+    this.state.set('buffered', this.events.buffer?.append(occurrence, audience, subscriptionId, publisher));
   }
 
   /** Push the occurrence on the open `events/stream` requests of its event: each stream filters for its reader. */

@@ -85,6 +85,27 @@ describe('McpClientService — remote app fixes', () => {
     );
   });
 
+  it.each([undefined, '2026-07-28'] as const)(
+    'keeps the tools listed before when the list grows past maxListEntries, and says which option (%s)',
+    async (protocolVersion) => {
+      let count = 2;
+      const tools = () =>
+        Array.from({ length: count }, (_, index) => ({ name: `tool-${index}`, inputSchema: { type: 'object' } }));
+      fakeRemote({ tools });
+      await service.connect(connectRequest({ transportOptions: { protocolVersion, maxListEntries: 3 } }));
+      await service.discoverCapabilities('upstream');
+
+      count = 4;
+      const { tools: kept } = await service.discoverCapabilities('upstream');
+
+      expect(kept.map(({ name }) => name)).toEqual(['tool-0', 'tool-1']);
+      expect(logger.warn).toHaveBeenCalledWith(
+        'The tools of remote "upstream" are left as they were listed before (2): tools/list holds more than 3 entries. ' +
+          'Where that is its real size, raise transportOptions.maxListEntries',
+      );
+    },
+  );
+
   it('does not refresh a connection whose refreshInterval is 0', async () => {
     fakeRemote();
     const setIntervalSpy = jest.spyOn(global, 'setInterval');

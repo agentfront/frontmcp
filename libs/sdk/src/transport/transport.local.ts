@@ -88,6 +88,15 @@ export class LocalTransporter implements Transporter {
     }
   }
 
+  /** Whether the session was initialized here, or got another request. */
+  get hasBegun(): boolean {
+    return this.adapter.hasBegun;
+  }
+
+  get isInitializeRefused(): boolean {
+    return this.adapter.isInitializeRefused;
+  }
+
   get isInitialized(): boolean {
     return this.adapter.isInitialized;
   }

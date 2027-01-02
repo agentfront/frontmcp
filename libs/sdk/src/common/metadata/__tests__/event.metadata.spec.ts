@@ -1,6 +1,7 @@
 import { z } from '@frontmcp/lazy-zod';
 
 import { describeConfigIssues } from '../../../errors';
+import { EventBuffer } from '../../../event/poll/event-buffer';
 import { EVENT_NAME_MAX_LENGTH, eventsConfigSchema, frontMcpEventMetadataSchema } from '../event.metadata';
 import { frontMcpMetadataSchema, parseFrontMcpConfigLite } from '../front-mcp.metadata';
 
@@ -202,6 +203,8 @@ describe('events configuration', () => {
     minTtlMs: 60_000,
     allowNoExpiry: false,
     maxPerPrincipal: 100,
+    maxBytesPerPrincipal: 1_048_576,
+    maxCursorLength: 4096,
     reauthorizeEveryMs: 300_000,
     suspendedTtlMs: 604_800_000,
     setupLeaseMs: 60_000,
@@ -317,6 +320,8 @@ describe('events configuration', () => {
         minTtlMs: 30_000,
         allowNoExpiry: false,
         maxPerPrincipal: 5,
+        maxBytesPerPrincipal: 1_048_576,
+        maxCursorLength: 4096,
         reauthorizeEveryMs: 60_000,
         suspendedTtlMs: 86_400_000,
         setupLeaseMs: 5_000,
@@ -333,6 +338,17 @@ describe('events configuration', () => {
       expect(result.success).toBe(false);
       expect(result.error?.issues[0].message).toBe(
         'events.subscriptions needs minTtlMs <= defaultTtlMs <= maxTtlMs; set the three together',
+      );
+    });
+
+    it('takes a maxCursorLength that every cursor of the server fits in, and refuses a smaller one', () => {
+      const buffer = new EventBuffer({ maxAgeMs: 1, maxEvents: 1 });
+      const longest = buffer.cursorAt(Number.MAX_SAFE_INTEGER).length;
+      const parse = (maxCursorLength: number) => eventsConfigSchema.safeParse({ subscriptions: { maxCursorLength } });
+
+      expect(parse(longest).success).toBe(true);
+      expect(parse(longest - 1).error?.issues[0].message).toBe(
+        `events.subscriptions.maxCursorLength must be at least ${longest}, the length of the server's own cursors`,
       );
     });
 

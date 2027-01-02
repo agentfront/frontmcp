@@ -21,7 +21,7 @@ function leaseOf(timeoutMs: number | undefined): Promise<number> {
   const input: IdempotentCallInput = {
     tool: { fullName: 'payments:charge', metadata: { idempotent: true } },
     key: 'order-1',
-    owner: () => 'user:alice',
+    caller: () => ({ owner: 'user:alice', id: 'user:alice', isAnonymous: false }),
     arguments: {},
     serverTtlSeconds: undefined,
     timeoutMs,

@@ -5,9 +5,9 @@
 /**
  * Built-in partition key strategies.
  * - 'ip': partition by client IP
- * - 'session': partition by session ID
+ * - 'session': partition by session ID; a caller without a user and a session counts under its client IP
  * - 'userId': partition by authenticated user ID (with the caller's tenant, when the server sets `auth.tenant`); a
- *   session without a user counts under its client IP, and callers without a session share one partition
+ *   caller without a user counts under its client IP, in a session or without one
  * - 'tenant': partition by the caller's tenant (`auth.tenant`); callers without one share one partition
  * - 'caller': partition by the authenticated user (with the tenant), else by client IP
  * - 'grantEntry': partition by the `auth.assertionGrants` entry a workload token was issued under; other callers share one

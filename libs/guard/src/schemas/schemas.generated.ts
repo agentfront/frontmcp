@@ -82,7 +82,7 @@ export interface TimeoutConfigInput {
  * are validated at runtime by ipFilterConfigSchema.
  */
 export interface IpFilterConfigInput {
-  /** IP addresses or CIDR ranges to always allow. */
+  /** IP addresses or CIDR ranges to allow. Refuses no other address unless defaultAction is 'deny'. */
   allowList?: Array<string>;
   /** IP addresses or CIDR ranges to always block. */
   denyList?: Array<string>;

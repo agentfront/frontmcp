@@ -5,9 +5,12 @@ import { randomUUID } from '@frontmcp/utils';
 import { type ServerResponse } from '../../common';
 import { DEFAULT_ELICIT_TTL, type ElicitOptions, type ElicitResult } from '../../elicitation/elicitation.types';
 import { InternalMcpError, InvalidInputError } from '../../errors';
+import { StreamNotReadError } from '../../errors/transport.errors';
 import { sessionIdHash } from '../../logger/session-id-hash';
 import { type AuthenticatedServerRequest } from '../../server/server.types';
+import { mcpRefusal, requestIdOf } from '../mcp-refusal';
 import { streamHeartbeatMs } from '../stream-keep-alive';
+import { streamLimitsOf } from '../stream-limits';
 import { rpcRequest } from '../transport.error';
 import type { RecreateableSSEServerTransport } from './sse-transport';
 import { LocalTransportAdapter } from './transport.local.adapter';
@@ -24,6 +27,15 @@ function sseTransportClass(): typeof RecreateableSSEServerTransport {
     throw new InternalMcpError('The SSE transport was used before loadSseTransport() loaded it');
   }
   return RecreateableTransport;
+}
+
+/** Whether a POST body is a JSON-RPC request, or a batch that holds one: a message with a method and an id. */
+function isRequestBody(body: unknown): boolean {
+  const messages: unknown[] = Array.isArray(body) ? body : [body];
+  return messages.some((message) => {
+    const { method, id } = (message ?? {}) as { method?: unknown; id?: unknown };
+    return method !== undefined && id !== undefined;
+  });
 }
 
 export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSEServerTransport> {
@@ -62,6 +74,7 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
     const transport = new SseTransport(`${this.scope.fullPath}/message`, res, {
       sessionId: sessionId,
       heartbeatMs: streamHeartbeatMs(this.scope.metadata.transport),
+      limits: streamLimitsOf(this.scope.metadata.transport),
     });
     this.configureTransportHandlers(transport);
     return transport;
@@ -88,6 +101,7 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
       sessionId: sessionId,
       initialEventId: lastEventId,
       heartbeatMs: streamHeartbeatMs(this.scope.metadata.transport),
+      limits: streamLimitsOf(this.scope.metadata.transport),
     });
     this.configureTransportHandlers(transport);
     return transport;
@@ -111,6 +125,15 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
       // The elicitation result is processed asynchronously, so we acknowledge receipt
       res.writeHead(202, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ jsonrpc: '2.0', id: null, result: {} }));
+      return;
+    }
+    // The answer of a request goes on the stream; a notification, or an answer of the client, adds nothing to it
+    if (isRequestBody(req.body) && this.transport.isReaderBehind) {
+      this.logger.warn(`[${sessionIdHash(this.key.sessionId)}] request refused: the client does not read its stream`);
+      const headers = { 'Retry-After': '1' };
+      const refusal = mcpRefusal(new StreamNotReadError(), { id: requestIdOf(req.body), headers });
+      res.writeHead(refusal.status, { 'Content-Type': refusal.contentType, ...refusal.headers });
+      res.end(JSON.stringify(refusal.body));
       return;
     }
     if (req.method === 'GET') {

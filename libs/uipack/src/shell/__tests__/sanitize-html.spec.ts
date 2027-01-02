@@ -330,4 +330,13 @@ describe('sanitizeHtml', () => {
       expect(sanitizeHtml('<p>1234</p>', { maxMarkupLength: 11 })).toBe('<p>1234</p>');
     });
   });
+
+  it('keeps an element of any name, `constructor` included, with its content', () => {
+    for (const name of ['constructor', 'valueof', 'my-element']) {
+      const markup = `<${name}>a</${name}><p>b</p>`;
+      expect(sanitizeHtml(markup)).toBe(markup);
+      const linked = `<${name} href="https://example.com/">a</${name}>`;
+      expect(sanitizeHtml(linked, { allowUnsafeLinks: true })).toBe(linked);
+    }
+  });
 });

@@ -168,7 +168,7 @@ export default class Server {}
 
 Reading a value written under a different secret throws `SqliteDecryptionError` (code `SQLITE_DECRYPTION_FAILED`) whose message names the secret as the likely cause; restore the original secret or delete the database file.
 
-The encryption uses HKDF-SHA256 for key derivation and AES-256-GCM for value encryption. The secret should be at least 32 characters. Store it in environment variables, never in source code. In `auth.tokenStorage: { sqlite: { encryption } }`, the same secret also keys the hash the authorization rows are named by, so keep it for as long as the file is in use.
+The encryption uses HKDF-SHA256 for key derivation and AES-256-GCM for value encryption. Each value is bound to its row (the key and the expiry), so a value that was copied to another row, or whose expiry was changed outside the store, throws the same error. Values written by 1.x are still read, and are bound by their next write. Update every process that shares the file together: 1.x does not read what 2.0 writes. The secret should be at least 32 characters. Store it in environment variables, never in source code. In `auth.tokenStorage: { sqlite: { encryption } }`, the same secret also keys the hash the authorization rows are named by, so keep it for as long as the file is in use.
 
 ### For a unix-socket daemon
 
@@ -342,6 +342,11 @@ const sqlite: SqliteOptionsInput = {
 })
 export default class Server {}
 ```
+
+An encrypted value opens only in the row it was written to. Values that a version before 2.0.0 wrote are bound to no row
+and do not open: sessions start again, and connected credentials, refresh tokens, jobs or remembered entries are refused
+with an error that names the option. To keep them, start once with
+`encryption: { secret, earlierValues: 'rewrite' }`, see `rewrote <n> values` in the log, then remove `earlierValues`.
 
 ## Step 5 -- SQLite Storage in Your Own Code
 

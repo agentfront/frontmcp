@@ -45,9 +45,13 @@ export function isReservedJwtClaim(key: string): boolean {
   return reservedJwtClaims.has(key);
 }
 
-/** Whether the claims of an identity provider leave its user's email unverified: anything but `email_verified: true`. */
-export function isUnverifiedEmail(claims: Readonly<Record<string, unknown>> | undefined): boolean {
+/** Whether a provider leaves its user's email unverified: it says anything but `true`, or nothing without `verifiesEmail`. */
+export function isUnverifiedEmail(
+  claims: Readonly<Record<string, unknown>> | undefined,
+  { verifiesEmail = false }: { verifiesEmail?: boolean } = {},
+): boolean {
   const verified = claims?.['email_verified'];
+  if (verified === undefined) return !verifiesEmail;
   return verified !== true && verified !== 'true';
 }
 

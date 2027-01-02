@@ -306,8 +306,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +726 and +727: the environment variables of Vercel's edge runtime (#2433), with 512 bytes to spare
   // Then +12,146 and +12,171: the operator `empty` and what a rule does with a missing value, the hosts a fetch handler
   // answers, tokens that name their server, and the sessions, skills and limits of #2458, with 512 bytes to spare
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_669_614 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_677_523 },
+  // Then +14,481 and +14,489: credentials found in an answer in each form a text writes them in (+7,770), limits on what
+  // idempotent results, streams, client data and lists of remotes take, and more events options, with 512 bytes to spare
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_684_095 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_692_012 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

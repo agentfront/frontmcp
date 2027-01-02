@@ -29,7 +29,9 @@ const sqliteAdapterOptionsSchema = z.object({
   walMode: z.boolean().optional(),
   busyTimeoutMs: z.number().int().nonnegative().optional(),
   ttlCleanupIntervalMs: z.number().int().nonnegative().optional(),
-  encryption: z.object({ secret: z.string().min(1) }).optional(),
+  encryption: z
+    .object({ secret: z.string().min(1), earlierValues: z.enum(['refuse', 'rewrite']).optional() })
+    .optional(),
 });
 
 /** The `sqlite` block of a config, validated; a mistake in it is the caller's to fix, so no fallback hides it. */

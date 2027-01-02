@@ -358,7 +358,7 @@ export class IdJagRedeemer {
         entry,
         entryKey,
         person: person
-          ? hostsPerson(person, ownIssuer?.(), claims, asserted.signIn)
+          ? hostsPerson(entry, person, ownIssuer?.(), claims, asserted.signIn)
           : providersPerson(entry, subject, claims, asserted.signIn),
         ...(asserted.actor && { actor: asserted.actor }),
         clientId: request.clientId,

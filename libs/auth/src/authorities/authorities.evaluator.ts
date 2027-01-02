@@ -290,6 +290,7 @@ function decide(
   const list = LIST_FIELDS.find((field) => path === `user.${field}` || path.startsWith(`user.${field}.`));
   const unreadable = list && unreadableList(list, ctx);
   if (unreadable) return { undecided: unreadable };
+  if (ctx.user.isEmailUnverified && EMAIL_PATHS.has(path)) return { undecided: 'nobody verified this email' };
   if (isBlocked) return { undecided: 'a value on the way to it is no object' };
   if (op !== 'empty' && isMissing(actual)) {
     // A listing has no arguments yet, so nothing equals one: the rule is asked again, with them, on each use
@@ -324,6 +325,9 @@ function isUnreadable(envelope: Record<string, unknown>, path: string): boolean 
 function describeKind(value: unknown): string {
   return Array.isArray(value) ? `list (${[...new Set(value.map(kindOf))].join(', ')})` : kindOf(value);
 }
+
+/** Where a condition reads the email of the caller's token. */
+const EMAIL_PATHS: ReadonlySet<string> = new Set(['claims.email', 'user.claims.email']);
 
 const LIST_FIELDS: readonly ListField[] = ['roles', 'permissions'];
 

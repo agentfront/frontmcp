@@ -290,6 +290,15 @@ describe('isUnverifiedEmail', () => {
     expect([true, 'true'].map((email_verified) => isUnverifiedEmail({ email_verified }))).toEqual([false, false]);
     const others = [false, 'false', undefined, null, 1, 'yes'];
     expect(others.map((email_verified) => isUnverifiedEmail({ email_verified }))).toEqual(others.map(() => true));
+  });
+
+  it('goes by `verifiesEmail` only where the provider says nothing', () => {
+    const vouching = { verifiesEmail: true };
+    expect(isUnverifiedEmail({}, vouching)).toBe(false);
+    expect(isUnverifiedEmail({}, { verifiesEmail: false })).toBe(true);
+    for (const email_verified of [false, 'false', null, 'no', 0]) {
+      expect(isUnverifiedEmail({ email_verified }, vouching)).toBe(true);
+    }
     expect(isUnverifiedEmail(undefined)).toBe(true);
   });
 });

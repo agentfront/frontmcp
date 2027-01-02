@@ -5,6 +5,7 @@
  * Supports Memory (dev), Redis (prod), and Upstash (edge + pub/sub).
  */
 
+import type { EarlierValues } from './earlier-values';
 import type { RedisClusterConfig, RedisClusterNode, RedisClusterOption } from './redis-client/types';
 
 // ============================================
@@ -706,8 +707,11 @@ export interface SqliteAdapterOptions {
   busyTimeoutMs?: number;
   /** How often expired keys are purged, in milliseconds; 0 turns the sweep off. @default 60000 */
   ttlCleanupIntervalMs?: number;
-  /** Encrypt values at rest with AES-256-GCM, from a key derived with HKDF-SHA256. */
-  encryption?: { secret: string };
+  /**
+   * Encrypt values at rest with AES-256-GCM, from a key derived with HKDF-SHA256. `earlierValues: 'rewrite'` binds the
+   * values that a version before 2.0.0 wrote to their rows when the file is opened; without it they do not open.
+   */
+  encryption?: { secret: string; earlierValues?: EarlierValues };
 }
 
 // ============================================

@@ -135,7 +135,7 @@ describe('handleWaitingFallback', () => {
     const scope = { elicitationStore, notifications: { sendNotificationToSession: jest.fn() } } as unknown as Scope;
     const logger = { info: jest.fn(), warn: jest.fn(), verbose: jest.fn(), error: jest.fn() } as never;
     const question = { elicitId: 'q-1', elicitMessage: 'Which day?', schema: {}, toolName: 'book', ttl: TTL } as never;
-    const result = handleWaitingFallback({ scope, sessionId: 'session-1', logger }, question);
+    const result = handleWaitingFallback({ scope, sessionId: 'session-1', logger }, question, 'asked-1');
     return { result, publish: (value: FallbackExecutionResult) => publish?.(value) };
   }
 
@@ -159,7 +159,17 @@ describe('handleWaitingFallback', () => {
     const { result, publish } = waitFor(async () => ({ elicitId: 'q-1', result: { status: 'accept' } }));
 
     await jest.advanceTimersByTimeAsync(TTL * 2.5);
-    publish({ success: true, result: answered } as never);
+    publish({ success: true, result: answered, questionId: 'asked-1' });
+
+    await expect(result).resolves.toBe(answered);
+  });
+
+  it('takes the outcome of its own question, and leaves that of another one with the same id', async () => {
+    const { result, publish } = waitFor(async () => null);
+
+    await jest.advanceTimersByTimeAsync(1);
+    publish({ success: true, result: { content: [] }, questionId: 'asked-0' });
+    publish({ success: true, result: answered, questionId: 'asked-1' });
 
     await expect(result).resolves.toBe(answered);
   });

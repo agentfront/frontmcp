@@ -4,6 +4,7 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import type { RawZodShape } from '../common/zod-utils';
+import { holdsSecretKey } from '../jwks/public-key-set';
 import type { TransparentAuthOptionsInterface, TransparentResourceMetadataOptions } from './interfaces';
 import {
   assertionGrantsOutsideTokenEndpointSchema,
@@ -11,6 +12,7 @@ import {
   flatRemoteProviderFields,
   issuerTenantsSchema,
   principalResolverSchema,
+  providerConfigSchema,
   publicAccessConfigSchema,
   removedIdJagSchema,
   stdioIdentitySchema,
@@ -29,6 +31,17 @@ export const transparentAuthOptionsSchema = z.object({
    * Flattened remote provider fields (provider, clientId, clientSecret, scopes, providerConfig)
    */
   ...flatRemoteProviderFields,
+
+  /**
+   * Advanced provider configuration. Its `jwks` are published at `/.well-known/jwks.json`, so they hold public keys only.
+   */
+  providerConfig: providerConfigSchema
+    .refine(({ jwks }) => !jwks?.keys.some(holdsSecretKey), {
+      path: ['jwks'],
+      message:
+        'auth.providerConfig.jwks holds a private or symmetric key; they are published, so list public keys only',
+    })
+    .optional(),
 
   /**
    * Expected token audience. If not set, the server's address: `FRONTMCP_PUBLIC_URL`, else the request's host when

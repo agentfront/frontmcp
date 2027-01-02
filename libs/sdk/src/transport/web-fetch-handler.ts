@@ -28,7 +28,7 @@ import { type CorsOptions } from '../common/types/options/http/interfaces';
 import { type MetricsOptionsInterface } from '../common/types/options/metrics';
 import { normalizeEntryPrefix, normalizeScopeBase, resolveEntryPath } from '../common/utils/path.utils';
 import { leaveRequest } from '../context/frontmcp-context-storage';
-import { PayloadTooLargeError } from '../errors';
+import { MCP_ERROR_CODES, PayloadTooLargeError } from '../errors';
 import { findStartupMisconfiguration, misconfigurationBody } from '../errors/misconfiguration';
 import { machineIdHeader } from '../ha/ha-headers';
 import { isReadyzEnabled, keepsLegacyHealthRoute } from '../health/health.routes';
@@ -38,6 +38,7 @@ import { MetricsPathConflictError } from '../metrics/metrics.errors';
 import { metricsPath, renderMetricsScrape, type MetricsHttpResult } from '../metrics/metrics.routes';
 import { type MetricsService } from '../metrics/metrics.service';
 import { type Scope } from '../scope/scope.instance';
+import { unreadCharsetMessage, unreadCharsetOf } from '../server/adapters/media-type';
 import { resolveHttpCors } from '../server/middleware/cors-env';
 import { allowedCorsOrigin } from '../server/middleware/cors-preflight';
 import { resolveSecurityHeaders } from '../server/middleware/csp.middleware';
@@ -445,6 +446,9 @@ function buildWebFetchHandler(
       return new Response(null, { status: 204, headers: corsHeaders });
     }
 
+    const unread = refuseUnreadCharset(request);
+    if (unread) return withCors(unread, corsHeaders);
+
     // Body size limit (`http.bodyLimit`) — enforced before routing, like the
     // Express body parsers, so an oversized body is never buffered.
     const limited = await enforceBodyLimit(request, bodyLimit, ctx);
@@ -608,6 +612,14 @@ const WELL_KNOWN_SEGMENT = /\/\.well-known\/[^/]+/;
  */
 function scopePathOf(pathname: string): string {
   return pathname.replace(WELL_KNOWN_SEGMENT, '') || '/';
+}
+
+/** The 415 of the Node hosts to a JSON or form body in a charset other than UTF-8; undefined for any other request. */
+function refuseUnreadCharset(request: Request): Response | undefined {
+  const charset = request.body ? unreadCharsetOf(request.headers.get('content-type') ?? '') : undefined;
+  if (charset === undefined) return undefined;
+  const error = { code: MCP_ERROR_CODES.INVALID_REQUEST, message: unreadCharsetMessage(charset) };
+  return Response.json({ jsonrpc: '2.0', id: null, error }, { status: 415 });
 }
 
 function payloadTooLarge(limit: number, length?: number): Response {
@@ -796,13 +808,14 @@ async function toServerRequest(
   // proxy's X-Forwarded-Host with FRONTMCP_TRUST_PROXY).
   headers['host'] = url.host;
 
-  const query: Record<string, string | string[]> = {};
+  const parameters = new Map<string, string | string[]>();
   url.searchParams.forEach((v, k) => {
-    const existing = query[k];
-    if (existing === undefined) query[k] = v;
+    const existing = parameters.get(k);
+    if (existing === undefined) parameters.set(k, v);
     else if (Array.isArray(existing)) existing.push(v);
-    else query[k] = [existing, v];
+    else parameters.set(k, [existing, v]);
   });
+  const query: Record<string, string | string[]> = Object.fromEntries(parameters);
 
   const method = request.method.toUpperCase() as HttpMethod;
   const hasBody = method !== 'GET' && method !== 'HEAD';

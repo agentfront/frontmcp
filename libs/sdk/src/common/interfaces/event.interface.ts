@@ -172,9 +172,10 @@ export abstract class EventContext<In = Record<string, unknown>, Payload = Recor
   ): MaybePromise<EventOccurrenceOf<Payload>>;
 
   /**
-   * The events since `cursor`, for an upstream that can replay. A `null` cursor asks for the current position. The
-   * server names the `subscription` it reads for in every delivery mode; only code that calls `check()` itself may
-   * leave it out.
+   * The events since `cursor`, for an upstream that can replay. A `null` cursor asks for the current position. It may
+   * be asked again from the same cursor, and then answers the same events. An answer is kept whole until its client
+   * took it: where events are large, answer fewer than `limits.maxEvents`, with `hasMore`. The server names the
+   * `subscription` it reads for in every delivery mode; only code that calls `check()` itself may leave it out.
    */
   check?(
     args: In,

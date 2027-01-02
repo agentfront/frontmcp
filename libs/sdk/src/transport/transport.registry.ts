@@ -1256,10 +1256,10 @@ export class TransportService {
     const defaultTtlMs = this.getDefaultTtlMs();
 
     const releasePlace = RELAYABLE_TYPES.has(type) ? await this.reserveSessionPlace(holder) : undefined;
-    let transporter: LocalTransporter;
+    let transporter: LocalTransporter | undefined;
     try {
       transporter = await this.newLocalTransporter(key, res, () =>
-        this.onSessionTransportDisposed(key, sessionId, sessionStore),
+        this.onSessionTransportDisposed(key, sessionId, sessionStore, transporter?.hasBegun ?? false),
       );
       await transporter.ready();
       this.insertLocal(key, transporter, holder);
@@ -1308,7 +1308,12 @@ export class TransportService {
   }
 
   /** A session transport went away: forget it, and its bus entry and stored record unless another node owns them now. */
-  private onSessionTransportDisposed(key: TransportKey, sessionId: string, sessionStore?: SessionStore): void {
+  private onSessionTransportDisposed(
+    key: TransportKey,
+    sessionId: string,
+    sessionStore?: SessionStore,
+    hasBegun = true,
+  ): void {
     key.sessionId = sessionId;
     this.evictLocal(key);
     if (this.distributed && this.bus) {
@@ -1318,6 +1323,9 @@ export class TransportService {
       // A store that refuses is logged there, and asked again
       this.unremovedSessions.remove(sessionStore, sessionId).catch(() => void 0);
     }
+    // However its transport went, the session ended, unless another node has it or another transport here serves it
+    if (this.destroyed || this.relinquishing.has(sessionId) || this.localSessionIds.has(sessionId)) return;
+    this.scope.notifications.terminateSession(sessionId, { inTurn: true, hasBegun });
   }
 
   async destroyTransporter(type: TransportType, token: string, sessionId: string, reason?: string): Promise<void> {

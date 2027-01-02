@@ -17,6 +17,13 @@ describe('rewriteImports', () => {
     );
   });
 
+  it('resolves a package of any name, `constructor` included, as one that is not registered', () => {
+    for (const name of ['constructor', 'valueOf', 'some-package']) {
+      const { code } = rewriteImports(`import x from '${name}';`, { overrides });
+      expect(code).toMatch(new RegExp(`^import x from 'https://esm\\.sh/${name}`));
+    }
+  });
+
   it('leaves a 20,000-space export with no from as it is', () => {
     const tail = `export${' '.repeat(20_000)}x;`;
     const source = `import React from 'react';\n${tail}`;

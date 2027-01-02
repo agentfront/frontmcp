@@ -84,6 +84,12 @@ export interface AgentToolCall {
    * Arguments to pass to the tool.
    */
   arguments: Record<string, unknown>;
+
+  /**
+   * Why the arguments could not be read, when the model's text for them was no JSON object or the reply was cut off in
+   * this call. `arguments` is empty then. The agent loop doesn't run such a call: the model is told that it failed.
+   */
+  argumentsError?: string;
 }
 
 /**

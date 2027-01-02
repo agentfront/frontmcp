@@ -30,6 +30,24 @@ function createEngine(
 }
 
 describe('AuthoritiesEngine', () => {
+  it('grants a rule on a verified email to a token that says so, and to no other', async () => {
+    const rule: AuthoritiesPolicyMetadata = {
+      attributes: {
+        conditions: [
+          { path: 'claims.email', op: 'endsWith', value: '@acme.com' },
+          { path: 'claims.email_verified', op: 'eq', value: true },
+        ],
+      },
+    };
+    const isGranted = async (claims: Record<string, unknown>) => {
+      const user = { sub: 'user-1', roles: [], permissions: [], claims: { email: 'dana@acme.com', ...claims } };
+      return (await createEngine().evaluate(rule, createCtx({ user }))).granted;
+    };
+    expect(await isGranted({ email_verified: true })).toBe(true);
+    expect(await isGranted({ email_verified: false })).toBe(false);
+    expect(await isGranted({})).toBe(false);
+  });
+
   // =============================================
   // Profile Resolution
   // =============================================

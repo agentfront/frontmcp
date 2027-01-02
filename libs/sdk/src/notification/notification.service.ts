@@ -458,6 +458,15 @@ export const MAX_CALLER_RECHECKS = 3;
 /** The most resource URIs one session, or one `subscriptions/listen` request, subscribes to at once. */
 export const MAX_RESOURCE_SUBSCRIPTIONS = 1000;
 
+/** The longest URI a client subscribes to, in characters. */
+export const MAX_SUBSCRIBED_URI_LENGTH = 4096;
+
+/** Refuse a URI that is too long to keep as a subscription. */
+export function assertSubscribableUri(uri: string): void {
+  if (uri.length <= MAX_SUBSCRIBED_URI_LENGTH) return;
+  throw new InvalidInputError(`A subscribed resource URI has at most ${MAX_SUBSCRIBED_URI_LENGTH} characters`);
+}
+
 /** Whether two callers a session kept name the same caller with the same claims: a request keeps a new copy. */
 export function isSameCaller(left: SessionCaller | undefined, right: SessionCaller | undefined): boolean {
   return left === right || JSON.stringify(left) === JSON.stringify(right);
@@ -549,6 +558,9 @@ export interface RegisteredServer {
   inherited?: Omit<SessionConnection, 'registered'> & { client?: boolean; ownChannels?: boolean };
 }
 
+/** How many sessions the server released run their `onSessionEnd()` hooks at a time. */
+const SESSION_END_TURNS = 10;
+
 /**
  * NotificationService manages server→client notifications per MCP 2025-11-25 spec.
  *
@@ -596,6 +608,12 @@ export class NotificationService {
   private terminationCount = 0;
   /** The `onSessionEnd()` runs still going, by session id: a DELETE waits for its own before it answers. */
   private readonly sessionEndRuns = new Map<string, Promise<void>>();
+
+  /** The last run of each place, for sessions whose hooks run in turn. */
+  private readonly sessionEndTurns: Promise<void>[] = Array.from({ length: SESSION_END_TURNS }, () =>
+    Promise.resolve(),
+  );
+  private nextSessionEndTurn = 0;
   /** Maximum number of terminated sessions to track before eviction */
   private static readonly MAX_TERMINATED_SESSIONS = 10000;
   /** Carries changes to the streams that are open in other places; undefined where this server has them all. */
@@ -779,6 +797,13 @@ export class NotificationService {
     this.takeConnection(sessionId, server)?.registered.left?.abort();
   }
 
+  /** End a session no connection has any more, and wait for what `onSessionEnd()` releases. */
+  async endLeftSession(sessionId: string, options: { hasBegun?: boolean } = {}): Promise<void> {
+    if (this.servers.has(sessionId)) return;
+    this.terminateSession(sessionId, options);
+    await this.sessionEndSettled(sessionId);
+  }
+
   /** Register a connection for its session, or let it wait while another one has the session. */
   private placeConnection(connection: SessionConnection): void {
     if (this.servers.has(connection.registered.sessionId)) this.waitingConnections.push(connection);
@@ -864,18 +889,22 @@ export class NotificationService {
   }
 
   /**
-   * Terminate a session. This adds the session ID to the terminated set,
-   * preventing further use of this session ID. This is called during DELETE
-   * session handling per MCP 2025-11-25 spec.
+   * End a session: release what is kept for it, and add its ID to the terminated set, preventing further use of this
+   * session ID. Every end of a session comes here: its client's DELETE, the close of its legacy SSE stream or of its
+   * in-process connection, its release when idle, expired or making room for another, and its end on another instance.
+   * The providers' `onSessionEnd()` hooks run once, however many of these come together.
    *
    * Note: For stateless sessions (encrypted JWTs), the session ID cannot be
    * truly "invalidated" cryptographically, but we track it in memory to reject
    * future requests with this session ID on this server instance.
    *
    * @param sessionId - The session ID to terminate
+   * @param options.inTurn - Run the hooks a few sessions at a time: nobody waits for them, and many sessions may end at once
+   * @param options.hasBegun - `false` for a session that was never initialized and got no other request: no hook runs
    * @returns true if the session was registered and is now terminated
    */
-  terminateSession(sessionId: string): boolean {
+  terminateSession(sessionId: string, options: { inTurn?: boolean; hasBegun?: boolean } = {}): boolean {
+    const hasEnded = this.terminatedSessions.has(sessionId);
     // First unregister the server (cleans up subscriptions, log levels, etc.), and each connection that has it next
     let wasRegistered = false;
     while (this.unregisterServer(sessionId)) wasRegistered = true;
@@ -888,11 +917,11 @@ export class NotificationService {
       this.logger.warn(`Failed to forget the skill session of ${sessionId.slice(0, 20)}...: ${String(error)}`);
     });
     this.scope.mcpClientService?.endClientSession(sessionId);
-    this.runSessionEndHooks(sessionId);
+    if (!hasEnded && options.hasBegun !== false) this.runSessionEndHooks(sessionId, options.inTurn === true);
 
     // Add to terminated sessions set (even if not registered, to handle edge cases)
     // Implement LRU-style eviction to prevent unbounded memory growth
-    if (this.terminatedSessions.size >= this.maxTerminatedSessions) {
+    if (!hasEnded && this.terminatedSessions.size >= this.maxTerminatedSessions) {
       // Remove the oldest entry (first item in Set maintains insertion order)
       const oldest = this.terminatedSessions.values().next().value;
       if (oldest) {
@@ -903,7 +932,7 @@ export class NotificationService {
       }
     }
     this.terminatedSessions.add(sessionId);
-    this.terminationEpochs.set(sessionId, ++this.terminationCount);
+    if (!hasEnded) this.terminationEpochs.set(sessionId, ++this.terminationCount);
     this.logger.verbose(
       `Terminated session: ${sessionId.slice(0, 20)}... (total terminated: ${this.terminatedSessions.size})`,
     );
@@ -915,9 +944,10 @@ export class NotificationService {
    * Run the providers' `onSessionEnd()` hooks for a session that ended, and keep the run until it settles so a DELETE can
    * wait for it ({@link sessionEndSettled}). The hooks log their own failures.
    */
-  private runSessionEndHooks(sessionId: string): void {
-    const previous = this.sessionEndRuns.get(sessionId) ?? Promise.resolve();
-    const run = previous
+  private runSessionEndHooks(sessionId: string, inTurn: boolean): void {
+    const turn = this.nextSessionEndTurn++ % this.sessionEndTurns.length;
+    const earlier = [this.sessionEndRuns.get(sessionId), inTurn ? this.sessionEndTurns[turn] : undefined];
+    const run = Promise.all(earlier)
       .then(() => this.scope.providers.runSessionEndHooks?.(sessionId, this.logger))
       .catch((error: unknown) => {
         this.logger.warn(`Failed to run the session-end hooks of ${sessionId.slice(0, 20)}...: ${String(error)}`);
@@ -926,6 +956,7 @@ export class NotificationService {
         if (this.sessionEndRuns.get(sessionId) === run) this.sessionEndRuns.delete(sessionId);
       });
     this.sessionEndRuns.set(sessionId, run);
+    if (inTurn) this.sessionEndTurns[turn] = run;
   }
 
   /** Resolves once the `onSessionEnd()` hooks started for a session have run; at once when none is running. */
@@ -1136,9 +1167,11 @@ export class NotificationService {
    * @param platformEnv - The subscribing request's platform bindings, which each update's access check runs with
    * @param server - The connection the client subscribes on, when another one may have the session (in process)
    * @returns true if this is a new subscription, false if already subscribed
-   * @throws InvalidInputError when the session already holds {@link MAX_RESOURCE_SUBSCRIPTIONS} other subscriptions
+   * @throws InvalidInputError when the session already holds {@link MAX_RESOURCE_SUBSCRIPTIONS} other subscriptions, or
+   *   the URI is longer than {@link MAX_SUBSCRIBED_URI_LENGTH}
    */
   subscribeResource(sessionId: string, uri: string, platformEnv?: unknown, server?: McpServer): boolean {
+    assertSubscribableUri(uri);
     const registered = this.registeredFor(sessionId, server);
     const held = registered?.resourceUris;
     if (held && held.size >= MAX_RESOURCE_SUBSCRIPTIONS && !held.has(uri)) {
@@ -1955,17 +1988,19 @@ export class NotificationService {
     method: McpNotificationMethod,
     params?: Record<string, unknown>,
   ): void {
-    try {
-      // MCP SDK's server.notification() sends a JSON-RPC notification
-      server.notification({ method, params: params ?? {} });
-      this.logger.verbose(`Sent ${method} to session ${sessionId.slice(0, 20)}...`);
-    } catch (error) {
-      // Connection may have closed; log and continue
+    const logFailure = (error: unknown): void =>
       this.logger.warn(
         `Failed to send notification ${method} to session ${sessionId.slice(0, 20)}...: ${
           error instanceof Error ? error.message : 'Unknown error'
         }`,
       );
+    try {
+      // MCP SDK's server.notification() sends a JSON-RPC notification
+      Promise.resolve(server.notification({ method, params: params ?? {} })).catch(logFailure);
+      this.logger.verbose(`Sent ${method} to session ${sessionId.slice(0, 20)}...`);
+    } catch (error) {
+      // Connection may have closed; log and continue
+      logFailure(error);
       // The connection is dead: another one that waits for the session has it from then on
       this.leaveSession(sessionId, server);
     }

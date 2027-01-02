@@ -14,6 +14,7 @@ import { AuthFlowError } from '../errors/auth-internal.errors';
 import type { UserStoreOwner } from '../utils/user-store-owner';
 import { AuthorizationRowNames, type AuthorizationKeyHashSecret } from './authorization-row-names';
 import { grantEndsAt, grantTimesAt, grantTimesOf, type GrantTimes } from './grant-times';
+import { RefreshTokenProof } from './refresh-token-proof';
 
 /**
  * PKCE challenge data
@@ -488,7 +489,7 @@ export function generateRefreshTokenValue(): string {
 
 const FAMILY_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** The family a refresh token's value names (`<familyId>.<secret>`), whatever its row says or whether it has one. */
+/** The family a refresh token's value names (`<familyId>.<secret>`): any text before a dot, issued or not. */
 export function familyOfRefreshToken(token: string): string | undefined {
   const dot = token.indexOf('.');
   const familyId = dot > 0 ? token.slice(0, dot) : undefined;
@@ -574,13 +575,13 @@ export function buildPendingRecord(params: CreatePendingRecordParams): PendingAu
 
 /** Keeps `csrfToken` on a pending sign-in, for the callback to ask for; a token the record already has stays. */
 export async function keepAuthUiCsrf(
-  store: Pick<AuthorizationStore, 'storePendingAuthorization'>,
+  store: Pick<AuthorizationStore, 'updatePendingAuthorization'>,
   pending: PendingAuthorizationRecord,
   csrfToken: string,
 ): Promise<void> {
   if (pending.authUiCsrf) return;
   pending.authUiCsrf = csrfToken;
-  await store.storePendingAuthorization(pending);
+  await store.updatePendingAuthorization(pending);
 }
 
 /**
@@ -645,12 +646,29 @@ export function isRotatableRefreshToken(record: RefreshTokenRecord | null | unde
 }
 
 /**
- * The family to end for a refresh token a request found no longer live when it first read it: a replaced or revoked
- * one's, or, once its row is gone, the one its value names. Undefined for a token only expired.
+ * The family to end for a refresh token that `clientId` presents and a request found no longer live when it first read
+ * it: a replaced or revoked one's, or, once its row is gone, the one its value names, when its proof says that it was
+ * issued to this client. Undefined for a token only expired, for another client's, and for a value never issued.
  */
-export function reusedRefreshTokenFamily(record: RefreshTokenRecord | null, token: string): string | undefined {
-  if (!record) return familyOfRefreshToken(token);
-  return record.revoked ? record.familyId : undefined;
+export function reusedRefreshTokenFamily(
+  record: RefreshTokenRecord | null,
+  token: string,
+  clientId: string,
+  proof: RefreshTokenProof,
+): string | undefined {
+  if (!record) return proof.isIssued(token, clientId) ? familyOfRefreshToken(token) : undefined;
+  return record.revoked && record.clientId === clientId ? record.familyId : undefined;
+}
+
+/**
+ * The record a store keeps of a refresh token that another one replaces. One without the store's proof, as an earlier
+ * version issued it, is known by its record only, which is therefore kept until the grant ends.
+ */
+export function replacedRefreshToken(record: RefreshTokenRecord, proof: RefreshTokenProof): RefreshTokenRecord {
+  const expiresAt = proof.isIssued(record.token, record.clientId)
+    ? record.expiresAt
+    : grantEndsAt(grantTimesOf(record).startedAt);
+  return { ...record, revoked: true, rotatedAt: Date.now(), expiresAt };
 }
 
 /** The error a store throws when a token request redeems a code that another request already redeemed. */
@@ -698,7 +716,10 @@ export interface AuthorizationStore {
   // Pending authorization operations
   storePendingAuthorization(record: PendingAuthorizationRecord): Promise<void>;
   getPendingAuthorization(id: string): Promise<PendingAuthorizationRecord | null>;
-  deletePendingAuthorization(id: string): Promise<void>;
+  /** Keeps a changed record while the store still has it: a sign-in that was claimed or has expired stays gone. */
+  updatePendingAuthorization(record: PendingAuthorizationRecord): Promise<void>;
+  /** Deletes a record; true only for the call that removed it, so of concurrent submissions one claims the sign-in. */
+  deletePendingAuthorization(id: string): Promise<boolean>;
 
   // Refresh token operations
   storeRefreshToken(record: RefreshTokenRecord): Promise<void>;
@@ -709,10 +730,11 @@ export interface AuthorizationStore {
   /** Revokes every refresh token of the family `familyId` (see `RefreshTokenRecord.familyId`). */
   revokeRefreshTokenFamily(familyId: string): Promise<void>;
   /**
-   * Revokes the family of `token`, which the request found replaced or revoked, or gone, when it first read it (see
-   * {@link reusedRefreshTokenFamily}). A request that read it live and lost its rotation to another calls nothing.
+   * Revokes the family of `token`, which the request of `clientId` found replaced or revoked, or gone, when it first
+   * read it (see {@link reusedRefreshTokenFamily}). A token that this client never had changes nothing. A request that
+   * read it live and lost its rotation to another calls nothing.
    */
-  revokeReusedRefreshToken(token: string): Promise<void>;
+  revokeReusedRefreshToken(token: string, clientId: string): Promise<void>;
   /**
    * Revokes `oldToken` and stores `newRecord` in its place, in the grant of `oldToken` (see {@link continueGrant}).
    * Throws when `oldToken` is missing, expired or already revoked, or its family was, so of two concurrent rotations
@@ -767,6 +789,7 @@ export class InMemoryAuthorizationStore implements AuthorizationStore {
   private refreshTokens = new Map<string, RefreshTokenRecord>();
   /** Revoked refresh token families, until every token they held has expired. */
   private revokedFamilies = new Map<string, number>();
+  private readonly tokenProof = new RefreshTokenProof();
   private cleanupTimer?: ReturnType<typeof setInterval>;
 
   constructor() {
@@ -839,8 +862,12 @@ export class InMemoryAuthorizationStore implements AuthorizationStore {
     return record;
   }
 
-  async deletePendingAuthorization(id: string): Promise<void> {
-    this.pending.delete(id);
+  async updatePendingAuthorization(record: PendingAuthorizationRecord): Promise<void> {
+    if (this.pending.has(record.id)) this.pending.set(record.id, record);
+  }
+
+  async deletePendingAuthorization(id: string): Promise<boolean> {
+    return this.pending.delete(id);
   }
 
   async storeRefreshToken(record: RefreshTokenRecord): Promise<void> {
@@ -871,8 +898,9 @@ export class InMemoryAuthorizationStore implements AuthorizationStore {
     this.revokedFamilies.set(familyId, Date.now() + REFRESH_TOKEN_TTL_MS);
   }
 
-  async revokeReusedRefreshToken(token: string): Promise<void> {
-    const familyId = reusedRefreshTokenFamily(this.refreshTokens.get(token) ?? null, token);
+  async revokeReusedRefreshToken(token: string, clientId: string): Promise<void> {
+    const record = this.refreshTokens.get(token) ?? null;
+    const familyId = reusedRefreshTokenFamily(record, token, clientId, this.tokenProof);
     if (familyId) await this.revokeRefreshTokenFamily(familyId);
   }
 
@@ -937,7 +965,8 @@ export class InMemoryAuthorizationStore implements AuthorizationStore {
    * Create a refresh token record with defaults.
    */
   createRefreshTokenRecord(params: CreateRefreshTokenRecordParams): RefreshTokenRecord {
-    return buildRefreshTokenRecord(params);
+    const record = buildRefreshTokenRecord(params);
+    return { ...record, token: this.tokenProof.addTo(record.token, record.clientId) };
   }
 }
 
@@ -1000,6 +1029,7 @@ export interface RedisAuthorizationStoreOptions {
  */
 export class RedisAuthorizationStore implements AuthorizationStore {
   private readonly rowNames: AuthorizationRowNames;
+  private readonly tokenProof: RefreshTokenProof;
 
   constructor(
     private readonly redis: any,
@@ -1007,6 +1037,7 @@ export class RedisAuthorizationStore implements AuthorizationStore {
     options: RedisAuthorizationStoreOptions = {},
   ) {
     this.rowNames = new AuthorizationRowNames(options.keyHashSecret);
+    this.tokenProof = new RefreshTokenProof(options.keyHashSecret, undefined, 'RedisAuthorizationStore');
   }
 
   /** The row of `id`: named by the keyed hash of `id`. */
@@ -1026,9 +1057,10 @@ export class RedisAuthorizationStore implements AuthorizationStore {
     type: AuthorizationRowType,
     id: string,
     record: T,
+    ...condition: 'XX'[]
   ): Promise<void> {
     const ttl = Math.max(Math.ceil((record.expiresAt - Date.now()) / 1000), 1);
-    await this.redis.set(this.key(type, id), authorizationRowValue(type, record), 'EX', ttl);
+    await this.redis.set(this.key(type, id), authorizationRowValue(type, record), 'EX', ttl, ...condition);
   }
 
   private async isFamilyRevoked(familyId: string | undefined): Promise<boolean> {
@@ -1052,7 +1084,8 @@ export class RedisAuthorizationStore implements AuthorizationStore {
   }
 
   createRefreshTokenRecord(params: CreateRefreshTokenRecordParams): RefreshTokenRecord {
-    return buildRefreshTokenRecord(params);
+    const record = buildRefreshTokenRecord(params);
+    return { ...record, token: this.tokenProof.addTo(record.token, record.clientId) };
   }
 
   async storeAuthorizationCode(record: AuthorizationCodeRecord): Promise<void> {
@@ -1090,8 +1123,12 @@ export class RedisAuthorizationStore implements AuthorizationStore {
     return this.read<PendingAuthorizationRecord>('pending', id);
   }
 
-  async deletePendingAuthorization(id: string): Promise<void> {
-    await this.redis.del(this.key('pending', id));
+  async updatePendingAuthorization(record: PendingAuthorizationRecord): Promise<void> {
+    await this.write('pending', record.id, record, 'XX');
+  }
+
+  async deletePendingAuthorization(id: string): Promise<boolean> {
+    return (await this.redis.del(this.key('pending', id))) === 1;
   }
 
   async storeRefreshToken(record: RefreshTokenRecord): Promise<void> {
@@ -1115,8 +1152,9 @@ export class RedisAuthorizationStore implements AuthorizationStore {
     await this.redis.set(this.familyKey(familyId), 'revoked', 'EX', REVOKED_FAMILY_TTL_SECONDS);
   }
 
-  async revokeReusedRefreshToken(token: string): Promise<void> {
-    const familyId = reusedRefreshTokenFamily(await this.read<RefreshTokenRecord>('refresh', token), token);
+  async revokeReusedRefreshToken(token: string, clientId: string): Promise<void> {
+    const record = await this.read<RefreshTokenRecord>('refresh', token);
+    const familyId = reusedRefreshTokenFamily(record, token, clientId, this.tokenProof);
     if (familyId) await this.revokeRefreshTokenFamily(familyId);
   }
 
@@ -1126,11 +1164,9 @@ export class RedisAuthorizationStore implements AuthorizationStore {
     if (!isRotatableRefreshToken(current) || (await this.isFamilyRevoked(current.familyId))) {
       throw refreshTokenRedeemedError();
     }
-    const claimed = await this.claim<RefreshTokenRecord>('refresh', oldToken, isRotatableRefreshToken, (record) => ({
-      ...record,
-      revoked: true,
-      rotatedAt: Date.now(),
-    }));
+    const claimed = await this.claim<RefreshTokenRecord>('refresh', oldToken, isRotatableRefreshToken, (record) =>
+      replacedRefreshToken(record, this.tokenProof),
+    );
     if (!claimed || (await this.isFamilySeenRevoked(claimed.familyId))) throw refreshTokenRedeemedError();
     continueGrant(claimed, newRecord);
     await this.storeRefreshToken(newRecord);

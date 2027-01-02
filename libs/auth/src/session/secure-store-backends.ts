@@ -16,8 +16,10 @@
 
 import {
   base64urlEncode,
+  EarlierValuesPolicy,
   randomBytes,
   StorageNotSupportedError,
+  type EarlierValues,
   type SetOptions,
   type StorageAdapter,
 } from '@frontmcp/utils';
@@ -29,8 +31,13 @@ import { VaultEncryption, type EncryptedData } from './vault-encryption';
 /** Default key prefix for all secure-store keys. */
 const DEFAULT_KEY_PREFIX = 'mcp:secret:';
 
+/** The mark of a record whose key is derived from the place it is stored in. */
+const BOUND_RECORD_VERSION = 2;
+
 /** Internal: the encrypted record stored per secret. */
 interface EncryptedSecretRecord {
+  /** 2 when the record opens under its storage key only; absent on a record written before 2.0.0. */
+  v?: typeof BOUND_RECORD_VERSION;
   /** AES-256-GCM envelope of the plaintext value. */
   enc: EncryptedData;
 }
@@ -51,9 +58,16 @@ export interface EncryptedStorageSecureStoreBackendOptions {
   keyPrefix?: string;
   /**
    * A prefix earlier values are under: one is read while its key has none under `keyPrefix`, and was neither set nor
-   * deleted there since. It is never written or deleted.
+   * deleted there since. It is never deleted, and written only to bind it to its name (`earlierValues`).
    */
   earlierKeyPrefix?: string;
+  /**
+   * What to do with a secret that a version before 2.0.0 wrote, which is not bound to its name: `'refuse'` reads it as
+   * missing, `'rewrite'` opens it and stores it again bound to its name, when it is read. Set `'rewrite'` for the time
+   * after an upgrade only.
+   * @default 'refuse'
+   */
+  earlierValues?: EarlierValues;
   /** Scoped logger. @default noop */
   logger?: AuthLogger;
 }
@@ -68,8 +82,8 @@ export interface EncryptedStorageSecureStoreBackendOptions {
  * - `secret:data:<namespace>:<key>` → encrypted {@link EncryptedSecretRecord}.
  * - `secret:left:<namespace>:<key>` → the value under `earlierKeyPrefix` no longer counts.
  *
- * The per-namespace AES key is derived (and cached) from the namespace + pepper,
- * so a value written under one namespace cannot be decrypted under another.
+ * The AES key of a value is derived from the namespace, the storage key and the pepper, so a value opens only under the
+ * namespace and the name it was set under.
  */
 export class EncryptedStorageSecureStoreBackend implements SecureStoreBackend {
   private readonly storage: StorageAdapter;
@@ -77,18 +91,24 @@ export class EncryptedStorageSecureStoreBackend implements SecureStoreBackend {
   private readonly keyPrefix: string;
   private readonly earlierKeyPrefix: string | undefined;
   private readonly logger: AuthLogger;
-  /** Cache of derived AES keys, keyed by namespace. */
-  private readonly keyCache = new Map<string, Promise<Uint8Array>>();
+  /** Opens the records of earlier versions, whose key is derived from the namespace alone. */
+  private readonly earlierEncryption: VaultEncryption;
+  private readonly earlierValues: EarlierValuesPolicy;
 
   constructor(options: EncryptedStorageSecureStoreBackendOptions) {
     this.storage = options.storage;
     this.keyPrefix = options.keyPrefix ?? DEFAULT_KEY_PREFIX;
     this.earlierKeyPrefix = options.earlierKeyPrefix;
     this.logger = options.logger ?? noopAuthLogger;
-    this.encryption = new VaultEncryption({
-      pepper: options.pepper?.trim() ? options.pepper : base64urlEncode(randomBytes(32)),
-      hkdfInfo: 'frontmcp-secure-store-v1',
-    });
+    const pepper = options.pepper?.trim() ? options.pepper : base64urlEncode(randomBytes(32));
+    this.encryption = new VaultEncryption({ pepper, hkdfInfo: 'frontmcp-secure-store-v2' });
+    this.earlierEncryption = new VaultEncryption({ pepper, hkdfInfo: 'frontmcp-secure-store-v1' });
+    this.earlierValues = new EarlierValuesPolicy(
+      'SecureStore',
+      'secureStore.encryption.earlierValues',
+      options.earlierValues,
+      this.logger,
+    );
   }
 
   // ============================================
@@ -110,19 +130,32 @@ export class EncryptedStorageSecureStoreBackend implements SecureStoreBackend {
     return `${this.keyPrefix}left:${namespace}:${key}`;
   }
 
-  /**
-   * Derive (and cache) the AES-256 key for a namespace. The namespace acts as
-   * the HKDF salt material, so values are cryptographically isolated per scope.
-   */
-  private deriveKey(namespace: string): Promise<Uint8Array> {
-    const cached = this.keyCache.get(namespace);
-    if (cached) return cached;
-    // Map the namespace onto VaultEncryption's claim slots: jti/vaultKey/sub all
-    // carry the namespace, iat fixed at 0 so the derived key is stable for the
-    // same (namespace, pepper) within and across processes.
-    const promise = this.encryption.deriveKey({ jti: namespace, vaultKey: namespace, sub: namespace, iat: 0 });
-    this.keyCache.set(namespace, promise);
-    return promise;
+  /** The AES-256 key of the one value of `namespace` that is stored under `storageKey`. */
+  private deriveKey(namespace: string, storageKey: string): Promise<Uint8Array> {
+    return this.encryption.deriveKey({ jti: JSON.stringify([namespace, storageKey]), sub: '', iat: 0 });
+  }
+
+  private async seal(namespace: string, storageKey: string, value: string): Promise<string> {
+    const enc = await this.encryption.encrypt(value, await this.deriveKey(namespace, storageKey));
+    const record: EncryptedSecretRecord = { v: BOUND_RECORD_VERSION, enc };
+    return JSON.stringify(record);
+  }
+
+  /** The value of a record read from `storageKey`; null for one of an earlier version while those are refused. */
+  private async open(namespace: string, storageKey: string, raw: string): Promise<string | null> {
+    const record = JSON.parse(raw) as EncryptedSecretRecord;
+    if (record.v === BOUND_RECORD_VERSION) {
+      return this.encryption.decrypt(record.enc, await this.deriveKey(namespace, storageKey));
+    }
+    if (!this.earlierValues.rewrites) {
+      this.earlierValues.warnOfRefusal();
+      return null;
+    }
+    const key = await this.earlierEncryption.deriveKey({ jti: namespace, vaultKey: namespace, sub: namespace, iat: 0 });
+    const value = await this.earlierEncryption.decrypt(record.enc, key);
+    const bound = await this.seal(namespace, storageKey, value);
+    await this.earlierValues.rewrite(this.storage, storageKey, raw, bound);
+    return value;
   }
 
   private setOpts(ttlMs?: number): SetOptions | undefined {
@@ -134,12 +167,10 @@ export class EncryptedStorageSecureStoreBackend implements SecureStoreBackend {
   // ============================================
 
   async get(namespace: string, key: string): Promise<string | null> {
-    const raw = await this.readRecord(namespace, key);
-    if (!raw) return null;
+    const record = await this.readRecord(namespace, key);
+    if (!record) return null;
     try {
-      const record = JSON.parse(raw) as EncryptedSecretRecord;
-      const aesKey = await this.deriveKey(namespace);
-      return await this.encryption.decrypt(record.enc, aesKey);
+      return await this.open(namespace, record.storageKey, record.raw);
     } catch (err) {
       // Wrong key (different pepper) or corrupted/tampered data — fail closed.
       this.logger.warn(`SecureStore: failed to read secret "${key}": ${errMsg(err)}`);
@@ -148,11 +179,9 @@ export class EncryptedStorageSecureStoreBackend implements SecureStoreBackend {
   }
 
   async set(namespace: string, key: string, value: string, ttlMs?: number): Promise<void> {
-    const aesKey = await this.deriveKey(namespace);
-    const enc = await this.encryption.encrypt(value, aesKey);
-    const record: EncryptedSecretRecord = { enc };
+    const dataKey = this.dataKey(namespace, key);
     const opts = this.setOpts(ttlMs);
-    await this.storage.set(this.dataKey(namespace, key), JSON.stringify(record), opts);
+    await this.storage.set(dataKey, await this.seal(namespace, dataKey, value), opts);
     await this.addKeyToSet(namespace, key, opts);
     await this.leaveEarlier(namespace, key);
   }
@@ -177,12 +206,21 @@ export class EncryptedStorageSecureStoreBackend implements SecureStoreBackend {
   // Values under the earlier prefix
   // ============================================
 
-  private async readRecord(namespace: string, key: string): Promise<string | null> {
+  /** The stored record of `key`, and the storage key it was read from. */
+  private async readRecord(namespace: string, key: string): Promise<{ storageKey: string; raw: string } | null> {
     const dataKey = this.dataKey(namespace, key);
-    const raw = await this.storage.get(dataKey);
-    if (raw !== null || this.earlierKeyPrefix === undefined) return raw;
+    const current = async () => {
+      const raw = await this.storage.get(dataKey);
+      return raw === null ? null : { storageKey: dataKey, raw };
+    };
+    const record = await current();
+    if (record || this.earlierKeyPrefix === undefined) return record;
+    const earlier = await this.readEarlier(namespace, key);
+    if (earlier !== null) {
+      return { storageKey: this.dataKey(namespace, key, this.earlierKeyPrefix), raw: earlier };
+    }
     // A value set since the first read left the earlier one behind
-    return (await this.readEarlier(namespace, key)) ?? (await this.storage.get(dataKey));
+    return current();
   }
 
   private async listEarlier(namespace: string): Promise<string[]> {

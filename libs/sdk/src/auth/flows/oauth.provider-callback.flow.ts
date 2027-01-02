@@ -181,6 +181,9 @@ const PROTOCOL_CLAIMS = new Set([
   'sid',
 ]);
 
+/** The query parameters of an authorization response this flow reads. */
+const CALLBACK_PARAMETERS = ['code', 'error', 'error_description', 'state', 'iss'] as const;
+
 let droppedProviderClaimsNoted = false;
 
 /**
@@ -245,6 +248,17 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
 
     // Extract provider ID from URL params
     const providerId = request.params?.['providerId'] as string | undefined;
+
+    // RFC 6749, section 3.1: no parameter is sent more than once. A query parser makes a list of a repeated one, and may
+    // make an object of `state[a]=b`
+    const query: Record<string, unknown> = request.query;
+    const structured = CALLBACK_PARAMETERS.find((name) => query[name] !== undefined && typeof query[name] !== 'string');
+    if (structured) {
+      this.logger.warn(`Provider callback whose '${structured}' parameter is not a single value; refused`);
+      const description = `The parameter '${structured}' is not a single value.`;
+      this.respond(this.htmlPage(this.renderErrorPage('invalid_request', description), 400));
+      return;
+    }
 
     // Extract OAuth callback params from query
     const code = request.query['code'] as string | undefined;
@@ -730,7 +744,8 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
           }
         }
         const { email } = session.userInfo;
-        if (email && email !== namedEmail && isUnverifiedEmail(userInfo.claims)) {
+        const provider = localAuth.getProviderConfig(providerId);
+        if (email && email !== namedEmail && isUnverifiedEmail(userInfo.claims, provider)) {
           session.userInfo.emailVerified = false;
         }
       }

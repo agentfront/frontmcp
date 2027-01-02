@@ -101,6 +101,13 @@ describe('DEFAULT_THEME', () => {
 });
 
 describe('baseLayout', () => {
+  it('sends the form of a page once when its button is clicked twice', () => {
+    expect(baseLayout('<form method="POST"></form>', { title: 'T' })).toMatch(
+      /addEventListener\('submit'[\s\S]*preventDefault\(\)/,
+    );
+    expect(baseLayout('<p>No form</p>', { title: 'T' })).not.toContain('<script>');
+  });
+
   it('should generate valid HTML document', () => {
     const html = baseLayout('<div>Content</div>', { title: 'Test Page' });
 

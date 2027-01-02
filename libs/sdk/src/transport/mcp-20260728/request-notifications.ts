@@ -16,6 +16,8 @@
  */
 import { type LoggingLevel } from '@frontmcp/protocol';
 
+import { UnsentMessages, type StreamLimits } from '../stream-limits';
+
 /** MCP severity order, least to most severe (RFC 5424). */
 const LEVEL_ORDER: LoggingLevel[] = ['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency'];
 
@@ -32,25 +34,40 @@ export interface QueuedRequestNotification {
   params: Record<string, unknown>;
 }
 
+const textEncoder = new TextEncoder();
+
+/** About how many bytes `params` takes; none for params that are no JSON, which fail where they are sent. */
+function sizeOf(params: Record<string, unknown>): number {
+  try {
+    return textEncoder.encode(JSON.stringify(params)).byteLength;
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * Collects notifications raised while handling one request and hands them to
  * the transport in arrival order.
  *
- * Deliberately unbounded-but-drained: the transport consumes as it streams, and
- * a request that ends without streaming simply discards what it buffered (a
- * client that asked for neither logs nor progress gets neither).
+ * The transport consumes as it streams. Once the client does not read its stream, as `unread.limits` has it, the sink drops
+ * what waits, takes no more and calls `unread.onUnread`, which ends the request.
  */
 export class RequestNotificationSink {
   private readonly queue: QueuedRequestNotification[] = [];
   private wake: (() => void) | undefined;
   private finished = false;
+  private readonly unsent: UnsentMessages | undefined;
 
   constructor(
     /** Minimum severity the client opted into, or undefined for "no logs". */
     private readonly logLevel: LoggingLevel | undefined,
     /** Progress token from `_meta`, or undefined for "no progress". */
     private readonly progressToken: string | number | undefined,
-  ) {}
+    /** What may wait for the client, and what is called once it does not read; none for no limit. */
+    private readonly unread?: { limits: StreamLimits; onUnread: () => void },
+  ) {
+    this.unsent = unread && new UnsentMessages(unread.limits, () => this.giveUp());
+  }
 
   /** True when the client opted into anything at all. */
   get active(): boolean {
@@ -90,19 +107,43 @@ export class RequestNotificationSink {
 
   private push(method: string, params: Record<string, unknown>): void {
     if (this.finished) return;
+    if (this.unsent && !this.unsent.add(sizeOf(params))) return this.giveUp();
     this.queue.push({ method, params });
     this.wake?.();
   }
 
+  private giveUp(): void {
+    this.discard();
+    this.unread?.onUnread();
+  }
+
+  /** The oldest that is queued, taken from the sink to be sent. */
+  next(): QueuedRequestNotification | undefined {
+    this.unsent?.release();
+    return this.queue.shift();
+  }
+
+  /** The client took `bytes` of what it was sent, so it reads while the rest waits. */
+  noteProgress(bytes: number): void {
+    this.unsent?.noteProgress(bytes);
+  }
+
   /** Everything queued so far, cleared from the sink. */
   drain(): QueuedRequestNotification[] {
+    this.unsent?.clear();
     return this.queue.splice(0, this.queue.length);
   }
 
-  /** Signal that no further notifications will be raised. */
+  /** Signal that no further notifications will be raised. What is queued waits for the client, and counts until then. */
   close(): void {
     this.finished = true;
     this.wake?.();
+  }
+
+  /** Let go of what is queued, and take no more: nobody reads the sink any longer. */
+  discard(): void {
+    this.drain();
+    this.close();
   }
 
   /**

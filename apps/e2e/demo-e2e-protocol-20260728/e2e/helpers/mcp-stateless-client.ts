@@ -21,6 +21,7 @@ export const HEADER_MISMATCH = -32020;
 export const MISSING_REQUIRED_CLIENT_CAPABILITY = -32021;
 export const UNSUPPORTED_PROTOCOL_VERSION = -32022;
 export const INVALID_PARAMS = -32602;
+export const INVALID_REQUEST = -32600;
 export const METHOD_NOT_FOUND = -32601;
 
 export const DEFAULT_CLIENT_INFO = { name: 'protocol-2026-e2e', version: '1.0.0' };

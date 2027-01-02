@@ -4,7 +4,7 @@ import { base64Encode, escapeHtml, sha256 } from '@frontmcp/utils';
 import { httpRespond, type HttpOutput, type ScopeEntry, type ServerRequest } from '../common';
 import type { LandingPageInfo, LandingPageOptions } from '../common/types/options/http';
 import { authInfoFromAuthorization } from '../common/utils/auth-info.utils';
-import { listAllPages } from '../common/utils/list-all-pages.utils';
+import { listAllOwnPages } from '../common/utils/list-all-pages.utils';
 import { serverCardFields } from '../mcp-registry/mcp-registry.utils';
 import { withMcpSurface } from '../transport/mcp-handlers/mcp-surface';
 
@@ -69,7 +69,7 @@ async function anonymousTools(scope: ScopeEntry, request: ServerRequest): Promis
     ...authInfoFromAuthorization(verified.authorization),
     sessionIdPayload: { supportsElicitation: true },
   };
-  const tools = await listAllPages('tools/list', async (cursor) => {
+  const tools = await listAllOwnPages('tools/list', async (cursor) => {
     const page = await scope.runFlowForOutput('tools:list-tools', {
       request: { method: 'tools/list', params: cursor === undefined ? {} : { cursor } },
       ctx: withMcpSurface(scope, { authInfo }),

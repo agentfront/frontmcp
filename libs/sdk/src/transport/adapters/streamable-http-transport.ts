@@ -8,9 +8,18 @@
  * This class extends the MCP SDK's transport to expose a public API for
  * session recreation, avoiding the need to access private properties.
  */
-import { StreamableHTTPServerTransport } from '@frontmcp/protocol';
+import { type ServerResponse } from 'node:http';
+
+import {
+  StreamableHTTPServerTransport,
+  type JSONRPCMessage,
+  type RequestId,
+  type TransportSendOptions,
+} from '@frontmcp/protocol';
 
 import { InvalidTransportSessionError } from '../../errors/transport.errors';
+import { isRequestId } from '../mcp-20260728/request-validation';
+import { endWhenStalled, streamLimitsOf, withinStreamLimits, type StreamLimits } from '../stream-limits';
 
 export interface StreamableHTTPServerTransportOptions {
   /**
@@ -37,6 +46,9 @@ export interface StreamableHTTPServerTransportOptions {
 
   /** Milliseconds between the keep-alive comments of an open SSE stream (`transport.sse.heartbeatMs`); `0` sends none. */
   keepAliveMs?: number;
+
+  /** What a stream keeps for a client that does not read it (`transport.sse`). @default the defaults of `transport.sse` */
+  limits?: StreamLimits;
 
   /**
    * Callback when a session is initialized.
@@ -70,8 +82,21 @@ export class RecreateableStreamableHTTPServerTransport extends StreamableHTTPSer
    */
   private _pendingInitState?: string;
 
+  private readonly _limits: StreamLimits;
+
+  /** The id of an `initialize` until it is answered, and whether the latest one was answered with an error. */
+  private _initializeId?: RequestId;
+  private _isInitializeRefused = false;
+
   constructor(options: StreamableHTTPServerTransportOptions = {}) {
     super(options);
+    this._limits = options.limits ?? streamLimitsOf(undefined);
+  }
+
+  /** An SSE stream ends, with its connection, once more waits for its client than it may keep, or for too long. */
+  protected override streamBody(body: ReadableStream<Uint8Array>, res: ServerResponse): ReadableStream<Uint8Array> {
+    endWhenStalled(res, this._limits);
+    return withinStreamLimits(body, this._limits, () => res.destroy());
   }
 
   /**
@@ -82,6 +107,20 @@ export class RecreateableStreamableHTTPServerTransport extends StreamableHTTPSer
     // Uses optional chaining with fallback for safety.
 
     return (this as any)._webStandardTransport?._initialized ?? false;
+  }
+
+  /** Whether the latest `initialize` was answered with an error: the session it was to open has no client. */
+  get isInitializeRefused(): boolean {
+    return this._isInitializeRefused;
+  }
+
+  override send(message: JSONRPCMessage, options?: TransportSendOptions): Promise<void> {
+    const isAnswer = 'result' in message || 'error' in message;
+    if (isAnswer && message.id !== undefined && message.id === this._initializeId) {
+      this._isInitializeRefused = 'error' in message;
+      this._initializeId = undefined;
+    }
+    return super.send(message, options);
   }
 
   /** How many responses and `GET` streams of the session are open. */
@@ -185,6 +224,11 @@ export class RecreateableStreamableHTTPServerTransport extends StreamableHTTPSer
 
   /** Override handleRequest to apply any pending initialization state before processing. */
   override async handleRequest(req: any, res: any, body?: any): Promise<void> {
+    const initializeId = body?.method === 'initialize' && isRequestId(body.id) ? body.id : undefined;
+    if (body?.method === 'initialize') {
+      this._initializeId = initializeId;
+      this._isInitializeRefused = false;
+    }
     // Apply deferred initialization state before processing request
     if (this._pendingInitState) {
       const webTransport = (this as any)._webStandardTransport;
@@ -196,6 +240,11 @@ export class RecreateableStreamableHTTPServerTransport extends StreamableHTTPSer
     // The MCP transport types every body it writes. The host's default `application/json` would
     // otherwise stay on its bodyless `202 Accepted`, which @hono/node-server 2 no longer replaces.
     if (!res.headersSent) res.removeHeader?.('Content-Type');
-    return super.handleRequest(req, res, body);
+    try {
+      await super.handleRequest(req, res, body);
+    } finally {
+      // Refused before the server saw it, so no answer has this id
+      if (this._initializeId === initializeId) this._initializeId = undefined;
+    }
   }
 }

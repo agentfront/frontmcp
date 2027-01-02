@@ -46,6 +46,9 @@ export interface WwwAuthenticateOptions {
   errorUri?: string;
 }
 
+/** The longest `error_description` of a challenge, so the header fits what proxies take. */
+const MAX_DESCRIPTION_LENGTH = 512;
+
 /**
  * Build a WWW-Authenticate header for Bearer authentication
  *
@@ -76,7 +79,7 @@ export function buildWwwAuthenticate(options: WwwAuthenticateOptions = {}): stri
 
   // Resource metadata URL (RFC 9728)
   if (options.resourceMetadataUrl) {
-    params.push(`resource_metadata="${escapeQuotedString(options.resourceMetadataUrl)}"`);
+    params.push(`resource_metadata="${escapeQuotedString(asciiUrl(options.resourceMetadataUrl))}"`);
   }
 
   // Realm (RFC 6750)
@@ -91,12 +94,12 @@ export function buildWwwAuthenticate(options: WwwAuthenticateOptions = {}): stri
 
   // Error description (RFC 6750)
   if (options.errorDescription) {
-    params.push(`error_description="${escapeQuotedString(options.errorDescription)}"`);
+    params.push(`error_description="${escapeQuotedString(options.errorDescription.slice(0, MAX_DESCRIPTION_LENGTH))}"`);
   }
 
   // Error URI (RFC 6750)
   if (options.errorUri) {
-    params.push(`error_uri="${escapeQuotedString(options.errorUri)}"`);
+    params.push(`error_uri="${escapeQuotedString(asciiUrl(options.errorUri))}"`);
   }
 
   // Scope (RFC 6750) - space-delimited
@@ -290,10 +293,21 @@ function parseQuotedParams(input: string): Array<[string, string]> {
 }
 
 /**
- * Escape special characters for quoted-string per RFC 7230
+ * The text of a quoted-string per RFC 7230: printable ASCII, as RFC 6750 has it, with its special characters escaped.
+ * Any other character is left out, since a header value cannot hold it on every runtime.
  */
 function escapeQuotedString(value: string): string {
-  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  const printable = value.replace(/[^\x20-\x7e]/g, '');
+  return printable.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+/** A URL with every character outside printable ASCII percent-encoded. */
+function asciiUrl(url: string): string {
+  return url.replace(/[^\x21-\x7e]+/g, (run) =>
+    Array.from(new TextEncoder().encode(run), (byte) => `%${byte.toString(16).toUpperCase().padStart(2, '0')}`).join(
+      '',
+    ),
+  );
 }
 
 /**

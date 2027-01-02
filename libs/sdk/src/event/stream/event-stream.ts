@@ -14,12 +14,19 @@ import {
   type EventSubscriptionRef,
   type FrontMcpLogger,
 } from '../../common';
+import {
+  DEFAULT_MAX_UNSENT_BYTES,
+  DEFAULT_STALL_TIMEOUT_MS,
+  UnsentShare,
+  type StreamLimits,
+} from '../../transport/stream-limits';
 import { type EventReader } from '../event-gates';
 import { newEventId } from '../event-publisher';
 import { type EventReauthorization } from '../event-reauthorization';
 import { subscriptionForCheck } from '../event-subscription-info';
 import { isInAudience } from '../flows/event-publish.flow';
 import { type BufferedEvent, type EventBuffer } from '../poll/event-buffer';
+import { jsonBytesOf } from '../subscription/event-subscription-size';
 
 /** A notification of one stream, as it is sent to the client. */
 export interface EventStreamNotification {
@@ -42,6 +49,8 @@ export interface EventStreamOptions {
   buffer: EventBuffer | undefined;
   /** The heartbeat interval granted to the client. */
   heartbeatMs: number;
+  /** What the stream keeps for a client that does not read it (`transport.sse`). */
+  limits?: Partial<StreamLimits>;
   /** How often `check()` is called when it names no interval of its own. */
   checkIntervalMs: number;
   /** How many events one `check()` is asked for. */
@@ -76,7 +85,7 @@ const MAX_TIMER_MS = 2_147_483_647;
 
 /** Notifications waiting for a slow client, and events of other places for their turn; past it the stream reports a gap. */
 export const MAX_QUEUED_NOTIFICATIONS = 1000;
-/** `check()` is not called while this many wait: its upstream keeps the rest until the client has read. */
+/** `check()` is not called while this many wait, or half of `maxUnsentBytes`: its upstream keeps the rest until then. */
 const CHECK_BELOW_QUEUED = MAX_QUEUED_NOTIFICATIONS / 2;
 
 /**
@@ -85,6 +94,12 @@ const CHECK_BELOW_QUEUED = MAX_QUEUED_NOTIFICATIONS / 2;
  */
 export class EventStream implements AsyncIterable<EventStreamNotification> {
   private readonly queue: EventStreamNotification[] = [];
+  /** The size of each queued notification, counted only for one that waits behind another. */
+  private readonly queuedBytes = new WeakMap<EventStreamNotification, number>();
+  /** The events of answers of `check()`: one is asked for only once it has room, so they have no limit of their own. */
+  private readonly answered = new WeakSet<EventStreamNotification>();
+  /** The bytes that wait, counted with what every other stream keeps: this one goes on behind a gap when it has to let go. */
+  private readonly share: UnsentShare;
   private readonly closeListeners: Array<() => void> = [];
   private wake?: () => void;
   private closed = false;
@@ -110,6 +125,10 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   private expiryTimer?: ReturnType<typeof setTimeout>;
   /** A `check()` was due while the queue was too long: it runs once the client has read. */
   private isCheckHeld = false;
+  /** The bytes of the largest answer of `check()` so far: the next one is asked for once as much has room. */
+  private largestAnswerBytes = 0;
+  /** Since when the reader waits for an event that is held back. */
+  private heldSince?: number;
   /** Offers are delivered one after the other, in the order they came; behind the replay while the stream opens. */
   private delivering: Promise<void>;
   private releaseDelivery: () => void = () => undefined;
@@ -122,6 +141,11 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
 
   /** Takes the request's options, holds delivery behind a buffer replay, and closes when `signal` aborts. */
   constructor(private readonly options: EventStreamOptions) {
+    this.share = new UnsentShare(
+      options.limits?.maxUnsentBytesTotal ?? Infinity,
+      () => this.leaveGap(),
+      () => this.isHeldFromReader,
+    );
     this.cursor = options.cursor ?? null;
     this.sentCursor = this.cursor;
     this.replayMaxAgeMs = this.cursor === null ? undefined : options.maxAgeMs;
@@ -161,6 +185,12 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   /** Whether the stream has ended. */
   get isClosed(): boolean {
     return this.closed;
+  }
+
+  /** Whether the reader's credentials have expired. */
+  get hasExpired(): boolean {
+    const { expiresAt } = this.options;
+    return expiresAt !== undefined && Date.now() >= expiresAt;
   }
 
   /** Confirm the stream, replay what the cursor asks for, and start the heartbeat and, with `check()`, its loop. */
@@ -237,7 +267,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     if (this.closed) return;
     const firstEvent = this.queue.findIndex((notification) => notification.method === EVENTS_NOTIFICATIONS.event);
     if (firstEvent !== -1) this.queue.length = firstEvent;
-    this.push(EVENTS_NOTIFICATIONS.terminated, { error });
+    this.queue.push({ method: EVENTS_NOTIFICATIONS.terminated, params: { error, _meta: this.meta } });
     this.close();
   }
 
@@ -245,6 +275,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.share.clear();
     this.releaseDelivery();
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     if (this.checkTimer) clearTimeout(this.checkTimer);
@@ -281,7 +312,11 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
         if (isEvent && !this.closed && !(await this.ownerAllows())) continue;
         if (this.queue[0] !== head) continue;
         this.queue.shift();
-        if (this.isCheckHeld && this.queue.length < CHECK_BELOW_QUEUED) {
+        this.heldSince = undefined;
+        const bytes = this.queuedBytes.get(head) ?? 0;
+        this.share.noteTaken(bytes);
+        this.share.release(bytes);
+        if (this.isCheckHeld && !this.isBacklogged) {
           this.isCheckHeld = false;
           this.scheduleCheck(undefined, 0);
         }
@@ -294,6 +329,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
         this.queue.length = 0;
         return { value: undefined, done: true };
       }
+      if (isHeld) this.heldSince ??= Date.now();
       await new Promise<void>((resolve) => (this.wake = resolve));
       this.wake = undefined;
     }
@@ -312,7 +348,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
       this.pushActive(false);
       return;
     }
-    const read = buffer.read(this.eventName, cursor);
+    const read = buffer.read(this.eventName, cursor, this.options.reader.subscriber);
     const endCursor = buffer.currentCursor();
     const endSequence = buffer.currentSequence();
     const floor = maxAgeMs === undefined ? undefined : Date.now() - maxAgeMs;
@@ -366,7 +402,9 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
       const subscription = subscriptionForCheck(this.subscription);
       const checked = await check.call(context, this.options.arguments, this.cursor, limits, subscription);
       if (!checked.hasMore) this.replayMaxAgeMs = undefined;
-      return this.checkedEvents(checked, oldest);
+      const answer = this.checkedEvents(checked, oldest);
+      this.largestAnswerBytes = Math.max(this.largestAnswerBytes, this.bytesOfAnswer(answer));
+      return answer;
     } catch (error) {
       this.options.logger.warn(`check() of event "${this.eventName}" failed for stream ${this.subscription.id}`, error);
       return { occurrences: [], cursor: this.cursor, truncated: false, failed: true };
@@ -386,7 +424,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   /** One turn of the `check()` loop: deliver what it found, report a gap, and schedule the next turn. */
   private async runCheck(): Promise<void> {
     if (this.closed) return;
-    if (this.queue.length >= CHECK_BELOW_QUEUED) {
+    if (this.isBacklogged) {
       this.isCheckHeld = true;
       return;
     }
@@ -394,7 +432,14 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
       this.scheduleCheck(undefined);
       return;
     }
+    const { replayMaxAgeMs } = this;
     const checked = await this.check();
+    if (!this.hasRoomForAnswer) {
+      // Larger than those before: asked for again, from the same cursor, once it has room
+      this.replayMaxAgeMs = replayMaxAgeMs;
+      this.isCheckHeld = true;
+      return;
+    }
     this.pushChecked(checked, false);
     this.scheduleCheck(checked);
   }
@@ -423,7 +468,9 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
    * Deliver what a `check()` gave. Only its last event has the cursor after all of them, and `active` has the one before
    * them, so a stream that is cut in between loses none.
    */
-  private pushChecked({ occurrences, cursor, truncated, failed }: CheckedEvents, isFirst: boolean): void {
+  private pushChecked(answer: CheckedEvents, isFirst: boolean): void {
+    const { occurrences, cursor, truncated, failed } = answer;
+    const events = this.eventsOf(answer);
     if (occurrences.length === 0) this.cursor = cursor;
     if (isFirst || truncated) this.pushActive(truncated === true);
     if (failed) {
@@ -431,13 +478,22 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
         error: { code: -32603, message: 'UpstreamError', data: { reason: 'check() failed' } },
       });
     }
-    const last = occurrences.at(-1);
-    for (const checked of occurrences) {
-      const cursorAfter = checked === last ? cursor : (checked.cursor ?? this.cursor);
-      this.pushEvent(checked.occurrence, cursorAfter);
-      this.cursor = cursorAfter;
-    }
+    for (const event of events) this.push(EVENTS_NOTIFICATIONS.event, event, true);
     this.cursor = cursor;
+  }
+
+  /** The events of an answer, each with the cursor to go on from after it. */
+  private eventsOf({ occurrences, cursor }: CheckedEvents): Array<EventOccurrence & { cursor: string | null }> {
+    let reached = this.cursor;
+    return occurrences.map((checked, index) => {
+      const isLast = index === occurrences.length - 1;
+      reached = isLast ? cursor : (checked.cursor ?? reached);
+      return { ...checked.occurrence, cursor: reached };
+    });
+  }
+
+  private bytesOfAnswer(answer: CheckedEvents): number {
+    return this.eventsOf(answer).reduce((sum, event) => sum + jsonBytesOf({ ...event, _meta: this.meta }), 0);
   }
 
   /** A published occurrence as this stream's reader receives it; undefined when it is not for it. */
@@ -481,7 +537,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
       }
     }
     // For a client that does not read, the latest heartbeat takes the place of the one before
-    if (this.queue.at(-1)?.method === EVENTS_NOTIFICATIONS.heartbeat) this.queue.pop();
+    if (this.queue.at(-1)?.method === EVENTS_NOTIFICATIONS.heartbeat) this.dropLast();
     this.push(EVENTS_NOTIFICATIONS.heartbeat, { cursor: this.cursor });
   }
 
@@ -499,8 +555,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
 
   /** Whether the reader's credentials have expired, which ends the stream; the next one replays what was queued. */
   private endedByExpiry(): boolean {
-    const { expiresAt } = this.options;
-    if (expiresAt === undefined || Date.now() < expiresAt) return false;
+    if (!this.hasExpired) return false;
     this.queue.length = 0;
     this.close();
     return true;
@@ -562,19 +617,87 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
 
   /**
    * Queue a notification tagged with the stream's id. A queue a slow client let fill up is replaced by a gap, with the
-   * last cursor that was sent: a client that opens the stream again from it gets what was dropped.
+   * last cursor that was sent: a client that opens the stream again from it gets what was dropped. The notification
+   * waits behind the gap, or is part of it when all streams together have no room for it.
    */
-  private push(method: string, params: Record<string, unknown>): void {
+  private push(method: string, params: Record<string, unknown>, isOfAnswer = false): void {
     if (this.closed) return;
-    const meta = { [MCP_20260728_META.subscriptionId]: this.options.requestId };
-    if (this.queue.length >= MAX_QUEUED_NOTIFICATIONS) {
-      this.queue.length = 0;
-      this.queue.push({
-        method: EVENTS_NOTIFICATIONS.active,
-        params: { cursor: this.sentCursor, truncated: true, heartbeatMs: this.options.heartbeatMs, _meta: meta },
-      });
+    const notification = { method, params: { ...params, _meta: this.meta } };
+    if (isOfAnswer) this.answered.add(notification);
+    if (this.queue.length > 0) {
+      const bytes = jsonBytesOf(notification.params);
+      this.queuedBytes.set(notification, bytes);
+      const isCounted = this.hasRoomFor(notification, bytes) && this.share.add(bytes);
+      if (!isCounted) {
+        this.leaveGap();
+        if (!this.share.add(bytes)) return this.wake?.();
+      }
     }
-    this.queue.push({ method, params: { ...params, _meta: meta } });
+    this.queue.push(notification);
     this.wake?.();
+  }
+
+  private get meta(): Record<string, unknown> {
+    return { [MCP_20260728_META.subscriptionId]: this.options.requestId };
+  }
+
+  /** Let go of what is queued, and tell of the gap in its place. */
+  private leaveGap(): void {
+    this.share.clear();
+    this.queue.length = 0;
+    this.queue.push({
+      method: EVENTS_NOTIFICATIONS.active,
+      params: {
+        cursor: this.sentCursor,
+        truncated: true,
+        heartbeatMs: this.options.heartbeatMs,
+        _meta: this.meta,
+      },
+    });
+  }
+
+  private dropLast(): void {
+    const last = this.queue.pop();
+    if (last) this.share.release(this.queuedBytes.get(last) ?? 0);
+  }
+
+  /** Whether `notification` may wait too. What is not of an answer has `maxUnsentBytes` beside one, which it never drops. */
+  private hasRoomFor(notification: EventStreamNotification, bytes: number): boolean {
+    if (this.queue.length >= MAX_QUEUED_NOTIFICATIONS) return false;
+    if (this.answered.has(notification)) return true;
+    const others = this.queue.slice(1).filter((queued) => !this.answered.has(queued));
+    return this.bytesOf(others) + bytes <= this.maxUnsentBytes;
+  }
+
+  /** Whether so much waits that `check()` is not to be called. */
+  private get isBacklogged(): boolean {
+    const { waitingBytes } = this;
+    const isHalfFull = waitingBytes > 0 && waitingBytes * 2 >= this.maxUnsentBytes;
+    return this.queue.length >= CHECK_BELOW_QUEUED || isHalfFull || !this.hasRoomForAnswer;
+  }
+
+  /** Whether the largest answer so far has room behind the answers that wait. Once none waits, one of any size has. */
+  private get hasRoomForAnswer(): boolean {
+    const answeredBytes = this.bytesOf(this.queue.slice(1).filter((queued) => this.answered.has(queued)));
+    return answeredBytes === 0 || answeredBytes + this.largestAnswerBytes <= this.maxUnsentBytes;
+  }
+
+  /** Whether the reader waits for what is held back, and for no longer than a client may rest. */
+  private get isHeldFromReader(): boolean {
+    const mostHeldMs = this.options.limits?.stallTimeoutMs || DEFAULT_STALL_TIMEOUT_MS;
+    return this.heldSince !== undefined && Date.now() - this.heldSince < mostHeldMs;
+  }
+
+  /** The bytes that wait behind the next notification to send. */
+  private get waitingBytes(): number {
+    return this.bytesOf(this.queue.slice(1));
+  }
+
+  private bytesOf(queued: EventStreamNotification[]): number {
+    return queued.reduce((sum, notification) => sum + (this.queuedBytes.get(notification) ?? 0), 0);
+  }
+
+  private get maxUnsentBytes(): number {
+    return this.options.limits?.maxUnsentBytes ?? DEFAULT_MAX_UNSENT_BYTES;
   }
 }

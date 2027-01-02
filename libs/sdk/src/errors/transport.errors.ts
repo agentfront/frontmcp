@@ -86,6 +86,13 @@ export class InvalidMcpRequestError extends PublicMcpError {
   }
 }
 
+/** A JSON-RPC message whose `id` is longer than the server keeps: HTTP 400, `-32600`, `REQUEST_ID_TOO_LONG`. */
+export class RequestIdTooLongError extends InvalidMcpRequestError {
+  constructor(maxLength: number) {
+    super(`Invalid Request: the id of a request has at most ${maxLength} characters`, 'REQUEST_ID_TOO_LONG');
+  }
+}
+
 /**
  * A request names a session this server does not hold: never opened, ended by a DELETE, expired, or opened by
  * another caller. HTTP 404, so an MCP client starts a new session, as the spec says (`-32600`, `SESSION_NOT_FOUND`).
@@ -117,6 +124,21 @@ export class SessionDataTooLargeError extends InvalidMcpRequestError {
       `A session keeps at most ${maxLength} characters (as JSON) of client info, capabilities and subscribed URIs. ` +
         'Declare less in `initialize`, or unsubscribe from a resource first.',
       'SESSION_DATA_TOO_LARGE',
+    );
+  }
+}
+
+/** An `initialize` that declares more than a session keeps: JSON-RPC `-32602`, `CLIENT_DATA_TOO_LARGE`. */
+export class ClientDataTooLargeError extends PublicMcpError {
+  readonly mcpErrorCode = MCP_ERROR_CODES.INVALID_PARAMS;
+  override readonly outcome = 'protocol';
+
+  constructor(readonly maxBytes: number) {
+    super(
+      `Invalid params: a session keeps at most ${maxBytes} bytes (as JSON) of client info and capabilities ` +
+        '(transport.sessions.maxClientDataBytes). Declare less in `initialize`.',
+      'CLIENT_DATA_TOO_LARGE',
+      400,
     );
   }
 }
@@ -165,6 +187,20 @@ export class SessionLimitReachedError extends PublicMcpError {
   constructor(maxSessions: number) {
     super('The server holds as many sessions as it allows. Retry later.', 'SESSION_LIMIT_REACHED', 503);
     this.maxSessions = maxSessions;
+  }
+}
+
+/**
+ * The client does not read a server-sent stream it opened, or too little of it: the stream ends, or a request whose
+ * answer would wait on it is refused (`transport.sse`).
+ */
+export class StreamNotReadError extends PublicMcpError {
+  constructor() {
+    super(
+      'Too much waits on the stream for its client to take it. Read the stream, then retry.',
+      'STREAM_NOT_READ',
+      503,
+    );
   }
 }
 

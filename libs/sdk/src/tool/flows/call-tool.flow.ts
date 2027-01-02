@@ -84,6 +84,7 @@ import {
   ElicitationNotSupportedError,
   FileRefusedError,
   IdempotencyOutcomeUnknownError,
+  IdempotencyResultNotKeptError,
   InputRequiredSignal,
   InternalMcpError,
   InvalidInputError,
@@ -130,7 +131,7 @@ import { TASK_DEFAULTS, toWireShape, type TaskRecord } from '../../task/task.typ
 import type { LateHeaderCheck } from '../../transport/mcp-20260728/dispatcher';
 import { linkedAbortController } from '../../utils/abort.utils';
 import { hookOwnerIdOf } from '../../utils/lineage.utils';
-import { idempotencyOwner, resolveIdempotencyKey } from '../idempotency/idempotency-key';
+import { idempotencyCaller, resolveIdempotencyKey } from '../idempotency/idempotency-key';
 import { type IdempotencyClaim } from '../idempotency/idempotency-ledger';
 import {
   claimIdempotentCall,
@@ -1486,7 +1487,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const idempotency = await claimIdempotentCall({
       tool,
       key: toolContext.idempotencyKey,
-      owner: () => idempotencyOwner(toolContext.tryGetContext()),
+      caller: () => idempotencyCaller(toolContext.tryGetContext()),
       arguments: this.state.required.input.arguments,
       serverTtlSeconds: this.scope.metadata.idempotency?.ttl,
       timeoutMs,
@@ -1509,11 +1510,13 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       ? (idempotency.takenOver.checkpoint as IdempotentExecution | undefined)
       : (idempotency?.resumed as IdempotentCheckpoint | undefined)?.awaitingInput;
     if (idempotency?.takenOver && !progress?.executed) {
-      // The server holding the key stopped before execute() returned: the tool may have run, so it never runs again
+      // The server holding the key stopped: the tool ran and its output was not kept, or may have run. It never runs again
       this.idempotentClaim = undefined;
-      const unknown = new IdempotencyOutcomeUnknownError(tool.fullName);
-      await idempotency.complete(idempotentRefusalOf(unknown)).catch((error: unknown) => this.warnNotKept(error));
-      throw unknown;
+      const refusal = idempotency.takenOver.notKept
+        ? new IdempotencyResultNotKeptError(tool.fullName)
+        : new IdempotencyOutcomeUnknownError(tool.fullName);
+      await idempotency.complete(idempotentRefusalOf(refusal)).catch((error: unknown) => this.warnNotKept(error));
+      throw refusal;
     }
     const { executed } = progress ?? {};
     if (executed) {
@@ -1629,8 +1632,10 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         // The answer re-runs the call with this key, which it resumes from: the key is not free while it waits
         if (idempotency) await this.settleIdempotentClaim(idempotency, { awaitingInput: {} });
         const progress = this.tryGetContext()?.elicitProgress();
+        const questionId = randomUUID();
         await store.setPendingFallback({
           elicitId: error.elicitId,
+          questionId,
           sessionId,
           owner,
           // The answer re-runs the call this flow ran: this tool, with these arguments. What asked
@@ -1664,7 +1669,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
           const deps: FallbackHandlerDeps = { scope: this.scope as Scope, sessionId, authInfo, logger: this.logger };
           // The answer arrives in another request (sendElicitationResult); in a browser build this one
           // steps aside so that request can run.
-          const result = await awaitOutsideRequest(handleWaitingFallback(deps, error));
+          const result = await awaitOutsideRequest(handleWaitingFallback(deps, error, questionId));
           toolContext.output = result;
           this.logger.verbose('execute:done (elicitation waiting fallback)');
           return;
@@ -1797,9 +1802,10 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     record: IdempotentRecord | undefined,
   ): Promise<void> {
     try {
-      await (record
-        ? claim.complete(redactHandedOutCredentials(this.credentialsRequest(), record)?.value ?? record)
-        : claim.release());
+      if (!record) return await claim.release();
+      const kept = await claim.complete(redactHandedOutCredentials(this.credentialsRequest(), record)?.value ?? record);
+      if (!kept)
+        this.warnNotKept(new Error('it is larger than idempotency.maxResultBytes, or newer keys took its place'));
     } catch (error) {
       this.warnNotKept(error);
       // A tool that ran keeps its key with a refusal, so a repeat never runs it again

@@ -193,15 +193,20 @@ Create each source once and return the same one for every entry of a flag.
 Each list, gate and `this.featureFlags` call asks the adapter for the caller of the request, so two callers can get two
 answers for one flag. The adapter gets:
 
-| The caller                   | `userId`                                   | `sessionId`         |
-| ---------------------------- | ------------------------------------------ | ------------------- |
-| Signed in                    | the user, or what `userIdResolver` returns | the session, if any |
-| Anonymous, in a session      | none                                       | the session         |
-| Anonymous, without a session | none                                       | none                |
+| The caller                   | `userId`                                   | `sessionId`      |
+| ---------------------------- | ------------------------------------------ | ---------------- |
+| Signed in                    | the user, or what `userIdResolver` returns | its hash, if any |
+| Anonymous, in a session      | none                                       | its hash         |
+| Anonymous, without a session | none                                       | none             |
 
 The `userId` does not say the caller's tenant (`auth.tenant`). An identity provider with several tenants may give one
 subject to a person in each, and a flag that targets it then targets both: give the tenant with `attributesResolver` and
 target that too, or name it in `userIdResolver`.
+
+The `sessionId` is a keyed hash of the session's id, the same for every request of the session. `MCP_SESSION_SECRET` is
+what its key comes from: instances that share it give a session the same hash, so a percentage rollout gives it one
+answer. Without it each process makes its own key at each start, so callers without a user change buckets then. `featureFlagSessionId(id)` gives the hash of an id, to target one
+session.
 
 A session id counts only when the server checked it, so a client can't pick the session a rollout targets. LaunchDarkly
 and Split target the user, else the session, else the key `anonymous`, which all callers without either share. When
@@ -250,8 +255,8 @@ Up to 1.11.2 a list failed with the adapter's error (`-32603`), and no default a
   `authorities`, and use the flag for when it ships.
 - **A refusal names the entry and the flag**, so a caller who guesses a name learns that the entry exists. Put nothing
   secret in a flag key.
-- **The adapter gets the user id, the session id and your attributes**, and the SDK of a flag service can send them on.
-  Return only the attributes your flags target. Read the service's key from the environment.
+- **The adapter gets the user id, a hash of the session id and your attributes**, and the SDK of a flag service can send
+  them on. Return only the attributes your flags target. Read the service's key from the environment.
 
 ## Limits
 

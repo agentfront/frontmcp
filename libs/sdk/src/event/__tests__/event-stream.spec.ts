@@ -1,6 +1,7 @@
 import { captureRequest, createRequestStore, type RequestEntry } from '@frontmcp/utils';
 
 import { type EventContext, type EventEntry, type EventSubscriptionRef } from '../../common';
+import { UnsentShare } from '../../transport/stream-limits';
 import { EventBuffer } from '../poll/event-buffer';
 import {
   EventStream,
@@ -41,7 +42,11 @@ interface Harness {
   abort: () => void;
 }
 
-function openable(context: Partial<EventContext> = {}, overrides: Partial<EventStreamOptions> = {}): Harness {
+function openable(
+  context: Partial<EventContext> = {},
+  overrides: Partial<EventStreamOptions> = {},
+  isRead = true,
+): Harness {
   const buffer = new EventBuffer({ maxAgeMs: 600_000, maxEvents: 100 });
   const controller = new AbortController();
   const warn = jest.fn();
@@ -77,9 +82,10 @@ function openable(context: Partial<EventContext> = {}, overrides: Partial<EventS
     ...overrides,
   });
   const received: EventStreamNotification[] = [];
-  void (async () => {
+  const readAll = async () => {
     for await (const notification of stream) received.push(notification);
-  })();
+  };
+  if (isRead) void readAll();
   return { stream, buffer, received, warn, reauthorize, abort: () => controller.abort() };
 }
 
@@ -959,6 +965,59 @@ describe('EventStream', () => {
       expect(gap?.params['cursor']).toBeNull();
     });
 
+    it('keeps one answer of more than maxUnsentBytes for a client that does not read, and asks for no further one', async () => {
+      const paid = (eventId: string) => ({ eventId, timestamp: new Date(NOW).toISOString(), data: { status: 'paid' } });
+      const many = Array.from({ length: 30 }, (_, index) => paid(`evt_${index}`));
+      const check = jest
+        .fn()
+        .mockResolvedValueOnce({ events: [], cursor: '1' })
+        .mockResolvedValue({ events: many, cursor: '2', hasMore: true });
+      const limits = { maxUnsentBytes: 2_000 };
+      const { stream } = openable({ check }, { heartbeatMs: 600_000, limits }, false);
+
+      await stream.open();
+      await settle(300_000);
+      expect(check).toHaveBeenCalledTimes(2);
+
+      const reader = stream[Symbol.asyncIterator]();
+      const received: EventStreamNotification[] = [];
+      while (received.length < 31) received.push((await reader.next()).value as EventStreamNotification);
+      expect(received.map(({ params }) => params['eventId']).filter(Boolean)).toHaveLength(30);
+      expect(received.filter(({ params }) => params['truncated'] === true)).toEqual([]);
+      await settle(1);
+      expect(check).toHaveBeenCalledTimes(3);
+      await reader.return?.();
+    });
+
+    it.each([
+      ['a stream that fills the limit alone', 0],
+      ['one whose reader rests while another stream needs the room', 1_900],
+    ])('puts a gap there too once all streams keep maxUnsentBytesTotal: %s', async (_name, elsewhere) => {
+      const paid = (eventId: string) => ({ eventId, timestamp: new Date(NOW).toISOString(), data: { status: 'paid' } });
+      const many = Array.from({ length: elsewhere ? 5 : 30 }, (_, index) => paid(`evt_${index}`));
+      const check = jest
+        .fn()
+        .mockResolvedValueOnce({ events: [], cursor: '1' })
+        .mockResolvedValue({ events: many, cursor: '2' });
+      const limits = { maxUnsentBytes: 1_000_000, maxUnsentBytesTotal: 2_000 };
+      const { stream } = openable({ check }, { heartbeatMs: 600_000, limits }, false);
+      const reader = stream[Symbol.asyncIterator]();
+      const other = new UnsentShare(limits.maxUnsentBytesTotal, jest.fn());
+
+      await stream.open();
+      await settle(30_000);
+      if (elsewhere) {
+        await settle(11_000);
+        expect(other.add(elsewhere)).toBe(true);
+      }
+
+      const first = (await reader.next()).value as EventStreamNotification;
+      expect(first.params).toMatchObject({ truncated: true });
+      expect(stream.isClosed).toBe(false);
+      other.clear();
+      await reader.return?.();
+    });
+
     it('applies maxAgeMs to the replay only, and leaves out older events that check() returns anyway', async () => {
       const at = (ageMs: number) => new Date(NOW - ageMs).toISOString();
       const paid = { data: { status: 'paid' } };
@@ -1271,6 +1330,149 @@ describe('EventStream', () => {
     expect(queued[2].params['eventId']).toBe(`evt_${MAX_QUEUED_NOTIFICATIONS}`);
   });
 
+  describe('with limits and a client that does not read', () => {
+    /** The events of `notes`, offered to a stream nobody reads, and what its reader then finds on it. */
+    async function readAfter(notes: string[], limits: EventStreamOptions['limits']) {
+      const { stream, buffer } = openable({}, { limits }, false);
+      await stream.open();
+      for (const [index, note] of notes.entries()) {
+        await stream.offer(buffer.append(occurrence(`evt_${index}`, note)));
+      }
+      const received: EventStreamNotification[] = [];
+      stream.close();
+      for await (const notification of stream) received.push(notification);
+      return received.map(({ method, params }) => params['eventId'] ?? methodsOf([{ method, params }])[0]);
+    }
+
+    it('counts what waits in UTF-8 bytes', async () => {
+      const limits = { maxUnsentBytes: 2_500 };
+      await expect(readAfter(['e'.repeat(800), 'e'.repeat(800)], limits)).resolves.toEqual([
+        'active',
+        'evt_0',
+        'evt_1',
+      ]);
+      await expect(readAfter(['\u20ac'.repeat(700), '\u20ac'.repeat(700)], limits)).resolves.toEqual([
+        'active',
+        'evt_1',
+      ]);
+    });
+
+    it.each([
+      ['more bytes than maxUnsentBytes', { maxUnsentBytes: 4_000, maxUnsentBytesTotal: 10_000 }, [3_500, 2_000, 1_000]],
+      [
+        'more than may be queued',
+        { maxUnsentBytes: Infinity, maxUnsentBytesTotal: 1_000_000 },
+        Array<number>(MAX_QUEUED_NOTIFICATIONS + 1).fill(100),
+      ],
+    ])('counts what waits behind a gap after %s, until it is taken', async (_name, limits, sizes) => {
+      const { stream, buffer } = openable({}, { limits }, false);
+      const { queue, queuedBytes, share } = stream as unknown as {
+        queue: EventStreamNotification[];
+        queuedBytes: WeakMap<EventStreamNotification, number>;
+        share: { kept: number };
+      };
+      const waiting = () => queue.reduce((sum, queued) => sum + (queuedBytes.get(queued) ?? 0), 0);
+      await stream.open();
+      for (const [index, size] of sizes.entries()) {
+        await stream.offer(buffer.append(occurrence(`evt_${index}`, 'e'.repeat(size))));
+        expect(share.kept).toBe(waiting());
+      }
+
+      const [gap, ...behind] = queue;
+      expect(gap.params['truncated']).toBe(true);
+      expect(behind.map(({ params }) => params['eventId'])).toEqual([
+        `evt_${sizes.length - 2}`,
+        `evt_${sizes.length - 1}`,
+      ]);
+      expect(waiting()).toBeGreaterThan(0);
+
+      const reader = stream[Symbol.asyncIterator]();
+      while (queue.length > 0) {
+        await reader.next();
+        expect(share.kept).toBe(waiting());
+      }
+      expect(share.kept).toBe(0);
+      await reader.return?.();
+    });
+
+    it('lets go of the events of an unread stream before those it holds from a reader that waits', async () => {
+      const limits = { maxUnsentBytes: Infinity, maxUnsentBytesTotal: 10_000 };
+      const openWith = async (isRead: boolean) => {
+        const opened = openable({}, { limits, heartbeatMs: 1_000, reauthorizeEveryMs: 500 }, false);
+        await opened.stream.open();
+        for (const size of isRead ? [2_400, 2_500] : [1_400, 1_500]) {
+          await opened.stream.offer(opened.buffer.append(occurrence(`evt_${size}`, 'e'.repeat(size))));
+        }
+        opened.reauthorize.mockResolvedValue(failed);
+        await settle(2_000);
+        const reader = opened.stream[Symbol.asyncIterator]();
+        if (isRead) await reader.next();
+        return { ...opened, next: isRead ? reader.next() : undefined };
+      };
+      const isGap = (stream: EventStream) => {
+        const { queue } = stream as unknown as { queue: EventStreamNotification[] };
+        return queue[0].params['truncated'] === true;
+      };
+      const unread = await openWith(false);
+      const held = await openWith(true);
+      await settle(20_000);
+
+      const other = new UnsentShare(limits.maxUnsentBytesTotal, jest.fn());
+      expect(other.add(2_000)).toBe(true);
+      expect([isGap(unread.stream), isGap(held.stream)]).toEqual([true, false]);
+      other.clear();
+      for (const { stream } of [unread, held]) stream.close();
+      await held.next;
+    });
+
+    it('counts a reader it holds events from as waiting for stallTimeoutMs, and as one that rests after it', async () => {
+      const limits = { maxUnsentBytes: Infinity, maxUnsentBytesTotal: 10_000, stallTimeoutMs: 120_000 };
+      const { stream, buffer, reauthorize } = openable(
+        {},
+        { limits, heartbeatMs: 1_000, reauthorizeEveryMs: 500 },
+        false,
+      );
+      await stream.open();
+      for (const size of [2_400, 2_500]) {
+        await stream.offer(buffer.append(occurrence(`evt_${size}`, 'e'.repeat(size))));
+      }
+      reauthorize.mockResolvedValue(failed);
+      await settle(2_000);
+      const reader = stream[Symbol.asyncIterator]();
+      await reader.next();
+      const next = reader.next();
+      const { queue } = stream as unknown as { queue: EventStreamNotification[] };
+      const isAnswerKept = () => {
+        const answer = new UnsentShare(limits.maxUnsentBytesTotal, jest.fn());
+        const isKept = answer.add(6_000);
+        answer.clear();
+        return isKept;
+      };
+
+      await settle(119_000);
+      expect(isAnswerKept()).toBe(false);
+      expect(queue[0].params['eventId']).toBe('evt_2400');
+      await settle(1_000);
+      expect(isAnswerKept()).toBe(true);
+      expect(queue[0].params['truncated']).toBe(true);
+      stream.close();
+      await next;
+    });
+
+    it('keeps only the gap when all streams have no room for an event, and still tells why it ends', async () => {
+      const limits = { maxUnsentBytes: Infinity, maxUnsentBytesTotal: 2_000 };
+      const { stream, buffer } = openable({}, { limits }, false);
+      await stream.open();
+      await stream.offer(buffer.append(occurrence('evt_large', 'e'.repeat(3_000))));
+      stream.terminate(accessRevoked);
+
+      const received: EventStreamNotification[] = [];
+      for await (const notification of stream) received.push(notification);
+      expect(methodsOf(received)).toEqual(['active', 'terminated']);
+      expect(received[0].params).toMatchObject({ truncated: true });
+    });
+  });
+
   describe('with check() and a client that does not read', () => {
     const TOTAL = 3 * MAX_QUEUED_NOTIFICATIONS;
 
@@ -1315,6 +1517,177 @@ describe('EventStream', () => {
         expect(received.filter(({ params }) => params['truncated'] === true)).toEqual([]);
       },
     );
+
+    it('leaves large events upstream, and sends all once its reader reads and its access is checked again', async () => {
+      const pages = 10;
+      const check = jest.fn(async (_args: unknown, cursor: string | null) => {
+        const page = Number(cursor);
+        if (page === pages) return { events: [], cursor };
+        const events = Array.from({ length: 20 }, (_, index) => ({
+          eventId: `evt_${page * 20 + index}`,
+          data: { status: 'x'.repeat(100_000) },
+        }));
+        return { events, cursor: String(page + 1), hasMore: page + 1 < pages };
+      });
+      const { stream, reauthorize } = openable(
+        { check } as never,
+        { cursor: '0', heartbeatMs: 1_000, reauthorizeEveryMs: 2_000 },
+        false,
+      );
+      await stream.open();
+      await settle(1_000);
+      expect(check.mock.calls.length).toBeLessThan(pages);
+
+      reauthorize.mockResolvedValue(failed);
+      await settle(4_000);
+      const received: EventStreamNotification[] = [];
+      void (async () => {
+        for await (const notification of stream) received.push(notification);
+      })();
+      await settle(60_000);
+      expect(methodsOf(received)).not.toContain('event');
+      expect(stream.isClosed).toBe(false);
+
+      reauthorize.mockResolvedValue(granted);
+      await settle(5_000);
+      stream.close();
+      const ids = received.map(({ params }) => params['eventId']).filter(Boolean);
+      expect(ids).toEqual(Array.from({ length: 20 * pages }, (_, index) => `evt_${index}`));
+      expect(received.filter(({ params }) => params['truncated'] === true)).toEqual([]);
+    });
+
+    /** An upstream with an answer of check() for each of `answers`: as many events, of as many bytes. */
+    function upstreamOf(answers: Array<[events: number, bytes: number]>) {
+      return jest.fn(async (_args: unknown, cursor: string | null) => {
+        const index = Number(cursor);
+        const [count, bytes] = answers[index] ?? [0, 0];
+        const events = Array.from({ length: count }, (_, event) => ({
+          eventId: `evt_${index}_${event}`,
+          data: { status: 'x'.repeat(bytes) },
+        }));
+        return { events, cursor: String(Math.min(index + 1, answers.length)), hasMore: index + 1 < answers.length };
+      });
+    }
+
+    /** What a client gets that takes a notification every `everyMs`: the ids of the events, and the gaps. */
+    async function readEvery(everyMs: number, check: jest.Mock, overrides: Partial<EventStreamOptions> = {}) {
+      const { stream } = openable({ check } as never, { cursor: '0', heartbeatMs: 1_000, ...overrides }, false);
+      await stream.open();
+      const received: EventStreamNotification[] = [];
+      void (async () => {
+        for await (const notification of stream) {
+          received.push(notification);
+          await new Promise((resolve) => setTimeout(resolve, everyMs));
+        }
+      })();
+      await settle(60_000);
+      stream.close();
+      const ids = received.map(({ params }) => params['eventId']).filter(Boolean);
+      return { ids, gaps: received.filter(({ params }) => params['truncated'] === true).length };
+    }
+
+    it.each<[string, Array<[number, number]>, number]>([
+      ['2.0 MB', Array(6).fill([20, 100_000]), 10],
+      ['3.0 MB', Array(6).fill([30, 100_000]), 10],
+      ['3.0 MB, in many events', Array(6).fill([100, 30_000]), 1],
+      ['4.5 MB', Array(6).fill([100, 45_000]), 1],
+      [
+        '20 MB, then a small one',
+        [
+          [100, 200_000],
+          [3, 100],
+          [100, 200_000],
+          [3, 100],
+        ],
+        10,
+      ],
+      [
+        'another size each',
+        [
+          [1, 100],
+          [19, 100_000],
+          [40, 100_000],
+          [5, 100],
+          [18, 100_000],
+          [41, 100_000],
+          [2, 100],
+        ],
+        10,
+      ],
+    ])(
+      'gives a client that reads every event once and no gap, with answers of %s',
+      async (_title, answers, everyMs) => {
+        const { ids, gaps } = await readEvery(everyMs, upstreamOf(answers));
+        const all = answers.flatMap(([count], index) =>
+          Array.from({ length: count }, (_, event) => `evt_${index}_${event}`),
+        );
+
+        expect(gaps).toBe(0);
+        expect(ids).toEqual(all);
+      },
+    );
+
+    it('asks for an answer that had no room again with the same cursor and maxAgeMs', async () => {
+      const upstream = upstreamOf([
+        [19, 100_000],
+        [30, 100_000],
+      ]);
+      const { ids } = await readEvery(10, upstream, { maxAgeMs: 60_000 });
+
+      expect(ids).toHaveLength(49);
+      const limits = upstream.mock.calls.map((call) => [call[1], (call as unknown[])[2]]);
+      const second = limits.filter(([cursor]) => cursor === '1');
+      expect(second).toHaveLength(2);
+      for (const [, asked] of second) expect(asked).toMatchObject({ maxAgeMs: expect.any(Number) });
+    });
+
+    it('gives what is published while an answer of more than maxUnsentBytes waits after that answer', async () => {
+      const check = upstreamOf([[100, 45_000]]);
+      const { stream } = openable({ check } as never, { cursor: '0' }, false);
+      await stream.open();
+      const published = new EventBuffer({ maxAgeMs: 600_000, maxEvents: 100 });
+      await stream.offer(published.append(occurrence('evt_published')));
+      await settle(HEARTBEAT_MS);
+      stream.close();
+
+      const received: EventStreamNotification[] = [];
+      for await (const notification of stream) received.push(notification);
+      const ids = received.map(({ params }) => params['eventId']).filter(Boolean);
+      expect(ids).toHaveLength(101);
+      expect(ids.at(-1)).toBe('evt_published');
+      expect(received.filter(({ params }) => params['truncated'] === true)).toEqual([]);
+    });
+
+    it.each([
+      ['2.0 MB', 20_000],
+      ['4.5 MB', 45_000],
+    ])('gives every answer of %s to a client that reads as fast as the event is published', async (_title, bytes) => {
+      const upstream = upstreamOf(Array(3).fill([100, bytes]));
+      const check = jest.fn(async (args: unknown, cursor: string | null) => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return upstream(args, cursor);
+      });
+      const published = new EventBuffer({ maxAgeMs: 600_000, maxEvents: 10_000 });
+      const { stream } = openable({ check } as never, { cursor: '0', heartbeatMs: 1_000 }, false);
+      const opened = stream.open();
+      await settle(5);
+      await opened;
+      const received: EventStreamNotification[] = [];
+      void (async () => {
+        for await (const notification of stream) {
+          received.push(notification);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      })();
+      const publisher = setInterval(() => void stream.offer(published.append(occurrence('published'))), 10);
+      await settle(60_000);
+      clearInterval(publisher);
+      stream.close();
+
+      const ids = received.map(({ params }) => params['eventId']).filter((id) => id && id !== 'published');
+      expect(ids).toEqual([0, 1, 2].flatMap((index) => Array.from({ length: 100 }, (_, e) => `evt_${index}_${e}`)));
+      expect(received.filter(({ params }) => params['truncated'] === true)).toEqual([]);
+    });
 
     it('keeps one heartbeat behind them, however long the client does not read', async () => {
       const { unread } = await unreadBacklog(100);

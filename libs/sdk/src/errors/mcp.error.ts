@@ -1368,3 +1368,14 @@ function extractPublicMessageImpl(error: unknown, visited: WeakSet<object>): str
   // 4. Anything else — coerce to string.
   return error == null ? 'Unknown error' : String(error);
 }
+
+/** A list of another server that holds more, over its pages, than this one keeps. */
+export class ListTooLongError extends InternalMcpError {
+  constructor(
+    method: string,
+    readonly limit: 'maxEntries' | 'maxBytes',
+    readonly max: number,
+  ) {
+    super(`${method} holds more than ${max} ${limit === 'maxEntries' ? 'entries' : 'bytes'}`, 'LIST_TOO_LONG');
+  }
+}

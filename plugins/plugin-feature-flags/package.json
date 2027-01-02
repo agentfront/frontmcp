@@ -50,6 +50,9 @@
       }
     }
   },
+  "dependencies": {
+    "@frontmcp/utils": "2.0.0-rc.5"
+  },
   "peerDependencies": {
     "@frontmcp/sdk": "2.0.0-rc.5",
     "@launchdarkly/node-server-sdk": "^9.0.0 || ^10.0.0",

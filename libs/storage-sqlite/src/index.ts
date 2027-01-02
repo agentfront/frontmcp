@@ -33,6 +33,13 @@ export type {
 } from './sqlite-task.store';
 export { SqliteEventStore } from './sqlite-event.store';
 export type { SqliteEventStoreOptions, EventStoreInterface } from './sqlite-event.store';
-export { deriveEncryptionKey, encryptValue, decryptValue, SqliteDecryptionError } from './encryption';
+export {
+  deriveEncryptionKey,
+  encryptValue,
+  decryptValue,
+  SqliteDecryptionError,
+  SqliteEarlierValueError,
+} from './encryption';
+export type { SqliteRowIdentity } from './encryption';
 export { sqliteStorageOptionsSchema } from './sqlite.options';
 export type { SqliteStorageOptions, SqliteStorageOptionsInput, SqliteStorageOptionsParsed } from './sqlite.options';

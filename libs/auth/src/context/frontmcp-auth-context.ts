@@ -64,7 +64,10 @@ export interface FrontMcpAuthUser {
   readonly sub: string;
   /** Display name */
   readonly name?: string;
-  /** Email address */
+  /**
+   * Email address, as the token has it: it may be one the user typed at the sign-in, or one a provider has not verified.
+   * `claims['email_verified']` of the context is `false` then, so read both before you decide by the address. `authorities` rules and `claimsMapping` take no such one.
+   */
   readonly email?: string;
   /** Avatar URL */
   readonly picture?: string;

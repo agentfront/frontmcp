@@ -7,6 +7,7 @@
 
 import type { z } from '@frontmcp/lazy-zod';
 
+import type { EarlierValues, EarlierValuesLogger } from './earlier-values';
 import type { SetOptions } from './types';
 
 /**
@@ -119,6 +120,17 @@ export interface EncryptedTypedStorageOptions<T> {
    * Omit for debugging/development to use server key directly.
    */
   clientBinding?: ClientKeyBinding;
+
+  /**
+   * What to do with a record that a version before 2.0.0 wrote, which is not bound to its storage key: `'refuse'` reads
+   * it as one that does not decrypt, `'rewrite'` opens it and stores it again bound to its key, when it is read. Turn
+   * `'rewrite'` on for the first start after an upgrade only.
+   * @default 'refuse'
+   */
+  earlierValues?: EarlierValues;
+
+  /** Where a refused or rewritten record of an earlier version is reported. @default console */
+  logger?: EarlierValuesLogger;
 }
 
 /**
@@ -143,6 +155,8 @@ export interface EncryptedSetEntry<T> {
 export interface StoredEncryptedBlob {
   /** Algorithm used (always A256GCM) */
   alg: 'A256GCM';
+  /** 2 when the record is bound to its storage key; absent on a record written before 2.0.0 */
+  v?: 2;
   /** Key ID used for encryption */
   kid: string;
   /** Base64url-encoded initialization vector */

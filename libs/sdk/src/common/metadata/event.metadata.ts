@@ -6,6 +6,7 @@ import { entryAvailabilitySchema, type EntryAvailability } from '@frontmcp/utils
 import { type RawZodShape } from '../types';
 import { type RedisOptionsInput } from '../types/options/redis';
 import { type SqliteOptionsInput } from '../types/options/sqlite';
+import { LONGEST_BUFFER_CURSOR_LENGTH } from '../utils/event-buffer-cursor.utils';
 import { defaultDeliveryConcurrency, deliverySlotsPerSubscriber } from '../utils/event-delivery-slots.utils';
 import { DEFAULT_MAX_BACKOFF_MS } from '../utils/event-delivery-waits.utils';
 import { sharedStoreSchema, type CloudflareStoreOptions } from './shared-store.metadata';
@@ -187,6 +188,13 @@ export interface EventSubscriptionsOptions {
   allowNoExpiry?: boolean;
   /** How many webhook subscriptions, poll leases and open streams one caller may hold, each kind apart. @default 100 */
   maxPerPrincipal?: number;
+  /**
+   * How many bytes the callback URLs, arguments and cursors of one caller's webhook subscriptions may take together.
+   * @default 1_048_576 (1 MiB)
+   */
+  maxBytesPerPrincipal?: number;
+  /** The longest cursor a subscribe, a poll or a stream may name, in characters: at least 49. @default 4096 */
+  maxCursorLength?: number;
   /** How often a publish checks a subscription's owner against the event's `authorities` again. @default 300_000 */
   reauthorizeEveryMs?: number;
   /**
@@ -293,7 +301,10 @@ export interface EventsPublishEndpointOptions {
 export interface EventsBufferOptions {
   /** How long a published occurrence can still be polled. @default 600_000 (10 minutes) */
   maxAgeMs?: number;
-  /** How many occurrences are kept for one event. @default 10_000 */
+  /**
+   * How many occurrences are kept for one event, of all tenants together. Past it, the oldest one goes of the publisher
+   * and tenant that have the most there. @default 10_000
+   */
   maxEvents?: number;
 }
 
@@ -350,6 +361,13 @@ const eventSubscriptionsSchema = z
     minTtlMs: positiveIntegerSchema.optional().default(60_000),
     allowNoExpiry: z.boolean().optional().default(false),
     maxPerPrincipal: positiveIntegerSchema.optional().default(100),
+    maxBytesPerPrincipal: positiveIntegerSchema.optional().default(1_048_576),
+    maxCursorLength: positiveIntegerSchema
+      .min(LONGEST_BUFFER_CURSOR_LENGTH, {
+        message: `events.subscriptions.maxCursorLength must be at least ${LONGEST_BUFFER_CURSOR_LENGTH}, the length of the server's own cursors`,
+      })
+      .optional()
+      .default(4096),
     reauthorizeEveryMs: positiveIntegerSchema.optional().default(300_000),
     suspendedTtlMs: positiveIntegerSchema.optional().default(604_800_000),
     setupLeaseMs: positiveIntegerSchema.optional().default(60_000),

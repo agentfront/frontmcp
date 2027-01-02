@@ -687,7 +687,8 @@ const codeCallPluginOptionsObjectSchema = z.object({
   topK: z.number().positive().default(8),
 
   /**
-   * Most tool definitions one `codecall.describe` call returns; a call that would describe more is refused
+   * Most tools one `codecall.describe` call names, found or not; a call that names more is refused before any is looked
+   * up. A call has at most 1000 names whatever this says.
    * @default 8
    */
   maxDefinitions: z.number().int().positive().default(8),

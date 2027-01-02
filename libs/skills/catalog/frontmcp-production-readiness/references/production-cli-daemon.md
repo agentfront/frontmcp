@@ -61,7 +61,9 @@ On a Unix socket (`runUnixSocket()`, or `bootstrap()` under `FRONTMCP_DAEMON_SOC
 
 ## Security
 
-- [ ] Socket file has restrictive permissions
+- [ ] Socket file has restrictive permissions. Its mode (`0600`, set by the server) is the access control: every process of the account that runs the daemon can call it, so a production daemon starts without `auth`, in public mode
+- [ ] `auth` is set when a reverse proxy, or another service, passes requests of others on to the socket
+- [ ] `throttle` fits a busy local client: in production all callers of the socket without a user share 600 requests a minute and 20 calls at once unless it says otherwise
 - [ ] No network exposure (socket-only, not TCP)
 - [ ] Secrets stored in config file with `600` permissions
 - [ ] Config stored in `~/.config/<app>/` or XDG directories

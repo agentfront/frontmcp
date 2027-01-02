@@ -210,7 +210,7 @@ failing call would end it. With `'node-vm'` the plugin refuses to start when the
 CodeCall contributes 4 tools to your server:
 
 - `codecall.search` -- Semantic search over all registered tools using TF-IDF scoring with synonym expansion. Input: `{ queries: string[], topK?: number }` (array of atomic action phrases, max 10; `topK` defaults to the plugin's `topK`). Decompose complex requests into simple actions (e.g., "delete users and send email" becomes `queries: ["delete user", "send email"]`). Returns ranked tool names, descriptions, and relevance scores.
-- `codecall.describe` -- Returns full input/output JSON schemas for one or more tools. Input: `{ toolNames: string[] }` (tool names from search results; a call that would describe more than `maxDefinitions` tools is refused). Use after search to understand tool interfaces before execution. If `notFound` array is non-empty in the response, re-search with corrected queries. Results are cached for 60 seconds per server and per caller.
+- `codecall.describe` -- Returns full input/output JSON schemas for one or more tools. Input: `{ toolNames: string[] }` (tool names from search results; a call with more than `maxDefinitions` names, found or not, is refused). Use after search to understand tool interfaces before execution. If `notFound` array is non-empty in the response, re-search with corrected queries. Results are cached for 60 seconds per server and per caller.
 - `codecall.execute` -- Runs an AgentScript program in the sandboxed VM. Input: `{ script: string }` (AgentScript code). Use `callTool(name, args)` to invoke tools within scripts. The script can call multiple tools, branch on results, and compose outputs.
 - `codecall.invoke` -- Direct single-tool invocation (available when `directCalls` is enabled). Bypasses the VM for simple one-shot calls.
 
@@ -691,6 +691,11 @@ logs a warning once; its encrypted memory is then lost on reload or restart. In 
 secret and saves it to `.frontmcp/remember-secret.json`. Any other `NODE_ENV`, or none, is production.
 `encryption.customKey`, when set, replaces that secret for the plugin (each scope, session and user
 still gets its own key); an empty or blank value stops startup with `RememberConfigurationError`.
+
+**An entry opens only under the key it was stored under.** One that a version before 2.0.0 encrypted is bound to no key. In
+`user`, `tool` and `global` scope, reading it and setting its key throw `RememberEarlierEntryError`; `forget()` the key
+first to replace it. In a session it reads as missing. To keep such entries, start once with
+`encryption.earlierValues: 'rewrite'`, which binds every entry of the store and logs how many, then remove the option.
 
 **Each server remembers under a prefix of its own.** Without `keyPrefix`, the keys start with
 `remember:<hash>:`, which names the server by its `info.name`, so servers on one store do not read
@@ -1549,6 +1554,9 @@ than the server's own (`providerConfig.additionalIssuers`, `verifyIssuer: false`
 `issuer-principal:<encoded issuer>:<subject>`, which `qualifiedSubject(subject, { issuer })` from `@frontmcp/auth` builds
 for a rule at the flag service (since 2.0, BC2-240). `userIdResolver` names the user another way.
 
+A caller without a user is evaluated for its session. The `sessionId` an adapter gets is a keyed hash of the session's id,
+stable per session on instances that share `MCP_SESSION_SECRET`; `featureFlagSessionId(id)` gives it for an id.
+
 ### A flag flip updates connected clients
 
 An adapter that reports changes, through the optional `subscribe(listener): () => void` of `FeatureFlagAdapter`,
@@ -1709,6 +1717,7 @@ interface DashboardPluginOptionsInput {
     reactDom?: string; // React DOM CDN URL override
     xyflow?: string; // XYFlow (React Flow) CDN URL override
     dagre?: string; // Dagre layout CDN URL override
+    origins?: string[]; // Further origins a custom entrypoint loads scripts or data from
   };
 }
 ```
@@ -1716,7 +1725,7 @@ interface DashboardPluginOptionsInput {
 - `enabled` -- When omitted, the dashboard is on only when `NODE_ENV` is `development` or `test`, or `FRONTMCP_DEV` is `1`. Any other `NODE_ENV`, or none, is production, where it is off. Disabled means disabled everywhere: the page and the dashboard's MCP endpoint answer 404, and its tools refuse with `DASHBOARD_DISABLED` on every transport (`createDirect` and stdio included). To keep the dashboard in production, set `enabled: true` with `auth`.
 - `basePath` -- URL path where the dashboard page is served. Default: `'/dashboard'`. The page's MCP client talks to the dashboard app's own route (`/dashboard`, after the server's `entryPath`), which `basePath` does not move.
 - `auth.enabled` / `auth.token` -- Gate the dashboard on a shared secret: the page, its MCP endpoint and its tools. The page takes `Authorization: Bearer <token>` (preferred) or `?token=<value>`, and sets an HttpOnly `SameSite=Strict` cookie (an HMAC keyed by the token, never the token; it ends 12 hours after the page was loaded) that its own MCP client uses. MCP clients send `Authorization: Bearer <token>`, or `x-frontmcp-dashboard-token: <token>` when the server's own auth uses `Authorization`; `?token=` is refused there. Without the token the MCP endpoint answers 401 (`WWW-Authenticate: Bearer realm="frontmcp-dashboard"`). `enabled: true` without a `token` is a **startup error** — the server refuses to boot rather than serve an "authenticated" dashboard with nothing to check. The token is compared in constant time and is never embedded in the served page.
-- `cdn` -- Override default CDN URLs for the dashboard UI bundle and its dependencies. Useful for air-gapped environments.
+- `cdn` -- Override default CDN URLs for the dashboard UI bundle and its dependencies. Useful for air-gapped environments. The page's `Content-Security-Policy` allows scripts from the hosts of these URLs only: list any other host a custom `entrypoint` loads from in `cdn.origins`.
 
 The page is an `@HttpRoute` of `DashboardApp` (`DashboardPageRoute`, see `create-http-route`), so it runs through the `http:route` flow on the Node server, `createFetchHandler()` and `createEdgeMcp()` alike, behind `throttle.ipFilter`. Its `auth` is `'public'`: the dashboard's own `auth` guards it, not `http.auth.people`.
 

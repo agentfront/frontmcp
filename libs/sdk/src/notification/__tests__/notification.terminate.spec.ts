@@ -255,6 +255,80 @@ describe('NotificationService - session end hooks', () => {
     await expect(service.sessionEndSettled('never-ended')).resolves.toBeUndefined();
   });
 
+  /** A service whose hooks run until `finish(sessionId)`, and the sessions they started for. */
+  function withHooks() {
+    const started: string[] = [];
+    const finishers = new Map<string, () => void>();
+    const mockScope = createMockScope();
+    (mockScope.providers as Record<string, unknown>)['runSessionEndHooks'] = jest.fn((sessionId: string) => {
+      started.push(sessionId);
+      return new Promise<void>((resolve) => finishers.set(sessionId, resolve));
+    });
+    const service = new NotificationService(mockScope as never);
+    return { service, started, finish: (sessionId: string) => finishers.get(sessionId)?.() };
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+  it('runs the hooks once for a session that ends twice, and again once it was opened again', async () => {
+    const { service, started, finish } = withHooks();
+
+    service.terminateSession('session-a');
+    service.terminateSession('session-a', { inTurn: true });
+    await settle();
+    expect(started).toEqual(['session-a']);
+
+    finish('session-a');
+    service.unmarkTerminated('session-a');
+    service.terminateSession('session-a', { inTurn: true });
+    await settle();
+    expect(started).toEqual(['session-a', 'session-a']);
+  });
+
+  it('runs no hook for a session that never began, and still releases what is kept for its id', async () => {
+    const { service, started } = withHooks();
+    service.registerServer('session-a', createMockServer());
+
+    expect(service.terminateSession('session-a', { hasBegun: false })).toBe(true);
+    await settle();
+
+    expect(started).toEqual([]);
+    expect(service.isSessionTerminated('session-a')).toBe(true);
+  });
+
+  it('runs the hooks of sessions ended in turn ten at a time, and those of a DELETE at once', async () => {
+    const { service, started, finish } = withHooks();
+    const ids = Array.from({ length: 25 }, (_, index) => `session-${index}`);
+
+    for (const id of ids) service.terminateSession(id, { inTurn: true });
+    await settle();
+    expect(started).toEqual(ids.slice(0, 10));
+
+    service.terminateSession('deleted');
+    await settle();
+    expect(started).toContain('deleted');
+
+    finish('session-3');
+    await settle();
+    expect(started).toContain('session-13');
+    expect(started).toHaveLength(12);
+  });
+
+  it('ends a session its connection left, unless another connection has it', async () => {
+    const { service, started } = withHooks();
+    const [first, second] = [createMockServer(), createMockServer()];
+    service.enterSession('shared', first, {} as never);
+    service.enterSession('shared', second, {} as never);
+
+    service.leaveSession('shared', first);
+    await service.endLeftSession('shared');
+    expect(started).toEqual([]);
+
+    service.leaveSession('shared', second);
+    void service.endLeftSession('shared');
+    await settle();
+    expect(started).toEqual(['shared']);
+  });
+
   it('settles even when the hooks fail', async () => {
     const mockScope = createMockScope();
     (mockScope.providers as Record<string, unknown>)['runSessionEndHooks'] = jest

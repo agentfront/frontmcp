@@ -50,11 +50,11 @@ export function rewriteImports(source: string, options: ResolverOptions = {}): R
     if (skipSet.has(pkgName)) continue;
 
     // Check overrides first
-    if (overrides[specifier]) {
+    if (Object.hasOwn(overrides, specifier) && overrides[specifier]) {
       specifierMap.set(specifier, overrides[specifier]);
       continue;
     }
-    if (overrides[pkgName]) {
+    if (Object.hasOwn(overrides, pkgName) && overrides[pkgName]) {
       const subpath = specifier.slice(pkgName.length);
       specifierMap.set(specifier, overrides[pkgName] + subpath);
       continue;

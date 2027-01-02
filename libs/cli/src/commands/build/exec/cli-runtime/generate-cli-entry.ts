@@ -1346,10 +1346,11 @@ function generateLoginCommand(appName: string, oauthConfig?: OAuthConfig): strin
         store: nativeTokenStore(sessionName),
         redirectPort: [${portStart}, ${portEnd}],
         timeoutMs: ${timeout},
-        openBrowser: async function(url) {
+        callbackFromAnyUser: !opts.browser,
+        openBrowser: async function(url, openPage) {
           if (opts.browser) {
             console.log('Opening browser for authentication...');
-            await nativeAuth.openSystemBrowser(url).catch(function() {});
+            await openPage().catch(function() {});
             console.log('If the browser did not open, visit:\\n  ' + url + '\\n');
           } else {
             console.log('Open this URL in your browser:\\n\\n  ' + url + '\\n');
@@ -1388,6 +1389,8 @@ function generateLoginCommand(appName: string, oauthConfig?: OAuthConfig): strin
     }
     try {
       ${signIn}
+      var credential = await creds.createCredentialStore().get(sessionName);
+      if (credential) console.log(oauthHelper.describeAccount(credential));
       console.log('Logged in successfully. Session: ' + sessionName);
     } catch (err) {
       console.error('Login failed:', err.message || err);

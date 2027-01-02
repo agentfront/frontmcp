@@ -110,6 +110,43 @@ describe('LocalPrimaryAuth.refreshAccessToken — preserves consent/authorized_a
     expect(decodeJwt(refreshed.access_token)['authorized_apps']).toEqual(['crm']);
   });
 
+  it('leaves out a scope taken out of allowedScopes, or of the entry of the client, since', async () => {
+    const auth = await makeAuth();
+    const clientId = 'client-scopes';
+    const issued = await mintAndExchange(auth, clientId, {});
+    const options = auth.options as { allowedScopes?: string[] };
+    options.allowedScopes = ['openid'];
+
+    const refreshed = await auth.refreshAccessToken(issued.refresh_token as string, clientId);
+
+    if (!('access_token' in refreshed)) throw new Error('refresh failed');
+    expect(decodeJwt(refreshed.access_token)['scope']).toBe('openid');
+    expect(refreshed.scope).toBe('openid');
+
+    // The grant does not get it back, and the client's own scope narrows it too
+    options.allowedScopes = SCOPES;
+    jest.spyOn(auth.dcrClientRegistry, 'load').mockResolvedValue({ client_id: clientId, scope: 'profile' } as never);
+    const again = await auth.refreshAccessToken(refreshed.refresh_token as string, clientId);
+    expect(again).toMatchObject({
+      error: 'invalid_grant',
+      error_description: expect.stringContaining('Sign in again'),
+    });
+  });
+
+  it('ends a grant none of whose scopes is allowed any more, also once they are allowed again', async () => {
+    const auth = await makeAuth();
+    const clientId = 'client-ended';
+    const issued = await mintAndExchange(auth, clientId, {});
+    const options = auth.options as { allowedScopes?: string[] };
+    options.allowedScopes = ['report'];
+    const refused = await auth.refreshAccessToken(issued.refresh_token as string, clientId);
+    expect(refused).toMatchObject({ error: 'invalid_grant' });
+
+    options.allowedScopes = SCOPES;
+    const later = await auth.refreshAccessToken(issued.refresh_token as string, clientId);
+    expect(later).toMatchObject({ error: 'invalid_grant' });
+  });
+
   it('keeps claims across a SECOND (rotated) refresh', async () => {
     const auth = await makeAuth();
     const clientId = 'client-rotate';

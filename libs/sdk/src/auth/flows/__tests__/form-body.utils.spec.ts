@@ -1,4 +1,4 @@
-import { parseFormBody } from '../form-body.utils';
+import { parseFormBody, textsOf } from '../form-body.utils';
 
 describe('parseFormBody', () => {
   it('collects a repeated field into one list, in order', () => {
@@ -22,5 +22,18 @@ describe('parseFormBody', () => {
     const fields = { code: 'c1' };
 
     expect(parseFormBody(fields)).toBe(fields);
+  });
+});
+
+describe('textsOf', () => {
+  it.each([
+    [{ value: 'one', texts: 'one' }],
+    [{ value: ['one', 'two'], texts: ['one', 'two'] }],
+    [{ value: ['one', { a: 'b' }, 7], texts: ['one'] }],
+    [{ value: [{ a: 'b' }], texts: undefined }],
+    [{ value: { a: 'b' }, texts: undefined }],
+    [{ value: undefined, texts: undefined }],
+  ])('%j', ({ value, texts }) => {
+    expect(textsOf(value)).toEqual(texts);
   });
 });

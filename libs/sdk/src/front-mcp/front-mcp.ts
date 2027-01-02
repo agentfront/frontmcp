@@ -1052,6 +1052,12 @@ export class FrontMcpInstance implements FrontMcpInterface {
    * a Unix `.sock` file. The entire HTTP feature set (streamable HTTP, SSE,
    * elicitation, sessions) works unchanged over Unix sockets.
    *
+   * The file mode of the socket (0600) is its access control: every process of the
+   * account that runs the server can call it, and no other user. So a production
+   * server without `auth` starts here, in public mode. Set `auth` when something
+   * else, such as a reverse proxy, passes requests of others on to the socket. The
+   * production limits of an HTTP server (`PRODUCTION_THROTTLE_DEFAULTS`) apply.
+   *
    * Pass the same config object you give to `@FrontMcp()` (not the decorated
    * class — spreading a class yields no config) plus the socket path.
    *
@@ -1104,6 +1110,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
     markEntryServer(parsedConfig);
     const sessionSecretMissing = checkNodeSessionSecret(parsedConfig);
+    // The socket file, which only its owner can open, says who may call the server, so `auth` may be left out here
+    (await import('./production-throttle.js')).applyProductionThrottle(parsedConfig);
     const frontMcp = new FrontMcpInstance(parsedConfig);
     await frontMcp.ready;
     if (sessionSecretMissing) frontMcp.reportMissingSessionSecret();

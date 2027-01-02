@@ -167,12 +167,19 @@ describe('local sign-in without a verifier', () => {
     expect(claims['email_verified']).toBe(false);
   });
 
-  it('leaves the claim out when an authenticate verifier checked the sign-in', async () => {
-    const server = await serverWith({ authenticate: async () => ({ ok: true }) });
-    const claims = await signIn(server, { email: 'nour@example.com' });
+  it('leaves the claim out of an email the authenticate verifier states, and marks a typed one unverified', async () => {
+    const stating = await serverWith({
+      authenticate: async () => ({ ok: true, claims: { email: 'account@example.com' } }),
+    });
+    const stated = await signIn(stating, { email: 'nour@example.com' });
+    expect(stated['email']).toBe('account@example.com');
+    expect(stated).not.toHaveProperty('email_verified');
 
-    expect(claims['email']).toBe('nour@example.com');
-    expect(claims).not.toHaveProperty('email_verified');
+    const silent = await serverWith({ authenticate: async () => ({ ok: true }) });
+    expect(await signIn(silent, { email: 'nour@example.com' })).toMatchObject({
+      email: 'nour@example.com',
+      email_verified: false,
+    });
   });
 
   it('names each user by the provider account linked by default, not the typed email', async () => {

@@ -348,8 +348,13 @@ export interface AuthoritiesEvaluationContext {
      * is not called, while one of the lists is named here. A caller without the claim has an empty list, which rules decide on.
      */
     unreadable?: ReadonlyArray<ListField>;
-    /** Raw JWT claims */
+    /**
+     * Raw JWT claims, without an `email` that they mark `email_verified: false`. What a `claimsResolver` gives is here
+     * as it is
+     */
     claims: Record<string, unknown>;
+    /** The email is left out of `claims` as nobody verified it: a condition on `claims.email` is undecided */
+    isEmailUnverified?: true;
     /**
      * Tenant or organization id: from the claim `claimsMapping.tenantId` names, else the caller's `auth.tenant`. A user
      * of another issuer has only a tenant that issuer may name (`auth.issuerTenants`)

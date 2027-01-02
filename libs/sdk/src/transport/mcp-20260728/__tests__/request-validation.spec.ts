@@ -231,6 +231,17 @@ describe('validate20260728Request', () => {
       ).toMatchObject({ ok: true });
     });
 
+    it('asks for no header for an argument that is not sent, whatever its name', () => {
+      const properties = { constructor: { type: 'string', 'x-mcp-header': 'Builder' } };
+      expect(
+        validate20260728Request({
+          headers: headers(base),
+          body: call({ query: 'x' }),
+          lookupInputSchema: () => ({ type: 'object', properties }),
+        }),
+      ).toMatchObject({ ok: true });
+    });
+
     it('rejects a mismatched header', () => {
       expect(
         validate20260728Request({
@@ -316,5 +327,17 @@ describe('collectHeaderParams', () => {
   it('returns empty for a schema with no properties', () => {
     expect(collectHeaderParams({ type: 'string' }).size).toBe(0);
     expect(collectHeaderParams(null).size).toBe(0);
+  });
+});
+
+describe('the id of a request', () => {
+  const answerTo = (id: unknown) =>
+    validate20260728Request({ headers: headers({ 'mcp-method': 'tools/list' }), body: request('tools/list', {}, id) });
+
+  it('is a string or a number', () => {
+    for (const id of ['a', '', 1, 0, 1.5]) expect(answerTo(id).ok).toBe(true);
+    for (const id of [{ a: 1 }, [1], true, false]) {
+      expect(answerTo(id)).toMatchObject({ ok: false, status: 400, error: { code: -32600 } });
+    }
   });
 });

@@ -215,7 +215,8 @@ For another caller, a run or a kept value doesn't exist: the answer is the same 
   `vm.allowLoops: true`. The other presets set other limits.
 - **Script log.** What one run of a script writes with `mcpLog(level, message, data)` and `mcpNotify(event, payload)`
   is at most 1 MB (1,048,576 characters, with the data as JSON). The rest is dropped, from the server's log and the
-  result's `logs`, with one `warn` line that says so, and the script goes on.
+  result's `logs`, with one `warn` line that says so, and the script goes on. `level` is `debug`, `info`, `warn` or
+  `error`: `mcpLog` throws for another one.
 - **`<!--` in code.** JavaScript reads `<!--` as a comment or as operators, depending on the rest of the script. A
   script that reads differently with a top-level `await` is refused with `illegal_access` (`AMBIGUOUS_SYNTAX`): write a
   comment with `//`, and operators with spaces between them (`a < !--b`). `<!--` in a string or a comment is fine.

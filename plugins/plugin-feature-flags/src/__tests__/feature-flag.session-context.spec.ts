@@ -14,6 +14,7 @@ import { App, FrontMcpInstance, LogLevel, Tool, ToolContext, type FrontMcpConfig
 
 import type { FeatureFlagAdapter } from '../adapters/feature-flag-adapter.interface';
 import FeatureFlagPlugin from '../feature-flag.plugin';
+import { featureFlagSessionId } from '../feature-flag.session-id';
 import type { FeatureFlagContext } from '../feature-flag.types';
 
 const PROTOCOL = '2026-07-28';
@@ -39,7 +40,7 @@ class SessionRolloutAdapter implements FeatureFlagAdapter {
 
   async evaluateFlags(flagKeys: string[], context: FeatureFlagContext): Promise<Map<string, boolean>> {
     this.contexts.push(context);
-    return new Map(flagKeys.map((key) => [key, context.sessionId === TARGETED_SESSION]));
+    return new Map(flagKeys.map((key) => [key, context.sessionId === featureFlagSessionId(TARGETED_SESSION)]));
   }
 
   async destroy(): Promise<void> {
@@ -139,7 +140,7 @@ describe('a 2026-07-28 caller naming the targeted session', () => {
     await rpc(handler, 'tools/call', { name: 'beta_export', arguments: {} }, { 'mcp-session-id': TARGETED_SESSION });
 
     expect(adapter.contexts.length).toBeGreaterThan(0);
-    expect(adapter.contexts.map((context) => context.sessionId)).not.toContain(TARGETED_SESSION);
+    expect(adapter.contexts.map((context) => context.sessionId)).not.toContain(featureFlagSessionId(TARGETED_SESSION));
   });
 });
 
@@ -152,7 +153,9 @@ describe('a caller whose session the server established', () => {
 
       expect(executed).toContain('beta_export');
       expect(adapter.contexts.length).toBeGreaterThan(0);
-      expect(adapter.contexts.every((context) => context.sessionId === TARGETED_SESSION)).toBe(true);
+      expect(adapter.contexts.every((context) => context.sessionId === featureFlagSessionId(TARGETED_SESSION))).toBe(
+        true,
+      );
     } finally {
       await server.dispose();
     }

@@ -67,6 +67,16 @@ describe('SessionVerifyFlow — anonymous session id is server-controlled', () =
     expect(output.authorization.session?.id).not.toBe('attacker-via-query');
   });
 
+  it('takes a sessionId in the query that is a list for none', async () => {
+    const scope = createMockScopeEntry({ auth: { mode: 'public' } as never });
+    (scope.auth as unknown as Record<string, unknown>)['options'] = { mode: 'public' };
+    const input = createMockHttpRequest({ method: 'GET', path: '/', query: { sessionId: ['a', 'b'] as never } });
+    const flow = new SessionVerifyFlow(createMetadata(), input as never, scope, jest.fn(), new Map());
+    const { output } = await runFlowStages(flow, ['parseInput', 'handlePublicMode']);
+
+    expect(output).toMatchObject({ kind: 'authorized', authorization: { session: { id: expect.any(String) } } });
+  });
+
   it('honors a genuine server-minted session id when re-presented (same node)', async () => {
     // First contact (no id) → server mints an encrypted id + payload.
     const first = await runPublic({});

@@ -9,6 +9,7 @@ import { expect, test } from '@frontmcp/testing';
 
 import {
   INVALID_PARAMS,
+  INVALID_REQUEST,
   mcpStatelessFetch,
   META_SUBSCRIPTION_ID,
   openMcpStatelessStream,
@@ -195,6 +196,7 @@ test.describe('protocol 2026-07-28 — subscriptions/listen validation', () => {
     });
 
     expect(res.status).toBe(400);
-    expect(res.json().error.code).toBe(INVALID_PARAMS);
+    expect(res.json().error.code).toBe(INVALID_REQUEST);
+    expect(res.json().id).toBeNull();
   });
 });

@@ -104,6 +104,14 @@ describe('redactSecrets', () => {
     ]);
   });
 
+  it('names the longest of the secrets that begin or end in the same place', () => {
+    for (const text of ['<abcd1234-key>', '<%61bcd1234-key>']) {
+      const onFound = jest.fn();
+      expect(redactSecrets(text, ['abcd1234', 'abcd1234-key', '1234-key'], onFound)).toBe('<[REDACTED]>');
+      expect(onFound.mock.calls).toEqual([['abcd1234-key']]);
+    }
+  });
+
   it('names each secret it replaces', () => {
     const found: string[] = [];
 
@@ -112,6 +120,16 @@ describe('redactSecrets', () => {
     );
 
     expect(found).toEqual(['sk-live-1', 'sk-live-3', 'sk-live-1']);
+  });
+
+  it('goes on where it was after an `onFound` that redacts with the same secrets', () => {
+    const logged: unknown[] = [];
+    const log = (secret: string) => logged.push(redactSecrets(`found ${secret}`, ['sk-live-1']));
+
+    expect(redactSecrets('first sk-live-1, last sk-live-1.', ['sk-live-1'], log)).toBe(
+      'first [REDACTED], last [REDACTED].',
+    );
+    expect(logged).toEqual(['found [REDACTED]', 'found [REDACTED]']);
   });
 
   it.each([
@@ -143,6 +161,17 @@ describe('redactSecrets', () => {
     expect(redactSecrets('a%2Fb and a%252Fb', ['a%2Fb'])).toBe('[REDACTED] and [REDACTED]');
   });
 
+  it.each([
+    ['before hexadecimal digits', 'sk-live-1%', 'a sk-live-1%20', 'a [REDACTED]20'],
+    ['after a percent sign', 'abcd-1234', '%abcd-1234%', '%[REDACTED]%'],
+    ['after `\\u`', 'abcd-1234', 'C:\\uabcd-1234', 'C:\\u[REDACTED]'],
+    ['that ends in a backslash', 'sk-live-1\\', 'sk-live-1\\ or', '[REDACTED] or'],
+    ['that ends in an ampersand', 'sk-live-1&', 'sk-live-1&lt;', '[REDACTED]lt;'],
+    ['of which one character is garbled', 'd\u00e9j\u00e0-vu', 'd\u00e9j\ufffd-vu', '[REDACTED]'],
+  ])('finds a secret %s, where the text has it as it is', (_title, secret, text, expected) => {
+    expect(redactSecrets(text, [secret])).toBe(expected);
+  });
+
   it('replaces the longest secret that stands in a place', () => {
     expect(redactSecrets('Bearer abcd1234, then abcd1234', ['abcd1234', 'Bearer abcd1234'])).toBe(
       '[REDACTED], then [REDACTED]',
@@ -153,6 +182,25 @@ describe('redactSecrets', () => {
     const text = 'sk-live-2 and SK-LIVE-1 and 100% &amp; sk-live';
 
     expect(redactSecrets(text, ['sk-live-1'])).toBe(text);
+  });
+
+  it('finds a secret whose characters are written in several ways', () => {
+    expect(redactSecrets('<\\s%6b&#45;L\\u0069ve/8%2bf&quot;%C3%A9=>', [SECRET])).toBe('<[REDACTED]>');
+    expect(redactSecrets('key \\ud83d\\udd11-one, %F0%9F%94%91-one, &#128273;-one', ['\u{1f511}-one'])).toBe(
+      'key [REDACTED], [REDACTED], [REDACTED]',
+    );
+  });
+
+  it('replaces secrets that overlap as one', () => {
+    expect(redactSecrets('1abcdefgh2', ['abcdef', 'defgh'])).toBe('1[REDACTED]2');
+    expect(redactSecrets('xaaaaaaay', ['aaaa'])).toBe('x[REDACTED]y');
+  });
+
+  it('finds the secrets of one list after those of another', () => {
+    for (let round = 0; round < 3; round++) {
+      expect(redactSecrets('key-one key-two', ['key-one'])).toBe('[REDACTED] key-two');
+      expect(redactSecrets('key-one key-two', ['key-two'])).toBe('key-one [REDACTED]');
+    }
   });
 
   it('returns the value as given without a secret of at least 4 characters', () => {

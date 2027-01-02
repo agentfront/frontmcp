@@ -183,6 +183,7 @@ transport: {
   sessions: {
     idleTimeoutMs: 30 * 60 * 1000, // default; 0 or false turns idle release off
     maxSessions: 10_000, // default; 0 or false sets no limit
+    maxClientDataBytes: 65_536, // default
   },
 }
 ```
@@ -192,7 +193,11 @@ transport: {
   request gets `404`, on which an MCP client initializes a new session. A session that listens on its `GET`
   stream, or runs a long tool call, is never idle.
 - A public-mode session is released when its `auth.sessionTtl` ends, as its id stops resuming it then.
-- An `initialize` the server refuses (invalid params) keeps no session.
+- A session keeps at most `maxClientDataBytes` of what its client declares in `initialize`, as JSON: its `clientInfo` and
+  its capabilities, with every member. An `initialize` with more is answered `-32602`
+  (`data.code: 'CLIENT_DATA_TOO_LARGE'`). A Durable Object session takes at most 64,000 characters instead, whatever
+  this option says (`data.code: 'SESSION_DATA_TOO_LARGE'`).
+- An `initialize` the server refuses, or that fails, keeps no session.
 - A legacy SSE session lasts as long as its `GET /sse` stream and counts towards `maxSessions` like any other (since
   2.0). Opening a stream past the limit follows the rules below, and is answered `503` where an `initialize` is.
 - A new session past `maxSessions` releases one of the caller who holds the most sessions, or of the caller who opens
@@ -245,6 +250,8 @@ RFC 6749 `{ error, error_description }`, and health and custom `http.routes` kee
 | `DELETE` while the session store was not reached yet          | 503 + `Retry-After`          | `-32603`     | `SESSION_END_UNCONFIRMED`              |
 | More client data than a session on a Worker keeps             | 400                          | `-32600`     | `SESSION_DATA_TOO_LARGE`               |
 | The storage of a session on a Worker failed                   | 503                          | `-32603`     | `SESSION_STORAGE_UNAVAILABLE`          |
+| A message whose `id` is an object, a list or a boolean        | 400                          | `-32600`     | `INVALID_REQUEST`                      |
+| A message whose `id` has more than 1,024 characters           | 400                          | `-32600`     | `REQUEST_ID_TOO_LONG`                  |
 | A body that is an array of messages (one message per request) | 400                          | `-32600`     | `INVALID_REQUEST`                      |
 | Any other error out of the request                            | its status, else 500         | its class's  | its class's (`SERVER_ERROR`)           |
 

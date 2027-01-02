@@ -475,12 +475,14 @@ describe('TransportService — distributed sessions (#680)', () => {
     }
 
     it('drops a local session another node took over, and relays its requests there', async () => {
-      const { service, bus, local } = await holdLocalSession({ 'node-b': true });
+      const { service, bus, local, scope } = await holdLocalSession({ 'node-b': true });
       mockStore.get.mockResolvedValue(storedSession('node-b'));
 
       await expect(service.findRemoteSessionOwner(request())).resolves.toEqual({ nodeId: 'node-b', channel: 'c-b' });
 
       expect(local.destroy).toHaveBeenCalledWith('the session moved to another node');
+      // The session goes on there, so it did not end
+      expect(scope.notifications.terminateSession).not.toHaveBeenCalled();
       expect(mockStore.delete).not.toHaveBeenCalled();
       expect(bus.advertise).not.toHaveBeenCalled();
     });

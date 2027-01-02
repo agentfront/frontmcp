@@ -17,6 +17,7 @@ import { buildPartitionContext } from '../../common/utils/guard.utils';
 import { followUpRequest } from '../../context/request-owner';
 import { EventForbiddenError, EventResourceExhaustedError, type EventErrorCodes } from '../../errors';
 import { sessionCallerOf } from '../../notification/notification.service';
+import { streamLimitsOf } from '../../transport/stream-limits';
 import { callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-dialect';
 import {
   assertEventAuthorities,
@@ -31,6 +32,7 @@ import { reauthorizeSubscriber, streamOwnerCheck } from '../event-reauthorizatio
 import type EventRegistry from '../event.registry';
 import { EventStream } from '../stream/event-stream';
 import { type EventStreams } from '../stream/event-streams';
+import { assertSubscriptionSize } from '../subscription/event-subscription-size';
 import { refusedAccessError } from '../subscription/event-subscription-termination';
 
 const inputSchema = z.object({
@@ -116,9 +118,10 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
     return EVENT_DIALECTS[this.state.required.dialect].errorCodes;
   }
 
-  /** Read the caller's auth from the request context. */
+  /** Refuse a request too long to keep, and read the caller's auth from the request context. */
   @Stage('parseInput')
   async parseInput() {
+    assertSubscriptionSize(this.input.request.params, this.events.config.subscriptions);
     const authInfo = (this.input.ctx as { authInfo?: Partial<AuthInfo> } | undefined)?.authInfo ?? {};
     this.state.set('authInfo', authInfo);
   }
@@ -205,6 +208,7 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
       maxAgeMs: this.input.request.params.maxAgeMs,
       buffer: context.check ? undefined : streams.replayBuffer(),
       heartbeatMs: grantedHeartbeatMs(this.input.request.params.heartbeatMs, config.push.heartbeatMs),
+      limits: streamLimitsOf(this.scope.metadata.transport),
       checkIntervalMs: config.poll.nextPollMs,
       checkMaxEvents: config.poll.maxEvents,
       reauthorizeEveryMs: config.subscriptions.reauthorizeEveryMs,

@@ -10,35 +10,23 @@ import {
 } from '../../errors';
 import { JobPermissionGuard } from '../../job/job-permission.guard';
 import { mayChangeRuntimeEntry } from '../../job/job-run-access';
-import { MAX_RUNTIME_WORKFLOW_STEPS } from './runtime-workflow.limits';
+import {
+  assertRuntimeWorkflowSize,
+  runtimeWorkflowDescriptionSchema,
+  runtimeWorkflowNameSchema,
+  runtimeWorkflowStepsSchema,
+  runtimeWorkflowTagsSchema,
+} from './runtime-workflow.definition';
 
 @Tool({
   name: 'update_workflow',
   description:
     'Update a workflow registered at runtime: its steps, description, tags or scheduling. The fields given replace its own.',
   inputSchema: {
-    name: z.string().describe('Workflow name to update'),
-    description: z.string().optional().describe('New description'),
-    steps: z
-      .array(
-        z.object({
-          id: z.string().describe('Step identifier'),
-          jobName: z.string().describe('Job name to execute'),
-          input: z.record(z.string(), z.unknown()).optional().describe('Static input for the step'),
-          dependsOn: z
-            .array(z.string())
-            .max(MAX_RUNTIME_WORKFLOW_STEPS)
-            .optional()
-            .describe('Step IDs that must complete first'),
-          continueOnError: z.boolean().optional().describe('Continue on failure'),
-          timeout: z.number().optional().describe('Step timeout in ms'),
-        }),
-      )
-      .max(MAX_RUNTIME_WORKFLOW_STEPS)
-      .min(1)
-      .optional()
-      .describe('New step definitions'),
-    tags: z.array(z.string()).optional().describe('New tags'),
+    name: runtimeWorkflowNameSchema.describe('Workflow name to update'),
+    description: runtimeWorkflowDescriptionSchema.optional().describe('New description'),
+    steps: runtimeWorkflowStepsSchema.min(1).optional().describe('New step definitions'),
+    tags: runtimeWorkflowTagsSchema.optional().describe('New tags'),
     startStepsWhenReady: z
       .boolean()
       .optional()
@@ -101,16 +89,15 @@ export default class UpdateWorkflowTool extends ToolContext {
       return this.fail(new JobNotAuthorizedError(input.name));
     }
     const { description, steps, tags, startStepsWhenReady } = input;
-    workflowRegistry.registerDynamic({
-      ...record,
-      metadata: {
-        ...record.metadata,
-        ...(description === undefined ? {} : { description }),
-        ...(steps === undefined ? {} : { steps }),
-        ...(tags === undefined ? {} : { tags }),
-        ...(startStepsWhenReady === undefined ? {} : { startStepsWhenReady }),
-      },
-    });
+    const metadata = {
+      ...record.metadata,
+      ...(description === undefined ? {} : { description }),
+      ...(steps === undefined ? {} : { steps }),
+      ...(tags === undefined ? {} : { tags }),
+      ...(startStepsWhenReady === undefined ? {} : { startStepsWhenReady }),
+    };
+    assertRuntimeWorkflowSize(metadata);
+    workflowRegistry.registerDynamic({ ...record, metadata });
 
     return { success: true, workflowId: record.provide };
   }

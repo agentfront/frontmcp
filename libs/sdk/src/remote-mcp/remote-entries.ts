@@ -15,6 +15,7 @@ import {
   type ToolRecord,
   type ToolRemoteRecord,
 } from '../common';
+import { remoteListLimitsSchema } from '../common/metadata/remote-list-limits';
 import {
   externalEntrySource,
   pickExternalEntry,
@@ -74,6 +75,7 @@ export function buildRemoteConnectRequest(target: {
       timeout: transportOptions?.timeout,
       retryAttempts: transportOptions?.retryAttempts,
       retryDelayMs: transportOptions?.retryDelayMs,
+      ...remoteListLimitsSchema.parse(transportOptions ?? {}),
       fallbackToSSE: transportOptions?.fallbackToSSE,
       headers: transportOptions?.headers,
       protocolVersion: transportOptions?.protocolVersion,

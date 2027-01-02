@@ -21,6 +21,22 @@ describe('sqliteOptionsSchema', () => {
     expect(sqliteOptionsSchema.safeParse({ busyTimeoutMs: value }).success).toBe(false);
   });
 
+  it('keeps encryption.earlierValues on every sqlite block, and refuses another value', () => {
+    const sqlite = { path: '/tmp/s.sqlite', encryption: { secret: 'test-secret', earlierValues: 'rewrite' as const } };
+    const parsed = frontMcpMetadataSchema.parse({
+      info: { name: 'sqlite-earlier-values', version: '1.0.0' },
+      apps: [],
+      sqlite,
+      tasks: { sqlite },
+      transport: { persistence: { sqlite } },
+    });
+    const kept = { sqlite: { encryption: sqlite.encryption } };
+    expect(parsed).toMatchObject({ ...kept, tasks: kept, transport: { persistence: kept } });
+
+    const other = { ...sqlite, encryption: { secret: 'test-secret', earlierValues: 'keep' } };
+    expect(sqliteOptionsSchema.safeParse(other).success).toBe(false);
+  });
+
   it('keeps busyTimeoutMs on transport.persistence.sqlite', () => {
     const parsed = transportOptionsSchema.parse({
       persistence: { sqlite: { path: '/tmp/s.sqlite', busyTimeoutMs: 75 } },

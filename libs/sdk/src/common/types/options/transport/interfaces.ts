@@ -220,8 +220,8 @@ export type DistributedEnabled = boolean | 'auto';
 // ============================================
 
 /**
- * The MCP streams' keep-alive: the Streamable HTTP response and `GET` streams, the legacy SSE stream, and the
- * 2026-07-28 request and `subscriptions/listen` streams.
+ * The MCP streams' keep-alive, and what they keep for a client that does not read, or reads slowly: the Streamable HTTP response and
+ * `GET` streams, the legacy SSE stream, and the 2026-07-28 request, `subscriptions/listen` and `events/stream` streams.
  *
  * @example A proxy that closes idle connections after 30 seconds
  * ```typescript
@@ -236,6 +236,45 @@ export interface TransportSseOptions {
    * @default 15000
    */
   heartbeatMs?: number | false;
+  /**
+   * The bytes that may wait for the client of one stream, behind the message being sent, before it has to take some: a
+   * stream with more waiting ends once its client takes nothing for 30 seconds (or `stallTimeoutMs`, if less), or a
+   * message waits for 12 times `stallTimeoutMs` (an hour) to be within them. So a client that reads gets every answer,
+   * also when several large ones are ready together. A legacy SSE stream ends with its session, a 2026-07-28 request
+   * with its work. While more waits, or half of it and the client took nothing for a second, a legacy SSE session
+   * answers a request with 503 `STREAM_NOT_READ`, which the client may retry. An `events/stream` goes on behind a gap
+   * instead, which it tells of (`truncated`), once more than this waits of published events. One answer of an event's
+   * `check()` waits whole, also where it is larger, and no other is asked for until it has room. `false` sets no limit,
+   * other than 10,000 waiting messages (1,000 on an `events/stream`).
+   * @default 4194304 (4 MiB)
+   */
+  maxUnsentBytes?: number | false;
+  /**
+   * The bytes that may wait for the clients of all streams together, over every server of the process that sets a
+   * limit. Past it, streams end until the rest is within it: first those whose client took nothing for 10 seconds, the
+   * longest rest and the most waiting first, then those of slow clients (less than 16 KiB a second), then the others, by
+   * what waits for what their client took. An `events/stream` goes on behind a gap; while the server holds its events
+   * back because it cannot check the reader's access, its client counts as resting only after `stallTimeoutMs` (five
+   * minutes when that is `false`). While half of it waits, a legacy SSE session whose client took nothing for a second
+   * answers a request with 503 `STREAM_NOT_READ`. A stream with more waiting than all of it ends, so set it above your
+   * largest answer. What a connection has taken is not counted. `false` sets no limit for the server.
+   * @default 268435456 (256 MiB); 33554432 (32 MiB) on an edge runtime, such as a Cloudflare Worker
+   */
+  maxUnsentBytesTotal?: number | false;
+  /**
+   * The bytes a second that a client takes at least while something waits for it, on average over each `stallTimeoutMs`
+   * (five minutes when that is `false`); a stream whose client takes less ends. What it takes counts in pieces of up to
+   * 64 KiB. By default that is 2.3 MiB in five minutes, so an answer of 16 MiB waits for at most about 35 minutes, and
+   * a client that takes 20 KiB a second loses no stream. `0` or `false` sets no limit.
+   * @default 8192 (8 KiB)
+   */
+  minBytesPerSecond?: number | false;
+  /**
+   * The milliseconds after which a stream ends when its client took nothing of what waits for it. Each piece of 64 KiB
+   * of a large message counts. `0` or `false` sets no limit. At most 2147483647 (about 24.8 days).
+   * @default 300000 (5 minutes)
+   */
+  stallTimeoutMs?: number | false;
 }
 
 // ============================================
@@ -270,6 +309,13 @@ export interface TransportSessionsOptions {
    * @default 10000
    */
   maxSessions?: number | false;
+  /**
+   * The most bytes, as JSON, one session keeps of what its client declares in `initialize`: its `clientInfo` and its
+   * capabilities, with every member. An `initialize` with more is answered `-32602` and opens no session. It has no
+   * effect on a Cloudflare Worker, whose sessions take at most 64,000 characters.
+   * @default 65536 (64 KiB)
+   */
+  maxClientDataBytes?: number;
   /**
    * The HTTP status of the answer to a JSON-RPC request, other than `initialize`, that carries no session id on a
    * server that needs one. The body is the same JSON-RPC `-32600` error (`data.code: SESSION_NOT_INITIALIZED`)
@@ -531,14 +577,14 @@ export interface TransportOptionsInterface {
   /**
    * Idle timeout and limit of the Streamable HTTP sessions this server holds.
    *
-   * @default { idleTimeoutMs: 1800000, maxSessions: 10000 }
+   * @default { idleTimeoutMs: 1800000, maxSessions: 10000, maxClientDataBytes: 65536 }
    */
   sessions?: TransportSessionsOptions;
 
   /**
    * Keep-alive comments on the open MCP streams, so a long tool call outlives a proxy's idle timeout.
    *
-   * @default { heartbeatMs: 15000 }
+   * @default { heartbeatMs: 15000, maxUnsentBytes: 4194304, maxUnsentBytesTotal: 268435456, minBytesPerSecond: 8192, stallTimeoutMs: 300000 }
    */
   sse?: TransportSseOptions;
 }

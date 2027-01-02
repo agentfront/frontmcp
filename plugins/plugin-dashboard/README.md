@@ -57,12 +57,12 @@ that its own requests send. The cookie ends 12 hours after the page was loaded: 
 
 ## Options
 
-| Option                       | Default                     | Description                                                                                                                                                     |
-| ---------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `enabled`                    | On in development, else off | Serve the dashboard.                                                                                                                                            |
-| `basePath`                   | `'/dashboard'`              | Where the page is served. The MCP endpoint stays at `/dashboard`.                                                                                               |
-| `auth.enabled`, `auth.token` | Off                         | Require the token for the page and the MCP endpoint, and answer `401` without it. `enabled` without `token` makes `init()` throw.                               |
-| `cdn`                        | `esm.sh` URLs               | Where the page loads its libraries from: `entrypoint`, `react`, `reactDom`, `reactDomClient`, `reactJsxRuntime`, `reactRouter`, `xyflow`, `dagre`, `xyflowCss`. |
+| Option                       | Default                     | Description                                                                                                                                                                                                                                |
+| ---------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `enabled`                    | On in development, else off | Serve the dashboard.                                                                                                                                                                                                                       |
+| `basePath`                   | `'/dashboard'`              | Where the page is served. The MCP endpoint stays at `/dashboard`.                                                                                                                                                                          |
+| `auth.enabled`, `auth.token` | Off                         | Require the token for the page and the MCP endpoint, and answer `401` without it. `enabled` without `token` makes `init()` throw.                                                                                                          |
+| `cdn`                        | `esm.sh` URLs               | Where the page loads its libraries from: `entrypoint`, `react`, `reactDom`, `reactDomClient`, `reactJsxRuntime`, `reactRouter`, `xyflow`, `dagre`, `xyflowCss`. `origins` lists further hosts your `entrypoint`, or a library, loads from. |
 
 The dashboard's MCP endpoint applies the server's own authentication first, then the dashboard's `auth`. On a server
 with its own authentication, send the dashboard token in the `x-frontmcp-dashboard-token` header.
@@ -98,6 +98,11 @@ graph of a public server, with the token when `auth` is on.
   outside development without `auth`, the server logs a warning at startup.
 - **The page runs the scripts that `cdn` names**, by default from `esm.sh`, and doesn't check their content. Point `cdn`
   at copies you host when that matters.
+- **The page loads from nowhere else.** Its `Content-Security-Policy` names the hosts of the `cdn` URLs, and of
+  `cdn.origins`, for scripts, and its own server for data; no other inline script runs. A UI of your own
+  (`cdn.entrypoint`) may load data, styles, images and fonts from its host and from `cdn.origins`. Each `cdn` value is
+  an `https:` URL (`http:` for localhost only) with the name of one host, or a path of this server such as
+  `/assets/react.js`; the server doesn't start with another one.
 - **Left to you:** HTTPS, a long random token that comes from the environment, and who gets it.
 
 ## Limits

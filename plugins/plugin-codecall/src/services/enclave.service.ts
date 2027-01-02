@@ -34,7 +34,13 @@ import {
   type CodeCallScriptRuntimes,
 } from './runtime';
 import { ExecutionGate } from './runtime/execution-gate';
-import { SCRIPT_LOG_FULL, SCRIPT_LOG_MAX_CHARACTERS, ScriptConsoleLog } from './script-console';
+import {
+  isScriptLogLevel,
+  SCRIPT_LOG_FULL,
+  SCRIPT_LOG_MAX_CHARACTERS,
+  ScriptConsoleLog,
+  UNKNOWN_SCRIPT_LOG_LEVEL,
+} from './script-console';
 
 /**
  * Result from enclave execution - maps to existing VmExecutionResult interface
@@ -572,9 +578,9 @@ export default class EnclaveService {
     const log: CodeCallHostFunction | undefined =
       mcpLog &&
       ((level, message, metadata) => {
-        const logLevel = level as 'debug' | 'info' | 'warn' | 'error';
-        mcpLog(logLevel, message as string, metadata as Record<string, unknown> | undefined);
-        logs.push(`[mcp:${logLevel}] ${message as string}`);
+        if (!isScriptLogLevel(level)) throw new TypeError(UNKNOWN_SCRIPT_LOG_LEVEL);
+        mcpLog(level, message as string, metadata as Record<string, unknown> | undefined);
+        logs.push(`[mcp:${level}] ${message as string}`);
       });
     let characters = 0;
     const bounded =

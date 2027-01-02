@@ -24,7 +24,7 @@ import { captureRequest, fileExists, getAsyncContextMode, pathResolve, type Prov
 
 import { loadProtocolClient } from '#protocol-client';
 
-import { listAllPages } from '../common/utils/list-all-pages.utils';
+import { listAllOwnPages } from '../common/utils/list-all-pages.utils';
 import { FrontMcpContextStorage } from '../context';
 import { ELICITATION_META_KEY } from '../elicitation/elicitation-meta';
 import { PublicMcpError, ToolCallError } from '../errors';
@@ -182,6 +182,7 @@ export class DirectClientImpl implements DirectClient {
     // Create in-memory server with auth context
     const { clientTransport, close } = await createInMemoryServer(scope, {
       sessionId,
+      isOwnSession: options?.session?.id === undefined,
       authInfo,
       workerEnv: options?.workerEnv,
     });
@@ -319,7 +320,7 @@ export class DirectClientImpl implements DirectClient {
   async listTools(): Promise<FormattedTools> {
     // Every page: the formatted list carries no cursor, so a first-page-only
     // read (40 tools by default) could never be completed by the caller.
-    const tools = await listAllPages('tools/list', async (cursor) => {
+    const tools = await listAllOwnPages('tools/list', async (cursor) => {
       const result: ListToolsResult = await this.mcpClient.listTools(cursor ? { cursor } : undefined);
       return { items: result.tools, nextCursor: result.nextCursor };
     });
@@ -351,10 +352,13 @@ export class DirectClientImpl implements DirectClient {
   // ─────────────────────────────────────────────────────────────────────────────
 
   async listResources(): Promise<ListResourcesResult> {
-    const resources = await listAllPages<ListResourcesResult['resources'][number]>('resources/list', async (cursor) => {
-      const result = await this.mcpClient.listResources(cursor ? { cursor } : undefined);
-      return { items: result.resources, nextCursor: result.nextCursor };
-    });
+    const resources = await listAllOwnPages<ListResourcesResult['resources'][number]>(
+      'resources/list',
+      async (cursor) => {
+        const result = await this.mcpClient.listResources(cursor ? { cursor } : undefined);
+        return { items: result.resources, nextCursor: result.nextCursor };
+      },
+    );
     return { resources };
   }
 
@@ -363,7 +367,7 @@ export class DirectClientImpl implements DirectClient {
   }
 
   async listResourceTemplates(): Promise<ListResourceTemplatesResult> {
-    const resourceTemplates = await listAllPages<ListResourceTemplatesResult['resourceTemplates'][number]>(
+    const resourceTemplates = await listAllOwnPages<ListResourceTemplatesResult['resourceTemplates'][number]>(
       'resources/templates/list',
       async (cursor) => {
         const result = await this.mcpClient.listResourceTemplates(cursor ? { cursor } : undefined);
@@ -378,7 +382,7 @@ export class DirectClientImpl implements DirectClient {
   // ─────────────────────────────────────────────────────────────────────────────
 
   async listPrompts(): Promise<ListPromptsResult> {
-    const prompts = await listAllPages<ListPromptsResult['prompts'][number]>('prompts/list', async (cursor) => {
+    const prompts = await listAllOwnPages<ListPromptsResult['prompts'][number]>('prompts/list', async (cursor) => {
       const result = await this.mcpClient.listPrompts(cursor ? { cursor } : undefined);
       return { items: result.prompts, nextCursor: result.nextCursor };
     });

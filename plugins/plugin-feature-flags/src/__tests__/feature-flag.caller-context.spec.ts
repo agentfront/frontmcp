@@ -11,6 +11,7 @@ import { FrontMcpContextStorage, STATELESS_SESSION_ID, type FrontMcpContext } fr
 import type { FeatureFlagAdapter } from '../adapters/feature-flag-adapter.interface';
 import { buildFeatureFlagContext } from '../feature-flag.context';
 import FeatureFlagPlugin from '../feature-flag.plugin';
+import { featureFlagSessionId } from '../feature-flag.session-id';
 import { FeatureFlagAdapterToken } from '../feature-flag.symbols';
 import type { FeatureFlagPluginOptionsInput } from '../feature-flag.types';
 
@@ -54,7 +55,7 @@ describe('FeatureFlagPlugin — caller context (GHSA-gf7p-j3hr-h5h4)', () => {
 
     expect(adapter.evaluateFlags).toHaveBeenCalledWith(['flag-a'], {
       userId: 'user-1',
-      sessionId: 'session-1',
+      sessionId: featureFlagSessionId('session-1'),
       attributes: {},
     });
   });
@@ -71,7 +72,7 @@ describe('FeatureFlagPlugin — caller context (GHSA-gf7p-j3hr-h5h4)', () => {
 
     expect(adapter.evaluateFlags).toHaveBeenCalledWith(['flag-a'], {
       userId: 'tenant:client-1',
-      sessionId: 'session-1',
+      sessionId: featureFlagSessionId('session-1'),
       attributes: { plan: 'enterprise' },
     });
   });
@@ -138,7 +139,7 @@ describe('FeatureFlagPlugin — caller context (GHSA-gf7p-j3hr-h5h4)', () => {
 
       expect(buildFeatureFlagContext(anonymous, {})).toEqual({
         userId: undefined,
-        sessionId: 's',
+        sessionId: featureFlagSessionId('s'),
         attributes: {},
       });
     });
@@ -155,7 +156,7 @@ describe('FeatureFlagPlugin — caller context (GHSA-gf7p-j3hr-h5h4)', () => {
       } as unknown as FrontMcpContext;
 
       expect(buildFeatureFlagContext(named, {}).sessionId).toBeUndefined();
-      expect(buildFeatureFlagContext(fromExtra, {}).sessionId).toBe('verified-in-extra');
+      expect(buildFeatureFlagContext(fromExtra, {}).sessionId).toBe(featureFlagSessionId('verified-in-extra'));
       expect(buildFeatureFlagContext(stateless, {}).sessionId).toBeUndefined();
     });
   });

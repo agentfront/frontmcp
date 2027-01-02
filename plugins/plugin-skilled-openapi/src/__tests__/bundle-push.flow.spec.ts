@@ -37,7 +37,7 @@ async function pushAnswer(error: Error) {
 }
 
 describe('BundlePushFlow', () => {
-  it('passes the request on when the bundle source takes no pushes', async () => {
+  it('answers 503 when the bundle source takes no pushes', async () => {
     const request = { method: 'POST', path: BUNDLE_PUSH_PATH, headers: { authorization: 'Bearer token' }, body: {} };
     const deps = new Map<unknown, unknown>([[BundleSyncService, { pushReceiver: undefined }]]);
     const flow = new BundlePushFlow(metadata, { request, response: {} }, scope, jest.fn(), deps as never);
@@ -45,7 +45,11 @@ describe('BundlePushFlow', () => {
     const outcome = await flow.verifyPushToken().catch((thrown: unknown) => thrown);
 
     expect(outcome).toBeInstanceOf(FlowControl);
-    expect((outcome as FlowControl).type).toBe('next');
+    expect((outcome as FlowControl).type).toBe('respond');
+    expect((outcome as FlowControl).output).toMatchObject({
+      status: 503,
+      body: { error: 'temporarily_unavailable', error_description: 'this server takes no bundle pushes' },
+    });
   });
 
   it.each([

@@ -98,7 +98,7 @@ export default class Server {}
 
 ### Signing a CLI or desktop app in
 
-`@frontmcp/auth/native` is the client's half: `signInNative` signs the user in at an authorization server (RFC 8252). It finds the endpoints in the issuer's RFC 8414 or OpenID metadata, opens the browser with S256 PKCE and a loopback redirect on a free port (`http://127.0.0.1:<port>/callback`), sends `resource` (RFC 8707), and keeps the tokens in a store. `getNativeTokens` returns them, refreshed when they are about to expire.
+`@frontmcp/auth/native` is the client's half: `signInNative` signs the user in at an authorization server (RFC 8252). It finds the endpoints in the issuer's RFC 8414 or OpenID metadata, opens the browser with S256 PKCE and a loopback redirect on a free port (`http://127.0.0.1:<port>/callback`), sends `resource` (RFC 8707), and keeps the tokens in a store. `getNativeTokens` returns them, refreshed when they are about to expire. When no browser can be started, `signInNative` rejects with `browser_launch_failed`; an `openBrowser: (url, openPage) => openPage().catch(() => console.log('Open', url))` shows the URL instead.
 
 ```ts
 import { fileTokenStore, getNativeTokens, signInNative } from '@frontmcp/auth/native';

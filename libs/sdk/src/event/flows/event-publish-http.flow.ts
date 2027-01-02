@@ -15,7 +15,6 @@ import {
   httpInputSchema,
   HttpJsonSchema,
   httpRespond,
-  type EventPublisher,
   type FlowPlan,
   type FlowRunOptions,
   type HttpOutput,
@@ -26,7 +25,8 @@ import { keepRequestAlive } from '../../context/frontmcp-context-storage';
 import { PublicMcpError } from '../../errors';
 import { matchRoutePath } from '../../flows/flow.http-path';
 import { keptNoBodyBytes } from '../../workflow/trigger/workflow-webhook.signature';
-import { eventSubscriberOf } from '../event-subscriber';
+import { type ScopeEventPublisher } from '../event-publisher';
+import { eventPublisherKeyOf, eventSubscriberOf } from '../event-subscriber';
 import type EventRegistry from '../event.registry';
 import { type EventPublishEndpoint } from '../publish-endpoint/event-publish-endpoint';
 
@@ -167,8 +167,8 @@ export default class EventPublishHttpFlow extends FlowBase<typeof name> {
   }
 
   /** The publisher of the scope, which the registry has from startup. */
-  private get publisher(): EventPublisher {
-    return this.events.publisher as EventPublisher;
+  private get publisher(): ScopeEventPublisher {
+    return this.events.publisher as ScopeEventPublisher;
   }
 
   /** The HTTP request the flow answers. */
@@ -367,7 +367,9 @@ export default class EventPublishHttpFlow extends FlowBase<typeof name> {
     const { name: eventName, data, eventId, timestamp, subscriptionId, audience } = this.state.required.publication;
     try {
       const options = { eventId, timestamp, subscriptionId, audience };
-      this.state.set('result', await this.publisher.publish(eventName, data, options));
+      const { caller } = this.state;
+      const publisher = caller ? eventPublisherKeyOf(caller, this.scope.authoritiesContextBuilder) : 'publish-endpoint';
+      this.state.set('result', await this.publisher.publish(eventName, data, options, publisher));
     } catch (error) {
       const { claimedEventId, claimToken } = this.state;
       if (claimedEventId !== undefined && claimToken !== undefined) {

@@ -62,7 +62,11 @@ function drained(res: ServerResponse): Promise<boolean> {
   });
 }
 
-async function writeResponse(response: NodeResponse, res: ServerResponse): Promise<void> {
+async function writeResponse(
+  response: NodeResponse,
+  res: ServerResponse,
+  streamBody: (body: ReadableStream<Uint8Array>) => ReadableStream<Uint8Array>,
+): Promise<void> {
   const headers: Record<string, string> = {};
   response.headers.forEach((value, key) => {
     headers[key] = value;
@@ -76,7 +80,7 @@ async function writeResponse(response: NodeResponse, res: ServerResponse): Promi
   }
   // An SSE stream may send nothing for a while: the client gets its status and headers now
   res.flushHeaders();
-  const reader = body.getReader();
+  const reader = streamBody(body).getReader();
   const cancel = (): void => void reader.cancel().catch(() => undefined);
   res.once('close', cancel);
   try {
@@ -158,6 +162,11 @@ export class NodeStreamableHTTPServerTransport implements Transport {
     this._webStandardTransport.closeStandaloneSSEStream();
   }
 
+  /** The stream written to `res` for an SSE answer: `body` itself, unless a subclass puts another before it. */
+  protected streamBody(body: ReadableStream<Uint8Array>, _res: ServerResponse): ReadableStream<Uint8Array> {
+    return body;
+  }
+
   async handleRequest(req: IncomingRequest, res: ServerResponse, parsedBody?: unknown): Promise<void> {
     const aborted = new AbortController();
     const abort = (): void => aborted.abort();
@@ -166,7 +175,7 @@ export class NodeStreamableHTTPServerTransport implements Transport {
       const response = await nodeResponses.run(true, () =>
         this._webStandardTransport.handleRequest(webRequestOf(req, aborted.signal), { authInfo: req.auth, parsedBody }),
       );
-      await writeResponse(response as unknown as NodeResponse, res);
+      await writeResponse(response as unknown as NodeResponse, res, (body) => this.streamBody(body, res));
     } finally {
       res.off('close', abort);
     }

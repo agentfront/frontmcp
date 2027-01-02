@@ -147,7 +147,7 @@ export function lookupPackage(
   packageName: string,
   registry: CDNRegistry = DEFAULT_CDN_REGISTRY,
 ): CDNRegistryEntry | undefined {
-  return registry[packageName];
+  return Object.hasOwn(registry, packageName) ? registry[packageName] : undefined;
 }
 
 /**
@@ -190,7 +190,7 @@ export function getRegisteredPackages(registry: CDNRegistry = DEFAULT_CDN_REGIST
  * Check if a package is in the registry.
  */
 export function isPackageRegistered(packageName: string, registry: CDNRegistry = DEFAULT_CDN_REGISTRY): boolean {
-  return packageName in registry;
+  return Object.hasOwn(registry, packageName);
 }
 
 /**

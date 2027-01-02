@@ -30,6 +30,8 @@ export const sqliteOptionsSchema = z.object({
     .object({
       /** Secret key material for AES-256-GCM encryption via HKDF-SHA256 */
       secret: z.string().min(1),
+      /** What to do with values that a version before 2.0.0 wrote. @default 'refuse' */
+      earlierValues: z.enum(['refuse', 'rewrite']).optional(),
     })
     .optional(),
 

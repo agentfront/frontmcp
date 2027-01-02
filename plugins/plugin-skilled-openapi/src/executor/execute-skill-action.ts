@@ -20,7 +20,7 @@ import {
 import { redactCredentialText, type AuthoritiesResult } from '@frontmcp/auth';
 import { InternalMcpError, type FrontMcpLogger } from '@frontmcp/sdk';
 import { type SkillAuditWriteContext, type SkillAuditWriter } from '@frontmcp/skill-bundles';
-import { escapeControlCharacters, isProduction, redactSecrets } from '@frontmcp/utils';
+import { escapeControlCharacters, isProduction, redactSecrets, redactSentCredentials } from '@frontmcp/utils';
 
 import { type HiddenOpEntry, type OperationListings } from '../registry/hidden-op.registry';
 import { type AuthorityGuard, type UnprotectedOpsPolicy } from '../security/authority-guard';
@@ -330,16 +330,19 @@ export async function executeSkillAction(args: {
   // The texts of the credentials in the service's URL, and of the request's, once it has any.
   const urlCredentials = userInfoTextsOf(entry.service.baseUrl);
   let credentials = urlCredentials;
+  // Those a successful answer can't repeat: a user name can be a word of it.
+  let secrets = userInfoTextsOf(entry.service.baseUrl, { userNames: false });
   const auditFailure = (status: number, error: unknown): void =>
     detach(audit?.writer.writeHttpCallFailure(auditCtx, { status, error }), 'http-call-failure');
 
   // The one way out for a result from here on, whatever ended the call: the audit records what the caller gets, or the
-  // reason that is not for the caller, and a failure of any kind repeats no credential to either of them.
-  const end = (result: ActionEnd): SkillActionResult => {
+  // reason that is not for the caller, and an answer or a failure of any kind repeats no credential to either of them.
+  const end = async (result: ActionEnd): Promise<SkillActionResult> => {
     if (result.ok) {
-      const { status, data: output = null } = result;
+      const answer = await redactSentCredentials(result, secrets);
+      const { status, data: output = null } = answer;
       detach(audit?.writer.writeHttpCallSuccess(auditCtx, { status, output }), 'http-call-success');
-      return result;
+      return answer;
     }
     const { publicError, ...failure } = withoutCredentials(result, credentials);
     const { status, error = `http call failed with status ${status}` } = failure;
@@ -393,6 +396,7 @@ export async function executeSkillAction(args: {
       signal,
       onCredentials: (context) => {
         credentials = [...urlCredentials, ...credentialTextsOf(context)];
+        secrets = [...secrets, ...credentialTextsOf(context, { userNames: false })];
       },
       deps: runtimeDeps,
     });

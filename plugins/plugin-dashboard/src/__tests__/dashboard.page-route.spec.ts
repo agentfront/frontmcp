@@ -4,6 +4,8 @@
  */
 import 'reflect-metadata';
 
+import { createHash } from 'node:crypto';
+
 import { FrontMcpInstance, LogLevel, type FrontMcpConfigInput } from '@frontmcp/sdk';
 
 import { DashboardApp } from '../app/dashboard.app';
@@ -42,6 +44,31 @@ describe('the dashboard page route', () => {
     expect(response.headers.get('content-type')).toContain('text/html');
     expect(response.headers.get('set-cookie')).toBeNull();
     expect(await response.text()).toContain("mcpPath: '/dashboard'");
+  });
+
+  it.each<DashboardPluginOptionsInput>([
+    {},
+    { basePath: '/ops' },
+    { cdn: { entrypoint: 'https://ui.example.com/ui.js' } },
+  ])('sends a policy that names the three inline scripts of its page by their digests, with %j', async (options) => {
+    const response = await get(await serve({ enabled: true, ...options }), options.basePath ?? '/dashboard');
+    const sources = / script-src ([^;]*)/.exec(response.headers.get('content-security-policy') ?? '')?.[1].split(' ');
+    const scripts = [...(await response.text()).matchAll(/<script[^>]*>([^]*?)<\/script>/g)];
+    const digests = scripts.map(([, text]) => `'sha256-${createHash('sha256').update(text).digest('base64')}'`);
+
+    expect(scripts.map(([tag]) => /^<script[^>]*>/.exec(tag)?.[0])).toEqual([
+      '<script>',
+      '<script type="importmap">',
+      '<script type="module">',
+    ]);
+    expect(sources?.slice(0, 3)).toEqual(digests);
+  });
+
+  it.each(['HEAD', 'POST'])('gives no page to %s', async (method) => {
+    const handler = await serve({ enabled: true });
+    const response = await handler(new Request('http://localhost/dashboard', { method }));
+
+    expect(await response.text()).not.toContain('<script');
   });
 
   it('moves with basePath', async () => {
@@ -85,10 +112,10 @@ describe('the dashboard page route', () => {
       expect(cookie).not.toContain(TOKEN);
     });
 
-    it('lets no cache keep the page, and no other site read its address', async () => {
+    it('lets no cache keep the page, no proxy change it, and no other site read its address', async () => {
       const { headers } = await get(handler, `/dashboard?token=${TOKEN}`);
 
-      expect(headers.get('cache-control')).toBe('no-store');
+      expect(headers.get('cache-control')).toBe('no-store, no-transform');
       expect(headers.get('referrer-policy')).toBe('no-referrer');
     });
 
@@ -96,7 +123,11 @@ describe('the dashboard page route', () => {
       const first = await get(handler, `/dashboard?token=${TOKEN}`);
       const cookie = (first.headers.get('set-cookie') ?? '').split(';')[0];
 
-      expect((await get(handler, '/dashboard', { cookie })).status).toBe(200);
+      const again = await get(handler, '/dashboard', { cookie });
+
+      expect(again.status).toBe(200);
+      expect(again.headers.get('content-security-policy')).toBe(first.headers.get('content-security-policy'));
+      expect(await again.text()).toBe(await first.text());
     });
 
     it('sets the cookie Secure over https', async () => {

@@ -2,7 +2,7 @@ import { type McpOpenAPITool, type ResolvedSecurity } from 'mcp-from-openapi';
 
 import { z, type JSONSchema } from '@frontmcp/lazy-zod';
 import { answerDataOf, InvalidInputError, tool, type FrontMcpLogger } from '@frontmcp/sdk';
-import { escapeControlCharacters, isRedirectResponse } from '@frontmcp/utils';
+import { escapeControlCharacters, isRedirectResponse, redactSentCredentials } from '@frontmcp/utils';
 
 import { MAX_CHECK_STEPS, MOST_PROPERTIES } from './openapi.check-work';
 import { fetchOfServer } from './openapi.document-servers';
@@ -25,7 +25,8 @@ import { encodeBody, withBody } from './openapi.request-body';
 import { requestErrorOf, urlForLogs } from './openapi.request-url';
 import { checkValue } from './openapi.schema-check';
 import { InputSchemaChecks, type SharedSchemaCheck } from './openapi.schema-parts';
-import { firstCompleteRequest, placeCredentials } from './openapi.security';
+import { firstCompleteRequest, isInputScheme, placeCredentials } from './openapi.security';
+import { serverCredentialTexts } from './openapi.sent-credentials';
 import type {
   ExtendedToolMetadata,
   InputTransform,
@@ -227,12 +228,15 @@ export function createOpenApiTool(
     // 2. Place the credentials from the context, and from the input for the schemes it carries
     const placed = await placeCredentials(openapiTool, ctx, options, { input: injectedInput, documentCookies });
 
+    // The server's credentials in the request that was built last, which is the one that is sent
+    let credentialTexts: string[] = [];
     const requestWith = (credentials: ResolvedSecurity) => {
       // 3. Build request from mapper (now uses injectedInput)
       const request = buildRequestHead(openapiTool, injectedInput, credentials, options.baseUrl, {
         allowPathSlashes: options.allowPathSlashes,
       });
       const { headers } = request;
+      const before = new Headers(headers);
 
       // 4. Apply additional headers
       applyAdditionalHeaders(headers, options.additionalHeaders);
@@ -251,6 +255,13 @@ export function createOpenApiTool(
           throw new Error(`headersMapper failed for tool '${openapiTool.name}': ${errorMessage}`, { cause: err });
         }
       }
+      credentialTexts = serverCredentialTexts(openapiTool, {
+        credentials,
+        before,
+        headers,
+        input,
+        isFromInput: (scheme) => isInputScheme(scheme, options),
+      });
       return request;
     };
 
@@ -282,6 +293,7 @@ export function createOpenApiTool(
     const requestTimeout = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), requestTimeout);
+    let answerWasRead = false;
 
     try {
       const fetchUrl = await fetchOfServer(url, options, controller.signal);
@@ -324,6 +336,8 @@ export function createOpenApiTool(
 
       // 9. Parse response (returns structured OpenApiResponse)
       const apiResponse = await parseResponse(response, { maxResponseSize: options.maxResponseSize });
+      answerWasRead = true;
+      clearTimeout(timeoutId);
 
       // 10. Apply post-tool output transform if configured
       let transformedData = apiResponse.data;
@@ -356,6 +370,9 @@ export function createOpenApiTool(
         }
       }
 
+      // 10b. The server's credentials stay with the server when the API repeats them, in an error or in its data
+      transformedData = await redactSentCredentials(transformedData, credentialTexts);
+
       // 11. Convert non-ok responses to MCP error format: the status, error and body as text, and
       // `_meta: { code: 'OPENAPI_UPSTREAM_ERROR', status, errorId, timestamp }`
       if (!apiResponse.ok) {
@@ -365,7 +382,7 @@ export function createOpenApiTool(
               type: 'text',
               text: JSON.stringify({
                 status: apiResponse.status,
-                error: apiResponse.error,
+                error: await redactSentCredentials(apiResponse.error, credentialTexts),
                 data: transformedData,
               }),
             },
@@ -383,7 +400,8 @@ export function createOpenApiTool(
       };
     } catch (err) {
       // The signal says it: a body that is still arriving can end with an error of the connection
-      if (controller.signal.aborted || (err as { name?: unknown } | null)?.name === 'AbortError') {
+      const wasAborted = controller.signal.aborted || (err as { name?: unknown } | null)?.name === 'AbortError';
+      if (wasAborted && !answerWasRead) {
         const timeoutError = new Error(`Request timeout after ${requestTimeout}ms for tool '${openapiTool.name}'`);
         logger.error(`[${openapiTool.name}] API request timeout`, {
           timeout: requestTimeout,

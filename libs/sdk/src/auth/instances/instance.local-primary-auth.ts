@@ -67,6 +67,7 @@ import {
   requiresSignedInBrowser,
   reservePrincipalClaims,
   resolveUpstreamClient,
+  scopesStillGranted,
   serverSubjectIdentifier,
   SessionCredentialVault,
   SessionRateLimiter,
@@ -353,6 +354,8 @@ export interface UpstreamProviderConfig {
   clientSecret?: string;
   /** Default scopes to request */
   scopes: string[];
+  /** The provider checks the addresses of its accounts, whether or not it says so (`email_verified`). */
+  verifiesEmail?: boolean;
   /** Callback URL for this provider */
   callbackUrl: string;
   /**
@@ -956,7 +959,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       if (!isPublicMode(options)) {
         this.logger.warn(
           'JWT_SECRET is not set; signing with a random per-process secret. Tokens will not survive a ' +
-            'restart and will not verify across instances. Set JWT_SECRET for any deployment that mints tokens.',
+            'restart and will not verify across instances, and a replaced refresh token that is presented after a ' +
+            'restart may no longer end its sign-in. Set JWT_SECRET for any deployment that mints tokens.',
         );
       }
       this.secret = getDefaultNoAuthSecret();
@@ -1974,6 +1978,16 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       };
     }
 
+    const { allowedScopes } = this.options as { allowedScopes?: string[] };
+    const scopes = scopesStillGranted(codeRecord.scopes, allowedScopes, declared.scope);
+    if (!scopes) {
+      await this.authorizationStore.deleteAuthorizationCode(code);
+      if (codeRecord.pendingAuthId && codeRecord.federatedLoginUsed) {
+        await this.discardPendingProviderTokens(codeRecord.pendingAuthId);
+      }
+      return this.noScopeLeft('Authorization code');
+    }
+
     // Mark code as used
     try {
       await this.authorizationStore.markCodeUsed(code);
@@ -2016,7 +2030,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     const resource = codeRecord.resource ?? defaultAudience;
     const accessToken = await this.signAccessToken(
       user,
-      codeRecord.scopes,
+      scopes,
       resource,
       consentMetadata,
       issuer,
@@ -2043,7 +2057,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       access_token: accessToken,
       token_type: dpopJkt === undefined ? 'Bearer' : 'DPoP',
       expires_in: this.accessTokenTtlSeconds,
-      scope: codeRecord.scopes.join(' '),
+      scope: scopes.join(' '),
     };
     // A client that declared grant_types without refresh_token gets no refresh token
     if (declared.grantTypes && !declared.grantTypes.includes('refresh_token')) return tokens;
@@ -2057,7 +2071,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       userSub: user.sub,
       subjectIssuer: user.subjectIssuer,
       subjectOrigin: user.subjectOrigin,
-      scopes: codeRecord.scopes,
+      scopes,
       resource,
       userEmail: user.email,
       userName: user.name,
@@ -2093,9 +2107,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /** Revoke the family of a refresh token that was replaced before it was presented; a failure leaves it as it was. */
-  private async revokeReusedRefreshToken(refreshToken: string): Promise<void> {
+  private async revokeReusedRefreshToken(refreshToken: string, clientId: string): Promise<void> {
     try {
-      await this.authorizationStore.revokeReusedRefreshToken(refreshToken);
+      await this.authorizationStore.revokeReusedRefreshToken(refreshToken, clientId);
     } catch (err) {
       this.logger.warn(`Failed to revoke a refresh token family: ${err}`);
     }
@@ -2105,9 +2119,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * Refuse a grant the client did not declare in its `grant_types` (RFC 7591): in its registration, its
    * `dcr.clients` entry or its client ID metadata document. A client that declared nothing (an unregistered
    * id under `requireRegisteredClients: false`, or one registered on another instance or before a restart
-   * with a memory token storage) is not limited, and gets `grantTypes: undefined` and `authMethod: undefined`. A CIMD client whose document
-   * declares `private_key_jwt` must also present a valid client assertion. `registered` is the registration the token
-   * request read with `load`.
+   * with a memory token storage) is not limited, and its answer holds no value. A CIMD client whose document declares
+   * `private_key_jwt` must also present a valid client assertion. `registered` is the registration the token request
+   * read with `load`.
    */
   private async checkDeclaredGrant(
     clientId: string,
@@ -2115,10 +2129,12 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     clientAssertion: ClientAssertionInput | undefined,
     registered: RegisteredClient | undefined,
   ): Promise<
-    { grantTypes: string[] | undefined; authMethod: string | undefined } | { error: string; error_description: string }
+    | { grantTypes: string[] | undefined; authMethod: string | undefined; scope: string | undefined }
+    | { error: string; error_description: string }
   > {
     let grantTypes: string[] | undefined;
     let authMethod: string | undefined;
+    let scope: string | undefined;
     try {
       const cimd = this.cimdService;
       if (cimd?.enabled && cimd.isCimdClientId(clientId)) {
@@ -2129,9 +2145,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
           this.noteTokenEndpointAudience(clientId, await cimd.verifyClientAssertion(metadata, check), check);
         }
         grantTypes = metadata?.grant_types;
+        scope = metadata?.scope;
         authMethod = metadata?.token_endpoint_auth_method ?? 'none';
       } else {
         grantTypes = registered?.grant_types;
+        scope = registered?.scope;
         authMethod = registered?.token_endpoint_auth_method;
       }
     } catch (err) {
@@ -2149,7 +2167,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       this.logger.warn(`Client did not declare the ${grantType} grant`);
       return { error: 'unauthorized_client', error_description: `This client may not use the ${grantType} grant` };
     }
-    return { grantTypes, authMethod };
+    return { grantTypes, authMethod, scope };
   }
 
   /** Delete the upstream provider tokens a federated sign-in stored before it ended; a failure is logged. */
@@ -2275,8 +2293,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
     if (!tokenRecord) {
       this.logger.warn('Refresh token not found or expired');
-      // A token presented after a refresh replaced it ends its family (RFC 9700 §4.14.2)
-      await this.revokeReusedRefreshToken(refreshToken);
+      // A token its client presents after a refresh replaced it ends its family (RFC 9700 §4.14.2)
+      await this.revokeReusedRefreshToken(refreshToken, clientId);
       return {
         error: 'invalid_grant',
         error_description: 'Refresh token is invalid or expired',
@@ -2313,6 +2331,14 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     if (defaultAudience !== undefined && !isOwnResource(tokenRecord.resource, defaultAudience)) {
       this.logger.warn("Refresh token was issued for another app's resource");
       return { error: 'invalid_grant', error_description: 'Refresh token was not issued for this resource' };
+    }
+
+    // What the server or the client's registration no longer allows leaves the grant here
+    const { allowedScopes } = this.options as { allowedScopes?: string[] };
+    const scopes = scopesStillGranted(tokenRecord.scopes, allowedScopes, declared.scope);
+    if (!scopes) {
+      await this.revokeRefreshTokenAndFamily(refreshToken);
+      return this.noScopeLeft('Refresh token');
     }
 
     // Generate new access token — rebuild the identity + consent/progressive-
@@ -2352,7 +2378,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     const resource = tokenRecord.resource ?? defaultAudience;
     const accessToken = await this.signAccessToken(
       user,
-      tokenRecord.scopes,
+      scopes,
       resource,
       consentMetadata,
       issuer,
@@ -2375,10 +2401,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       // Rotate refresh token — forward the same grant metadata to the new record.
       const newRefreshRecord = this.authorizationStore.createRefreshTokenRecord({
         clientId,
+        familyId: tokenRecord.familyId,
         userSub: tokenRecord.userSub,
         subjectIssuer: user.subjectIssuer,
         subjectOrigin: user.subjectOrigin,
-        scopes: tokenRecord.scopes,
+        scopes,
         resource,
         userEmail: tokenRecord.userEmail,
         userName: tokenRecord.userName,
@@ -2429,7 +2456,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       token_type: dpopJkt === undefined ? 'Bearer' : 'DPoP',
       expires_in: this.accessTokenTtlSeconds,
       refresh_token: rotated.token,
-      scope: tokenRecord.scopes.join(' '),
+      scope: scopes.join(' '),
     };
   }
 
@@ -3164,6 +3191,15 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return granted.length > 0 ? granted : undefined;
   }
 
+  /** The answer for a grant of which nothing is allowed any more. It has ended: the client starts a new one. */
+  private noScopeLeft(credential: string): { error: string; error_description: string } {
+    this.logger.warn(`${credential} refused: none of the scopes of its grant is allowed any more`);
+    return {
+      error: 'invalid_grant',
+      error_description: 'Sign in again: none of the scopes of the grant is allowed any more',
+    };
+  }
+
   /** The scopes a token of the client's own may have: its `scope` within `allowedScopes`. */
   private scopesOfClient(client: RegisteredClient): string[] {
     const allowedScopes = (this.options as { allowedScopes?: string[] }).allowedScopes;
@@ -3427,6 +3463,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         callbackUrl: this.providerCallbackUrl(p.id),
         issuer: p.issuer,
         additionalIssuers: p.additionalIssuers,
+        verifiesEmail: p.verifiesEmail,
       });
     }
   }
@@ -3525,6 +3562,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       issuer: options.provider,
       additionalIssuers: cfg?.additionalIssuers,
       verifyIssuer: cfg?.verifyIssuer,
+      verifiesEmail: cfg?.verifiesEmail,
     });
   }
 

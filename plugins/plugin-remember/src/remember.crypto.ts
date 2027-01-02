@@ -17,10 +17,10 @@ import type { RememberScope } from './remember.types';
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Encrypted blob structure for storage.
- * Re-exports EncBlob from @frontmcp/utils for consistency.
+ * Encrypted blob structure for storage: EncBlob from @frontmcp/utils, with `v: 2` when it is bound to the storage key
+ * it is stored under. Versions before 2.0.0 wrote none.
  */
-export type EncryptedBlob = EncBlob;
+export type EncryptedBlob = EncBlob & { v?: 2 };
 
 /**
  * Key derivation source configuration.
@@ -171,17 +171,24 @@ const textDecoder = new TextDecoder();
  *
  * @param data - Value to encrypt (will be JSON serialized)
  * @param keySource - Key derivation source
+ * @param storageKey - The key it is stored under. With it, the blob opens only for the same key
  * @returns Encrypted blob
  */
-export async function encryptValue(data: unknown, keySource: EncryptionKeySource): Promise<EncryptedBlob> {
+export async function encryptValue(
+  data: unknown,
+  keySource: EncryptionKeySource,
+  storageKey?: string,
+): Promise<EncryptedBlob> {
   const key = await deriveEncryptionKey(keySource);
   const plaintext = textEncoder.encode(JSON.stringify(data));
   const iv = randomBytes(12);
 
-  const { ciphertext, tag } = encryptAesGcm(key, plaintext, iv);
+  const boundTo = storageKey === undefined ? undefined : textEncoder.encode(storageKey);
+  const { ciphertext, tag } = encryptAesGcm(key, plaintext, iv, boundTo);
 
   return {
     alg: 'A256GCM',
+    ...(boundTo && { v: 2 }),
     iv: base64urlEncode(iv),
     tag: base64urlEncode(tag),
     data: base64urlEncode(ciphertext),
@@ -194,11 +201,13 @@ export async function encryptValue(data: unknown, keySource: EncryptionKeySource
  *
  * @param blob - Encrypted blob to decrypt
  * @param keySource - Key derivation source (must match encryption)
+ * @param storageKey - The key it was read from, which a blob with `v: 2` has to match
  * @returns Decrypted and parsed value, or null if decryption fails
  */
 export async function decryptValue<T = unknown>(
   blob: EncryptedBlob,
   keySource: EncryptionKeySource,
+  storageKey?: string,
 ): Promise<T | null> {
   try {
     const key = await deriveEncryptionKey(keySource);
@@ -207,7 +216,8 @@ export async function decryptValue<T = unknown>(
     const tag = base64urlDecode(blob.tag);
     const ciphertext = base64urlDecode(blob.data);
 
-    const decrypted = decryptAesGcm(key, ciphertext, iv, tag);
+    const boundTo = blob.v === undefined ? undefined : textEncoder.encode(storageKey ?? '');
+    const decrypted = decryptAesGcm(key, ciphertext, iv, tag, boundTo);
 
     return JSON.parse(textDecoder.decode(decrypted)) as T;
   } catch {
@@ -237,6 +247,7 @@ export function deserializeBlob(str: string): EncryptedBlob | null {
       parsed &&
       typeof parsed === 'object' &&
       parsed.alg === 'A256GCM' &&
+      (parsed.v === undefined || parsed.v === 2) &&
       typeof parsed.iv === 'string' &&
       typeof parsed.tag === 'string' &&
       typeof parsed.data === 'string'
@@ -252,8 +263,12 @@ export function deserializeBlob(str: string): EncryptedBlob | null {
 /**
  * Convenience function to encrypt and serialize in one step.
  */
-export async function encryptAndSerialize(data: unknown, keySource: EncryptionKeySource): Promise<string> {
-  const blob = await encryptValue(data, keySource);
+export async function encryptAndSerialize(
+  data: unknown,
+  keySource: EncryptionKeySource,
+  storageKey?: string,
+): Promise<string> {
+  const blob = await encryptValue(data, keySource, storageKey);
   return serializeBlob(blob);
 }
 
@@ -263,8 +278,9 @@ export async function encryptAndSerialize(data: unknown, keySource: EncryptionKe
 export async function deserializeAndDecrypt<T = unknown>(
   str: string,
   keySource: EncryptionKeySource,
+  storageKey?: string,
 ): Promise<T | null> {
   const blob = deserializeBlob(str);
   if (!blob) return null;
-  return decryptValue<T>(blob, keySource);
+  return decryptValue<T>(blob, keySource, storageKey);
 }

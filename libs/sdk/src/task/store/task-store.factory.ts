@@ -54,7 +54,7 @@ export interface TaskStoreOptions {
    */
   sqlite?: {
     path: string;
-    encryption?: { secret: string };
+    encryption?: { secret: string; earlierValues?: 'refuse' | 'rewrite' };
     walMode?: boolean;
     ttlCleanupIntervalMs?: number;
     busyTimeoutMs?: number;

@@ -135,6 +135,21 @@ describe('CodeCall maxDefinitions', () => {
     expect(JSON.stringify(result.content)).toContain('at most 2 tools per call');
   });
 
+  it('counts a name that reaches no tool too', async () => {
+    const result = await callCodeCall(server(), 'codecall.describe', {
+      toolNames: ['create_ticket', 'get_ticket', 'no_such_ticket'],
+    });
+
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain('at most 2 tools per call');
+  });
+
+  it('refuses a name longer than 512 characters', async () => {
+    const result = await callCodeCall(server(), 'codecall.describe', { toolNames: ['a'.repeat(513)] });
+
+    expect(result.isError).toBe(true);
+  });
+
   it('describes up to maxDefinitions tools', async () => {
     const result = await callCodeCall(server(), 'codecall.describe', { toolNames: ['create_ticket', 'get_ticket'] });
 

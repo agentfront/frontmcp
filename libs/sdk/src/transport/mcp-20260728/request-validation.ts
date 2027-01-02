@@ -177,7 +177,7 @@ export function collectHeaderParams(
 function readAtPath(args: unknown, path: string[]): unknown {
   let cursor: unknown = args;
   for (const segment of path) {
-    if (!cursor || typeof cursor !== 'object') return undefined;
+    if (!cursor || typeof cursor !== 'object' || !Object.hasOwn(cursor, segment)) return undefined;
     cursor = (cursor as Record<string, unknown>)[segment];
   }
   return cursor;
@@ -203,6 +203,11 @@ export interface Validate20260728Options {
   strictHeaders?: boolean;
 }
 
+/** Whether `id` may be the id of a JSON-RPC request. */
+export function isRequestId(id: unknown): id is string | number {
+  return typeof id === 'string' || typeof id === 'number';
+}
+
 /**
  * Validate a claimed 2026-07-28 request.
  *
@@ -219,6 +224,12 @@ export function validate20260728Request(options: Validate20260728Options): Valid
     return { ok: false, status: 400, error: { code: -32600, message: 'Invalid Request: missing method' } };
   }
 
+  const { id } = body;
+  if (id !== undefined && id !== null && !isRequestId(id)) {
+    const message = 'Invalid Request: the id must be a string or a number';
+    return { ok: false, status: 400, error: { code: -32600, message } };
+  }
+
   const headerVersion = readHeader(headers, MCP_HEADERS.protocolVersion);
   const bodyVersion = metaProtocolVersion(body);
 
@@ -226,7 +237,7 @@ export function validate20260728Request(options: Validate20260728Options): Valid
     return headerMismatch(`the ${MCP_HEADERS.protocolVersion} header is required`);
   }
 
-  const isNotification = body['id'] === undefined || body['id'] === null;
+  const isNotification = id === undefined || id === null;
 
   // Notification POSTs carry no `_meta` contract in this revision — the spec
   // explicitly leaves their header requirements undefined — so validation stops

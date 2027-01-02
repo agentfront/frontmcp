@@ -11,6 +11,7 @@ import {
 import { sharedStorageOf } from '../../common/metadata/shared-store.metadata';
 import { serverKeyPart } from '../../common/utils/server-keys.utils';
 import { isCloudflareStorage } from '../../storage/cloudflare-storage';
+import { idempotencyLimitsOf } from './idempotency-bounds';
 import { IdempotencyLedger } from './idempotency-ledger';
 
 const DEFAULT_KEY_PREFIX = 'mcp:idempotency:';
@@ -64,5 +65,8 @@ export async function openIdempotencyLedger(
   const storage = await createStorage(config);
   // Only a statement looks for a Worker's binding
   if (isCloudflareStorage(config.type)) await storage.get('start');
-  return { ledger: new IdempotencyLedger(storage), close: () => storage.disconnect() };
+  return {
+    ledger: new IdempotencyLedger(storage, idempotencyLimitsOf(sources.idempotency, config.type === 'memory')),
+    close: () => storage.disconnect(),
+  };
 }

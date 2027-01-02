@@ -25,6 +25,7 @@ interface RelayedOccurrence {
   occurrence: EventOccurrence;
   audience?: EventAudience;
   subscriptionId?: string;
+  publisher?: string;
 }
 
 /** The pub/sub channel published occurrences are relayed on. */
@@ -167,7 +168,7 @@ export class EventStreams {
   /** Deliver an occurrence this process published to its streams, and relay it to the other processes. */
   async publish(buffered: BufferedEvent): Promise<void> {
     const { storage, changes } = this.options;
-    const { occurrence, audience, subscriptionId } = buffered;
+    const { occurrence, audience, subscriptionId, publisher } = buffered;
     if (changes) {
       const event = { occurrence, audience, subscriptionId };
       await outlasts(() => changes.publish({ kind: 'event', event }), HUB_TAKES_WITHIN_MS);
@@ -175,7 +176,7 @@ export class EventStreams {
     }
     await this.deliver(buffered, (stream) => stream.offer(buffered));
     if (!storage || !this.isRelayed) return;
-    const relayed: RelayedOccurrence = { origin: this.nodeId, occurrence, audience, subscriptionId };
+    const relayed: RelayedOccurrence = { origin: this.nodeId, occurrence, audience, subscriptionId, publisher };
     try {
       await storage.publish(EVENT_RELAY_CHANNEL, JSON.stringify(relayed));
     } catch (error) {
@@ -196,7 +197,8 @@ export class EventStreams {
     if (!relayed || relayed.origin === this.nodeId) return;
     // Kept once it has its turn: a stream takes events in the order of the buffer only
     startOutsideRequest(() => {
-      const buffered = this.options.buffer.append(relayed.occurrence, relayed.audience, relayed.subscriptionId);
+      const { occurrence, audience, subscriptionId, publisher } = relayed;
+      const buffered = this.options.buffer.append(occurrence, audience, subscriptionId, publisher);
       return this.deliver(buffered, (stream) => stream.offerFromElsewhere(buffered));
     }).catch((error: unknown) => this.logger.warn('A relayed event was not delivered', error));
   }
@@ -211,10 +213,16 @@ function parseRelayed(message: string): RelayedOccurrence | undefined {
     return undefined;
   }
   if (typeof parsed !== 'object' || parsed === null) return undefined;
-  const { origin, occurrence, audience, subscriptionId } = parsed as Record<string, unknown>;
+  const { origin, occurrence, audience, subscriptionId, publisher } = parsed as Record<string, unknown>;
   const checked = EventOccurrenceSchema.safeParse(occurrence);
   if (typeof origin !== 'string' || !checked.success) return undefined;
   if (subscriptionId !== undefined && typeof subscriptionId !== 'string') return undefined;
   if (audience !== undefined && (typeof audience !== 'object' || audience === null)) return undefined;
-  return { origin, occurrence: checked.data, audience: audience as EventAudience | undefined, subscriptionId };
+  return {
+    origin,
+    occurrence: checked.data,
+    audience: audience as EventAudience | undefined,
+    subscriptionId,
+    publisher: typeof publisher === 'string' ? publisher : undefined,
+  };
 }

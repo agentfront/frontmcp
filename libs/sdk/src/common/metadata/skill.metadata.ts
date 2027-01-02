@@ -206,7 +206,7 @@ export interface SkillMetadata extends ExtendFrontMcpSkillMetadata {
    * instructions: { file: './skills/review-pr.md' }
    * ```
    *
-   * @example URL-based instructions
+   * @example URL-based instructions, from an address that `fetch.egress` allows
    * ```typescript
    * instructions: { url: 'https://example.com/skills/review-pr.md' }
    * ```

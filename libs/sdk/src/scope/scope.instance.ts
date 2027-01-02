@@ -1210,6 +1210,7 @@ export class Scope extends ScopeEntry {
     // through this scope's `http:request` flow.
     if (this.haManager && this.transportBus && transportService) {
       const { wireSessionRelay } = await import('../transport/relay/relay-scope.helper.js');
+      const { streamLimitsOf } = await import('../transport/stream-limits.js');
       this.sessionRelayHandle = wireSessionRelay({
         nodeId: getMachineId(),
         haManager: this.haManager,
@@ -1217,6 +1218,7 @@ export class Scope extends ScopeEntry {
         transportService,
         notifications: this.notificationService,
         flows: { runFlow: (name, input) => this.runFlow(name, input) },
+        limits: streamLimitsOf(this.metadata.transport),
         logger: this.logger,
       });
     }

@@ -168,6 +168,26 @@ describe.each([
       await expect(store.get('sub_0002')).resolves.toMatchObject({ revision: 'rev-3' });
     });
 
+    it('stores one only while it and the others of its owner take maxBytesPerPrincipal at most', async () => {
+      const numbered = (index: number, cursor: string) =>
+        subscription({ id: `sub_000${index}`, requested: { cursor, maxAgeMs: undefined, ttlMs: undefined } });
+      const long = 'c'.repeat(1_000);
+      const put = (record: EventSubscriptionRecord, replacing?: EventSubscriptionRecord) =>
+        store.upsert(record, undefined, 10, replacing, 2_800);
+
+      const first = numbered(1, long);
+      await expect(put(first)).resolves.toBe(true);
+      await expect(put(numbered(2, long))).resolves.toBe(true);
+      await expect(put(numbered(3, long))).resolves.toBe('too-large');
+      await expect(store.get('sub_0003')).resolves.toBeUndefined();
+
+      // Its own earlier revision, and the one it takes the place of, are not counted beside it
+      await expect(put(numbered(2, `${long}2`))).resolves.toBe(true);
+      await expect(put(numbered(3, long), first)).resolves.toBe(true);
+      const ofAnother = { ...numbered(4, long), principalKey: 'another' };
+      await expect(put(ofAnother)).resolves.toBe(true);
+    });
+
     it('replaces a subscription only while it is still that snapshot', async () => {
       const snapshot = subscription({ revision: 'rev-1' });
       await store.upsert(snapshot);

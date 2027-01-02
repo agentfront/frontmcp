@@ -1,5 +1,13 @@
 import { type AuthInfo } from '@frontmcp/protocol';
-import { createRequestStore, redactSecrets, type ObjectRequestStore } from '@frontmcp/utils';
+import {
+  createRequestStore,
+  parseAuthorizationCredentials,
+  parseBearerToken,
+  redactSecretsInTurns,
+  redactSentCredentials,
+  sentCredentialTexts,
+  type ObjectRequestStore,
+} from '@frontmcp/utils';
 
 import { retryAfterMsOf } from '../transport/mcp-20260728/client/mcp-stateless.client';
 import { remoteHttpFailureOf, type RemoteHttpFailure } from './resilience/retry';
@@ -56,19 +64,37 @@ export async function withRemoteRequestHeaders<T>(
   try {
     const result = await requestScopes.run(scope, operation);
     const isError = (result as { isError?: unknown } | undefined)?.isError === true;
-    return isError ? (redactSecrets(result, [...sent]) as T) : result;
+    return isError ? ((await redactSecretsInTurns(result, [...sent])) as T) : result;
   } catch (error) {
-    redactError(error, [...sent]);
+    await redactError(error, [...sent]);
     throw withRefusal(error, scope.refusal);
   }
 }
 
+/** {@link withRemoteRequestHeaders} for an answer that is passed on, which has `[REDACTED]` for those credentials too. */
+export async function withRemoteAnswer<T>(
+  requestScopes: RemoteRequestScopes,
+  headers: Record<string, string>,
+  operation: () => Promise<T>,
+  authInfo?: Partial<AuthInfo>,
+): Promise<T> {
+  let sent: Iterable<string> = [];
+  const operationAndSent = async () => {
+    sent = requestScopes.getStore()?.sent ?? [];
+    return operation();
+  };
+  return redactSentCredentials(
+    await withRemoteRequestHeaders(requestScopes, headers, operationAndSent, authInfo),
+    sent,
+  );
+}
+
 /** Redacts `secrets` in the message, the stack and the `data` (the remote's answer) of `error`, in place. */
-function redactError(error: unknown, secrets: string[]): void {
+async function redactError(error: unknown, secrets: string[]): Promise<void> {
   if (!(error instanceof Error)) return;
-  if ('data' in error && error.data !== undefined) error.data = redactSecrets(error.data, secrets);
+  if ('data' in error && error.data !== undefined) error.data = await redactSecretsInTurns(error.data, secrets);
   for (const field of ['message', 'stack'] as const) {
-    const redacted = redactSecrets(error[field], secrets) as string;
+    const redacted = (await redactSecretsInTurns(error[field], secrets)) as string;
     // The message of a `DOMException` cannot be set
     if (redacted !== error[field]) error[field] = redacted;
   }
@@ -103,7 +129,7 @@ export function createRemoteRequestFetch(
     const scope = requestScopes.getStore();
     const extra = scope?.headers ?? {};
     const carriesCredentials = connectionCarriesHeaders || tokens !== undefined || Object.keys(extra).length > 0;
-    for (const value of connectionCredentials) scope?.sent.add(credentialOf(value));
+    for (const value of connectionCredentials) addCredential(value, scope?.sent);
     let response: Response;
     if (tokens) response = await tokens.send(input, init, extra, scope?.authInfo, scope?.sent);
     else {
@@ -116,9 +142,18 @@ export function createRemoteRequestFetch(
   };
 }
 
-/** The credential in a header value: what follows the scheme of an `Authorization` header, else the whole value. */
-function credentialOf(value: string): string {
-  return value.replace(/^(?:Bearer|Basic|DPoP) +/i, '');
+/**
+ * Adds the texts an answer can repeat the credential in a header value as. One with the scheme `Bearer`, `Basic` or `DPoP`
+ * is added without it, so that the answer keeps the word.
+ */
+function addCredential(value: string, sent: Set<string> | undefined): void {
+  const texts = sentCredentialTexts(value);
+  const withoutScheme =
+    parseBearerToken(value) ??
+    parseAuthorizationCredentials(value, 'Basic') ??
+    parseAuthorizationCredentials(value, 'DPoP');
+  if (withoutScheme !== undefined) texts.shift();
+  for (const text of texts) sent?.add(text);
 }
 
 /**
@@ -133,7 +168,7 @@ export function withHeaders(
   const headers = new Headers(init?.headers);
   for (const [name, value] of Object.entries(extra)) {
     headers.set(name, value);
-    sent?.add(credentialOf(value));
+    addCredential(value, sent);
   }
   const redirect = init?.redirect === 'error' ? 'error' : 'manual';
   return { ...init, headers, redirect };

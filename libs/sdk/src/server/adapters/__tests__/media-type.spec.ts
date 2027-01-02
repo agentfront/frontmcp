@@ -1,7 +1,7 @@
 // Content-Type parameters, read with quoted values kept whole, for the HTTP hosts and the SSE transport.
 import type * as http from 'node:http';
 
-import { charsetParameter, mediaTypeOf, mediaTypeParts } from '../media-type';
+import { charsetParameter, mediaTypeOf, mediaTypeParts, unreadCharsetOf } from '../media-type';
 import { isUtf8Json } from '../utf8-json.body';
 
 const requestWith = (contentType?: string) =>
@@ -39,6 +39,30 @@ describe('media-type', () => {
 
     expect(charsetParameter(header)).toBeUndefined();
     expect(performance.now() - started).toBeLessThan(1_000);
+  });
+});
+
+describe('unreadCharsetOf', () => {
+  it.each([
+    ['application/json; charset=utf-16le', 'utf-16le'],
+    ['APPLICATION/JSON; CHARSET="Latin1"', 'latin1'],
+    ['application/x-www-form-urlencoded; charset=iso-8859-1', 'iso-8859-1'],
+    ['application/json, text/plain; charset=utf-16', 'utf-16'],
+    ['text/plain; profile="a, b", Application/JSON; charset=utf-16', 'utf-16'],
+  ])('names the charset of %s', (header, charset) => {
+    expect(unreadCharsetOf(header)).toBe(charset);
+  });
+
+  it.each([
+    '',
+    'application/json',
+    'application/json; charset=UTF-8',
+    'text/plain; charset=latin1',
+    'text/plain; profile="application/json"; charset=iso-8859-1',
+    'text/plain; profile="a, application/json"; charset=iso-8859-1',
+    'application/json-seq; charset=iso-8859-1',
+  ])('is undefined for %j', (header) => {
+    expect(unreadCharsetOf(header)).toBeUndefined();
   });
 });
 

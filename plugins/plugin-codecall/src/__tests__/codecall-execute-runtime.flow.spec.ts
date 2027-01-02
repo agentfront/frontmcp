@@ -144,6 +144,19 @@ describe('codecall.execute on the default runtime', () => {
     expect(outcome).toMatchObject({ status: 'ok', logs: ['[mcp:info] step one'] });
   });
 
+  it.each(['debug', 'info', 'warn', 'error'])('takes the mcpLog level %s', async (level) => {
+    const outcome = await server.run(`mcpLog('${level}', 'step');\nreturn 1;`);
+    expect(outcome).toMatchObject({ status: 'ok', logs: [`[mcp:${level}] step`] });
+  });
+
+  it.each(['verbose', 'child', 'INFO', ''])('throws for the mcpLog level %j, which writes nothing', async (level) => {
+    const outcome = await server.run(
+      `let refused = false;\ntry { mcpLog('${level}', 'step'); } catch (error) { refused = true; }\nreturn refused;`,
+    );
+    expect(outcome).toMatchObject({ status: 'ok', result: true });
+    expect(outcome.logs ?? []).toEqual([]);
+  });
+
   it('returns a failing tool as data with { throwOnError: false }, and as a tool error without it', async () => {
     const asData = await server.run(
       "const r = await callTool('users.fail', {}, { throwOnError: false });\nreturn r.success;",

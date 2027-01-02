@@ -125,6 +125,10 @@ export {
 export { TypedStorage } from './typed-storage';
 export type { TypedStorageOptions, TypedSetOptions, TypedSetEntry } from './typed-storage.types';
 
+// Encrypted values that an earlier version wrote
+export { DEFAULT_EARLIER_VALUES, EarlierValuesPolicy } from './earlier-values';
+export type { EarlierValues, EarlierValuesLogger, RewritableStorage } from './earlier-values';
+
 // EncryptedTypedStorage
 export { EncryptedTypedStorage } from './encrypted-typed-storage';
 export type {

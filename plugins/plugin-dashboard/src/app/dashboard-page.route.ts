@@ -10,6 +10,7 @@ import {
 import { resolveDashboardOptions } from '../dashboard.config-store';
 import { isDashboardEnabled, type DashboardPluginOptions } from '../dashboard.types';
 import { generateDashboardHtml } from '../html/html.generator';
+import { dashboardPageCsp } from '../html/page-csp';
 
 type Headers = Record<string, string | string[] | undefined>;
 
@@ -24,8 +25,11 @@ function isHttps(request: ServerRequest): boolean {
   );
 }
 
-/** The page's address can hold the token: no cache keeps the answer, and no other site is told the address. */
-const PAGE_HEADERS = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' };
+/**
+ * The page's address can hold the token: no cache keeps the answer, and no other site is told the address. Nor does a
+ * proxy change the page, whose scripts would no longer match the policy.
+ */
+const PAGE_HEADERS = { 'Cache-Control': 'no-store, no-transform', 'Referrer-Policy': 'no-referrer' };
 
 /** The page's session cookie, one per path the page and its MCP client use. */
 function sessionCookies(options: DashboardPluginOptions, paths: string[], secure: boolean) {
@@ -67,6 +71,8 @@ export class DashboardPageRoute extends HttpRouteContext {
 
     const mcpPath = this.scope.fullPath;
     const cookies = sessionCookies(options, [...new Set([mcpPath, options.basePath])], isHttps(this.request));
-    return { ...httpRespond.html(generateDashboardHtml(options, mcpPath), 200, PAGE_HEADERS), cookies };
+    const page = generateDashboardHtml(options, mcpPath);
+    const headers = { ...PAGE_HEADERS, 'Content-Security-Policy': dashboardPageCsp(options.cdn, page) };
+    return { ...httpRespond.html(page, 200, headers), cookies };
   }
 }

@@ -172,7 +172,7 @@ const response = await withTimeout(
 
 `IpFilter` checks a client IP against allow and deny lists of addresses and CIDR ranges, IPv4 and IPv6. An IPv4-mapped IPv6 address (`::ffff:192.168.1.1`, which a dual-stack socket reports for an IPv4 client) matches as the IPv4 address it maps. Matching uses bigint arithmetic, so it's exact across the whole IPv6 address space.
 
-The deny list is checked first: an IP on it is refused, whatever the allow list says. Then the allow list, then `defaultAction`. An allow list on its own refuses nothing: add `defaultAction: 'deny'` to refuse every other address. A missing or unparseable IP is refused while there is a deny list (`reason: 'unknown-address'`), because its rules can't be applied; without one it gets `defaultAction`. A client on a Unix socket has no address, so no rule names it: `check(undefined, { unixSocket: true })` gets `defaultAction`.
+The deny list is checked first: an IP on it is refused, whatever the allow list says. Then the allow list, then `defaultAction`. An allow list on its own refuses nothing, and `createGuardManager()` logs a warning for it: add `defaultAction: 'deny'` to refuse every other address. A missing or unparseable IP is refused while there is a deny list (`reason: 'unknown-address'`), because its rules can't be applied; without one it gets `defaultAction`. A client on a Unix socket has no address, so no rule names it: `check(undefined, { unixSocket: true })` gets `defaultAction`.
 
 ```typescript
 import { IpFilter } from '@frontmcp/guard';
@@ -243,8 +243,7 @@ const guard = await createGuardManager({
     defaultConcurrency: { maxConcurrent: 10, queueTimeoutMs: 5_000 },
     defaultTimeout: { executeMs: 30_000 },
     ipFilter: {
-      denyList: ['10.0.0.0/8'],
-      allowList: ['10.0.1.0/24'],
+      denyList: ['203.0.113.0/24'],
       defaultAction: 'allow',
     },
   },

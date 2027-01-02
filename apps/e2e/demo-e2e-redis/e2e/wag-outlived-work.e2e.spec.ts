@@ -508,6 +508,21 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
     return answers.flatMap((answer) => answer.checks.filter((check) => check.tag === tag).map((check) => check.cursor));
   }
 
+  /** Waits until check() of a `flood` tag rests, as it does while enough waits for the reader; how many events it gave. */
+  async function eventsQueuedUnread(tag: string): Promise<number> {
+    let checks = await ledgerChecks(tag);
+    for (let deadline = Date.now() + 20_000; Date.now() < deadline;) {
+      // Longer than the second between two checks of a stream that reads on
+      await sleep(2_500);
+      const before = checks.length;
+      checks = await ledgerChecks(tag);
+      if (checks.includes('1') && checks.length === before) break;
+    }
+    expect(checks).toContain('1');
+    expect(checks).not.toContain('9');
+    return checks.filter((cursor) => cursor !== null).length * 20;
+  }
+
   /** Break the seal of the platform entry's registry record, so no instance can read it; answers how to put it back. */
   async function breakRegistryRecord(): Promise<() => Promise<void>> {
     const [redisKey] = (await redisClient?.keys(`*${wagRegistryIssuerKey(WIP)}`)) ?? [];
@@ -751,11 +766,8 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
   it('drops the events still queued for a slow reader once the entry is disabled, and still ends the stream', async () => {
     const stream = await openStream(second, await agentToken(), 'ledger.changed', { tag: 'flood' });
     try {
-      // The reader reads nothing while check() queues 200 events of 100 KB, more than the sockets hold
-      for (let deadline = Date.now() + 15_000; Date.now() < deadline; await sleep(250)) {
-        if ((await ledgerChecks('flood')).includes('9')) break;
-      }
-      expect(await ledgerChecks('flood')).toContain('9');
+      // The reader reads nothing while check() queues events of 100 KB, until more wait than the sockets hold
+      const queued = await eventsQueuedUnread('flood');
       await registry(first, rootToken, { op: 'disable', id: 'platform' });
       await afterStaleness();
       await sleep(2_000);
@@ -763,7 +775,7 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
       const messages: StreamMessage[] = [];
       for (let message = await stream.next(); message; message = await stream.next()) messages.push(message);
       const events = messages.filter((message) => message.method === 'notifications/events/event');
-      expect(events.length).toBeLessThan(200);
+      expect(events.length).toBeLessThan(queued);
       expect(messages.at(-2)).toMatchObject({
         method: 'notifications/events/terminated',
         params: { error: { data: { reason: 'entry_disabled' } } },
@@ -984,10 +996,7 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
         .map((message) => (message.params?.['data'] as { n: number }).n);
     let reading: Promise<void> | undefined;
     try {
-      for (let deadline = Date.now() + 15_000; Date.now() < deadline; await sleep(250)) {
-        if ((await ledgerChecks('flood-held')).includes('9')) break;
-      }
-      expect(await ledgerChecks('flood-held')).toContain('9');
+      const queued = await eventsQueuedUnread('flood-held');
 
       const restore = await breakRegistryRecord();
       try {
@@ -999,7 +1008,7 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
         })().catch(() => undefined);
         await sleep(3_000);
         const whileUnreadable = eventNumbers().length;
-        expect(whileUnreadable).toBeLessThan(200);
+        expect(whileUnreadable).toBeLessThan(queued);
         await sleep(1_000);
         expect(eventNumbers()).toHaveLength(whileUnreadable);
       } finally {
@@ -1025,10 +1034,7 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
         .map((message) => (message.params?.['data'] as { n: number }).n);
     let reading: Promise<void> | undefined;
     try {
-      for (let deadline = Date.now() + 15_000; Date.now() < deadline; await sleep(250)) {
-        if ((await ledgerChecks('flood-policy')).includes('9')) break;
-      }
-      expect(await ledgerChecks('flood-policy')).toContain('9');
+      const queued = await eventsQueuedUnread('flood-policy');
 
       // authorize() throws a plain error: the next check of the reader's access cannot be made
       await callTool(second, rootToken, 'policy-service', { down: true });
@@ -1039,7 +1045,7 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
         })().catch(() => undefined);
         await sleep(3_000);
         const whileUnchecked = eventNumbers().length;
-        expect(whileUnchecked).toBeLessThan(200);
+        expect(whileUnchecked).toBeLessThan(queued);
         await sleep(1_000);
         expect(eventNumbers()).toHaveLength(whileUnchecked);
       } finally {

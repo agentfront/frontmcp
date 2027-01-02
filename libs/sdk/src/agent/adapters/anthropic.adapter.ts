@@ -31,6 +31,13 @@ import {
   type AgentToolDefinition,
 } from '../../common';
 import { BaseLlmAdapter, LlmAdapterError, type BaseLlmAdapterConfig, type LlmRequestOptions } from './base.adapter';
+import {
+  endedEarly,
+  toolCallFromInput,
+  toolCallFromText,
+  unfinishedToolCall,
+  withCutOffCall,
+} from './tool-call-arguments';
 
 // ============================================================================
 // Types for the Anthropic SDK (duck-typed to avoid import dependency)
@@ -304,11 +311,7 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
             } else if (event.content_block.type === 'tool_use') {
               currentToolIndex = toolCalls.length;
               currentToolArgs = '';
-              toolCalls.push({
-                id: event.content_block.id,
-                name: event.content_block.name,
-                arguments: {},
-              });
+              toolCalls.push(unfinishedToolCall(event.content_block.id, event.content_block.name));
               yield {
                 type: 'tool_call',
                 toolCall: { id: event.content_block.id, name: event.content_block.name, arguments: {} },
@@ -334,15 +337,8 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
 
           case 'content_block_stop':
             if (currentToolIndex >= 0) {
-              if (currentToolArgs) {
-                try {
-                  toolCalls[currentToolIndex].arguments = JSON.parse(currentToolArgs);
-                } catch {
-                  toolCalls[currentToolIndex].arguments = {};
-                }
-              } else {
-                toolCalls[currentToolIndex].arguments = {};
-              }
+              const { id, name } = toolCalls[currentToolIndex];
+              toolCalls[currentToolIndex] = toolCallFromText(id, name, currentToolArgs);
               currentToolIndex = -1;
               currentToolArgs = '';
             }
@@ -366,7 +362,7 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
         content: content || null,
         finishReason,
       };
-      if (toolCalls.length > 0) completion.toolCalls = toolCalls;
+      if (toolCalls.length > 0) completion.toolCalls = withCutOffCall(toolCalls, endedEarly(finishReason));
       if (usage) completion.usage = usage;
       this.attachThinking(
         completion,
@@ -534,11 +530,7 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
       } else if (block.type === 'text') {
         textContent += block.text;
       } else if (block.type === 'tool_use') {
-        toolCalls.push({
-          id: block.id,
-          name: block.name,
-          arguments: block.input,
-        });
+        toolCalls.push(toolCallFromInput(block.id, block.name, block.input));
       }
     }
 
@@ -556,7 +548,10 @@ export class AnthropicAdapter extends BaseLlmAdapter implements AgentLlmAdapter 
     }
 
     if (toolCalls.length > 0) {
-      completion.toolCalls = toolCalls;
+      completion.toolCalls = withCutOffCall(
+        toolCalls,
+        endedEarly(completion.finishReason) || res.stop_reason === 'refusal',
+      );
       completion.finishReason = 'tool_calls';
     }
     this.attachThinking(completion, thinking);

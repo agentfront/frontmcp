@@ -28,7 +28,14 @@ import { EventEmitter } from 'node:events';
 
 import { getHostname } from '@frontmcp/utils';
 
-import { decryptValue, deriveEncryptionKey, encryptValue } from './encryption';
+import { rewriteEarlierValues } from './earlier-values';
+import {
+  decryptValue,
+  deriveEncryptionKey,
+  encryptValue,
+  SqliteEarlierValueError,
+  type SqliteRowIdentity,
+} from './encryption';
 import { withBusyRetry } from './open-database';
 import { acquireConnection, type SqliteConnection } from './sqlite-connection';
 import type { SqliteDatabase, SqliteStatement } from './sqlite-driver';
@@ -165,6 +172,11 @@ interface TaskRow {
   record_json: string;
 }
 
+/** The row of a task, as its encrypted record is bound to it. */
+function rowIdentity(taskId: string, sessionId: string, status: TaskStatus, expiresAt: number): SqliteRowIdentity {
+  return ['mcp_tasks', taskId, sessionId, status, expiresAt];
+}
+
 interface Prepared {
   insert: SqliteStatement;
   insertWithinLimit: SqliteStatement;
@@ -210,6 +222,16 @@ export class SqliteTaskStore implements TaskStoreInterface {
 
     try {
       withBusyRetry(() => this.initSchema());
+      const identityOf = (row: TaskRow) => rowIdentity(row.task_id, row.session_id, row.status, row.expires_at);
+      const warn = options.logger?.warn?.bind(options.logger);
+      rewriteEarlierValues(
+        this.db,
+        this.encryptionKey,
+        options,
+        { table: 'mcp_tasks', column: 'record_json', columns: 'task_id, session_id, status, expires_at', identityOf },
+        'SqliteTaskStore',
+        warn && { warn },
+      );
       this.prepareStatements();
     } catch (error) {
       this.connection.release();
@@ -244,6 +266,8 @@ export class SqliteTaskStore implements TaskStoreInterface {
   }
 
   private prepareStatements(): void {
+    // A task of an earlier version does not open, so it takes no place among its owner's tasks
+    const opens = this.encryptionKey ? "AND substr(record_json, 1, 3) = 'v2:' " : '';
     this.stmts = {
       insert: this.db.prepare(
         'INSERT INTO mcp_tasks (task_id, session_id, status, expires_at, created_at, updated_at, executor_pid, record_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -252,7 +276,7 @@ export class SqliteTaskStore implements TaskStoreInterface {
       insertWithinLimit: this.db.prepare(
         'INSERT INTO mcp_tasks (task_id, session_id, status, expires_at, created_at, updated_at, executor_pid, record_json) ' +
           'SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM mcp_tasks WHERE session_id = ? ' +
-          "AND status IN ('working', 'input_required') AND expires_at > ?) < ?",
+          `AND status IN ('working', 'input_required') ${opens}AND expires_at > ?) < ?`,
       ),
       running: this.db.prepare(
         "SELECT * FROM mcp_tasks WHERE session_id = ? AND status = 'working' AND expires_at > ?",
@@ -385,7 +409,8 @@ export class SqliteTaskStore implements TaskStoreInterface {
     // plausibly needs it.
     const tasks: TaskRecord[] = [];
     for (const row of rows) {
-      const record = this.rowToRecord(row);
+      const record = this.listedRecord(row);
+      if (!record) continue;
       tasks.push(this.isOrphaned(record) ? await this.failOrphan(row, record) : record);
     }
     const total = (this.prepared().countBySession.get(sessionId, Date.now()) as { n: number }).n;
@@ -471,8 +496,8 @@ export class SqliteTaskStore implements TaskStoreInterface {
     const rows = this.prepared().running.all(sessionId, Date.now()) as TaskRow[];
     let failedAny = false;
     for (const row of rows) {
-      const record = this.rowToRecord(row);
-      if (this.isOrphaned(record) && TERMINAL_STATUSES.has((await this.failOrphan(row, record)).status))
+      const record = this.listedRecord(row);
+      if (record && this.isOrphaned(record) && TERMINAL_STATUSES.has((await this.failOrphan(row, record)).status))
         failedAny = true;
     }
     return failedAny;
@@ -529,18 +554,37 @@ export class SqliteTaskStore implements TaskStoreInterface {
     ];
   }
 
+  /** The record of a row among others; undefined for one that an earlier version wrote, so the others are still listed. */
+  private listedRecord(row: TaskRow): TaskRecord | undefined {
+    try {
+      return this.rowToRecord(row);
+    } catch (error) {
+      if (!(error instanceof SqliteEarlierValueError)) throw error;
+      this.logger?.warn?.(`[SqliteTaskStore] a task was left out of a list: ${error.message}`);
+      return undefined;
+    }
+  }
+
   private rowToRecord(row: TaskRow): TaskRecord {
-    const plaintext = this.encryptionKey ? decryptValue(this.encryptionKey, row.record_json) : row.record_json;
+    const plaintext = this.encryptionKey
+      ? decryptValue(
+          this.encryptionKey,
+          row.record_json,
+          rowIdentity(row.task_id, row.session_id, row.status, row.expires_at),
+        )
+      : row.record_json;
     return JSON.parse(plaintext) as TaskRecord;
   }
 
   /**
    * Serialize + optionally encrypt a TaskRecord before it lands in the DB.
-   * Only the `record_json` column is encrypted; indexed columns stay plaintext.
+   * Only the `record_json` column is encrypted; indexed columns stay plaintext, and the record is bound to them.
    */
   private serializeRecord(record: TaskRecord): string {
     const json = JSON.stringify(record);
-    return this.encryptionKey ? encryptValue(this.encryptionKey, json) : json;
+    if (!this.encryptionKey) return json;
+    const { taskId, sessionId, status, expiresAt } = record;
+    return encryptValue(this.encryptionKey, json, rowIdentity(taskId, sessionId, status, expiresAt));
   }
 }
 

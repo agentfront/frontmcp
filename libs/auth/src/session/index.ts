@@ -19,6 +19,7 @@ export {
   familyOfRefreshToken,
   refreshTokenFamilyOfCode,
   reusedRefreshTokenFamily,
+  replacedRefreshToken,
   buildCodeRecord,
   buildPendingRecord,
   keepAuthUiCsrf,
@@ -30,6 +31,7 @@ export {
   pkceChallengeSchema,
   authorizationCodeRecordSchema,
 } from './authorization.store';
+export { RefreshTokenProof } from './refresh-token-proof';
 export { GRANT_MAX_AGE_MS, grantEndsAt, grantHasEnded, grantTimesOf, type GrantTimes } from './grant-times';
 export type {
   // Interfaces

@@ -3,7 +3,15 @@
  * longer decrypt (#1670).
  */
 
-import { EncryptedTypedStorage, hkdfSha256, MemoryStorageAdapter, StorageNotSupportedError } from '@frontmcp/utils';
+import {
+  base64urlEncode,
+  encryptAesGcm,
+  EncryptedTypedStorage,
+  hkdfSha256,
+  MemoryStorageAdapter,
+  randomBytes,
+  StorageNotSupportedError,
+} from '@frontmcp/utils';
 
 import type { AuthLogger } from '../../common/auth-logger.interface';
 import type { AppCredential, Credential } from '../../session';
@@ -49,9 +57,6 @@ async function writeAsBefore(storage: MemoryStorageAdapter, key: string, secret:
     new TextEncoder().encode('frontmcp-auth-providers-vault-v1'),
     32,
   );
-  const legacy = new EncryptedTypedStorage<{ storageKey: string; appCredential: AppCredential }>(storage, {
-    keys: [{ kid: 'authproviders-v1', key: legacyKey }],
-  });
   const appCredential: AppCredential = {
     appId: 'authproviders:',
     providerId: 'jira',
@@ -59,7 +64,17 @@ async function writeAsBefore(storage: MemoryStorageAdapter, key: string, secret:
     acquiredAt: Date.now(),
     isValid: true,
   };
-  await legacy.set(key, { storageKey: key, appCredential }, { ttlSeconds: 600 });
+  const iv = randomBytes(12);
+  const plaintext = new TextEncoder().encode(JSON.stringify({ storageKey: key, appCredential }));
+  const { ciphertext, tag } = encryptAesGcm(legacyKey, plaintext, iv);
+  const record = {
+    alg: 'A256GCM',
+    kid: 'authproviders-v1',
+    iv: base64urlEncode(iv),
+    tag: base64urlEncode(tag),
+    data: base64urlEncode(ciphertext),
+  };
+  await storage.set(key, JSON.stringify(record), { ttlSeconds: 600 });
 }
 
 /** Reads a credential as 1.15.0 and 1.15.1 did. */
@@ -72,6 +87,7 @@ async function readAsBefore(storage: MemoryStorageAdapter, key: string, secret: 
   );
   const legacy = new EncryptedTypedStorage<{ appCredential: AppCredential }>(storage, {
     keys: [{ kid: 'authproviders-v1', key: legacyKey }],
+    earlierValues: 'rewrite',
   });
   return (await legacy.get(key))?.appCredential.credential ?? null;
 }

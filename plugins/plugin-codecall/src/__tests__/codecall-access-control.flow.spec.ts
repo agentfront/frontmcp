@@ -274,12 +274,16 @@ describe('CodeCall tool access through the real tools:call-tool flow (GHSA-6w3j-
 
   describe('codecall.describe', () => {
     it('reports every denied tool as not found, exactly like an unknown name', async () => {
-      const outcome = readStructured<DescribeOutcome>(
-        await callCodeCall(server(), 'codecall.describe', { toolNames: [...DENIED_TOOLS, 'no-such-tool'] }),
-      );
+      // A call describes at most 8 names
+      for (const denied of [DENIED_TOOLS.slice(0, 7), DENIED_TOOLS.slice(7)]) {
+        const toolNames = [...denied, 'no-such-tool'];
+        const outcome = readStructured<DescribeOutcome>(
+          await callCodeCall(server(), 'codecall.describe', { toolNames }),
+        );
 
-      expect(outcome.tools).toEqual([]);
-      expect(outcome.notFound).toEqual([...DENIED_TOOLS, 'no-such-tool']);
+        expect(outcome.tools).toEqual([]);
+        expect(outcome.notFound).toEqual(toolNames);
+      }
     });
 
     it('still describes an allowed tool', async () => {

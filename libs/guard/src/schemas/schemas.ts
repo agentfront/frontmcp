@@ -65,7 +65,10 @@ const ipRuleSchema = z
   });
 
 export const ipFilterConfigSchema = z.object({
-  allowList: z.array(ipRuleSchema).optional().describe('IP addresses or CIDR ranges to always allow.'),
+  allowList: z
+    .array(ipRuleSchema)
+    .optional()
+    .describe("IP addresses or CIDR ranges to allow. Refuses no other address unless defaultAction is 'deny'."),
   denyList: z.array(ipRuleSchema).optional().describe('IP addresses or CIDR ranges to always block.'),
   defaultAction: z
     .enum(['allow', 'deny'])

@@ -10,8 +10,13 @@ import {
 } from '@frontmcp/sdk';
 import { NAMESPACED_NAME_SEPARATOR, randomUUID, StorageNotSupportedError } from '@frontmcp/utils';
 
-import { deserializeAndDecrypt, encryptAndSerialize, getKeySourceForScope } from '../remember.crypto';
-import { RememberConfigurationError, RememberIdentityError, RememberQuotaExceededError } from '../remember.errors';
+import { decryptValue, deserializeBlob, encryptAndSerialize, getKeySourceForScope } from '../remember.crypto';
+import {
+  RememberConfigurationError,
+  RememberEarlierEntryError,
+  RememberIdentityError,
+  RememberQuotaExceededError,
+} from '../remember.errors';
 import { scheduleLegacyRememberPurge } from '../remember.legacy-purge';
 import type {
   RememberEmbedder,
@@ -28,6 +33,7 @@ import type {
   RememberServerOptions,
   RememberSetOptions,
 } from '../remember.types';
+import { earlierValuesOf, rewriteEntry, startEarlierEntriesPass } from './remember-earlier-entries';
 import { cachedEarlierIndex, keepEarlierIndex } from './remember-earlier-index';
 import { callerErasure, RememberEraser } from './remember-eraser.provider';
 import { signedInIdentityOf, userIdentityOf, userIdOf, verifiedSessionIdOf } from './remember-identity';
@@ -48,6 +54,20 @@ import type { RememberStoreInterface } from './remember-store.interface';
 
 /** An entry as stored: with the value's embedding when semantic recall is on. */
 type StoredEntry<T> = RememberEntry<T> & { embedding?: number[] };
+
+/** Stands for an entry that is there and is refused, in a listing. */
+const REFUSED = Symbol('refused');
+type ListedEntry<T> = StoredEntry<T> | typeof REFUSED;
+
+function refusedEntry(error: unknown): typeof REFUSED {
+  if (error instanceof RememberEarlierEntryError) return REFUSED;
+  throw error;
+}
+
+/** A stored entry as text. One a Redis or Upstash store wrote before it JSON-encoded strings comes back parsed. */
+function textOf(stored: unknown): string {
+  return typeof stored === 'string' ? stored : JSON.stringify(stored);
+}
 
 /** The entry without what only the store keeps (its embedding). */
 function publicEntry<T>({ embedding: _embedding, ...entry }: StoredEntry<T>): RememberEntry<T> {
@@ -210,6 +230,7 @@ export class RememberAccessor {
    * Store a value in memory.
    *
    * Without a `ttl`, the plugin's `defaultTTL` applies, and the entry records the deadline either one sets.
+   * An entry of an earlier version that `get()` refuses to open is not replaced: `forget()` its key first.
    *
    * @param key - The key to store under
    * @param value - The value to store (any JSON-serializable data)
@@ -233,7 +254,7 @@ export class RememberAccessor {
 
     const stored = await this.withEmbedding(entry);
     const serialized = this.encryptionEnabled
-      ? await encryptAndSerialize(stored, this.getKeySource(scope))
+      ? await encryptAndSerialize(stored, this.getKeySource(scope), storageKey)
       : JSON.stringify(stored);
 
     const indexEntry: RememberIndexEntry = {
@@ -243,6 +264,7 @@ export class RememberAccessor {
       scope,
       ...(entry.expiresAt !== undefined && { expiresAt: entry.expiresAt }),
     };
+    await this.assertNoEarlierEntry(key, scope);
     await this.writeIndexedValue(key, indexEntry, serialized, ttlSeconds);
     return entry;
   }
@@ -253,6 +275,8 @@ export class RememberAccessor {
    * @param key - The key to retrieve
    * @param options - Retrieval options (scope, defaultValue)
    * @returns The stored value or defaultValue if not found
+   * @throws RememberEarlierEntryError for an entry of a version before 2.0.0, without `encryption.earlierValues:
+   * 'rewrite'`. In `session` scope inside a session such an entry is not found instead: it ends with the session.
    */
   async get<T>(key: string, options: RememberGetOptions<T> = {}): Promise<T | undefined> {
     const scope = options.scope ?? 'session';
@@ -301,7 +325,7 @@ export class RememberAccessor {
   }
 
   /**
-   * Check if a key is remembered: true exactly when `get()` would return its value.
+   * Check if a key is remembered: true when `get()` would return its value, or refuses to open it.
    *
    * @param key - The key to check
    * @param options - Options (scope)
@@ -309,11 +333,16 @@ export class RememberAccessor {
    */
   async knows(key: string, options: RememberKnowsOptions = {}): Promise<boolean> {
     const scope = options.scope ?? 'session';
-    return (await this.readScopedEntry(key, scope)) !== undefined;
+    try {
+      return (await this.readScopedEntry(key, scope)) !== undefined;
+    } catch (error) {
+      if (error instanceof RememberEarlierEntryError) return true;
+      throw error;
+    }
   }
 
   /**
-   * List all remembered keys for a scope: the keys `get()` would return a value for.
+   * List all remembered keys for a scope: the keys `get()` would return a value for, or refuses to open.
    *
    * @param options - Options (scope, pattern)
    * @returns Array of keys (without the scope prefix)
@@ -332,7 +361,7 @@ export class RememberAccessor {
 
   /**
    * The caller's values in a scope closest in meaning to `query`, best first: cosine similarity of their embeddings,
-   * at least `minScore`. Needs the plugin's `semantic` option; only values stored while it was on have an embedding.
+   * at least `minScore`. An entry `get()` refuses to open is not searched. Needs the plugin's `semantic` option; only values stored while it was on have an embedding.
    */
   async search<T = unknown>(query: string, options: RememberSearchOptions = {}): Promise<RememberSearchResult<T>[]> {
     const semantic = this.config.semantic;
@@ -349,6 +378,7 @@ export class RememberAccessor {
     const [queryVector] = await this.embedder.embed([query]);
     return entries
       .flatMap(([key, entry]) => {
+        if (entry === REFUSED) return [];
         const score = entry.embedding ? cosineSimilarity(queryVector, entry.embedding) : -Infinity;
         return score >= minScore ? [{ key, value: entry.value, score, scope }] : [];
       })
@@ -356,28 +386,30 @@ export class RememberAccessor {
       .slice(0, options.limit ?? 5);
   }
 
-  /** The readable, unexpired entries of a scope (of `toolName`'s tool memory, for the tool scope), by key. */
+  /** The unexpired entries of a scope (of `toolName`'s tool memory, for the tool scope), by key. */
   private async scopeEntries<T>(
     scope: RememberScope,
     pattern = '*',
     toolName = this.toolName,
     keyPrefix = this.keyPrefix,
-  ): Promise<Array<[string, StoredEntry<T>]>> {
+  ): Promise<Array<[string, ListedEntry<T>]>> {
     const scopePrefix = this.buildScopePrefix(scope, toolName, keyPrefix);
     // An id may hold `*`, which encoding keeps: the ids are matched literally, and the prefix checked again.
     const storageKeys = await keysUnder(this.store, keyPrefix, scopePrefix, pattern);
-    const entries = await Promise.all(storageKeys.map((storageKey) => this.readEntry<T>(storageKey, scope, toolName)));
+    const entries = await Promise.all(
+      storageKeys.map((storageKey) => this.readEntry<T>(storageKey, scope, toolName).catch(refusedEntry)),
+    );
     return storageKeys.flatMap((storageKey, index) => {
       const entry = entries[index];
-      return entry ? [[storageKey.slice(scopePrefix.length), entry] as [string, StoredEntry<T>]] : [];
+      return entry ? [[storageKey.slice(scopePrefix.length), entry] as [string, ListedEntry<T>]] : [];
     });
   }
 
   /** The entries under the earlier prefix that still count for this server; none without such a prefix. */
-  private async earlierEntries<T>(scope: RememberScope, pattern?: string): Promise<Array<[string, StoredEntry<T>]>> {
+  private async earlierEntries<T>(scope: RememberScope, pattern?: string): Promise<Array<[string, ListedEntry<T>]>> {
     const { earlierKeyPrefix } = this.config;
     if (earlierKeyPrefix === undefined) return [];
-    const counting: Array<[string, StoredEntry<T>]> = [];
+    const counting: Array<[string, ListedEntry<T>]> = [];
     for (const toolName of this.earlierToolNames(scope)) {
       for (const [key, entry] of await this.scopeEntries<T>(scope, pattern, toolName, earlierKeyPrefix)) {
         const storageKey = this.buildStorageKey(key, scope, toolName, earlierKeyPrefix);
@@ -439,7 +471,7 @@ export class RememberAccessor {
     const storageKey = this.buildStorageKey(key, scope);
     const stored = await this.withEmbedding(entry);
     const serialized = this.encryptionEnabled
-      ? await encryptAndSerialize(stored, this.getKeySource(scope))
+      ? await encryptAndSerialize(stored, this.getKeySource(scope), storageKey)
       : JSON.stringify(stored);
 
     const writtenAt = Date.now();
@@ -742,10 +774,29 @@ export class RememberAccessor {
   private async readEarlierEntry<T>(key: string, scope: RememberScope): Promise<StoredEntry<T> | undefined> {
     for (const toolName of this.earlierToolNames(scope)) {
       const storageKey = this.buildStorageKey(key, scope, toolName, this.config.earlierKeyPrefix);
-      const entry = await this.readEntry<T>(storageKey, scope, toolName);
+      const entry = await this.readEntry<T>(storageKey, scope, toolName).catch(async (error: unknown) => {
+        if (error instanceof RememberEarlierEntryError && (await this.isLeft(storageKey))) return undefined;
+        throw error;
+      });
       if (entry && !(await this.isLeft(storageKey))) return entry;
     }
     return undefined;
+  }
+
+  /** Refuses a write that would take the place of an entry of an earlier version that reads refuse to open. */
+  private async assertNoEarlierEntry(key: string, scope: RememberScope): Promise<void> {
+    if (!this.encryptionEnabled || !this.outlivesSession(scope)) return;
+    if (earlierValuesOf(this.store, this.config, this.logger).rewrites) return;
+    if (await this.readOwnEntry(key, scope)) return;
+    if (this.config.earlierKeyPrefix !== undefined) await this.readEarlierEntry(key, scope);
+  }
+
+  /**
+   * Whether the values of a scope are kept past the session: all but those of `session` scope, which are kept for the
+   * user where a signed-in caller has no session.
+   */
+  private outlivesSession(scope: RememberScope): boolean {
+    return scope !== 'session' || this.verifiedSessionId === undefined;
   }
 
   /** The tool names a scope's earlier entries can be under: for tool scope the 1.x name too. */
@@ -767,7 +818,7 @@ export class RememberAccessor {
     for (const toolName of this.earlierToolNames(scope)) {
       const storageKey = this.buildStorageKey(key, scope, toolName, this.config.earlierKeyPrefix);
       if (!(await this.store.exists(storageKey))) continue;
-      const expiresAt = (await this.readEntry(storageKey, scope, toolName))?.expiresAt;
+      const expiresAt = await this.expiryOf(storageKey, scope, toolName);
       const ttlSeconds = expiresAt === undefined ? ENDLESS_SECONDS : remainingSeconds(expiresAt, Date.now()) + 1;
       await this.store.setValue(leftKey(this.keyPrefix, storageKey), '1', ttlSeconds);
     }
@@ -904,12 +955,10 @@ export class RememberAccessor {
   ): Promise<StoredEntry<T> | undefined> {
     const stored = await this.store.getValue<unknown>(storageKey);
     if (!stored) return undefined;
-    // Entries a Redis or Upstash store wrote before it JSON-encoded strings come back already parsed.
-    const raw = typeof stored === 'string' ? stored : JSON.stringify(stored);
 
     const entry = this.encryptionEnabled
-      ? await deserializeAndDecrypt<RememberEntry<T>>(raw, this.getKeySource(scope, toolName))
-      : this.parseEntry<T>(raw);
+      ? await this.openEntry<T>(storageKey, stored, scope, toolName)
+      : this.parseEntry<T>(textOf(stored));
     if (!entry) return undefined;
 
     const expiresAt = this.expiryWithinRetention(scope, entry.createdAt, entry.expiresAt);
@@ -921,6 +970,48 @@ export class RememberAccessor {
       return undefined;
     }
     return entry;
+  }
+
+  /**
+   * Decrypts an entry. With `earlierValues: 'rewrite'` one of an earlier version is stored again bound to its key.
+   * Otherwise it is refused: with an error in a scope that outlives the session, and as missing in a session.
+   */
+  private async openEntry<T>(
+    storageKey: string,
+    stored: unknown,
+    scope: RememberScope,
+    toolName: string,
+  ): Promise<StoredEntry<T> | null> {
+    const blob = deserializeBlob(textOf(stored));
+    if (!blob) return null;
+    const earlierValues = blob.v === undefined ? earlierValuesOf(this.store, this.config, this.logger) : undefined;
+    const keySource = this.getKeySource(scope, toolName);
+    const entry = await decryptValue<StoredEntry<T>>(blob, keySource, storageKey);
+    if (entry && earlierValues && !earlierValues.rewrites) {
+      const expiresAt = this.expiryWithinRetention(scope, entry.createdAt, entry.expiresAt);
+      if (expiresAt !== undefined && expiresAt < Date.now()) return entry;
+      earlierValues.warnOfRefusal();
+      if (this.outlivesSession(scope)) throw new RememberEarlierEntryError(earlierValues.refusal);
+      return null;
+    }
+    if (entry && earlierValues) {
+      const bound = await encryptAndSerialize(entry, keySource, storageKey);
+      const ttlSeconds = entry.expiresAt === undefined ? undefined : remainingSeconds(entry.expiresAt, Date.now());
+      await rewriteEntry(this.store, earlierValues, { storageKey, stored, bound, ttlSeconds });
+    }
+    return entry;
+  }
+
+  /** When the entry under `storageKey` expires, also for one of an earlier version that is refused. */
+  private async expiryOf(storageKey: string, scope: RememberScope, toolName: string): Promise<number | undefined> {
+    const stored = await this.store.getValue<unknown>(storageKey);
+    if (!stored) return undefined;
+    const raw = textOf(stored);
+    const blob = this.encryptionEnabled ? deserializeBlob(raw) : undefined;
+    const entry = blob
+      ? await decryptValue<RememberEntry>(blob, this.getKeySource(scope, toolName), storageKey)
+      : this.parseEntry(raw);
+    return entry ? this.expiryWithinRetention(scope, entry.createdAt, entry.expiresAt) : undefined;
   }
 
   /**
@@ -946,5 +1037,6 @@ export function createRememberAccessor(
   logger?: Pick<FrontMcpLogger, 'warn' | 'debug'>,
   embedder?: RememberEmbedder,
 ): RememberAccessor {
+  startEarlierEntriesPass(store, config, logger);
   return new RememberAccessor(store, ctx, config, logger, embedder);
 }

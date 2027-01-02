@@ -163,6 +163,14 @@ export interface BaseRememberPluginOptions {
      * `MCP_SESSION_SECRET`). Each scope, session and user still gets its own key.
      */
     customKey?: string;
+    /**
+     * What to do with an entry that a version before 2.0.0 wrote, which is not bound to its key. `'refuse'` does not open
+     * it: reading or setting its key throws `RememberEarlierEntryError`, and in a session it reads as missing.
+     * `'rewrite'` opens it and stores it again bound to its key, all entries once memory is first used. Set `'rewrite'`
+     * for one start after an upgrade only.
+     * @default 'refuse'
+     */
+    earlierValues?: 'refuse' | 'rewrite';
   };
 
   /** LLM tools configuration */

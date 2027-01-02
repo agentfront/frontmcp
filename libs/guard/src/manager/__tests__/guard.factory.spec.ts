@@ -176,6 +176,22 @@ describe('createGuardManager', () => {
     );
   });
 
+  it.each([
+    [{ allowList: ['10.0.0.0/8'] }, true],
+    [{ allowList: ['10.0.0.0/8'], denyList: ['10.1.2.3'], defaultAction: 'allow' as const }, true],
+    [{ allowList: ['10.0.0.0/8'], defaultAction: 'deny' as const }, false],
+    [{ allowList: [] }, false],
+    [{ denyList: ['10.1.2.3'] }, false],
+    [undefined, false],
+  ])('warns of an allow list that refuses nobody: %j', async (ipFilter, isWarned) => {
+    const logger: GuardLogger = { info: jest.fn(), warn: jest.fn() };
+
+    await createGuardManager({ config: { enabled: true, ipFilter }, logger });
+
+    const warnings = jest.mocked(logger.warn).mock.calls.map(([message]) => message);
+    expect(warnings.some((message) => message.includes('ipFilter.allowList'))).toBe(isWarned);
+  });
+
   it('should log correct boolean flags when features are not configured', async () => {
     const logger: GuardLogger = {
       info: jest.fn(),

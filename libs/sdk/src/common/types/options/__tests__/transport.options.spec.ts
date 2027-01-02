@@ -167,6 +167,46 @@ describe('transportOptionsSchema', () => {
       expect(transportOptionsSchema.parse({ sse: { heartbeatMs: false } }).sse).toEqual({ heartbeatMs: false });
     });
 
+    it('accepts a positive whole sessions.maxClientDataBytes, and nothing else', () => {
+      const sessions = { maxClientDataBytes: 8_000 };
+      expect(transportOptionsSchema.parse({ sessions }).sessions).toEqual(sessions);
+      for (const maxClientDataBytes of [0, -1, 1.5, false, '8kb']) {
+        expect(transportOptionsSchema.safeParse({ sessions: { maxClientDataBytes } }).success).toBe(false);
+      }
+    });
+
+    it('accepts the limits of the streams, and false for no limit', () => {
+      const limits = {
+        maxUnsentBytes: 1_048_576,
+        maxUnsentBytesTotal: 67_108_864,
+        minBytesPerSecond: 1_024,
+        stallTimeoutMs: 60_000,
+      };
+      expect(transportOptionsSchema.parse({ sse: limits }).sse).toEqual(limits);
+      const none = {
+        maxUnsentBytes: false,
+        maxUnsentBytesTotal: false,
+        minBytesPerSecond: false,
+        stallTimeoutMs: false,
+      };
+      expect(transportOptionsSchema.parse({ sse: none }).sse).toEqual(none);
+    });
+
+    it('refuses a limit that is none a stream can keep', () => {
+      for (const maxUnsentBytes of [0, -1, 1.5, true, '4mb']) {
+        expect(transportOptionsSchema.safeParse({ sse: { maxUnsentBytes } }).success).toBe(false);
+      }
+      for (const maxUnsentBytesTotal of [0, -1, 1.5, true]) {
+        expect(transportOptionsSchema.safeParse({ sse: { maxUnsentBytesTotal } }).success).toBe(false);
+      }
+      for (const minBytesPerSecond of [-1, true, '8kb']) {
+        expect(transportOptionsSchema.safeParse({ sse: { minBytesPerSecond } }).success).toBe(false);
+      }
+      for (const stallTimeoutMs of [-1, 1.5, true, 2_147_483_648]) {
+        expect(transportOptionsSchema.safeParse({ sse: { stallTimeoutMs } }).success).toBe(false);
+      }
+    });
+
     it('refuses a negative or fractional sse.heartbeatMs', () => {
       expect(transportOptionsSchema.safeParse({ sse: { heartbeatMs: -1 } }).success).toBe(false);
       expect(transportOptionsSchema.safeParse({ sse: { heartbeatMs: 1.5 } }).success).toBe(false);

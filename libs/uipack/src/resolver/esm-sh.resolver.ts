@@ -63,7 +63,7 @@ export function createResolverWithOverrides(
     overrides,
     resolve(specifier: string, context?: ResolveContext): ResolvedImport | null {
       // Exact match
-      if (overrides[specifier]) {
+      if (Object.hasOwn(overrides, specifier) && overrides[specifier]) {
         return { value: overrides[specifier], type: 'url' };
       }
       // Prefix match: '@frontmcp/ui' → '@frontmcp/ui/components'

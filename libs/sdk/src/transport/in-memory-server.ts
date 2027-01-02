@@ -18,6 +18,7 @@ import { buildScopedServerOptions } from './build-scoped-server-options';
 import { elicitTransportOf } from './elicit-transport';
 import { newInProcessSessionId } from './in-process-session-id';
 import { createMcpServer } from './mcp-server.factory';
+import { tellingOfBegin } from './session-begin';
 
 /**
  * Options for creating an in-memory MCP server.
@@ -30,6 +31,8 @@ export interface CreateInMemoryServerOptions {
    * and credentials included, belongs to whoever uses it, also on another connection.
    */
   sessionId?: string;
+  /** Whether `sessionId` was made for this connection alone, so its session ends with it. @internal */
+  isOwnSession?: boolean;
   /**
    * Platform bindings for every request of this connection, read by the code it runs as
    * `this.workerEnv` (on Cloudflare, the `env` of the Worker or Durable Object holding the client).
@@ -129,6 +132,11 @@ export async function createInMemoryServer(
   // The first caller named has the connection's session; each other one has a session of its own
   let firstCaller = inProcessCallerKey(currentAuthInfo);
   let sessionId = firstSessionId;
+  /** The sessions only this connection can use, which end with it; a session the host names may go on. */
+  const ownSessions = new Set<string>();
+  const begunSessions = new Set<string>();
+  const isOwnSession = options?.sessionId === undefined || options.isOwnSession === true;
+  if (isOwnSession) ownSessions.add(firstSessionId);
   const sessionOf = (caller: string | undefined) =>
     caller === firstCaller ? firstSessionId : `${firstSessionId}:${sha256Hex(caller ?? '')}`;
 
@@ -168,7 +176,8 @@ export async function createInMemoryServer(
       return runRequestExclusive(() => leaveRequest(() => originalHandler(request, enrichedCtx)));
     };
 
-    registerMcpHandler(mcpServer, handler.requestSchema, wrappedHandler);
+    const handle = tellingOfBegin(wrappedHandler, () => begunSessions.add(sessionId));
+    registerMcpHandler(mcpServer, handler.requestSchema, handle);
   }
 
   // Register server with notification service, and the caller its requests run as
@@ -190,6 +199,7 @@ export async function createInMemoryServer(
       firstCaller ??= caller;
       const previousSessionId = sessionId;
       sessionId = sessionOf(caller);
+      if (isOwnSession) ownSessions.add(sessionId);
       if (sessionId !== previousSessionId) {
         scope.notifications.moveSession(previousSessionId, sessionId, mcpServer as never);
       }
@@ -199,6 +209,10 @@ export async function createInMemoryServer(
     close: async () => {
       scope.notifications.leaveSession(sessionId, mcpServer as never);
       await mcpServer.close();
+      await Promise.all(
+        [...ownSessions].map((id) => scope.notifications.endLeftSession(id, { hasBegun: begunSessions.has(id) })),
+      );
+      ownSessions.clear();
     },
   };
 }

@@ -16,6 +16,7 @@ import { MemoryStorageAdapter } from '@frontmcp/utils';
 
 import { type SecureStoreBackend } from '../secure-store';
 import { createSecureStore } from '../secure-store.factory';
+import { VaultEncryption } from '../vault-encryption';
 
 describe('createSecureStore', () => {
   it('defaults to an encrypted in-memory backend with user scope (undefined config)', async () => {
@@ -178,6 +179,21 @@ describe('createSecureStore', () => {
     expect(await writer.backend.get('u:ns', 'k')).toBe('secret');
     expect(await reader.backend.get('u:ns', 'k')).toBeNull();
     await adapter.disconnect();
+  });
+
+  it('hands encryption.earlierValues to the built-in backing', async () => {
+    const storage = new MemoryStorageAdapter();
+    await storage.connect();
+    const encryption = new VaultEncryption({
+      pepper: 'factory-pepper-32-bytes-minimum-aa',
+      hkdfInfo: 'frontmcp-secure-store-v1',
+    });
+    const key = await encryption.deriveKey({ jti: 'ns', vaultKey: 'ns', sub: 'ns', iat: 0 });
+    await storage.set('mcp:secret:data:ns:token', JSON.stringify({ enc: await encryption.encrypt('kept', key) }));
+
+    const config = { encryption: { earlierValues: 'rewrite' as const } };
+    const { backend } = await createSecureStore({ config, pepper: 'factory-pepper-32-bytes-minimum-aa', storage });
+    expect(await backend.get('ns', 'token')).toBe('kept');
   });
 
   it('explicit encryption.pepper isolates from the factory pepper', async () => {

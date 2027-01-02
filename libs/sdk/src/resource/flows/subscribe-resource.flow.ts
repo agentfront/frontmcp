@@ -24,6 +24,7 @@ import { isResourceKeyFamily } from '../../common/metadata/materialized.metadata
 import { InvalidInputError, InvalidMethodError, ResourceNotFoundError } from '../../errors';
 import { ResolvedEntries } from '../../flows/resolved-entries';
 import { requestTextForLog } from '../../logger/request-text';
+import { assertSubscribableUri } from '../../notification/notification.service';
 import type { Scope } from '../../scope';
 import { assertEntryEnabled, switchesOf } from '../../surface';
 import { isUIResourceUri } from '../../tool/ui/ui-shared';
@@ -133,6 +134,7 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
       this.logger.warn(`parseInput: invalid method "${method}"`);
       throw new InvalidMethodError(method, 'resources/subscribe');
     }
+    assertSubscribableUri(params.uri);
     if (LONE_SURROGATE.test(params.uri)) throw new InvalidInputError('The resource URI must be well-formed text');
 
     // The session the subscription belongs to: a request without one, or a check-only one, subscribes nothing

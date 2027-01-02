@@ -7,11 +7,12 @@
 
 import { z } from '@frontmcp/lazy-zod';
 
-import { randomBytes } from '../../crypto';
+import { base64urlEncode, encryptAesGcm, randomBytes } from '../../crypto';
 import { MemoryStorageAdapter } from '../adapters';
 import { EncryptedTypedStorage } from '../encrypted-typed-storage';
 import type { EncryptionKey } from '../encrypted-typed-storage.types';
 import { EncryptedStorageError } from '../errors';
+import { createRootStorage } from '../namespace';
 
 interface TestSecret {
   apiKey: string;
@@ -423,6 +424,55 @@ describe('EncryptedTypedStorage', () => {
 
       const result = await storage.get('secret:tampered');
       expect(result).toBeNull();
+    });
+  });
+
+  describe('binding to the storage key', () => {
+    /** The record of `key` in the form 1.x stored it in. */
+    function recordOf1x(value: unknown): string {
+      const iv = randomBytes(12);
+      const { ciphertext, tag } = encryptAesGcm(key1.key, new TextEncoder().encode(JSON.stringify(value)), iv);
+      const parts = { iv: base64urlEncode(iv), tag: base64urlEncode(tag), data: base64urlEncode(ciphertext) };
+      return JSON.stringify({ alg: 'A256GCM', kid: key1.kid, ...parts });
+    }
+
+    it('reads a record under the key it was stored under only', async () => {
+      const storage = new EncryptedTypedStorage<TestSecret>(adapter, { keys: [key1] });
+      await storage.set('first', { apiKey: 'value' });
+      await adapter.set('second', (await adapter.get('first')) as string);
+
+      expect(await storage.get('first')).toEqual({ apiKey: 'value' });
+      expect(await storage.get('second')).toBeNull();
+    });
+
+    it('binds a record to the namespace it is in', async () => {
+      const keys = [key1];
+      const inNamespace = new EncryptedTypedStorage<TestSecret>(createRootStorage(adapter).namespace('a'), { keys });
+      await inNamespace.set('token', { apiKey: 'value' });
+
+      expect(await inNamespace.get('token')).toEqual({ apiKey: 'value' });
+      expect(await new EncryptedTypedStorage<TestSecret>(adapter, { keys }).get('a:token')).toEqual({
+        apiKey: 'value',
+      });
+    });
+
+    it("encrypts a record 1.x stored with the active key, with earlierValues: 'rewrite'", async () => {
+      const logger = { warn: jest.fn() };
+      const storage = new EncryptedTypedStorage<TestSecret>(adapter, {
+        keys: [key1],
+        earlierValues: 'rewrite',
+        logger,
+      });
+      await adapter.set('first', recordOf1x({ apiKey: 'from 1.x' }));
+      expect(await storage.reencrypt('first')).toBe(true);
+      expect(JSON.parse((await adapter.get('first')) as string)).toMatchObject({ v: 2, kid: 'key-1' });
+      expect(await storage.get('first')).toEqual({ apiKey: 'from 1.x' });
+    });
+
+    it('reads a record of an unknown version as missing', async () => {
+      const storage = new EncryptedTypedStorage<TestSecret>(adapter, { keys: [key1] });
+      await adapter.set('first', JSON.stringify({ ...JSON.parse(recordOf1x({ apiKey: 'value' })), v: 3 }));
+      expect(await storage.get('first')).toBeNull();
     });
   });
 

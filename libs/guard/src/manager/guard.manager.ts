@@ -12,10 +12,10 @@ import type { ConcurrencyConfig, SemaphoreTicket } from '../concurrency/types';
 import { GuardError, GuardStorageUnavailableError } from '../errors';
 import { IpFilter } from '../ip-filter/ip-filter';
 import type { IpFilterPeer, IpFilterResult } from '../ip-filter/types';
-import { buildStorageKey, resolvePartitionKey } from '../partition-key/partition-key.resolver';
+import { ANONYMOUS_PARTITION, buildStorageKey, resolvePartitionKey } from '../partition-key/partition-key.resolver';
 import type { PartitionKeyContext } from '../partition-key/types';
 import { SlidingWindowRateLimiter } from '../rate-limit/rate-limiter';
-import type { RateLimitConfig, RateLimitResult } from '../rate-limit/types';
+import type { GlobalRateLimitConfig, RateLimitConfig, RateLimitResult } from '../rate-limit/types';
 import type { GuardConfig, GuardManagerOptions } from './types';
 
 const DEFAULT_WINDOW_MS = 60_000;
@@ -127,7 +127,7 @@ export class GuardManager {
       return { allowed: true, remaining: Infinity, resetMs: 0 };
     }
 
-    const partitionKey = resolvePartitionKey(config.partitionBy, context);
+    const partitionKey = resolvePartitionKey(config.partitionBy, globalPartitionContext(config, context));
     const storageKey = buildStorageKey('__global__', partitionKey, globalCounterOf(options));
     const windowMs = config.windowMs ?? DEFAULT_WINDOW_MS;
 
@@ -272,4 +272,19 @@ export class GuardManager {
   async destroy(): Promise<void> {
     await this.storage.disconnect();
   }
+}
+
+/**
+ * The context the global limit partitions by. `unauthenticated: 'none'` leaves callers without a user and a session in
+ * one bucket under `'session'` and `'userId'`.
+ */
+function globalPartitionContext(
+  { partitionBy, unauthenticated }: GlobalRateLimitConfig,
+  context: PartitionKeyContext | undefined,
+): PartitionKeyContext | undefined {
+  const sharesBucket = unauthenticated === 'none' && (partitionBy === 'session' || partitionBy === 'userId');
+  if (!sharesBucket || !context || context.userId !== undefined || context.sessionId !== ANONYMOUS_PARTITION) {
+    return context;
+  }
+  return { ...context, clientIp: undefined };
 }

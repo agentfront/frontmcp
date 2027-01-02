@@ -32,6 +32,7 @@ import { createMcpServer } from './mcp-server.factory';
 import { type PersistentSessionOwnerStore } from './persistent-session-owner';
 import { type PersistentSession, type PersistentSessionStateStore } from './persistent-session-state';
 import { streamHeartbeatMs } from './stream-keep-alive';
+import { streamLimitsOf, withinStreamLimits } from './stream-limits';
 
 const STATELESS_METHODS = ['POST', 'DELETE'];
 
@@ -161,7 +162,7 @@ export async function runWebStandardMcp(
         ? new Response(null, { status: 200 })
         : await transport.handleRequest(request, { authInfo: options.authInfo as AuthInfo | undefined });
     if (isDelete && response.ok) await session?.end();
-    return response;
+    return isEventStream(response) ? new Response(unreadWithinLimits(scope, response.body), response) : response;
   }
 
   // A server built for one request can never write to a standalone GET stream, so it offers none, as the spec allows.
@@ -178,19 +179,29 @@ export async function runWebStandardMcp(
     authInfo: options.authInfo as AuthInfo | undefined,
   });
 
-  if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {
+  if (!isEventStream(response)) {
     void mcpServer.close().catch(() => undefined);
     return response;
   }
 
   // The transport ends the stream after the last reply but never closes, so the server is released when the body ends.
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
-  const teardown = response.body
+  const teardown = unreadWithinLimits(scope, response.body)
     .pipeTo(writable)
     .catch(() => undefined)
     .then(() => mcpServer.close().catch(() => undefined));
   options.ctx?.waitUntil?.(teardown);
   return new Response(readable, response);
+}
+
+/** Whether `response` is a server-sent stream. */
+function isEventStream(response: Response): response is Response & { body: ReadableStream<Uint8Array> } {
+  return response.body !== null && !!response.headers.get('content-type')?.includes('text/event-stream');
+}
+
+/** `body`, ended once more waits for its reader than `transport.sse` lets a stream of this server keep. */
+function unreadWithinLimits(scope: Scope, body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+  return withinStreamLimits(body, streamLimitsOf(scope.metadata.transport));
 }
 
 function methodNotAllowed(): Response {

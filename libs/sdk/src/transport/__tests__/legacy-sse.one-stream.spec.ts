@@ -10,6 +10,7 @@ import { type AddressInfo } from 'node:net';
 import { createTestJwtIssuer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+import { NotificationService } from '../../notification/notification.service';
 import { TransportService } from '../transport.registry';
 
 @Tool({ name: 'ping', inputSchema: {} })
@@ -93,6 +94,7 @@ describe('two streams of one legacy SSE session that are opened at the same mome
     request.destroy();
     await pause();
     jest.spyOn(TransportService.prototype, 'isSessionOpen').mockResolvedValue(true);
+    jest.spyOn(NotificationService.prototype, 'isSessionTerminated').mockReturnValue(false);
     return /sessionId=([^\s&]+)/.exec(endpoint)?.[1] ?? '';
   }
 

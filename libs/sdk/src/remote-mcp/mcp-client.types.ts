@@ -138,6 +138,10 @@ export interface McpHttpTransportOptions {
   retryAttempts?: number;
   /** Delay between retries in milliseconds (default: 1000) */
   retryDelayMs?: number;
+  /** The most entries one list of the remote may hold (default: 10,000) */
+  maxListEntries?: number;
+  /** The most bytes one list of the remote may hold (default: 16 MiB) */
+  maxListBytes?: number;
   /** Whether to fallback to SSE if Streamable HTTP fails (default: true) */
   fallbackToSSE?: boolean;
   /** Additional headers to include in all requests */

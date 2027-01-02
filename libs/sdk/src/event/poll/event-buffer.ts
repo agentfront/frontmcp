@@ -1,7 +1,9 @@
 import type { EventOccurrence } from '@frontmcp/protocol';
 import { randomUUID } from '@frontmcp/utils';
 
-import { type EventAudience } from '../../common';
+import { type EventAudience, type EventSubscriber } from '../../common';
+import { isInAudience } from '../../common/utils/audience.utils';
+import { bootIdOf, bufferCursorOf, CURSOR_SEPARATOR } from '../../common/utils/event-buffer-cursor.utils';
 
 /** A published occurrence as the buffer keeps it, with what decides who may read it. */
 export interface BufferedEvent {
@@ -13,12 +15,14 @@ export interface BufferedEvent {
   audience?: EventAudience;
   /** Set by a targeted publish: only that subscription reads it. */
   subscriptionId?: string;
+  /** Who published it, as `append()` was told. */
+  publisher?: string;
 }
 
 export interface EventBufferOptions {
   /** `events.buffer.maxAgeMs`. */
   maxAgeMs: number;
-  /** `events.buffer.maxEvents`, per event. */
+  /** `events.buffer.maxEvents`, per event: all tenants and publishers together. */
   maxEvents: number;
 }
 
@@ -29,17 +33,34 @@ export interface EventBufferRead {
   truncated: boolean;
 }
 
-interface EventRing {
+/** The occurrences of one publisher for one tenant, oldest first. */
+interface EventShare {
+  publisher?: string;
+  tenantId: EventAudience['tenantId'];
   events: BufferedEvent[];
-  /** The position of the newest occurrence this ring dropped. */
+  /** The position of the newest occurrence this share dropped. */
   droppedThrough: number;
 }
 
-const CURSOR_SEPARATOR = '.';
+/** The occurrences of one event, by who published them and for which tenant. */
+interface EventRing {
+  shares: Map<string, EventShare>;
+  /** How many occurrences the shares hold together. */
+  size: number;
+  /** The position of the newest occurrence dropped by a share that is no longer remembered. */
+  droppedThrough: number;
+}
+
+/** How many empty shares an event remembers, to tell their readers apart from those who missed nothing. */
+const MAX_EMPTY_SHARES = 1000;
 
 /**
  * The recent occurrences of each event, kept in memory for `events/poll`. A cursor is `<bootId>.<sequence>`: it names
  * a position in this process only, so after a restart every cursor reads as a gap.
+ *
+ * An event that is published more than `maxEvents` times drops the oldest occurrence of whoever holds the most of its
+ * buffer: the publisher with the most, counted once for all the tenants it publishes for, and of its occurrences those
+ * of the tenant with the most. So who publishes a lot drops its own occurrences before those of the others.
  */
 export class EventBuffer {
   private readonly bootId: string;
@@ -48,16 +69,32 @@ export class EventBuffer {
 
   /** Takes the age and count limits, and draws the boot id that this process's cursors carry. */
   constructor(private readonly options: EventBufferOptions) {
-    this.bootId = randomUUID().replace(/-/g, '');
+    this.bootId = bootIdOf(randomUUID());
   }
 
-  /** Keep a published occurrence, and drop what its event's ring no longer holds. */
-  append(occurrence: EventOccurrence, audience?: EventAudience, subscriptionId?: string): BufferedEvent {
+  /**
+   * Keep a published occurrence, and drop what its event's ring no longer holds. `publisher` names who published it: its
+   * tenant, or itself when it has none.
+   */
+  append(
+    occurrence: EventOccurrence,
+    audience?: EventAudience,
+    subscriptionId?: string,
+    publisher?: string,
+  ): BufferedEvent {
     const now = Date.now();
     this.sequence += 1;
-    const buffered: BufferedEvent = { sequence: this.sequence, publishedAt: now, occurrence, audience, subscriptionId };
+    const buffered: BufferedEvent = {
+      sequence: this.sequence,
+      publishedAt: now,
+      occurrence,
+      audience,
+      subscriptionId,
+      publisher,
+    };
     const ring = this.ringOf(occurrence.name);
-    ring.events.push(buffered);
+    this.shareOf(ring, buffered).events.push(buffered);
+    ring.size += 1;
     this.prune(ring, now);
     return buffered;
   }
@@ -74,19 +111,25 @@ export class EventBuffer {
 
   /** The cursor of a position: a read from it gives the occurrences after that position. */
   cursorAt(sequence: number): string {
-    return `${this.bootId}${CURSOR_SEPARATOR}${sequence}`;
+    return bufferCursorOf(this.bootId, sequence);
   }
 
-  /** The occurrences of an event after a cursor. A cursor this process cannot place reads as a gap, from now. */
-  read(eventName: string, cursor: string): EventBufferRead {
+  /**
+   * The occurrences of an event after a cursor. A cursor this process cannot place reads as a gap, from now. With
+   * `reader`, only dropped occurrences that could be for its tenant count as a gap.
+   */
+  read(eventName: string, cursor: string, reader?: EventSubscriber): EventBufferRead {
     const ring = this.ringOf(eventName);
     this.prune(ring, Date.now());
     const position = this.positionOf(cursor);
     if (position === undefined) return { events: [], truncated: true };
-    return {
-      events: ring.events.filter((buffered) => buffered.sequence > position),
-      truncated: position < ring.droppedThrough,
-    };
+    let truncated = position < ring.droppedThrough;
+    const events: BufferedEvent[] = [];
+    for (const { events: kept, tenantId, droppedThrough } of ring.shares.values()) {
+      for (const buffered of kept) if (buffered.sequence > position) events.push(buffered);
+      if (position < droppedThrough && (!reader || isInAudience({ tenantId }, reader))) truncated = true;
+    }
+    return { events: events.sort((a, b) => a.sequence - b.sequence), truncated };
   }
 
   /** The position a cursor names, when this process issued a cursor of that shape and has reached it. */
@@ -102,20 +145,83 @@ export class EventBuffer {
   private ringOf(eventName: string): EventRing {
     let ring = this.rings.get(eventName);
     if (!ring) {
-      ring = { events: [], droppedThrough: 0 };
+      ring = { shares: new Map(), size: 0, droppedThrough: 0 };
       this.rings.set(eventName, ring);
     }
     return ring;
   }
 
-  /** Drop the occurrences that are too old or too many, remembering how far the ring was cut. */
-  private prune(ring: EventRing, now: number): void {
-    const { maxAgeMs, maxEvents } = this.options;
-    const oldestKept = now - maxAgeMs;
-    let dropCount = Math.max(0, ring.events.length - maxEvents);
-    while (dropCount < ring.events.length && ring.events[dropCount].publishedAt < oldestKept) dropCount += 1;
-    if (dropCount === 0) return;
-    ring.droppedThrough = ring.events[dropCount - 1].sequence;
-    ring.events.splice(0, dropCount);
+  /** The share of a ring an occurrence counts in, made on first use. */
+  private shareOf(ring: EventRing, { audience, publisher }: BufferedEvent): EventShare {
+    const key = JSON.stringify([publisher, [audience?.tenantId].flat().sort()]);
+    let share = ring.shares.get(key);
+    if (!share) {
+      share = { publisher, tenantId: audience?.tenantId, events: [], droppedThrough: 0 };
+      ring.shares.set(key, share);
+    }
+    return share;
   }
+
+  /** Drop the occurrences that are too old or too many, remembering how far each share was cut. */
+  private prune(ring: EventRing, now: number): void {
+    const oldestKept = now - this.options.maxAgeMs;
+    for (const share of ring.shares.values()) {
+      const kept = share.events.findIndex((buffered) => buffered.publishedAt >= oldestKept);
+      this.drop(ring, share, kept === -1 ? share.events.length : kept);
+    }
+    while (ring.size > this.options.maxEvents) this.drop(ring, largestShare(ring), 1);
+    this.forgetEmptyShares(ring);
+  }
+
+  /** Drop the oldest occurrences of a share. */
+  private drop(ring: EventRing, share: EventShare, count: number): void {
+    if (count === 0) return;
+    share.droppedThrough = share.events[count - 1].sequence;
+    share.events.splice(0, count);
+    ring.size -= count;
+  }
+
+  /** Forget the longest empty shares past the limit: what they dropped is a gap for every reader from then on. */
+  private forgetEmptyShares(ring: EventRing): void {
+    if (ring.shares.size <= MAX_EMPTY_SHARES) return;
+    const empty = [...ring.shares].filter(([, share]) => share.events.length === 0);
+    empty.sort(([, a], [, b]) => a.droppedThrough - b.droppedThrough);
+    for (const [key, share] of empty.slice(0, Math.max(0, empty.length - MAX_EMPTY_SHARES))) {
+      ring.droppedThrough = Math.max(ring.droppedThrough, share.droppedThrough);
+      ring.shares.delete(key);
+    }
+  }
+}
+
+/** What a publisher, or one of its shares, holds of a buffer: how many occurrences, and the position of the oldest. */
+interface Held {
+  size: number;
+  oldest: number;
+}
+
+/** The share to drop from: of the publisher that holds the most occurrences, the one with the most. Reads each once. */
+function largestShare({ shares }: EventRing): EventShare {
+  const publishers = new Map<string | undefined, Held & { largest: EventShare }>();
+  for (const share of shares.values()) {
+    if (share.events.length === 0) continue;
+    const held = heldBy(share);
+    const publisher = publishers.get(share.publisher);
+    if (!publisher) {
+      publishers.set(share.publisher, { ...held, largest: share });
+      continue;
+    }
+    publisher.size += held.size;
+    publisher.oldest = Math.min(publisher.oldest, held.oldest);
+    if (holdsMore(held, heldBy(publisher.largest))) publisher.largest = share;
+  }
+  return [...publishers.values()].reduce((most, other) => (holdsMore(other, most) ? other : most)).largest;
+}
+
+function heldBy({ events }: EventShare): Held {
+  return { size: events.length, oldest: events[0].sequence };
+}
+
+/** Whether `a` holds more occurrences than `b`, or as many with an older one. */
+function holdsMore(a: Held, b: Held): boolean {
+  return a.size > b.size || (a.size === b.size && a.oldest < b.oldest);
 }

@@ -184,6 +184,23 @@ describe('GuardManager', () => {
       );
     });
 
+    it("counts callers without a user and a session per address, and together with unauthenticated: 'none'", async () => {
+      const memory = createMemoryStorage();
+      await memory.connect();
+      const secondAddressPasses = async (partitionBy: 'session' | 'userId', unauthenticated?: 'none') => {
+        const global = { maxRequests: 1, windowMs: 60_000, partitionBy, unauthenticated };
+        const space = memory.namespace(`${partitionBy}-${unauthenticated}`);
+        const manager = new GuardManager(space, { ...baseConfig, global });
+        await manager.checkGlobalRateLimit({ sessionId: 'anonymous', clientIp: '198.51.100.1' });
+        return (await manager.checkGlobalRateLimit({ sessionId: 'anonymous', clientIp: '198.51.100.2' })).allowed;
+      };
+
+      for (const partitionBy of ['session', 'userId'] as const) {
+        expect(await secondAddressPasses(partitionBy)).toBe(true);
+        expect(await secondAddressPasses(partitionBy, 'none')).toBe(false);
+      }
+    });
+
     it('counts a request apart from the others in a counter of its own', async () => {
       const config: GuardConfig = {
         ...baseConfig,

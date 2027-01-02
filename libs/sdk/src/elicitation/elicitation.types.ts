@@ -151,6 +151,9 @@ export interface PendingElicitFallback {
   /** Unique identifier for this elicit request */
   elicitId: string;
 
+  /** Tells the question from another one under the same elicitId: the waiting call takes the outcome of its own only */
+  questionId?: string;
+
   /** Session ID that initiated the elicitation */
   sessionId: string;
 
@@ -232,6 +235,9 @@ export interface FallbackExecutionResult {
 
   /** The text of that `isError` result when success is false */
   error?: string;
+
+  /** The question that was answered, as its pending record names it */
+  questionId?: string;
 }
 
 /**

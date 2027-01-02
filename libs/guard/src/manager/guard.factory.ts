@@ -111,6 +111,14 @@ export async function createGuardManager(args: CreateGuardManagerArgs): Promise<
     hasIpFilter: !!config.ipFilter,
   });
 
+  const { allowList, defaultAction } = config.ipFilter ?? {};
+  if (allowList?.length && defaultAction !== 'deny') {
+    logger?.warn(
+      "GuardManager: ipFilter.allowList refuses no address without defaultAction: 'deny': one on neither list is allowed. " +
+        "Set ipFilter.defaultAction: 'deny' to allow the listed addresses only. A list that only your own code reads, with isIpAllowListed(), can stay.",
+    );
+  }
+
   if (config.globalConcurrency || config.defaultConcurrency) {
     // Refuse a storage that can't hold concurrency slots now, not on the first call.
     await new DistributedSemaphore(namespacedStorage).verifyAtomicSlots();

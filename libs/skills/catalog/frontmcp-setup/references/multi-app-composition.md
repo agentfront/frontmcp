@@ -168,14 +168,16 @@ export default class Server {}
 
 `RemoteTransportOptions` fields:
 
-| Field             | Type                                 | Default    | Description                                                                                                                     |
-| ----------------- | ------------------------------------ | ---------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `timeout`         | `number`                             | `30000`    | Limit in ms on each request to the remote: connecting, listing, tool calls, resource reads and prompts (`REMOTE_TIMEOUT_ERROR`) |
-| `retryAttempts`   | `number`                             | `2`        | Retries of a tool call that did not run, or may run twice (`0` turns retries off)                                               |
-| `retryDelayMs`    | `number`                             | `1000`     | Delay before the first retry in ms; each later retry waits twice as long                                                        |
-| `fallbackToSSE`   | `boolean`                            | `true`     | Fallback to SSE if Streamable HTTP fails                                                                                        |
-| `headers`         | `Record<string, string>`             | -          | Additional headers for all requests                                                                                             |
-| `protocolVersion` | `'legacy' \| '2026-07-28' \| 'auto'` | `'legacy'` | MCP revision: session + `initialize`, the stateless 2026-07-28 client (URL remotes only), or probe `server/discover` first      |
+| Field             | Type                                 | Default    | Description                                                                                                                                                                                   |
+| ----------------- | ------------------------------------ | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `timeout`         | `number`                             | `30000`    | Limit in ms on each request to the remote: connecting, listing, tool calls, resource reads and prompts (`REMOTE_TIMEOUT_ERROR`)                                                               |
+| `retryAttempts`   | `number`                             | `2`        | Retries of a tool call that did not run, or may run twice (`0` turns retries off)                                                                                                             |
+| `retryDelayMs`    | `number`                             | `1000`     | Delay before the first retry in ms; each later retry waits twice as long                                                                                                                      |
+| `maxListEntries`  | `number`                             | `10000`    | The most entries one list of the remote may hold, over all its pages: its tools, resources, resource templates or prompts. A longer list is refused with a warning, and the earlier one stays |
+| `maxListBytes`    | `number`                             | `16777216` | The most bytes one such list may hold, as JSON (16 MiB)                                                                                                                                       |
+| `fallbackToSSE`   | `boolean`                            | `true`     | Fallback to SSE if Streamable HTTP fails                                                                                                                                                      |
+| `headers`         | `Record<string, string>`             | -          | Additional headers for all requests                                                                                                                                                           |
+| `protocolVersion` | `'legacy' \| '2026-07-28' \| 'auto'` | `'legacy'` | MCP revision: session + `initialize`, the stateless 2026-07-28 client (URL remotes only), or probe `server/discover` first                                                                    |
 
 `RemoteClientOptions` fields (since 2.0; an unknown key stops the start):
 

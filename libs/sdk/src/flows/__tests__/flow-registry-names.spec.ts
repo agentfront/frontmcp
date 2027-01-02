@@ -84,6 +84,14 @@ describe('a flow registered under a name another class registered', () => {
     expect(warnings.filter((message) => message.includes('tools:list-tools'))).toEqual([]);
   });
 
+  it('refuses a class under a name the registered flow had before', async () => {
+    const nameBefore = 'handle:mcp-202607280728' as const;
+    @Flow({ name: nameBefore, plan, inputSchema: z.any(), outputSchema: z.any(), access: 'authorized' } as never)
+    class OwnMcpHandler extends FlowBase<typeof nameBefore> {}
+
+    await expect(scope.registryFlows(OwnMcpHandler)).rejects.toBeInstanceOf(FlowNameConflictError);
+  });
+
   it('refuses two classes of one name in the list it is built with', async () => {
     @Flow({ name: ownName, plan, inputSchema: z.any(), outputSchema: z.any(), access: 'authorized' } as never)
     class OtherTicketList extends FlowBase<typeof listName> {}

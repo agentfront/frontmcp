@@ -190,6 +190,58 @@ describe('OAuth Callback Flow — custom authenticate() (Checkpoint 3a)', () => 
     expect(state.customClaims).toEqual({ tenantId: 'acme', plan: 'pro' });
   });
 
+  describe('the email and name of the user', () => {
+    /** Signs in with `query`, and answers the state of the flow. */
+    async function profileOf(auth: Record<string, unknown>, query: Record<string, string>) {
+      const scope = createMockScopeEntry({ auth: { mode: 'local', ...auth } as any });
+      const pendingAuthId = await seedPendingAuth(scope);
+      const input = createMockHttpRequest({
+        headers: { cookie: signinCookie(pendingAuthId) },
+        method: 'GET',
+        path: '/oauth/callback',
+        query: { pending_auth_id: pendingAuthId, ...query },
+      });
+      const flow = new OauthCallbackFlow(createCallbackMetadata(), input as any, scope, jest.fn(), new Map());
+      const { state } = await runFlowStages(flow, ['parseInput', 'validatePendingAuth']);
+      return { userSub: state.userSub, email: state.email, name: state.name, customClaims: state.customClaims };
+    }
+
+    const submission = { apiKey: 'k', email: 'dana@example.com', name: 'Dana' };
+    const apiKey = { type: 'password', label: 'API key' };
+
+    it('are the ones authenticate() returns among its claims', async () => {
+      const authenticate = async () => ({
+        ok: true,
+        sub: 'u1',
+        claims: { email: 'd.reed@example.com', name: 'Dana Reed', plan: 'pro' },
+      });
+      await expect(profileOf({ authenticate }, submission)).resolves.toEqual({
+        userSub: 'u1',
+        email: 'd.reed@example.com',
+        name: 'Dana Reed',
+        customClaims: { plan: 'pro' },
+      });
+    });
+
+    it('are the typed ones of the form without them, the email with `email_verified: false`', async () => {
+      const authenticate = async () => ({ ok: true, sub: 'u1' });
+      const typed = { userSub: 'u1', email: 'dana@example.com', customClaims: { email_verified: false } };
+      await expect(profileOf({ authenticate }, submission)).resolves.toEqual({ ...typed, name: 'Dana' });
+      const login = { fields: { apiKey, email: { type: 'email', label: 'Email' } } };
+      await expect(profileOf({ authenticate, login }, submission)).resolves.toEqual({ ...typed, name: undefined });
+    });
+
+    it('are left out where the form has no such fields', async () => {
+      const authenticate = async () => ({ ok: true, sub: 'u1' });
+      await expect(profileOf({ authenticate, login: { fields: { apiKey } } }, submission)).resolves.toEqual({
+        userSub: 'u1',
+        email: undefined,
+        name: undefined,
+        customClaims: undefined,
+      });
+    });
+  });
+
   it('excludes reserved OAuth/flow-control params from the fields passed to authenticate()', async () => {
     const authenticate = jest.fn().mockResolvedValue({ ok: true, sub: 'u2' });
     const scope = createMockScopeEntry({ auth: { mode: 'local', authenticate } as any });

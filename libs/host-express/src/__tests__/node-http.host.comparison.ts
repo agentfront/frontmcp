@@ -10,7 +10,7 @@ import { hostKit, type ServerRequestHandler } from '@frontmcp/sdk';
 import { send, type Answer, type Exchange } from '../../../sdk/src/server/adapters/__tests__/http-exchange';
 import { describeRequest, normalized, type HostPair, type Register } from './node-http.host.parity';
 
-const { isJson, isUrlencoded } = hostKit();
+const { isUrlencoded } = hostKit();
 
 export const COMPARISON_CASES = Number(process.env['FRONTMCP_HOST_COMPARISON_CASES'] || 300);
 export const COMPARISON_SEED = Number(process.env['FRONTMCP_HOST_COMPARISON_SEED'] || 1584);
@@ -211,9 +211,6 @@ const requestOf = (exchange: Exchange) =>
     headers: { ...exchange.headers, 'content-length': String(exchange.body?.length ?? 0) },
   }) as unknown as http.IncomingMessage;
 
-const charsetOf = (exchange: Exchange) =>
-  /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(exchange.headers?.['content-type'] ?? '')?.[1].toLowerCase() ?? 'utf-8';
-
 const DECODERS: Record<string, (input: Buffer) => Buffer> = {
   gzip: (input) => zlib.gunzipSync(input),
   deflate: (input) => zlib.inflateSync(input),
@@ -243,11 +240,6 @@ export const NATIVE_HOST_DIFFERENCES: Array<{
   covers: (exchange: Exchange) => boolean;
   check: (native: Outcome, express: Outcome, exchange: Exchange) => boolean;
 }> = [
-  {
-    difference: 'JSON in a charset other than UTF-8 gets 415 (Express decodes it with iconv-lite)',
-    covers: (exchange) => exchange.body !== undefined && isJson(requestOf(exchange)) && charsetOf(exchange) !== 'utf-8',
-    check: (native, express) => native.status === 415 || isDeepStrictEqual(native, express),
-  },
   {
     difference: 'a form body is parsed as flat fields: a[b]=1 stays the key "a[b]" (Express parses it with qs)',
     covers: (exchange) => exchange.body !== undefined && isUrlencoded(requestOf(exchange)),

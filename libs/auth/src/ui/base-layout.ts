@@ -324,10 +324,20 @@ ${styles}
   ${headExtra}
 </head>
 <body class="${escapeHtml(bodyClass)}">
-  ${content}
+  ${content}${content.includes('<form') ? SUBMIT_ONCE_SCRIPT : ''}
 </body>
 </html>`;
 }
+
+/** A sign-in is completed once: the second click of a double click sends nothing. */
+const SUBMIT_ONCE_SCRIPT = `
+  <script>
+    let sentAt = 0;
+    document.addEventListener('submit', (event) => {
+      if (Date.now() - sentAt < 5000) event.preventDefault();
+      else sentAt = Date.now();
+    });
+  </script>`;
 
 /** The pre-built stylesheet, then only the caller's theme: the stylesheet carries the defaults and a system font stack. */
 function inlineStyleBlock(theme: ThemeConfig | undefined): string {

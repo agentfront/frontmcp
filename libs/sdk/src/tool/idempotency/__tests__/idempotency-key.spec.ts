@@ -2,7 +2,13 @@ import { sha256Hex } from '@frontmcp/utils';
 
 import { serverKeyPart } from '../../../common/utils/server-keys.utils';
 import { InvalidRequestParamsError } from '../../../errors';
-import { idempotencyOwner, requestIdempotencyKey, resolveIdempotencyKey, taskIdempotencyKey } from '../idempotency-key';
+import {
+  idempotencyCaller,
+  idempotencyOwner,
+  requestIdempotencyKey,
+  resolveIdempotencyKey,
+  taskIdempotencyKey,
+} from '../idempotency-key';
 import { idempotencyStorageConfig } from '../idempotency-store';
 
 describe('idempotency keys', () => {
@@ -70,6 +76,29 @@ describe('idempotency keys', () => {
     // A subject an entry point fills in names no one
     const filledIn = { user: { sub: 'direct', iss: 'direct' }, clientId: 'direct' };
     expect(idempotencyOwner({ authInfo: { ...filledIn, token: 'token-1' }, verifiedSessionId })).toBe(owners[3]);
+  });
+
+  it('counts an application once for all its tokens, and a session as an anonymous caller', () => {
+    const verifiedSessionId = 's-1';
+    for (const extra of [{}, { signInIssuer: '' }, { signInIssuer: 'https://idp.example' }]) {
+      const [first, second] = ['token-1', 'token-2'].map((token) =>
+        idempotencyCaller({ authInfo: { clientId: 'desk-app', token, extra } }),
+      );
+      expect(first).toMatchObject({ isAnonymous: false });
+      expect(second).toMatchObject({ id: first?.id, isAnonymous: false });
+      expect(second?.owner).not.toBe(first?.owner);
+    }
+    expect(idempotencyCaller({ authInfo: { extra: { sub: 'alice' } }, verifiedSessionId })).toEqual({
+      owner: 'user:alice',
+      id: 'user:alice',
+      isAnonymous: false,
+    });
+    expect(idempotencyCaller({ verifiedSessionId })).toEqual({
+      owner: 'session:s-1',
+      id: 'session:s-1',
+      isAnonymous: true,
+    });
+    expect(idempotencyCaller({ authInfo: { token: 't' }, verifiedSessionId })?.isAnonymous).toBe(true);
   });
 
   it('tells an application from a user of the same name', () => {

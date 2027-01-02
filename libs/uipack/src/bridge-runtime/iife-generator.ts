@@ -590,7 +590,7 @@ var ExtAppsAdapter = {
   trustedOrigins: ${originsArray},
   trustedOrigin: null,
   originTrustPending: false,
-  pendingRequests: {},
+  pendingRequests: Object.create(null),
   requestId: 0,
   hostCapabilities: {},
   handshakeSettled: false,

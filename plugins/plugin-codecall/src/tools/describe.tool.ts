@@ -54,7 +54,13 @@ export default class DescribeTool extends ToolContext {
     const startedAt = Date.now();
 
     const config = this.get(CodeCallConfig);
+    // Counted on the names asked for, found or not, before any is looked up
     const maxDefinitions = config.get('maxDefinitions');
+    if (toolNames.length > maxDefinitions) {
+      throw new InvalidInputError(
+        `codecall.describe describes at most ${maxDefinitions} tools per call; describe the rest in another call`,
+      );
+    }
     const tools: DescribeToolOutput['tools'] = [];
     const notFound: string[] = [];
     // Describe what the caller of this tool could reach, for that call's surface and its authorities.
@@ -87,11 +93,6 @@ export default class DescribeTool extends ToolContext {
         );
         notFound.push(toolName);
         continue;
-      }
-      if (tools.length >= maxDefinitions) {
-        throw new InvalidInputError(
-          `codecall.describe describes at most ${maxDefinitions} tools per call; describe the rest in another call`,
-        );
       }
 
       const name = callNameOf(tool);

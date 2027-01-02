@@ -51,6 +51,7 @@ import { inputPolicySchema, type InputPolicy } from './input-policy';
 import { outputPolicySchema, type OutputPolicy } from './output-policy';
 import { parseShapes } from './parse-shapes';
 import { remoteClientOptionsSchema, type RemoteClientOptions } from './remote-client.metadata';
+import { remoteListLimitsSchema } from './remote-list-limits';
 import { type EsmOptions, type RemoteOptions } from './remote-primitive.metadata';
 import type { WidgetServingMode } from './tool-ui.metadata';
 import { widgetServingModeSchema } from './ui-serving-mode';
@@ -322,6 +323,20 @@ export interface RemoteTransportOptions {
    * @default 1000
    */
   retryDelayMs?: number;
+
+  /**
+   * The most entries one list of the remote may hold, over all its pages: its tools, resources, resource templates or
+   * prompts. A list of more is refused with a warning, and what the remote listed before stays.
+   * @default 10000
+   */
+  maxListEntries?: number;
+
+  /**
+   * The most bytes one list of the remote may hold, over all its pages, as JSON. A list of more is refused as one past
+   * `maxListEntries` is.
+   * @default 16_777_216 (16 MiB)
+   */
+  maxListBytes?: number;
 
   /**
    * Whether to fallback to SSE if Streamable HTTP fails.
@@ -753,6 +768,7 @@ const remoteTransportOptionsSchema = z.object({
   timeout: z.number().optional(),
   retryAttempts: z.number().optional(),
   retryDelayMs: z.number().optional(),
+  ...remoteListLimitsSchema.shape,
   fallbackToSSE: z.boolean().optional(),
   headers: z.record(z.string(), z.string()).optional(),
   protocolVersion: z.enum(['legacy', '2026-07-28', 'auto']).optional(),

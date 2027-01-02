@@ -186,7 +186,7 @@ describe('SkillInstance', () => {
 
       await instance.loadInstructions();
 
-      expect(mockLoadInstructions).toHaveBeenCalledWith({ file: './instructions.md' }, '/path/to');
+      expect(mockLoadInstructions).toHaveBeenCalledWith({ file: './instructions.md' }, '/path/to', undefined);
     });
 
     it('should not pass base path for value-based skills', async () => {
@@ -201,7 +201,7 @@ describe('SkillInstance', () => {
 
       await instance.loadInstructions();
 
-      expect(mockLoadInstructions).toHaveBeenCalledWith('Inline instructions', undefined);
+      expect(mockLoadInstructions).toHaveBeenCalledWith('Inline instructions', undefined, undefined);
     });
 
     it('should pass callerDir as base path for CLASS_TOKEN records (issue #413)', async () => {
@@ -221,7 +221,7 @@ describe('SkillInstance', () => {
 
       await instance.loadInstructions();
 
-      expect(mockLoadInstructions).toHaveBeenCalledWith({ file: './SKILL.md' }, '/abs/path/to/skill-dir');
+      expect(mockLoadInstructions).toHaveBeenCalledWith({ file: './SKILL.md' }, '/abs/path/to/skill-dir', undefined);
     });
 
     it('should pass callerDir as base path for VALUE records', async () => {
@@ -241,7 +241,7 @@ describe('SkillInstance', () => {
 
       await instance.loadInstructions();
 
-      expect(mockLoadInstructions).toHaveBeenCalledWith({ file: './SKILL.md' }, '/abs/path/to/value-dir');
+      expect(mockLoadInstructions).toHaveBeenCalledWith({ file: './SKILL.md' }, '/abs/path/to/value-dir', undefined);
     });
   });
 
@@ -363,7 +363,7 @@ describe('SkillInstance', () => {
       await expect(instance.loadInstructions()).rejects.toThrow(/ENOENT/);
 
       // First call uses the captured callerDir as base path.
-      expect(mockLoadInstructions).toHaveBeenNthCalledWith(1, { file: './missing.md' }, '/abs/skill-dir');
+      expect(mockLoadInstructions).toHaveBeenNthCalledWith(1, { file: './missing.md' }, '/abs/skill-dir', undefined);
     });
   });
 

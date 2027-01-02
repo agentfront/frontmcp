@@ -279,6 +279,20 @@ server secret and the scope's identity. The server secret is `encryption.customK
 
 Set `REMEMBER_SECRET`, or `encryption.customKey`, to the same value on every instance that shares a store.
 
+A value opens only under the key it was stored under. A version before 2.0.0 did not bind values to their keys. When
+memory is first used after a start, the log counts such values by scope. A start that finds none notes it in the store,
+under `<keyPrefix>__bound__`, and later starts do not count again. To keep such values, start once with
+`encryption.earlierValues: 'rewrite'`: the plugin binds every value of the store to the key it is found under, and logs
+how many. Then remove the option: while it is on, a value of the earlier form is taken wherever it is. Where the log
+says that some could not be bound, keep it for another start.
+
+Without the option such a value is not opened, and nothing replaces it by accident:
+
+- In `user`, `tool` and `global` scope, `get()`, `getEntry()` and `update()` throw `RememberEarlierEntryError`, and so does
+  a `set()` of its key. `knows()` is true and `list()` names it. To give the value up, call `forget()`, then `set()`.
+- In `session` scope it reads as missing and can be replaced, since it ends with the session. Where a signed-in caller
+  has no session, that scope is kept for the user, and behaves like `user`.
+
 ## Memory tools
 
 With `tools.enabled: true`, the plugin registers four tools, named with `tools.prefix` if you set one:

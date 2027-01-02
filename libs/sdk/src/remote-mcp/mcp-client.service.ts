@@ -21,9 +21,14 @@ import { loadProtocolClient, type ProtocolClientModule } from '#protocol-client'
 
 import { DEFAULT_REMOTE_MAX_WAIT_MS, type FrontMcpLogger } from '../common';
 import type { RemoteEnterpriseAuthConfig } from '../common/metadata/app.metadata';
-import { listAllPages } from '../common/utils/list-all-pages.utils';
+import {
+  DEFAULT_LIST_LIMITS,
+  listAllPages,
+  MAX_LIST_PAGES,
+  type ListLimits,
+} from '../common/utils/list-all-pages.utils';
 import { questionSubjectOf } from '../elicitation/questions/question-subject';
-import { InternalMcpError, PublicMcpError } from '../errors/mcp.error';
+import { InternalMcpError, ListTooLongError, PublicMcpError } from '../errors/mcp.error';
 import {
   callFailureText,
   connectionFailureText,
@@ -67,11 +72,13 @@ import type {
   McpUnsubscribeFn,
 } from './mcp-client.types';
 import { McpStatelessClientAdapter, negotiateRemoteProtocol } from './mcp-stateless-client.adapter';
+import { limitLists } from './paged-lists';
 import { RemoteEnterpriseTokenSource } from './remote-enterprise';
 import { RemoteOAuthTokenSource } from './remote-oauth';
 import {
   createRemoteRequestFetch,
   createRemoteRequestScopes,
+  withRemoteAnswer,
   withRemoteRequestHeaders,
   type RemoteRequestScopes,
   type RemoteTokenSource,
@@ -204,6 +211,15 @@ interface CallerConnectionLease {
   connection: McpClientConnection;
   session?: CallerSession;
   release: () => void;
+}
+
+/** What one list of a remote may hold. */
+function listLimitsOf(request: McpConnectRequest | undefined): ListLimits {
+  const options = request?.transportOptions as McpHttpTransportOptions | undefined;
+  return {
+    maxEntries: options?.maxListEntries ?? DEFAULT_LIST_LIMITS.maxEntries,
+    maxBytes: options?.maxListBytes ?? DEFAULT_LIST_LIMITS.maxBytes,
+  };
 }
 
 /**
@@ -528,7 +544,7 @@ export class McpClientService {
     if (known && this.enterpriseSources.has(appId)) return known;
 
     try {
-      const capabilities = await this.listEverything(appId, connection);
+      const capabilities = await this.listEverything(appId, connection, known);
 
       // Store capabilities
       const previousCapabilities = this.capabilities.get(appId);
@@ -550,14 +566,19 @@ export class McpClientService {
     }
   }
 
-  /** Everything the remote lists on `connection`, asked in parallel. */
-  private async listEverything(appId: string, connection: McpClientConnection): Promise<McpRemoteCapabilities> {
-    const request = { timeout: this.timeoutOf(appId) };
+  /** Everything the remote lists on `connection`, asked in parallel. A list too long to keep stays as `earlier` has it. */
+  private async listEverything(
+    appId: string,
+    connection: McpClientConnection,
+    earlier?: McpRemoteCapabilities,
+  ): Promise<McpRemoteCapabilities> {
+    // An options object of its own for each list, as `limitLists` counts by it
+    const request = () => ({ timeout: this.timeoutOf(appId) });
     const [tools, resources, resourceTemplates, prompts] = await Promise.all([
-      this.listToolsInternal(appId, connection, request),
-      this.listResourcesInternal(appId, connection, request),
-      this.listResourceTemplatesInternal(appId, connection, request),
-      this.listPromptsInternal(appId, connection, request),
+      this.listToolsInternal(appId, connection, request(), earlier?.tools),
+      this.listResourcesInternal(appId, connection, request(), earlier?.resources),
+      this.listResourceTemplatesInternal(appId, connection, request(), earlier?.resourceTemplates),
+      this.listPromptsInternal(appId, connection, request(), earlier?.prompts),
     ]);
     return { tools, resources, resourceTemplates, prompts, fetchedAt: new Date() };
   }
@@ -580,7 +601,7 @@ export class McpClientService {
       if (capabilities && Date.now() - capabilities.fetchedAt.getTime() < maxAgeMs) return capabilities;
       const discovery = (session.discovery ??= new SharedRun({ inRequest: true }));
       const discover = async () => {
-        const list = () => this.listEverything(appId, connection);
+        const list = () => this.listEverything(appId, connection, session.capabilities);
         const listed = await withRemoteRequestHeaders(connection.requestScopes, {}, list, authInfo);
         if (session.discovery === discovery) session.capabilities = listed;
         return listed;
@@ -732,7 +753,7 @@ export class McpClientService {
           appId,
           toolName,
           (allowMs) =>
-            withRemoteRequestHeaders(
+            withRemoteAnswer(
               callerConnection.requestScopes,
               callerHeaders,
               () =>
@@ -833,7 +854,7 @@ export class McpClientService {
         appId,
         uri,
         (allowMs) =>
-          withRemoteRequestHeaders(
+          withRemoteAnswer(
             callerConnection.requestScopes,
             callerHeaders,
             () =>
@@ -898,7 +919,7 @@ export class McpClientService {
         appId,
         promptName,
         (allowMs) =>
-          withRemoteRequestHeaders(
+          withRemoteAnswer(
             callerConnection.requestScopes,
             callerHeaders,
             () =>
@@ -1480,8 +1501,10 @@ export class McpClientService {
       {
         capabilities: allCapabilitiesFor(request, 'session'),
         jsonSchemaValidator: answerValidatorOf(`The remote app "${appId}"`, this.logger),
+        listMaxPages: MAX_LIST_PAGES,
       },
     );
+    limitLists(client, listLimitsOf(request));
     try {
       await this.connectWithin(appId, client, transport);
     } catch (connectError) {
@@ -1565,6 +1588,7 @@ export class McpClientService {
         headers,
         fetchImpl: remoteFetch,
         requestTimeoutMs,
+        listLimits: listLimitsOf(request),
       },
       request.client,
     );
@@ -1648,14 +1672,15 @@ export class McpClientService {
     appId: string,
     connection: McpClientConnection,
     request: { timeout: number },
+    earlier: Tool[] | undefined,
   ): Promise<Tool[]> {
     try {
-      return await listAllPages('tools/list', async (cursor) => {
+      return await this.listWithin(appId, 'tools/list', async (cursor) => {
         const result = await connection.client.listTools(cursor ? { cursor } : undefined, request);
         return { items: result.tools, nextCursor: result.nextCursor };
       });
     } catch (error) {
-      return this.notListed(appId, 'tools', error);
+      return this.notListed(appId, 'tools', error, earlier);
     }
   }
 
@@ -1663,14 +1688,15 @@ export class McpClientService {
     appId: string,
     connection: McpClientConnection,
     request: { timeout: number },
+    earlier: Resource[] | undefined,
   ): Promise<Resource[]> {
     try {
-      return await listAllPages('resources/list', async (cursor) => {
+      return await this.listWithin(appId, 'resources/list', async (cursor) => {
         const result = await connection.client.listResources(cursor ? { cursor } : undefined, request);
         return { items: result.resources, nextCursor: result.nextCursor };
       });
     } catch (error) {
-      return this.notListed(appId, 'resources', error);
+      return this.notListed(appId, 'resources', error, earlier);
     }
   }
 
@@ -1678,14 +1704,15 @@ export class McpClientService {
     appId: string,
     connection: McpClientConnection,
     request: { timeout: number },
+    earlier: ResourceTemplate[] | undefined,
   ): Promise<ResourceTemplate[]> {
     try {
-      return await listAllPages('resources/templates/list', async (cursor) => {
+      return await this.listWithin(appId, 'resources/templates/list', async (cursor) => {
         const result = await connection.client.listResourceTemplates(cursor ? { cursor } : undefined, request);
         return { items: result.resourceTemplates, nextCursor: result.nextCursor };
       });
     } catch (error) {
-      return this.notListed(appId, 'resource templates', error);
+      return this.notListed(appId, 'resource templates', error, earlier);
     }
   }
 
@@ -1693,19 +1720,40 @@ export class McpClientService {
     appId: string,
     connection: McpClientConnection,
     request: { timeout: number },
+    earlier: Prompt[] | undefined,
   ): Promise<Prompt[]> {
     try {
-      return await listAllPages('prompts/list', async (cursor) => {
+      return await this.listWithin(appId, 'prompts/list', async (cursor) => {
         const result = await connection.client.listPrompts(cursor ? { cursor } : undefined, request);
         return { items: result.prompts, nextCursor: result.nextCursor };
       });
     } catch (error) {
-      return this.notListed(appId, 'prompts', error);
+      return this.notListed(appId, 'prompts', error, earlier);
     }
   }
 
-  /** An empty list, after logging why the remote gave none. A person's lists are not kept when the remote or a sign-in failed. */
-  private notListed(appId: string, kind: string, error: unknown): never[] {
+  /** Every page of a list, within the remote's `maxListEntries` and `maxListBytes`. */
+  private listWithin<T>(
+    appId: string,
+    method: string,
+    fetchPage: (cursor: string | undefined) => Promise<{ items: T[] | undefined; nextCursor?: string }>,
+  ): Promise<T[]> {
+    return listAllPages(method, fetchPage, undefined, listLimitsOf(this.configs.get(appId)));
+  }
+
+  /**
+   * An empty list, after logging why the remote gave none, or the earlier one in place of one too long to keep. A
+   * person's lists are not kept when the remote or a sign-in failed.
+   */
+  private notListed<T>(appId: string, kind: string, error: unknown, earlier: T[] = []): T[] {
+    if (error instanceof ListTooLongError) {
+      const option = error.limit === 'maxEntries' ? 'maxListEntries' : 'maxListBytes';
+      this.logger.warn(
+        `The ${kind} of remote "${appId}" are left as they were listed before (${earlier.length}): ${error.message}. ` +
+          `Where that is its real size, raise transportOptions.${option}`,
+      );
+      return earlier;
+    }
     const failed = isRemoteFailure(error) || this.authFailureOf(appId, error) !== undefined;
     if (failed && this.enterpriseSources.has(appId)) throw error;
     this.logger.warn(`Failed to list ${kind}: ${this.failureText(appId, error)}`);
@@ -1940,7 +1988,9 @@ export class McpClientService {
         throw new TransportNotConnectedError();
       }
       // Simple ping - list tools as a health check
-      await connection.client.listTools().catch((error: unknown) => {
+      await connection.client.listTools(undefined, {}).catch((error: unknown) => {
+        // The remote answers, and its list is refused where it is used
+        if (error instanceof ListTooLongError) return;
         throw new Error(callFailureText(error as Error, this.urlOf(appId)), { cause: error });
       });
     };

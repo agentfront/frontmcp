@@ -255,7 +255,8 @@ export class TypeFetcher {
           return;
         }
 
-        const version = versionOverrides[packageName] ?? 'latest';
+        const override = Object.hasOwn(versionOverrides, packageName) ? versionOverrides[packageName] : undefined;
+        const version = override ?? 'latest';
         if (!isRequestablePackage(packageName, getSubpathFromSpecifier(specifier), version)) {
           errors.push({
             specifier,

@@ -70,12 +70,12 @@ export function decorateResult(
 }
 
 /** List results whose entries this revision asks servers to order deterministically. */
-const ORDERED_LIST_FIELDS: Record<string, string> = {
-  'tools/list': 'tools',
-  'prompts/list': 'prompts',
-  'resources/list': 'resources',
-  'resources/templates/list': 'resourceTemplates',
-};
+const ORDERED_LIST_FIELDS: ReadonlyMap<string, string> = new Map([
+  ['tools/list', 'tools'],
+  ['prompts/list', 'prompts'],
+  ['resources/list', 'resources'],
+  ['resources/templates/list', 'resourceTemplates'],
+]);
 
 /**
  * Sort list entries by name so repeated calls agree byte-for-byte.
@@ -92,7 +92,7 @@ const ORDERED_LIST_FIELDS: Record<string, string> = {
  * sorts each page as it is returned.
  */
 export function orderListResult(method: string, result: Record<string, unknown>): Record<string, unknown> {
-  const field = ORDERED_LIST_FIELDS[method];
+  const field = ORDERED_LIST_FIELDS.get(method);
   if (!field) return result;
 
   const entries = result[field];
@@ -112,29 +112,29 @@ export function orderListResult(method: string, result: Record<string, unknown>)
  * the flows behind the skills methods, and `skills:filter` for the `skill://` resources and the skill
  * catalog in `server/discover`'s instructions.
  */
-const RESULT_SHAPING_FLOWS: Record<string, readonly FlowName[]> = {
-  'tools/list': ['tools:list-tools'],
-  'resources/list': ['resources:list-resources', 'skills:filter'],
-  'resources/templates/list': ['resources:list-resource-templates'],
-  'prompts/list': ['prompts:list-prompts'],
-  'resources/read': ['resources:read-resource', 'skills:filter'],
-  'server/discover': ['skills:filter'],
-  'skills/list': ['skills:list', 'skills:filter'],
-  'skills/get': ['skills:get', 'skills:filter'],
-  'resources/directory/read': ['resources:read-directory', 'skills:filter'],
-};
+const RESULT_SHAPING_FLOWS: ReadonlyMap<string, readonly FlowName[]> = new Map<string, readonly FlowName[]>([
+  ['tools/list', ['tools:list-tools']],
+  ['resources/list', ['resources:list-resources', 'skills:filter']],
+  ['resources/templates/list', ['resources:list-resource-templates']],
+  ['prompts/list', ['prompts:list-prompts']],
+  ['resources/read', ['resources:read-resource', 'skills:filter']],
+  ['server/discover', ['skills:filter']],
+  ['skills/list', ['skills:list', 'skills:filter']],
+  ['skills/get', ['skills:get', 'skills:filter']],
+  ['resources/directory/read', ['resources:read-directory', 'skills:filter']],
+]);
 
 /** Results that carry a skill's `SKILL.md` or its digest, which a plugin's skill source may render for the caller. */
 const SKILL_MD_METHODS = ['resources/read', 'skills/list', 'skills/get', 'resources/directory/read'];
 
 /** The list whose entries' `enabled` filters each list result, or gates each read. */
-const LIVE_LIST_KINDS: Record<string, ListChangedKind> = {
-  'tools/list': 'tools',
-  'resources/list': 'resources',
-  'resources/templates/list': 'resources',
-  'prompts/list': 'prompts',
-  'resources/read': 'resources',
-};
+const LIVE_LIST_KINDS: ReadonlyMap<string, ListChangedKind> = new Map<string, ListChangedKind>([
+  ['tools/list', 'tools'],
+  ['resources/list', 'resources'],
+  ['resources/templates/list', 'resources'],
+  ['prompts/list', 'prompts'],
+  ['resources/read', 'resources'],
+]);
 
 /** Whether an entry of the `kind` list in `scope` has an `enabled` source: its own, or the server's for it. */
 function hasEnabledSource(scope: SwitchesScope, kind: ListChangedKind, entry: SwitchedEntry): boolean {
@@ -163,11 +163,11 @@ export function isShapedPerCaller(
   // `files.toolsList: 'hide'` lists tools by what each request declares
   if (method === 'tools/list' && filesHideTools(scope.metadata)) return true;
   if (Object.keys(scope.metadata.clients ?? {}).length > 0) return true;
-  const flows = RESULT_SHAPING_FLOWS[method];
+  const flows = RESULT_SHAPING_FLOWS.get(method);
   if (!flows) return true;
   if (flows.some((flow) => scope.hooks.getFlowHooks(flow).length > 0)) return true;
   if (SKILL_MD_METHODS.includes(method) && findSkillCatalogSource(scope)?.actions) return true;
-  const kind = LIVE_LIST_KINDS[method];
+  const kind = LIVE_LIST_KINDS.get(method);
   if (!kind) return false;
   return scope[kind].listAllInstances().some((entry: SwitchedEntry) => hasEnabledSource(scope, kind, entry));
 }

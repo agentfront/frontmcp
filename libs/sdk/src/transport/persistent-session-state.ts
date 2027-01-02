@@ -19,6 +19,7 @@ import {
   type ClientCapabilities,
 } from '../notification/notification.service';
 import { type Scope } from '../scope/scope.instance';
+import { initializeBodyRefusalOf, MAX_CLIENT_DATA_LENGTH } from './initialize-params';
 import { OLD_SKILLS_LOAD_METHOD, SKILLS_LOAD_METHOD } from './mcp-handlers/skills-mcp.types';
 import { mcpRefusal } from './mcp-refusal';
 import { DEFAULT_SESSION_IDLE_TIMEOUT_MS } from './session-idle-timeout';
@@ -82,12 +83,6 @@ const sessionStateSchema = z.object({
 
 type SessionState = z.infer<typeof sessionStateSchema>;
 
-/**
- * The most characters of JSON a session keeps of what its client declares. A Durable Object with key-value storage takes
- * values of up to 131072 bytes, and stores a character in up to two.
- */
-export const MAX_CLIENT_DATA_LENGTH = 64_000;
-
 function isTooLarge(clientData: unknown[]): boolean {
   return JSON.stringify(clientData).length > MAX_CLIENT_DATA_LENGTH;
 }
@@ -104,7 +99,7 @@ const SESSION_CHANGES = [
 
 interface ClientMessage {
   method?: unknown;
-  params?: { clientInfo?: { name?: unknown; version?: unknown }; capabilities?: unknown; uri?: unknown };
+  params?: { clientInfo?: unknown; capabilities?: unknown; uri?: unknown };
 }
 
 function isResponse(message: JSONRPCMessage): message is JSONRPCMessage & { id: string | number } {
@@ -257,8 +252,8 @@ export async function keepPersistentSession(
   /** What the session would keep of its client's data after the message; undefined for one that adds nothing. */
   const clientDataAfter = ({ method, params }: ClientMessage): unknown[] | undefined => {
     if (method === 'initialize') {
-      const { name, version } = params?.clientInfo ?? {};
-      return [{ name, version }, params?.capabilities, []];
+      // Its name and version are stored, and the session's server object keeps the rest of it too
+      return [params?.clientInfo, params?.capabilities, []];
     }
     return method === 'resources/subscribe' ? clientDataWith(params?.uri) : undefined;
   };
@@ -286,6 +281,13 @@ export async function keepPersistentSession(
     };
     transport.send = async (message, options) => {
       if (!isResponse(message)) return send.call(transport, message, options);
+      if ('error' in message && unansweredChanges.get(message.id) === 'initialize') {
+        // Refused: nothing is kept of it, and its client can open the session again under this id
+        transport._initialized = false;
+        transport.sessionId = undefined;
+        unansweredChanges.delete(message.id);
+        return send.call(transport, message, options);
+      }
       // Saved before the client is told, so what it was told outlives a restart
       saving = saving.catch(() => undefined).then(() => saveTo(store));
       const answer = await saving.then(
@@ -321,7 +323,8 @@ export async function keepPersistentSession(
         }
       }
       const clientData = store && clientDataAfter(message);
-      return clientData && isTooLarge(clientData) ? new SessionDataTooLargeError(MAX_CLIENT_DATA_LENGTH) : undefined;
+      if (clientData && isTooLarge(clientData)) return new SessionDataTooLargeError(MAX_CLIENT_DATA_LENGTH);
+      return initializeBodyRefusalOf(body, scope.metadata.transport, { hasOwnLimit: store !== undefined });
     },
     hasOpenStreams: () => transport._streamMapping.size > 0,
     end,

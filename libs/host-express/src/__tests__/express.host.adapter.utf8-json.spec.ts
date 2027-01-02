@@ -60,15 +60,14 @@ describe('ExpressHostAdapter JSON bodies and iconv-lite', () => {
     expect(loadedEncodings()).toBe(false);
   });
 
-  it('decodes a UTF-16 JSON body with iconv-lite', async () => {
+  it('answers 415 to a UTF-16 JSON body, without loading them either', async () => {
     const body = Buffer.from('{"a":1}', 'utf16le');
-    expect(await post(url, 'application/json; charset=utf-16le', body)).toEqual({ status: 200, body: '{"a":1}' });
-    expect(loadedEncodings()).toBe(true);
+    expect((await post(url, 'application/json; charset=utf-16le', body)).status).toBe(415);
+    expect(loadedEncodings()).toBe(false);
   });
 
   it.each([
     ['a UTF-8 JSON', 'application/json', Buffer.from('\ufeff{ "a": "caf\u00e9" }\n')],
-    ['a UTF-16 JSON', 'application/json; charset=utf-16le', Buffer.from('{"a":1}', 'utf16le')],
     ['a form', 'application/x-www-form-urlencoded', Buffer.from('a=1&b=caf%C3%A9')],
   ])('keeps the bytes of %s body as received, as bodyBytes', async (_label, contentType, body) => {
     const bodyBytesUrl = url.replace(/\/echo$/, '/body-bytes');

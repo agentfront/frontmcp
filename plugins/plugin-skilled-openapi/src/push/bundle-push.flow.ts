@@ -97,7 +97,10 @@ export default class BundlePushFlow extends FlowBase<typeof name> {
   @Stage('verifyPushToken')
   async verifyPushToken() {
     const receiver = this.get(BundleSyncService).pushReceiver;
-    if (!receiver) return this.next();
+    if (!receiver) {
+      this.logger.error('bundle push refused: the bundle source takes no pushes');
+      return this.respond(refusal(503, 'temporarily_unavailable', 'this server takes no bundle pushes'));
+    }
     const { headers, bodyBytes } = this.rawInput.request as ServerRequest;
     const token = extractBearerToken(headers['authorization']);
     if (!token) return this.respond(invalidToken('the push carries no bearer token'));

@@ -208,7 +208,15 @@ export type {
 } from './stdio-bridge';
 
 // Redaction of sensitive fields in log entries and recorded calls
-export { redactFields, redactJson, redactSecrets } from './redaction';
+export {
+  credentialPartValues,
+  redactFields,
+  redactJson,
+  redactSecrets,
+  redactSecretsInTurns,
+  redactSentCredentials,
+  sentCredentialTexts,
+} from './redaction';
 export type { RedactedFields } from './redaction';
 
 // Escape utilities (HTML, JS, XSS prevention, control characters in text output)
@@ -518,6 +526,12 @@ export {
   type TypedStorageOptions,
   type TypedSetOptions,
   type TypedSetEntry,
+  // Encrypted values that an earlier version wrote
+  DEFAULT_EARLIER_VALUES,
+  EarlierValuesPolicy,
+  type EarlierValues,
+  type EarlierValuesLogger,
+  type RewritableStorage,
   // EncryptedTypedStorage (encrypted storage with key rotation)
   EncryptedTypedStorage,
   type EncryptedTypedStorageOptions,

@@ -123,6 +123,21 @@ describe('buildWwwAuthenticate', () => {
       });
       expect(result).toContain('realm="my\\\\\\"realm"');
     });
+
+    it('writes printable ASCII only', () => {
+      const result = buildWwwAuthenticate({ realm: 'caf\u00e9\t1', errorDescription: 'key \u2603 is unknown\n' });
+      expect(result).toBe('Bearer realm="caf1", error_description="key  is unknown"');
+    });
+
+    it('percent-encodes the other characters of a URL', () => {
+      const result = buildWwwAuthenticate({ resourceMetadataUrl: 'https://api.example.com/b\u00fcro?a=%20' });
+      expect(result).toBe('Bearer resource_metadata="https://api.example.com/b%C3%BCro?a=%20"');
+    });
+
+    it('cuts an error description to 512 characters', () => {
+      const result = buildWwwAuthenticate({ errorDescription: 'x'.repeat(600) });
+      expect(parseWwwAuthenticate(result).errorDescription).toBe('x'.repeat(512));
+    });
   });
 });
 

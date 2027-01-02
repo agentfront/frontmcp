@@ -20,7 +20,7 @@ import {
 
 import 'reflect-metadata';
 
-import { JwksService } from '@frontmcp/auth';
+import { JwksService, publicKeySetOf } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { OrchestratorJwksNotAvailableError } from '../../errors/auth-internal.errors';
@@ -104,7 +104,7 @@ export default class WellKnownJwksFlow extends FlowBase<typeof name> {
     if (options && isTransparentMode(options)) {
       // Transparent mode - use remote provider's JWKS
       if (options.providerConfig?.jwks && options.providerConfig.jwks.keys.length) {
-        this.respond(httpRespond.json(options.providerConfig.jwks));
+        this.respond(httpRespond.json(publicKeySetOf(options.providerConfig.jwks)));
       } else {
         const location = options.providerConfig?.jwksUri ?? `${options.provider}/.well-known/jwks.json`;
         this.respond(httpRespond.redirect(location));
